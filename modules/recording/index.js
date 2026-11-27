@@ -151,7 +151,7 @@ function createRecordingModule(Countly) {
     // them, and a recording they start must still find it
     var awaitingSettings = true;
     var settingsTimer = zoneFree.setTimer(settingsArrived, SETTINGS_WAIT_MS);
-    var mirror = createBufferMirror({ clock: clock });
+    var mirror = createBufferMirror({ clock: clock, log: log });
     var outbox = createOutbox({
         clock: clock,
         log: log,
@@ -344,7 +344,10 @@ function createRecordingModule(Countly) {
         if (bufferWanted) {
             var tab = streamId();
             buffer.push(chunk);
-            mirror.put(tab, chunk);
+            // a closing page's IndexedDB write never commits: its last chunk waits in the tab's sessionStorage
+            if (!leaving || !mirror.keepClosing(tab, chunk)) {
+                mirror.put(tab, chunk);
+            }
             var from = chunk.t1 - s.window * 1000;
             // keep the chunk that reaches back past the window start whole
             while (buffer.length > 1 && buffer[1].t0 <= from) {

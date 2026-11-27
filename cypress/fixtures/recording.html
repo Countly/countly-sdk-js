@@ -1,14 +1,17 @@
 <!-- Used in recording tests: the SDK and the Session Replay recording module (modules/recording) on one page.
-     ?c=<JSON> is merged into the init config; ?consent=1 gives the session_replay consent right after init. -->
+     ?c=<JSON> is merged into the init config; ?consent=1 gives the session_replay consent right after init;
+     ?keep=1 is the next page of the same visit: the storage the earlier page left stays. -->
 <html>
 <head>
   <script type='module'>
     import Countly from '../../Countly.js';
     import { queryExtractor } from '../support/integration_helper.js';
 
-    window.localStorage.clear();
-    window.sessionStorage.clear();
     var query = queryExtractor(window.location.search);
+    if (query.keep !== "1") {
+      window.localStorage.clear();
+      window.sessionStorage.clear();
+    }
     var conf = query.c ? JSON.parse(decodeURIComponent(query.c)) : {};
     // the recording module attaches to the page's Countly, as it does to the SDK's script tag
     window.Countly = Countly;
@@ -23,10 +26,12 @@
     }
     Countly.track_errors();
     // a page of its own: no upload or buffered chunk an earlier test's page left in IndexedDB
-    await new Promise((resolve) => {
-      var req = indexedDB.deleteDatabase("countly_recordings");
-      req.onsuccess = req.onerror = req.onblocked = resolve;
-    });
+    if (query.keep !== "1") {
+      await new Promise((resolve) => {
+        var req = indexedDB.deleteDatabase("countly_recordings");
+        req.onsuccess = req.onerror = req.onblocked = resolve;
+      });
+    }
     import('../../modules/recording/index.js');
   </script>
 </head>

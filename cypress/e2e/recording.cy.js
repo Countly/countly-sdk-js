@@ -391,6 +391,93 @@ describe("Session Replay recording", () => {
         });
     });
 
+    describe("on a multi-page site", () => {
+        it("a recording sent on the next page holds the page before it up to the moment it closed", () => {
+            var uploads = acceptUploads();
+            var conf = { recording: { keyframeInterval: 2, after: 1 } };
+            var rid = null;
+            var stream = null;
+            var hiddenAt = null;
+            openPage(uploads, conf, true);
+            cy.window().its("Countly.recording").invoke("status").its("buffering").should("equal", true);
+            // the timer seals a chunk at 2 s; the second is still open when the page closes at 3 s
+            cy.wait(3000);
+            cy.window().then((win) => {
+                stream = win.sessionStorage.getItem("cly_rsid");
+                win.addEventListener("pagehide", () => {
+                    hiddenAt = Date.now();
+                });
+            });
+            // the next page of the visit, in the same tab
+            cy.visit("./cypress/fixtures/recording.html?keep=1&consent=1&c=" + encodeURIComponent(JSON.stringify(conf)));
+            cy.window().its("Countly.recording.version").should("equal", "0.1.0");
+            cy.window().its("Countly.recording").invoke("status").its("bufferedMs").should("be.above", 3000);
+            cy.window().then((win) => {
+                expect(win.sessionStorage.getItem("cly_rsid"), "the tab's stream goes on").to.equal(stream);
+                // what the closing page kept for this one is in the buffer now, not left in the tab's storage
+                expect(Object.keys(win.sessionStorage).filter((key) => key.indexOf("cly_rec_buf:") === 0)).to.deep.equal([]);
+                rid = win.Countly.recording.send({ reason: "next page", after: 1 });
+            });
+            recordingUploads(uploads, () => rid).then((chunks) => {
+                checkChunks(chunks, stream);
+                expect(hiddenAt, "the first page closed").to.be.a("number");
+                var before = chunks.filter((chunk) => Number(chunk.query.ct0) < hiddenAt);
+                // the timer's chunk, and the one sealed as the page closed, which reaches its last moment
+                expect(before.length, "chunks of the first page").to.be.at.least(2);
+                expect(Number(before[before.length - 1].query.ct1), "the first page's last chunk ends as it closed").to.be.at.least(hiddenAt - 100);
+            });
+        });
+
+        it("withdrawing the consent on the next page drops what the closing page kept for it", () => {
+            var uploads = acceptUploads();
+            var kept = () => cy.window().then((win) => Object.keys(win.sessionStorage).filter((key) => key.indexOf("cly_rec_buf:") === 0));
+            openPage(uploads, { recording: { keyframeInterval: 2 } }, true);
+            cy.window().its("Countly.recording").invoke("status").its("buffering").should("equal", true);
+            cy.wait(1000);
+            // the next page records nothing itself, so what the first one kept stays where it was put
+            cy.visit("./cypress/fixtures/recording.html?keep=1&consent=1&c=" + encodeURIComponent(JSON.stringify({ recording: { enabled: false } })));
+            cy.window().its("Countly.recording.version").should("equal", "0.1.0");
+            kept().should("have.length", 1);
+            cy.window().then((win) => {
+                win.Countly.remove_consent("session_replay");
+            });
+            kept().should("have.length", 0);
+        });
+    });
+
+    describe("the buffer's mirror", () => {
+        var mirrorModule = require("../../modules/recording/buffer-mirror.js");
+        var kept = () => Object.keys(window.sessionStorage).filter((key) => key.indexOf("cly_rec_buf:") === 0);
+        function chunk(t0, chars) {
+            return { t0: t0, t1: t0 + 1000, format: "cly-wire/1", data: { frames: ["x".repeat(chars)] }, overlay: {}, screen: {} };
+        }
+
+        it("a closing page keeps a chunk of up to 1 MB in the tab's storage, which is the site's too, and not a larger one", () => {
+            var warnings = [];
+            var mirror = mirrorModule.createBufferMirror({ clock: Date.now, log: (level, message) => warnings.push(level + ": " + message) });
+            var now = Date.now();
+            expect(mirror.keepClosing("s-test", chunk(now - 3000, 500 * 1024))).to.equal(true);
+            expect(mirror.keepClosing("s-test", chunk(now - 2000, mirrorModule.KEEP_LIMIT))).to.equal(false);
+            expect(warnings).to.have.length(1);
+            expect(warnings[0]).to.match(/^warning: the closing page's last seconds are too large to keep for the next page \(\d+ KB\)$/);
+            expect(kept()).to.have.length(1);
+            // the next page takes it into its buffer, out of the tab's storage and into IndexedDB
+            cy.then(() => mirror.load("s-test", now - 40000, "cly-wire/1")).then((chunks) => {
+                expect(chunks.map((c) => c.t0)).to.deep.equal([now - 3000]);
+                expect(kept()).to.deep.equal([]);
+            });
+            // so the page after that has it too
+            cy.then(() => mirror.load("s-test", now - 40000, "cly-wire/1")).then((chunks) => {
+                expect(chunks.map((c) => c.t0)).to.deep.equal([now - 3000]);
+                mirror.clear("s-test");
+            });
+            // the spec's own connection would hold back the later pages' fresh database
+            cy.then(() => require("../../modules/recording/db.js").openDb()).then((db) => {
+                db.close();
+            });
+        });
+    });
+
     describe("on other pages", () => {
         it("on a page with zone.js, keeps its timers, listeners and DOM observer out of the zone, and records", () => {
             var uploads = acceptUploads();
