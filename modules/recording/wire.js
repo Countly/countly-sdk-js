@@ -319,7 +319,11 @@ function createWireRecorder(options) {
             listen(window, "resize", schedule);
             listen(document, "input", schedule);
             listen(document, "change", schedule);
+            // a finished transition or animation changes no markup, but what it moved or faded in
+            // is on screen now (a site's headline animated in at load); an infinite animation
+            // never ends, so it does not keep the scene busy
             listen(document, "transitionend", schedule);
+            listen(document, "animationend", schedule);
             capture(true);
         },
 

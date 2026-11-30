@@ -473,6 +473,45 @@ describe("Session Replay recording", () => {
                 expect(fonts, "fonts in the sealed chunks").to.include("Switzer, system-ui, sans-serif");
             });
         });
+
+        it("reads the page again when a CSS animation ends, so text it brings in replays when it shows", () => {
+            var uploads = acceptUploads();
+            openPage(uploads, { recording: { keyframeInterval: 3 } }, true);
+            cy.window().its("Countly.recording").invoke("status").its("buffering").should("equal", true);
+            cy.window().then((win) => {
+                var style = win.document.createElement("style");
+                style.textContent = "@keyframes cly-test-in { from { opacity: 0; } to { opacity: 1; } }";
+                win.document.head.appendChild(style);
+                var p = win.document.createElement("p");
+                p.textContent = "Fades in late";
+                // starts after the capture the insertion itself causes, and changes no markup when it ends
+                p.style.animation = "cly-test-in 300ms 700ms both";
+                win.document.body.appendChild(p);
+            });
+            cy.wait(3500);
+            cy.window().then((win) => new Cypress.Promise((resolve) => {
+                var req = win.indexedDB.open("countly_recordings");
+                req.onsuccess = () => {
+                    var all = req.result.transaction("buffer").objectStore("buffer").getAll();
+                    all.onsuccess = () => {
+                        req.result.close();
+                        resolve(all.result);
+                    };
+                };
+            })).then((rows) => {
+                // the text's opacity in each frame that drew it, in order
+                var opacities = [];
+                rows.sort((a, b) => a.t0 - b.t0).forEach((row) => {
+                    var data = row.chunk.data;
+                    data.frames.forEach((frame) => frame[4].forEach((node) => {
+                        if (node[8] === "Fades in late") {
+                            opacities.push(data.styles[node[7]][8]);
+                        }
+                    }));
+                });
+                expect(opacities[opacities.length - 1], "the text's opacity in the last frame that drew it: " + JSON.stringify(opacities)).to.equal("1");
+            });
+        });
     });
 
     describe("the buffer's mirror", () => {
