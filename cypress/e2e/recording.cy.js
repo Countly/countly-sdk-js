@@ -445,6 +445,36 @@ describe("Session Replay recording", () => {
         });
     });
 
+    describe("the scene", () => {
+        it("keeps a text's font stack, so a site's own webfont still replays in its kind of face", () => {
+            var uploads = acceptUploads();
+            openPage(uploads, { recording: { keyframeInterval: 2 } }, true);
+            cy.window().its("Countly.recording").invoke("status").its("buffering").should("equal", true);
+            cy.window().then((win) => {
+                var p = win.document.createElement("p");
+                p.textContent = "Private product intelligence";
+                p.style.fontFamily = "Switzer, system-ui, -apple-system, sans-serif";
+                win.document.body.appendChild(p);
+            });
+            // a chunk sealed with the text in it, as the buffer's mirror keeps it
+            cy.wait(2500);
+            cy.window().then((win) => new Cypress.Promise((resolve) => {
+                var req = win.indexedDB.open("countly_recordings");
+                req.onsuccess = () => {
+                    var all = req.result.transaction("buffer").objectStore("buffer").getAll();
+                    all.onsuccess = () => {
+                        req.result.close();
+                        resolve(all.result);
+                    };
+                };
+            })).then((rows) => {
+                var fonts = [];
+                rows.forEach((row) => row.chunk.data.styles.forEach((style) => fonts.push(style[6])));
+                expect(fonts, "fonts in the sealed chunks").to.include("Switzer, system-ui, sans-serif");
+            });
+        });
+    });
+
     describe("the buffer's mirror", () => {
         var mirrorModule = require("../../modules/recording/buffer-mirror.js");
         var kept = () => Object.keys(window.sessionStorage).filter((key) => key.indexOf("cly_rec_buf:") === 0);

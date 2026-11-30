@@ -52,6 +52,30 @@ function ownText(el) {
  * @param {Element} el - element
  * @returns {number} the scene kind
  */
+// the CSS generic families, which every viewer has
+var GENERIC_FONT = /^(serif|sans-serif|monospace|cursive|fantasy|system-ui|ui-serif|ui-sans-serif|ui-monospace|ui-rounded|math|emoji|fangsong)$/i;
+
+/**
+ * The element's font stack as a replay needs it: its first two families and the generic family
+ * the page falls back to. A site's own webfont is not where the recording is watched, and the
+ * first family alone then falls to the viewer's default font, a serif.
+ * @param {string} fontFamily - computed font-family
+ * @returns {string} e.g. "Switzer, system-ui, sans-serif"
+ */
+function fontStack(fontFamily) {
+    var families = String(fontFamily || "").split(",").map(function(f) {
+        return f.trim();
+    }).filter(Boolean);
+    var keep = families.slice(0, 2);
+    var generic = families.filter(function(f) {
+        return GENERIC_FONT.test(f.replace(/["']/g, ""));
+    }).pop();
+    if (generic && keep.indexOf(generic) === -1) {
+        keep.push(generic);
+    }
+    return keep.join(", ");
+}
+
 function kindOf(el) {
     var tag = el.tagName;
     if (tag === "BUTTON" || (tag === "INPUT" && /^(button|submit|reset)$/i.test(el.type)) || el.getAttribute("role") === "button") {
@@ -179,7 +203,7 @@ function createWireRecorder(options) {
                 var styleKey = [
                     style.backgroundColor, style.color,
                     style.borderTopWidth !== "0px" ? style.borderTopWidth + " " + style.borderTopStyle + " " + style.borderTopColor : "",
-                    style.borderTopLeftRadius, style.fontSize, style.fontWeight, style.fontFamily.split(",")[0], style.textAlign,
+                    style.borderTopLeftRadius, style.fontSize, style.fontWeight, fontStack(style.fontFamily), style.textAlign,
                     style.opacity, style.boxShadow === "none" ? "" : "1"
                 ];
                 scene.set(id, [
