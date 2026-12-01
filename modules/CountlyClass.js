@@ -408,10 +408,11 @@ class CountlyClass {
             this.#lsSupport = false;
         }
 
-        // create object to store consents
+        // create object to store consents: of this SDK's own features, not of Countly.features, which
+        // another copy of the SDK on the page (a site's own, older one) may have replaced with its list
         this.#consents = {};
-        for (var it = 0; it < Countly.features.length; it++) {
-            this.#consents[Countly.features[it]] = {};
+        for (var it = 0; it < featureList.length; it++) {
+            this.#consents[featureList[it]] = {};
         }
 
         this.#initializeClientHints();
@@ -467,7 +468,7 @@ class CountlyClass {
      * the server's behavior settings start requiring it later. While consent is not required they have no effect.
      */
     #giveInitialConsents = () => {
-        var features = this.#giveAllConsents ? Countly.features : this.#initialConsents;
+        var features = this.#giveAllConsents ? featureList.slice() : this.#initialConsents;
         if (this.#initialConsentsGiven || !features || !features.length) {
             return;
         }
@@ -2113,14 +2114,10 @@ class CountlyClass {
             this.#consentTimer = null;
         }
         this.#consentTimer = sdkSetTimeout(() => {
+            // this SDK's own features: Countly.features is shared with any other copy of the SDK on the page
             var consentMessage = {};
-            for (var i = 0; i < Countly.features.length; i++) {
-                if (this.#consents[Countly.features[i]].optin === true) {
-                    consentMessage[Countly.features[i]] = true;
-                }
-                else {
-                    consentMessage[Countly.features[i]] = false;
-                }
+            for (var i = 0; i < featureList.length; i++) {
+                consentMessage[featureList[i]] = this.#consents[featureList[i]].optin === true;
             }
             this.#toRequestQueue({ consent: JSON.stringify(consentMessage) });
             this.#log(logLevelEnums.DEBUG, "Consent update request has been sent to the queue.");
@@ -2239,8 +2236,8 @@ class CountlyClass {
 
         // CONSENTS
         this.#consents = {};
-        for (var a = 0; a < Countly.features.length; a++) {
-            this.#consents[Countly.features[a]] = {};
+        for (var a = 0; a < featureList.length; a++) {
+            this.#consents[featureList[a]] = {};
         }
 
         this.app_key = undefined;
@@ -2602,7 +2599,7 @@ class CountlyClass {
         }
         this.#log(logLevelEnums.INFO, "enable_offline_mode, Enabling offline mode");
         // clear consents
-        this.remove_consent_internal(Countly.features, false);
+        this.remove_consent_internal(featureList.slice(), false);
         this.#offlineMode = true;
         this.#exitContentZoneInternal();
         this.#contentZoneWanted = false;
@@ -2897,7 +2894,7 @@ class CountlyClass {
             // clear timed events
             this.#timedEvents = {};
             // clear all consents
-            this.remove_consent_internal(Countly.features, false);
+            this.remove_consent_internal(featureList.slice(), false);
             // a content zone entered for the previous user is not entered again for the next one, and their content is closed
             if (this.#contentZoneWanted) {
                 this.#contentZoneExited = true;

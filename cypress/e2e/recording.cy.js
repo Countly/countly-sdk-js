@@ -179,6 +179,24 @@ describe("Session Replay recording", () => {
         });
     });
 
+    it("tells the server of the session_replay consent even when another copy of the SDK on the page replaced Countly.features", () => {
+        var uploads = acceptUploads();
+        openPage(uploads, { recording: { keyframeInterval: 2 } }, false);
+        cy.window().then((win) => {
+            // a site's own, older SDK on the same page writes its feature list over the shared object
+            win.Countly.features = win.Countly.features.filter((f) => f !== "session_replay");
+            win.Countly.add_consent("session_replay");
+        });
+        // consent changes are sent a second after the last one
+        cy.wait(1500);
+        cy.fetch_local_request_queue().then((rq) => {
+            var consents = rq.filter((r) => r.consent).map((r) => JSON.parse(r.consent));
+            expect(consents, "a consent request").to.have.length.of.at.least(1);
+            expect(consents[consents.length - 1].session_replay, "the session_replay consent").to.equal(true);
+        });
+        cy.window().its("Countly.recording").invoke("status").its("buffering").should("equal", true);
+    });
+
     it("with the consent, stamps the tab's stream on its requests, and send() uploads the seconds before it and after", () => {
         var uploads = acceptUploads();
         var rid = null;
