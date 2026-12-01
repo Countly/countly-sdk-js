@@ -1,0 +1,31 @@
+<html>
+<head>
+<script type='module'>
+// MODERN-ESM port of tests/cypress/fixtures/referrer.html. Methods/config only.
+import { createClient, metrics, events, views, users, utm } from '../../../dist/entries/browser.esm.js';
+const client = createClient({
+	appKey: "TEST_APP_KEY",
+	url: "https://your.domain.count.ly",
+	testMode: true,
+	testModeEq: true,   // == legacy test_mode_eq (heartbeat must not fold buffered events)
+	getSearchQuery: function () {
+		return "?utm_aa=hehe&utm_bb=hehe2";
+	}
+}).use(metrics()).use(events()).use(views()).use(users()).use(utm({ tags: { aa: true } }));
+// Inspection hooks for the esm harness (single-instance + per-appKey handle).
+window.__cly = client;
+window['__cly_' + 'TEST_APP_KEY'] = client;
+// track_pageview() (no-arg) -> bare modern view start. KNOWN DIVERGENCE
+// (HIDDEN_LOGIC, see FIXTURE-PORT-AUDIT): the legacy shim's track_pageview enriched
+// the OPEN view's segmentation with (a) the fresh UTM tags captured at init
+// (client.utm.freshTags) and (b) document.referrer when usable. The modern views
+// plugin does NEITHER, so view_utm_referrer's utm_*/referrer-on-view assertions
+// will fail until the views plugin adopts that enrichment (candidate SDK fix). Per
+// "only methods, no logic change" the port calls the bare method and does NOT
+// re-implement the enrichment in the fixture.
+client.views.startAutoStoppedView(window.location.pathname);
+</script>
+</head>
+<body>
+</body>
+</html>

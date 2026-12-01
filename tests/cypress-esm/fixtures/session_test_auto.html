@@ -1,0 +1,77 @@
+<!--Here we have automatic session tracking-->
+<html>
+<head>
+<!--Countly script-->
+<script type='module'>
+// MODERN-ESM port of tests/cypress/fixtures/session_test_auto.html. Only the SDK
+// import + config keys + method calls change; page logic/DOM is unchanged. The
+// full plugin chain mirrors what the legacy entry auto-composed
+// (src/legacy/index.js:275-301) so behaviour matches 1:1.
+import {
+  createClient, metrics, sessions, events, orientation, views, users, utm,
+  crashes, remoteConfig, apm, abTesting, feedback, starRating, attribution,
+  location, spaViews, links, forms, content,
+} from '../../../dist/entries/browser.esm.js';
+import { queryExtractor } from '../support/integration_helper.js';
+// here we implement a cookie and localStorage clearing logic
+const deleteAllCookies = () => {
+const cookies = document.cookie.split(";");
+for (const cookie of cookies) {
+    const eqPos = cookie.indexOf("=");
+    const name = eqPos > -1 ? cookie.substr(0, eqPos) : cookie;
+    document.cookie = name + "=;expires=Thu, 01 Jan 1970 00:00:00 GMT";
+  }
+}
+window.localStorage.clear();
+deleteAllCookies();
+console.error("cleared the storage");
+
+// we extract the url query and dissect the embedded configuration object within
+const confObj = queryExtractor(window.location.search);
+// use_session_cookie -> the sessions/views plugins honour a cookie only when
+// CONSTRUCTED with sessionCookie:true; the legacy entry derives it from
+// (useSessionCookie !== false) (src/legacy/index.js:275).
+const useSessionCookie = confObj.use_session_cookie || false;
+
+//initializing countly with params
+const client = createClient({
+	appKey: "TEST_APP_KEY",
+	url: "https://your.domain.count.ly",
+  // device_id:"auto" is a LITERAL developer-supplied id in BOTH the legacy and
+  // modern SDK (wire t=0); auto-generation requires OMITTING the key. Faithful
+  // 1:1 rename device_id -> deviceId.
+  deviceId: "auto",
+  // session_update:5 has no modern config key — the shim folds it into the SBS
+  // bootstrap channel behaviorSettings.c.sui (src/legacy/shim.js:222-240).
+  behaviorSettings: { c: { sui: 5 } },
+  testMode: true,
+  enableConsoleLogging: true,  // == legacy debug:true
+}).use(metrics()).use(sessions({ sessionCookie: useSessionCookie !== false })).use(events())
+  .use(orientation()).use(views({ sessionCookie: useSessionCookie !== false })).use(users())
+  .use(utm({ tags: undefined })).use(crashes()).use(remoteConfig()).use(apm()).use(abTesting())
+  .use(feedback()).use(starRating()).use(attribution()).use(location())
+  .use(spaViews()).use(links({ autoAttach: false })).use(forms({ autoAttach: false })).use(content());
+window.Countly = client;
+window.__cly = client;
+// track_sessions() -> begin the session. NOTE divergence: the legacy shim's
+// track_sessions also wired an UNLOAD-end (end_session on pagehide) + activity
+// listeners; the modern sessions plugin only PAUSES accrual on pagehide, so the
+// auto-session's final unload extension is shim-only (see FIXTURE-PORT-AUDIT).
+client.sessions.begin();
+// Countly.track_pageview();
+</script>
+</head>
+<body>
+<script type='text/javascript' >
+function clickEvent(){
+	window.Countly.events.track({
+    key: "buttonClick",
+    "segmentation": {
+        "id": "id"
+    }
+});
+}
+</script>
+<button type="button" onclick="clickEvent()">Event</button>
+</body>
+</html>

@@ -1,0 +1,160 @@
+import { describe, it, expect, beforeEach, afterEach } from 'vitest';
+import { createClient as createEntryClient, sessions, events } from '../../../src/entries/browser.js';
+import { fakeTransport, inspectRequests } from '../../../src/testing/index.js';
+import { memoryStorage } from '../../../src/testing/memory-storage.js';
+
+// A running client for the same app key and namespace is returned instead of a new one,
+// so every test destroys the clients it created.
+const liveClients = [];
+const createClient = (...args) => { const client = createEntryClient(...args); liveClients.push(client); return client; };
+afterEach(async () => { for (const client of liveClients.splice(0)) await client.destroy(); });
+
+
+describe('browser entry', () => {
+  it('createClient with no transport/storage falls back to browser adapters', () => {
+    const client = createClient({ appKey: 'K', url: 'https://t', disableSBSUpdates: true, heartbeatMs: 1_000_000 })
+      .use(sessions()).use(events());
+    expect(client.appKey).toBe('K');
+    expect(client.has('events')).toBe(true);
+  });
+});
+
+describe('browser entry — botDetection', () => {
+  // Save & swap `navigator` so we can spoof the user-agent without leaking
+  // state across tests. happy-dom's navigator descriptor is configurable.
+  const originalNavigator = globalThis.navigator;
+  const setUA = (ua) => {
+    Object.defineProperty(globalThis, 'navigator', {
+      value: ua === undefined ? undefined : { userAgent: ua },
+      configurable: true,
+      writable: true,
+    });
+  };
+  beforeEach(() => setUA(originalNavigator.userAgent));
+  afterEach(() => {
+    Object.defineProperty(globalThis, 'navigator', { value: originalNavigator, configurable: true, writable: true });
+  });
+
+  const baseCfg = (extra = {}) => ({
+    appKey: 'K',
+    url: 'https://t',
+    storage: memoryStorage(),
+    transport: fakeTransport({ alwaysOk: true }),
+    heartbeatMs: 1_000_000,
+    disableSBSUpdates: true,
+    disableHealthCheck: true,
+    ...extra,
+  });
+
+  it('a bot user-agent → tracking calls produce zero transport sends', async () => {
+    setUA('Mozilla/5.0 (compatible; Googlebot/2.1; +http://www.google.com/bot.html)');
+    const client = createClient(baseCfg()).use(sessions()).use(events());
+    await client.ready;
+    client.sessions.begin();
+    client.events.track({ key: 'click' });
+    await client.flush();
+    expect(inspectRequests(client.config.transport).sent).toHaveLength(0);
+  });
+
+  it('a real browser user-agent → tracking works normally', async () => {
+    setUA('Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/120 Safari/537.36');
+    const client = createClient(baseCfg()).use(sessions()).use(events());
+    await client.ready;
+    client.events.track({ key: 'click' });
+    await client.flush();
+    expect(inspectRequests(client.config.transport).sent.length).toBeGreaterThan(0);
+  });
+
+  it('botDetection: false disables the check (bot UA still tracks)', async () => {
+    setUA('Mozilla/5.0 (compatible; Googlebot/2.1)');
+    const client = createClient(baseCfg({ botDetection: false })).use(sessions()).use(events());
+    await client.ready;
+    client.events.track({ key: 'click' });
+    await client.flush();
+    expect(inspectRequests(client.config.transport).sent.length).toBeGreaterThan(0);
+  });
+
+  it('explicit ignoreVisitor: true overrides everything (no requests sent)', async () => {
+    setUA('Mozilla/5.0 (Windows NT 10.0) Chrome/120');
+    const client = createClient(baseCfg({ ignoreVisitor: true })).use(sessions()).use(events());
+    await client.ready;
+    client.events.track({ key: 'click' });
+    await client.flush();
+    expect(inspectRequests(client.config.transport).sent).toHaveLength(0);
+  });
+
+  it('custom botRegex matches against navigator.userAgent', async () => {
+    setUA('MyCustomMonitor/1.0');
+    const client = createClient(baseCfg({ botRegex: /MyCustomMonitor/ })).use(events());
+    await client.ready;
+    client.events.track({ key: 'click' });
+    await client.flush();
+    expect(inspectRequests(client.config.transport).sent).toHaveLength(0);
+  });
+});
+
+describe('browser entry — legacy request-queue / event-buffer migration (web → ESM)', () => {
+  // These exercise the localStorage-backed default storage (NOT memoryStorage),
+  // because the legacy→modern seeds write the modern keys to localStorage and the
+  // core rehydrate must read them from the SAME store.
+  beforeEach(() => { localStorage.clear(); });
+  afterEach(() => { localStorage.clear(); });
+
+  const seedLegacyStrand = (appKey) => {
+    localStorage.setItem(`${appKey}/cly_id`, 'legacy-web-uuid');
+    localStorage.setItem(`${appKey}/cly_id_type`, '1'); // SDK_GENERATED
+    // one request the legacy web SDK queued but never sent (flat, pre-stamped)
+    localStorage.setItem(`${appKey}/cly_queue`, JSON.stringify([
+      {
+        app_key: appKey, device_id: 'legacy-web-uuid', sdk_name: 'javascript_native_web',
+        timestamp: 1700000000000, events: JSON.stringify([{ key: 'stranded_evt', count: 1 }]),
+      },
+    ]));
+  };
+  const newClient = (appKey) => createClient({
+    appKey, url: 'https://t', transport: fakeTransport({ alwaysOk: true }),
+    botDetection: false, disableSBSUpdates: true, disableHealthCheck: true, heartbeatMs: 1_000_000,
+  }).use(sessions()).use(events());
+
+  it('replays a stranded legacy cly_queue when the app_key matches', async () => {
+    seedLegacyStrand('MK');
+    const client = newClient('MK');
+    await client.ready;
+    await client.flush();
+
+    const sent = inspectRequests(client.config.transport).sent;
+    const replayed = sent.find((r) => r.payload && JSON.stringify(r.payload).includes('stranded_evt'));
+    expect(replayed, 'stranded legacy request should be replayed').toBeTruthy();
+    // identity of the replayed request is the legacy id, verbatim
+    expect(replayed.payload.device_id).toBe('legacy-web-uuid');
+    await client.destroy();
+  });
+
+  it('migrates the legacy cly_event buffer when the app_key matches', async () => {
+    localStorage.setItem('EK/cly_id', 'legacy-web-uuid');
+    localStorage.setItem('EK/cly_id_type', '1');
+    localStorage.setItem('EK/cly_event', JSON.stringify([{ key: 'buffered_evt', count: 1 }]));
+    const client = newClient('EK');
+    await client.ready;
+    await client.flush();
+
+    const sent = inspectRequests(client.config.transport).sent;
+    const folded = sent.find((r) => r.payload && JSON.stringify(r.payload).includes('buffered_evt'));
+    expect(folded, 'buffered legacy event should be folded + sent').toBeTruthy();
+    await client.destroy();
+  });
+
+  it('does NOT migrate when the app_key differs (only matching app_keys migrate)', async () => {
+    seedLegacyStrand('APPKEY_A');
+    const client = newClient('APPKEY_B'); // different app_key
+    await client.ready;
+    await client.flush();
+
+    const sent = inspectRequests(client.config.transport).sent;
+    const leaked = sent.find((r) => r.payload && JSON.stringify(r.payload).includes('stranded_evt'));
+    expect(leaked, 'app_key B must not pick up app_key A stranded data').toBeUndefined();
+    // and B must not adopt A's identity
+    expect(client.deviceId).not.toBe('legacy-web-uuid');
+    await client.destroy();
+  });
+});

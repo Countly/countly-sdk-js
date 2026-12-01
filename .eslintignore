@@ -1,0 +1,6 @@
+dist/
+node_modules/
+coverage/
+tests/cypress/
+tests/cypress-esm/
+examples/

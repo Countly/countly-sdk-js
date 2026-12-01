@@ -1,0 +1,17 @@
+{
+  "name": "countly-example-vanilla-esm",
+  "private": true,
+  "version": "0.0.0",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build",
+    "preview": "vite preview"
+  },
+  "dependencies": {
+    "countly-sdk-javascript": "file:../../.."
+  },
+  "devDependencies": {
+    "vite": "^5.4.0"
+  }
+}

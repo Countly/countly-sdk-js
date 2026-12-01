@@ -1,0 +1,981 @@
+// Public type declarations for the legacy Countly.* API (script-tag and
+// countly-sdk-javascript/legacy consumers). Adapted from the countly-sdk-web
+// declaration file so existing integrations keep their types after switching.
+declare namespace Countly {
+  /**
+   * The options of init. Only app_key and url are required.
+   */
+  interface InitConfig {
+    /** App key of your app, from the Countly dashboard. */
+    app_key: string;
+    /** Address of your Countly server, such as "https://example.count.ly". */
+    url: string;
+
+    /** Your own ID for this device or user. Without it, the SDK makes one and keeps it. */
+    device_id?: string;
+    /** Forgets the device ID kept from an earlier visit, so the one given here, or a new one, is used. (default: false) */
+    clear_stored_id?: boolean;
+    /** Starts without a device ID: requests wait until disable_offline_mode gives one. (default: false) */
+    offline_mode?: boolean;
+    /** Version of your app. (default: "0.0") */
+    app_version?: string;
+    /** Device details to send instead of the ones the SDK detects, such as _os or _app_version. (default: {}) */
+    metrics?: Record<string, string>;
+    /** Country of the visitor, as a two-letter code. */
+    country_code?: string | null;
+    /** City of the visitor. */
+    city?: string | null;
+    /** IP address of the visitor, to find their location from. */
+    ip_address?: string | null;
+
+    /** Prints the SDK's logs in the browser console. (default: false) */
+    debug?: boolean;
+    /**
+     * Receives every log message of the SDK and its level, also while debug is off. It is called inside the SDK's own
+     * calls, so it should return quickly and must not call the SDK.
+     */
+    log_listener?: ((message: string, level: "error" | "warning" | "info" | "debug" | "verbose") => void) | null;
+
+    /** Records nothing until consent is given with add_consent. (default: false) */
+    require_consent?: boolean;
+    /**
+     * Gives consent for these features at init while consent is required, or once the server's behavior settings start
+     * requiring it; the features not listed start without it. The SDK does not store consent, so give it on every page load. (default: [])
+     */
+    consents?: string[];
+    /** Gives consent for every feature at init while consent is required, as consents does for a list. (default: false) */
+    give_all_consents?: boolean;
+    /** Records nothing for this visitor. (default: false) */
+    ignore_visitor?: boolean;
+    /** Records nothing for known bots and crawlers. (default: true) */
+    ignore_bots?: boolean;
+    /** Records nothing while the browser only prefetches or prerenders the page. (default: true) */
+    ignore_prefetch?: boolean;
+    /** A referrer that contains any of these texts is not recorded as where the visitor came from. (default: []) */
+    ignore_referrers?: string[];
+    /** Records the values entered in the forms track_forms records; false records the submissions without them. (default: true) */
+    track_form_values?: boolean;
+    /** Secret the SDK adds a checksum of each request with, so that the server can refuse a changed request. */
+    salt?: string | null;
+
+    /** Seconds between the session's duration updates. (default: 60) */
+    session_update?: number;
+    /** Continues a session over the page loads of a site. (default: true) */
+    use_session_cookie?: boolean;
+    /** Minutes a session continues after the visitor's last action, with use_session_cookie. (default: 30) */
+    session_cookie_timeout?: number;
+    /** Minutes without the visitor's activity after which the session pauses. (default: 20) */
+    inactivity_time?: number;
+    /** Milliseconds between the SDK's checks for what to send. (default: 500) */
+    interval?: number;
+    /** Seconds the SDK waits after a failed request before it tries again. (default: 60) */
+    fail_timeout?: number;
+
+    /** Has no effect: every request is sent with POST. */
+    force_post?: boolean;
+    /** HTTP headers to add to every request. (default: {}) */
+    headers?: Record<string, string>;
+    /** The most requests the SDK keeps while it cannot send them; the oldest ones go first. (default: 1000) */
+    queue_size?: number;
+    /** The most events the SDK sends in one request. (default: 100) */
+    max_events?: number;
+    /** Keeps sending at the usual pace when the server answers slowly. (default: false) */
+    disable_backoff_mechanism?: boolean;
+    /**
+     * Sends request bodies between 1 KB and 1 MB gzip-compressed, once the server's behavior settings answer says it
+     * reads them. Browsers without CompressionStream keep sending plain bodies. (default: false)
+     */
+    enable_request_compression?: boolean;
+    /**
+     * Where the SDK keeps its data: "localstorage", "cookie", "none" (memory only, gone with the page), "default"
+     * (localStorage, or cookies where it is missing), or your own object with getItem, setItem and removeItem. (default: "default")
+     */
+    storage?: "default" | "localstorage" | "cookie" | "none" | { getItem(key: string): unknown; setItem(key: string, value: unknown): void; removeItem(key: string): void };
+    /** Prefix of the keys the SDK stores, so that several setups on one site keep their data apart. (default: "") */
+    namespace?: string;
+    /** Turns a value the SDK stores into text. (default: JSON.stringify) */
+    serialize?: (value: unknown) => string;
+    /** Turns stored text back into a value. (default: JSON.parse) */
+    deserialize?: (text: string) => unknown;
+
+    /** The longest an event key, segmentation key or other name can be; longer ones are cut. (default: 128) */
+    max_key_length?: number;
+    /** The longest a segmentation or user property value can be; longer ones are cut. (default: 256) */
+    max_value_size?: number;
+    /** The most segmentation keys an event or view can have. (default: 100) */
+    max_segmentation_values?: number;
+    /** The most logs add_log keeps for the next crash report. (default: 100) */
+    max_breadcrumb_count?: number;
+    /** The most stack trace lines a crash report keeps. (default: 30) */
+    max_stack_trace_lines_per_thread?: number;
+    /** The longest a stack trace line can be; longer ones are cut. (default: 200) */
+    max_stack_trace_line_length?: number;
+
+    /**
+     * Records a view for the page at init and a new one each time a single-page app moves to another page. track_pageview
+     * and track_view calls are ignored while it is on. The server's behavior settings (avt) can turn it on or off. (default: false)
+     */
+    enable_automatic_view_tracking?: boolean;
+    /**
+     * How automatic view tracking tells pages apart and names them: "history" by the page path, "hash" by the route after #
+     * (for an app with addresses like /#/products/42), "auto" by that route when there is one and by the page path
+     * otherwise. getViewUrl and getViewName, when given, win over it. (default: "auto")
+     */
+    automatic_view_tracking_mode?: "auto" | "history" | "hash";
+    /** Pages automatic view tracking leaves out: a view name matching any of these is not recorded. (default: []) */
+    automatic_view_tracking_exclusions?: (string | RegExp)[];
+    /** Gives the name of the page the visitor is on, such as a route pattern. (default: the page path) */
+    getViewName?: () => string;
+    /** Gives the address views and heatmaps tell the page by. (default: the page path) */
+    getViewUrl?: () => string;
+    /** Gives the search query of the page, which is not recorded with the view. (default: the page's query string) */
+    getSearchQuery?: () => string;
+    /** Adds the site's domain to every view, to tell sites apart in one app. (default: true) */
+    track_domains?: boolean;
+    /** Records the orientation of the device and its changes. (default: true) */
+    enable_orientation_tracking?: boolean;
+    /** Which UTM tags of the address the visitor arrived with the SDK records. (default: all of them) */
+    utm?: { source?: boolean; medium?: boolean; campaign?: boolean; term?: boolean; content?: boolean };
+    /** Other Countly addresses this site may show heatmaps from; the server's is always allowed. (default: []) */
+    heatmap_whitelist?: string[];
+
+    /** Fetches remote config at init; a function is called with the values when they arrive. (default: false) */
+    remote_config?: boolean | ((error: unknown, configs: Record<string, unknown>) => void);
+    /** Enrolls the visitor in the A/B tests of the values remote config fetches. (default: false) */
+    rc_automatic_optin_for_ab?: boolean;
+    /** Uses the current remote config API; false keeps the legacy one. (default: true) */
+    use_explicit_rc_api?: boolean;
+
+    /** Other origins the content the SDK shows may come from; the server's is always allowed. (default: []) */
+    content_whitelist?: string[];
+    /** Seconds between a content zone's checks for new content, at least 15. (default: 30) */
+    content_zone_timer_interval?: number;
+    /** Theme content and feedback widgets are shown in: "dark", "light", false for none, or null to follow the page. (default: null) */
+    content_theme?: "light" | "dark" | false | null;
+    /** Segmentation added to every content and feedback widget event; the events' own keys win. Same as content.setGlobalContentSegmentation. */
+    global_content_segmentation?: { [key: string]: string | number | boolean | Array<string | number | boolean> } | null;
+    /** Called with ("CLOSED", data) when the user closes content; data holds the fields of the content's close message. */
+    global_content_callback?: ((status: string, data: Record<string, unknown>) => void) | null;
+    /**
+     * URI schemes, for example ["https", "myapp"], that links from content may open. Dangerous schemes such as
+     * javascript: are never opened. (default: any scheme except the dangerous ones)
+     */
+    allowed_link_schemes?: string[];
+    /** Called with the URL when content opens a link; return true when the app handled it, so the SDK does not open it. */
+    content_url_handler?: ((url: string) => boolean | void) | null;
+    /**
+     * Loads a content page again when it has not appeared within content_reload_on_stall_timeout, instead of waiting for
+     * it. The content must still appear within 60 seconds. (default: false)
+     */
+    content_reload_on_stall?: boolean;
+    /** Milliseconds a content page may take to appear before it is loaded again; a whole number of at least 1. (default: 1000) */
+    content_reload_on_stall_timeout?: number;
+    /** Places content with its portrait layout whatever the orientation of the page is. (default: false) */
+    content_disable_rotation?: boolean;
+    /** Turns off the content zone and the feedback widgets the SDK shows; their calls are ignored with a warning. (default: false) */
+    disable_web_view?: boolean;
+    /**
+     * Stops the SDK from asking for the content triggers (jt) of the server's journeys, and ignores them; the journey
+     * trigger events (jte) then apply. (default: false)
+     */
+    disable_auto_content_triggers?: boolean;
+
+    /** Changes a crash report before it is recorded; returning nothing drops it. */
+    crash_filter_callback?: ((crash: Record<string, unknown>) => Record<string, unknown> | null | undefined) | null;
+
+    /** Behavior settings to use until the server's arrive. (default: {}) */
+    behavior_settings?: Record<string, unknown>;
+    /** Uses the behavior settings given here and does not fetch the server's. (default: false) */
+    disable_sdk_behavior_settings_updates?: boolean;
+    /** Sends no health check to the server. (default: false) */
+    disable_health_check?: boolean;
+
+    /** Base64-URL VAPID public key from Management > Applications > Push Notifications > Web (VAPID). Required for web push. */
+    push_vapid_public_key?: string | null;
+    /** URL of the Countly service worker on your origin. (default: "/countly_sw.js") */
+    push_service_worker_path?: string;
+    /** Scope the worker is registered under. (default: "/") */
+    push_service_worker_scope?: string | null;
+    /**
+     * An existing ServiceWorkerRegistration, or the promise register() returns for it, to subscribe through instead of
+     * registering countly_sw.js. Use it when your own worker imports countly_sw.js.
+     */
+    push_service_worker_registration?: ServiceWorkerRegistration | Promise<ServiceWorkerRegistration> | null;
+    /** Re-registers the push subscription silently on every load once notification permission is granted. Never prompts. (default: true) */
+    push_auto_register?: boolean;
+    /**
+     * Milliseconds to wait for the browser to create the push subscription before enable_push_notifications gives up on
+     * that attempt with reason "timeout". (default: 30000)
+     */
+    push_subscribe_timeout?: number;
+    /** Called with a PushNotificationEvent when a notification is received, clicked or closed. Same as set_push_notification_listener. */
+    push_notification_listener?: ((event: PushNotificationEvent) => void) | null;
+
+    /** Functions the SDK calls once init is done. (default: []) */
+    onload?: (() => void)[];
+    /** Name the SDK reports, for an SDK built on this one. */
+    sdk_name?: string;
+    /** Version the SDK reports, for an SDK built on this one. */
+    sdk_version?: string;
+
+    /** For the SDK's own tests: keeps the requests instead of sending them. (default: false) */
+    test_mode?: boolean;
+    /** For the SDK's own tests: keeps the events in their queue. (default: false) */
+    test_mode_eq?: boolean;
+    /** For the SDK's own tests: the time the requests carry. */
+    test_mode_time?: number;
+    /** For the SDK's own tests: answers the requests instead of the server. */
+    fake_request_handler?: ((request: { functionName: string; url: string; params: Record<string, unknown> }) => { status: number; responseText: string } | false | undefined) | null;
+  }
+
+  /**
+   * Initializes the SDK and exposes it to the window object. In a page or a web worker, the calls made before it wait
+   * and run once it is done. Without options, every setting is read from `Countly.<setting>`, as the async snippet sets them.
+   * @param {InitConfig} [config] - the options; only app_key and url are required. For more about them, see
+   * https://support.count.ly/hc/en-us/articles/360037441932-Web-analytics-JavaScript#h_01HABTQ439HZN7Y6A6F07Y6G0K
+   */
+  function init(config?: InitConfig): void;
+
+  /**
+   * Modify feature groups for consent management. Allows you to group multiple features under one feature group
+   * @param {object} features - object to define feature name as key and core features as value
+   * @example <caption>Adding all features under one group</caption>
+   * Countly.group_features({all:["sessions","events","views","scrolls","clicks","forms","crashes","attribution","users"]});
+   * //After this call Countly.add_consent("all") to allow all features
+   * @example <caption>Grouping features</caption>
+   * Countly.group_features({
+   *    activity:["sessions","events","views"],
+   *    interaction:["scrolls","clicks","forms"]
+   * });
+   * //After this call Countly.add_consent("activity") to allow "sessions","events","views"
+   * //or call Countly.add_consent("interaction") to allow "scrolls","clicks","forms"
+   * //or call Countly.add_consent("crashes") to allow some separate feature
+   */
+  function group_features(features: object): void;
+
+  /**
+   * Check if consent is given for specific feature (either core feature of from custom feature group)
+   * @param {string} feature - name of the feature, possible values, "sessions","events","views","scrolls","clicks","forms","crashes","attribution","users" or custom provided through {@link Countly.group_features}
+   * @returns {Boolean} true if consent was given for the feature, or for every feature of the group, false otherwise
+   */
+  function check_consent(feature: string): boolean;
+
+  /**
+   * The names of the features consent can be given for, sorted, for building a consent form
+   * without typing the names.
+   */
+  const features: string[];
+
+  enum DeviceIdType {
+    DEVELOPER_SUPPLIED,
+    SDK_GENERATED,
+    TEMPORARY_ID,
+    URL_PROVIDED,
+  }
+
+  /**
+   * Countly SDK async queue
+   * You can push methods here to be executed after Countly SDK is fully loaded
+   * @example
+   * Countly.q.push(['track_sessions']);
+   * Countly.q.push(['add_event',{
+   *   "key": "click",
+   *   "count": 1,
+   *   "sum": 1.5,
+   *   "dur": 30,
+   *   "segmentation": {
+   *     "key1": "value1",
+   *     "key2": "value2"
+   *   }
+   * }]);
+   * @type {Array}
+   */
+  let q: any[];
+
+  /**
+   * Checks and return the current device id type
+   * @returns {DeviceIdType|number} a number that indicates the device id type (or -1 if not set)
+   */
+  function get_device_id_type(): DeviceIdType;
+
+  /**
+   * Gives the current device id (of the CountlyClass instance)
+   * @returns {string} device id
+   */
+  function get_device_id(): string;
+
+  /**
+   * Returns the SDK version string currently in use
+   * @returns {string} sdk version
+   */
+  function sdk_version(): string;
+
+  /**
+   * Returns the SDK name string currently in use
+   * @returns {string} sdk name
+   */
+  function sdk_name(): string;
+
+  /**
+   * Add consent for specific feature, meaning, user allowed to track that data (either core feature or from custom feature group)
+   * @param {string | string[]} feature - name of the feature, possible values: "sessions", "events", "views", "scrolls", "clicks", "forms", "crashes", "attribution", "users", etc. or custom provided through {@link Countly.group_features}
+   */
+  function add_consent(feature: string | string[]): void;
+
+  /**
+   * Remove consent for specific feature, meaning, user opted out to track that data (either core feature or from custom feature group)
+   * @param {string | string[]} feature - name of the feature, possible values: "sessions", "events", "views", "scrolls", "clicks", "forms", "crashes", "attribution", "users", etc. or custom provided through {@link Countly.group_features}
+   */
+  function remove_consent(feature: string | string[]): void;
+
+  /**
+   * Enable offline mode, which disables data tracking and temporarily changes the device ID.
+   */
+  function enable_offline_mode(): void;
+
+  /**
+   * Disable offline mode, re-enabling data tracking and potentially changing the device ID.
+   * @param {string} [device_id] - Optional new device ID to use when disabling offline mode. If not provided, a new ID will be generated.
+   */
+  function disable_offline_mode(device_id?: string): void;
+
+  /**
+   * Pack the events waiting to be sent into a request and start sending the stored requests right away
+   */
+  function attempt_to_send_stored_requests(): void;
+  /**
+   * Change the server URL. Queued and later requests go to the new URL, a request already on its way finishes at the
+   * previous one; the app key, salt and headers stay. The new server gets the push token and, while consent is required,
+   * the consent state, and the behavior settings and, with automatic remote config, remote config are fetched from it.
+   * An invalid URL is ignored with an error log. Kept in memory only.
+   * @param {string} url - absolute http or https URL of the server, trailing "/" characters are removed
+   */
+  function change_server_url(url: string): void;
+
+  /**
+   * Change the app key. First the running views and session are ended and the pending events and user profile changes
+   * are queued, all with the previous key. Then a session begins for the new app if one was running, and the new app
+   * gets what a new server gets after change_server_url, without the previous app's remote config values. Queued
+   * requests keep their key; the device ID, consent and server URL stay. An invalid key is ignored with an error log.
+   * Kept in memory only.
+   * @param {string} appKey - app key of the new app, not empty and not "YOUR_APP_KEY"
+   */
+  function change_app_key(appKey: string): void;
+
+  /**
+   * Discard the events and requests waiting to be sent. A request already on its way is not stopped. Timed events,
+   * the running view and pending user profile changes stay.
+   */
+  function flush_queues(): void;
+
+  /**
+   * Give every queued request the current app key, so the requests queued before change_app_key go to the new app
+   */
+  function replace_all_app_keys_in_queue_with_current_app_key(): void;
+
+  /**
+   * Remove the queued requests that have another app key than the current one, so the requests queued before
+   * change_app_key are not sent
+   */
+  function remove_different_app_keys_from_queue(): void;
+
+  /**
+   * Enable web push notifications: asks for notification permission, registers the Countly service worker,
+   * subscribes with the configured VAPID public key and registers the subscription with the server.
+   * Call it directly from a user gesture (a click handler), not through Countly.q — Firefox and Safari
+   * refuse the permission prompt otherwise. Idempotent; re-subscribes when the VAPID key changed.
+   * @param {object} [opts] - per-call overrides: push_vapid_public_key, push_service_worker_path, push_service_worker_scope, push_service_worker_registration
+   * @return {Promise<{subscribed: boolean, endpoint?: string, reason?: string, error?: string}>} reason is one of "unsupported", "no_consent", "missing_vapid_key", "invalid_vapid_key", "denied", "default", "service_worker_conflict", "service_worker_redundant", "service_worker_missing", "timeout", "error"
+   */
+  function enable_push_notifications(opts?: {
+    push_vapid_public_key?: string;
+    push_service_worker_path?: string;
+    push_service_worker_scope?: string;
+    push_service_worker_registration?: ServiceWorkerRegistration;
+  }): Promise<{ subscribed: boolean; endpoint?: string; reason?: string; error?: string }>;
+
+  /**
+   * Disable web push notifications: unsubscribes in the browser and blacklists the token on the server.
+   * Remembered across page loads, so the automatic re-registration never undoes it; only another
+   * enable_push_notifications call subscribes again. Not gated on consent.
+   * @param {object} [opts] - per-call override: push_service_worker_scope
+   * @return {Promise<{unsubscribed: boolean, reason?: string, error?: string}>}
+   */
+  function disable_push_notifications(opts?: {
+    push_service_worker_scope?: string;
+  }): Promise<{ unsubscribed: boolean; reason?: string; error?: string }>;
+
+  /**
+   * Record a push notification click as a [CLY]_push_action event. The Countly service worker relay
+   * calls this for you; call it yourself only from a custom worker integration.
+   * @param {string} messageId - 24 character id of the Countly message that produced the notification
+   * @param {number} [buttonIndex=0] - 0 for the notification body, 1 or 2 for an action button
+   */
+  function record_push_action(messageId: string, buttonIndex?: number): void;
+
+  /**
+   * What the push notification listener is told about one notification.
+   * type "received": the worker got the push and showed the notification; "clicked": the body
+   * (buttonIndex 0) or an action button (1 or 2, with its buttonTitle and url) was clicked;
+   * "closed": the notification was dismissed. payload is the whole message as the server sent it,
+   * including any custom key/values. Only pages open at the time hear "received" and "closed"; a
+   * click made while no page was open is recorded by the worker itself and reported to the next
+   * page that loads.
+   * "closed" is best effort and differs by browser and OS: dismissals mostly go unreported on
+   * Windows, macOS Chrome and Firefox report Notification Center removals, Safari does not; Firefox
+   * (and Safari for Notification Center clicks) also reports "closed" right after "clicked".
+   * Safari and desktop Firefox show no action buttons (buttonIndex is always 0 there; Firefox for
+   * Android shows them).
+   */
+  interface PushNotificationEvent {
+    type: "received" | "clicked" | "closed";
+    messageId: string;
+    title: string;
+    message: string;
+    url: string;
+    buttons: { title: string; url: string }[];
+    payload: Record<string, any> | null;
+    buttonIndex?: number;
+    buttonTitle?: string;
+  }
+
+  /**
+   * Set the function told when a push notification is received, clicked or closed. The
+   * [CLY]_push_action event is recorded whether or not a listener is set, and a listener that
+   * throws does not affect it. Pass null to remove the listener.
+   * @param {function|null} listener - called with a PushNotificationEvent
+   */
+  function set_push_notification_listener(listener: ((event: PushNotificationEvent) => void) | null): void;
+
+  /**
+   * Start session
+   * @param {boolean} noHeartBeat - true if you don't want to use internal heartbeat to manage session
+   * @param {boolean} force - force begin session request even if session cookie is enabled
+   */
+  function begin_session(noHeartBeat: boolean, force: boolean): void;
+
+  /**
+   * Report session duration
+   * @param {number} sec - amount of seconds to report for current session
+   */
+  function session_duration(sec: number): void;
+
+  /**
+   * End current session
+   * @param {number} sec - amount of seconds to report for current session, before ending it
+   * @param {boolean} force - force end session request even if session cookie is enabled
+   */
+  function end_session(sec: number, force: boolean): void;
+
+  /**
+   * USING set_id INSTEAD IS RECOMMENDED
+   * Change current user/device id (use set_id instead if you are not sure about the merge operation)
+   * @param {string} newId - new user/device ID to use. Must be a non-empty string value. Invalid values (like null, empty string or undefined) will be rejected
+   * @param {boolean} [merge] - move data from old ID to new ID on server
+   */
+  function change_id(newId: string, merge?: boolean): void;
+
+  /**
+   * Changes the current device ID according to the device ID type (the preffered method)
+   * @param {string} newId - new user/device ID to use. Must be a non-empty string value. Invalid values (like null, empty string or undefined) will be rejected
+   */
+  function set_id(newId: string): void;
+
+  /**
+   * Report custom event
+   * @param {Object} event - Countly {@link Event} object
+   * @param {string} event.key - name or id of the event
+   * @param {number} [event.count=1] - how many times did event occur
+   * @param {number} [event.sum] - sum to report with event (if any)
+   * @param {number} [event.dur] - duration to report with event (if any)
+   * @param {Object} [event.segmentation] - object with segments key/values
+   */
+  function add_event(event: {
+    key: string;
+    count?: number;
+    sum?: number;
+    dur?: number;
+    segmentation?: { [key: string]: any };
+  }): void;
+
+  /**
+   * Start timed event, which will fill in duration property upon ending automatically
+   * This works basically as a timer and does not create an event till end_event is called
+   * @param {string} key - event name that will be used as key property
+   */
+  function start_event(key: string): void;
+
+  /**
+   * Cancel timed event, cancels a timed event if it exists
+   * @param {string} key - event name that will be canceled
+   * @returns {boolean} - returns true if the event was canceled and false if no event with that key was found
+   */
+  function cancel_event(key: string): boolean;
+
+  /**
+   * End timed event
+   * @param {string | Object} event - event key if string or Countly event same as passed to {@link Countly.add_event}
+   */
+  function end_event(
+    event:
+      | string
+      | {
+          key: string;
+          count?: number;
+          sum?: number;
+          dur?: number;
+          segmentation?: { [key: string]: any };
+        }
+  ): void;
+
+  /**
+   * Report user conversion to the server (when user signup or made a purchase, or whatever your conversion is), if there is no campaign data, user will be reported as organic
+   * @param {string} [campaign_id] - id of campaign, or will use the one that is stored after campaign link click
+   * @param {string} [campaign_user_id] - id of user's click on campaign, or will use the one that is stored after campaign link click
+   */
+  function recordDirectAttribution(
+    campaign_id?: string,
+    campaign_user_id?: string
+  ): void;
+
+  /**
+   * Provide information about user
+   * @param {Object} user - Countly {@link UserDetails} object
+   * @param {string} [user.name] - user's full name
+   * @param {string} [user.username] - user's username or nickname
+   * @param {string} [user.email] - user's email address
+   * @param {string} [user.organization] - user's organization or company
+   * @param {string} [user.phone] - user's phone number
+   * @param {string} [user.picture] - url to user's picture
+   * @param {string} [user.gender] - M value for male and F value for female
+   * @param {number} [user.byear] - user's birth year used to calculate current age
+   * @param {Object} [user.custom] - object with custom key value properties you want to save with user
+   */
+  function user_details(user: {
+    name?: string;
+    username?: string;
+    email?: string;
+    organization?: string;
+    phone?: string;
+    picture?: string;
+    gender?: string;
+    byear?: number;
+    custom?: { [key: string]: any };
+  }): void;
+
+  /**
+   * Upload user profile picture (image) to the server.
+   * @param {File|Blob} imageFile - The image file or blob to upload
+   */
+  function uploadUserProfilePicture(imageFile: File | Blob): void;
+
+  namespace userData {
+    /**
+     * Sets user's custom property value
+     * @param {string} key - name of the property to attach to user
+     * @param {string|number} value - value to store under provided property
+     */
+    function set(key: string, value: string | number): void;
+
+    /**
+     * Unset/deletes user's custom property
+     * @param {string} key - name of the property to delete
+     */
+    function unset(key: string): void;
+
+    /**
+     * Sets user's custom property value only if it was not set before
+     * @param {string} key - name of the property to attach to user
+     * @param {string|number} value - value to store under provided property
+     */
+    function set_once(key: string, value: string | number): void;
+
+    /**
+     * Increment value under the key of this user's custom properties by one
+     * @param {string} key - name of the property to attach to user
+     */
+    function increment(key: string): void;
+
+    /**
+     * Increment value under the key of this user's custom properties by provided value
+     * @param {string} key - name of the property to attach to user
+     * @param {number} value - value by which to increment server value
+     */
+    function increment_by(key: string, value: number): void;
+
+    /**
+     * Multiply value under the key of this user's custom properties by provided value
+     * @param {string} key - name of the property to attach to user
+     * @param {number} value - value by which to multiply server value
+     */
+    function multiply(key: string, value: number): void;
+
+    /**
+     * Save maximal value under the key of this user's custom properties
+     * @param {string} key - name of the property to attach to user
+     * @param {number} value - value which to compare to server's value and store maximal value of both provided
+     */
+    function max(key: string, value: number): void;
+
+    /**
+     * Save minimal value under the key of this user's custom properties
+     * @param {string} key - name of the property to attach to user
+     * @param {number} value - value which to compare to server's value and store minimal value of both provided
+     */
+    function min(key: string, value: number): void;
+
+    /**
+     * Add value to array under the key of this user's custom properties. If property is not an array, it will be converted to array
+     * @param {string} key - name of the property to attach to user
+     * @param {string|number} value - value which to add to array
+     */
+    function push(key: string, value: string | number): void;
+
+    /**
+     * Add value to array under the key of this user's custom properties, storing only unique values. If property is not an array, it will be converted to array
+     * @param {string} key - name of the property to attach to user
+     * @param {string|number} value - value which to add to array
+     */
+    function push_unique(key: string, value: string | number): void;
+
+    /**
+     * Remove value from array under the key of this user's custom properties
+     * @param {string} key - name of the property
+     * @param {string|number} value - value which to remove from array
+     */
+    function pull(key: string, value: string | number): void;
+
+    /**
+     * Save changes made to user's custom properties object and send them to server
+     */
+    function save(): void;
+  }
+
+  /**
+   * Report performance trace
+   * @param {Object} trace - apm trace object
+   * @param {string} trace.type - device or network
+   * @param {string} trace.name - url or view of the trace
+   * @param {number} trace.stz - start timestamp
+   * @param {number} trace.etz - end timestamp
+   * @param {Object} trace.app_metrics - key/value metrics like duration, to report with trace where value is number
+   * @param {Object} [trace.apm_attr] - object profiling attributes (not yet supported)
+   */
+  function report_trace(trace: {
+    type: string;
+    name: string;
+    stz: number;
+    etz: number;
+    app_metrics: { [key: string]: number };
+    apm_attr?: { [key: string]: any };
+  }): void;
+
+  /**
+   * Automatically track JavaScript errors that happen on the website and report them to the server
+   * @param {Object} [segments] - additional key-value pairs you want to provide with error report, like versions of libraries used, etc.
+   */
+  function track_errors(segments?: Object): void;
+
+  /**
+   * Log an exception that you caught through try and catch block and handled yourself and just want to report it to server
+   * @param {Object} err - error exception object provided in catch block
+   * @param {Object} [segments] - additional key-value pairs you want to provide with error report, like versions of libraries used, etc.
+   */
+  function log_error(err: Object, segments?: Object): void;
+
+  /**
+   * Add new line in the log of breadcrumbs of what user did, will be included together with error report
+   * @param {string} record - any text describing what user did
+   */
+  function add_log(record: string): void;
+
+  /**
+   * Fetch remote config from the server
+   * @param {string[]} [keys] - Array of keys to fetch, if not provided will fetch all keys
+   * @param {string[]} [omit_keys] - Array of keys to omit, if provided will fetch all keys except provided ones
+   * @param {Function} [callback] - Callback to notify with first param error and second param remote config object
+   */
+  function fetch_remote_config(
+    keys?: string[],
+    omit_keys?: string[],
+    callback?: (error: any, config: any) => void
+  ): void;
+
+  /**
+   * AB testing key provider, opts the user in for the selected keys
+   * @param {string[]} [keys] - Array of keys opt in FOR
+   */
+  function enrollUserToAb(keys?: string[]): void;
+
+  /**
+   * Gets remote config object (all key/value pairs) or specific value for provided key from the storage
+   * @param {string} [key] - if provided, will return value for key, or return whole object
+   * @returns {object} remote configs
+   */
+  function get_remote_config(key?: string): object;
+
+  /**
+   * Track user sessions automatically, including time user spent on your website
+   */
+  function track_sessions(): void;
+
+  /**
+   * Track page views user visits
+   * @param {string} [page] - optional name of the page, by default uses current url path
+   * @param {string[]} [ignoreList] - optional array of strings or regexps to test for the url/view name to ignore and not report
+   * @param {object} [viewSegments] - optional key value object with segments to report with the view
+   */
+  function track_pageview(
+    page?: string,
+    ignoreList?: string[],
+    viewSegments?: object
+  ): void;
+
+  /**
+   * Track all clicks on this page
+   * @param {Object} [parent] - DOM object whose children to track, by default it is document body
+   */
+  function track_clicks(parent?: Object): void;
+
+  /**
+   * Track all scrolls on this page
+   * @param {Object} [parent] - DOM object whose children to track, by default it is document body
+   */
+  function track_scrolls(parent?: Object): void;
+
+  /**
+   * Generate custom event for all links that were clicked on this page
+   * @param {Object} [parent] - DOM object whose children to track, by default it is document body
+   */
+  function track_links(parent?: Object): void;
+
+  /**
+   * Generate custom event for all forms that were submitted on this page
+   * @param {Object} [parent] - DOM object whose children to track, by default it is document body
+   * @param {boolean} [trackHidden] - provide true to also track hidden inputs, default false
+   */
+  function track_forms(parent?: Object, trackHidden?: boolean): void;
+
+  /**
+   * Collect possible user data from submitted forms. Add cly_user_ignore class to ignore inputs in forms or cly_user_{key} to collect data from this input as specified key, as cly_user_username to save collected value from this input as username property. If no class is provided, Countly SDK will try to determine type of information automatically.
+   * @param {Object} [parent] - DOM object whose children to track, by default it is document body
+   * @param {boolean} [useCustom=false] - submit collected data as custom user properties, by default collects as main user properties
+   */
+  function collect_from_forms(parent?: Object, useCustom?: boolean): void;
+
+  /**
+   * Collect information about user from Facebook, if your website integrates Facebook SDK. Call this method after Facebook SDK is loaded and user is authenticated.
+   * @param {Object} [custom] - Custom keys to collect from Facebook, key will be used to store as key in custom user properties and value as key in Facebook graph object. For example, {"tz":"timezone"} will collect Facebook's timezone property, if it is available and store it in custom user's property under "tz" key. If you want to get value from some sub-object properties, then use dot as delimiter, for example, {"location":"location.name"} will collect data from Facebook's {"location":{"name":"MyLocation"}} object and store it in user's custom property "location" key.
+   */
+  function collect_from_facebook(custom?: { [key: string]: string }): void;
+
+  /**
+   * Report information about survey, NPS, or rating widget answers/results
+   * @param {Object} CountlyFeedbackWidget - it is the widget object retrieved from get_available_feedback_widgets
+   * @param {Object} CountlyWidgetData - it is the widget data object retrieved from getFeedbackWidgetData
+   * @param {Object|null} widgetResult - it is the widget results that need to be reported, different for all widgets, if provided as null it means the widget was closed
+   * widgetResult For NPS
+   * Should include rating and comment from the NPS. Example:
+   * widgetResult = {rating: 3, comment: "comment"}
+   *
+   * widgetResult For Survey
+   * Should include questions ids and their answers as key/value pairs. Keys should be formed as “answ-”+[question.id]. Example:
+   * widgetResult = {
+   *   "answ-1602694029-0": "Some text field long answer", //for text fields
+   *   "answ-1602694029-1": 7, //for rating
+   *   "answ-1602694029-2": "ch1602694029-0", //There is a question with choices like multi or radio. It is a choice key.
+   *   "answ-1602694029-3": "ch1602694030-0,ch1602694030-1" //In case 2 selected
+   *   }
+   *
+   * widgetResult For Rating Widget
+   * Should include rating, email, comment and contact consent information. Example:
+   * widgetResult = {
+   *   rating: 2,
+   *   email: "email@mail.com",
+   *   contactMe: true,
+   *   comment: "comment"
+   *   }
+   */
+  function reportFeedbackWidgetManually(
+    CountlyFeedbackWidget: { _id: string; type: string },
+    CountlyWidgetData: object,
+    widgetResult:
+      | { rating: number; comment?: string }
+      | { [key: string]: string | number }
+      | {
+          rating: number;
+          email?: string;
+          contactMe?: boolean;
+          comment?: string;
+        }
+      | null
+  ): void;
+
+  /**
+   * Feedback interface with convenience methods for feedback widgets:
+   * - showNPS([nameIDorTag]) - shows an NPS widget by name, id, or tag, or a random one if not provided
+   * - showSurvey([nameIDorTag]) - shows a Survey widget by name, id, or tag, or a random one if not provided
+   * - showRating([nameIDorTag]) - shows a Rating widget by name, id, or tag, or a random one if not provided
+   */
+  const feedback: Feedback;
+  interface Feedback {
+    /**
+     * Displays the first available NPS widget or the one with the provided name, id, or tag.
+     * @param nameIDorTag - Optional name, id, or tag of the NPS widget to display.
+     */
+    showNPS(nameIDorTag?: string): void;
+
+    /**
+     * Displays the first available Survey widget or the one with the provided name, id, or tag.
+     * @param nameIDorTag - Optional name, id, or tag of the Survey widget to display.
+     */
+    showSurvey(nameIDorTag?: string): void;
+
+    /**
+     * Displays the first available Rating widget or the one with the provided name, id, or tag.
+     * @param nameIDorTag - Optional name, id, or tag of the Rating widget to display.
+     */
+    showRating(nameIDorTag?: string): void;
+  }
+
+  /**
+   * Content interface with convenience methods for content zones:
+   * - enterContentZone(contentFilterCallback) - enters a content zone
+   * - refreshContentZone() - refreshes the content zone
+   * - exitContentZone() - exits a content zone
+   * - previewContent(contentId) - shows one content by its ID, once
+   * - setGlobalContentSegmentation(segmentation) - sets the segmentation recorded with every content and feedback widget event
+   * - setTheme(theme) - sets the theme content and feedback widgets are shown in
+   */
+  const content: Content;
+  interface Content {
+    /**
+     * Enters content zone and checks and displays available content regularly
+     * @param {Function} [contentFilterCallback] - Optional callback function to filter content based on URL parameters. Should return true to display content, false to ignore.
+     */
+    enterContentZone(contentFilterCallback?: (contentURLParams: object) => boolean): void;
+    /**
+     * Refreshes content zone
+     */
+    refreshContentZone(): void;
+    /**
+     * Exits content zone
+     */
+    exitContentZone(): void;
+    /**
+     * Fetches and shows one content by its ID, once, without entering the content zone. Ignored while content is
+     * displayed. Needs Countly server 26.01.8 or later; older servers answer as for a normal content fetch.
+     * @param {string} contentId - the 24-character hexadecimal ID of the content
+     */
+    previewContent(contentId: string): void;
+    /**
+     * Sets the segmentation recorded with every content and feedback widget event and given to the feedback widgets
+     * the SDK opens, in place of the one set before. An event's own keys win over it. Keys the server reads on these
+     * events, such as "rating", "closed", "campaign_id" or keys starting with "answ", are left out, as are values
+     * other than strings, numbers, booleans and lists of those. It stays when the device ID changes.
+     * @param {Object|null} segmentation - the segmentation; null or an empty object clears it
+     */
+    setGlobalContentSegmentation(segmentation: { [key: string]: string | number | boolean | Array<string | number | boolean> } | null): void;
+    /**
+     * Sets the theme content and feedback widgets are shown in. By default they follow the page: the color-scheme
+     * it declares in its CSS or its color-scheme meta tag when it names only one, otherwise the browser's light or
+     * dark setting. Content already on the screen keeps the theme it opened with.
+     * @param {"dark"|"light"|false|null} theme - the theme, false to tell them no theme at all, or null to follow the page again
+     */
+    setTheme(theme: "dark" | "light" | false | null): void;
+  }
+  /**
+   * This function retrieves all associated widget information (IDs, type, name etc in an array/list of objects) of your app
+   * @param {Function} callback - Callback function with two parameters, 1st for returned list, 2nd for error
+   * @returns {void}
+   */
+  function get_available_feedback_widgets(
+    callback: (
+      widgets: Array<{ _id: string; type: string; name: string }>,
+      error: Error | null
+    ) => void
+  ): void;
+
+  /**
+   * Get feedback (nps, survey or rating) widget data, like questions, message etc.
+   * @param {Object} CountlyFeedbackWidget - Widget object, retrieved from 'get_available_feedback_widgets'
+   * @param {string} CountlyFeedbackWidget._id - The unique identifier of the widget
+   * @param {string} CountlyFeedbackWidget.type - The type of the widget (nps, survey, rating)
+   * @param {string} CountlyFeedbackWidget.name - The name of the widget
+   * @param {Function} callback - Callback function with two parameters, 1st for returned widget data, 2nd for error
+   * @returns {void}
+   */
+  function getFeedbackWidgetData(
+    CountlyFeedbackWidget: { _id: string; type: string; name: string },
+    callback: (widgetData: Object, error: Error | null) => void
+  ): void;
+
+  /**
+   * Present the feedback widget in webview
+   * @param {Object} presentableFeedback - Current presentable feedback
+   * @param {string} [id] - DOM id to append the feedback widget (optional, in case not used pass undefined)
+   * @param {string} [className] - Class name to append the feedback widget (optional, in case not used pass undefined)
+   * @param {Object} [feedbackWidgetSegmentation] - Segmentation object to be passed to the feedback widget (optional)
+   */
+  function present_feedback_widget(
+    presentableFeedback: object,
+    id?: string,
+    className?: string,
+    feedbackWidgetSegmentation?: object
+  ): void;
+
+  /**
+   * Overwrite a way to retrieve view name
+   * @return {string} view name
+   */
+  function getViewName(): string;
+
+  /**
+   * Overwrite a way to retrieve view url
+   * @return {string} view url
+   */
+  function getViewUrl(): string;
+
+  /**
+   * Overwrite a way to get search query
+   * @return {string} search query
+   */
+  function getSearchQuery(): string;
+
+  /**
+   * Stop recording and sending anything for this visitor; persisted across reloads. Reversed by opt_in().
+   */
+  function opt_out(): void;
+
+  /**
+   * Resume tracking after opt_out().
+   */
+  function opt_in(): void;
+
+  /**
+   * True while the visitor is opted out (opt_out(), ignore_visitor config) or detected as a bot.
+   */
+  let ignore_visitor: boolean;
+
+  /**
+   * Report an error manually.
+   * @param {Object} err - Error object or message
+   * @param {boolean} [nonfatal] - true for a handled (non-fatal) error
+   * @param {Object} [segments] - custom segments for the crash
+   */
+  function recordError(err: Object, nonfatal?: boolean, segments?: Object): void;
+
+  /**
+   * Internal alias of remove_consent kept for legacy integrations.
+   */
+  function remove_consent_internal(feature: string | string[], enforceConsentUpdate?: boolean): void;
+}
+
+export default Countly;
+export as namespace Countly;
+
+declare global {
+  interface Window {
+    Countly: typeof Countly;
+  }
+}

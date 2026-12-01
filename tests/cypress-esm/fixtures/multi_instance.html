@@ -1,0 +1,164 @@
+<html>
+<head>
+    <script type='module'>
+        // Repo-layout fix: this fixture is served from tests/cypress-esm/fixtures,
+        // so the modern browser bundle is three levels up under dist/.
+        import { createClient, metrics, sessions, events, orientation, views, users, utm, crashes, remoteConfig, apm, abTesting, feedback, starRating, attribution, location, links, forms } from '../../../dist/entries/browser.esm.js';
+        import { triggerStorageChange } from '../support/integration_helper.js';
+        // here we implement a cookie and localStorage clearing logic
+        const deleteAllCookies = () => {
+            const cookies = document.cookie.split(";");
+            for (const cookie of cookies) {
+                const eqPos = cookie.indexOf("=");
+                const name = eqPos > -1 ? cookie.substr(0, eqPos) : cookie;
+                document.cookie = name + "=;expires=Thu, 01 Jan 1970 00:00:00 GMT";
+            }
+        }
+        window.localStorage.clear();
+        deleteAllCookies();
+        console.error("cleared the storage");
+
+        // ==================================================
+        // synchronously
+        // ==================================================
+        //initializing first instance, which will be global Countly
+        const client = createClient({
+            appKey: "TEST_APP_KEY1",
+            url: "https://your.domain.count.ly",
+            testMode: true
+        }).use(metrics()).use(sessions({ sessionCookie: true })).use(events()).use(orientation()).use(views({ sessionCookie: true })).use(users({ batch: true })).use(utm({ tags: undefined })).use(crashes()).use(remoteConfig({ useExplicitRcApi: false })).use(apm()).use(abTesting()).use(feedback()).use(starRating()).use(attribution()).use(location()).use(links({ autoAttach: false })).use(forms({ autoAttach: false }));
+        client.removeConsent(); // HIDDEN_LOGIC: remove_consent() — legacy no-arg form is a warn-noop; modern removeConsent(undefined) has no group expansion
+        client.disableOfflineMode();
+        triggerStorageChange("TEST_APP_KEY1/cly_id", "id1");
+        triggerStorageChange("TEST_APP_KEY3/cly_id", "id3");
+        client.events.track({ key: "test", count: 1, sum: 1, dur: 1, segmentation: { test: "test" } });
+        client.events.startEvent("test");
+        client.events.cancelEvent("gobbledygook");
+        client.events.endEvent({ key: "test" }); // HIDDEN_LOGIC: end_event — shim wraps a bare string key to { key }; modern endEvent requires an object
+        client.attribution.recordDirectAttribution({ campaign_id: "camp_id", campaign_user: "camp_user_id" }); // report_conversion is a deprecated legacy alias of recordDirectAttribution
+        client.attribution.recordDirectAttribution({ campaign_id: "camp_id", campaign_user: "camp_user_id" });
+        client.users.set({ name: "name" }); // HIDDEN_LOGIC: user_details — shim also flushes pending userData + forces custom:{}
+        client.users.setProperty("set", "set"); // userData.set under users({batch:true}) accumulates verbatim, matching the shim
+        client.users.save(); // userData.save flushes the accumulated custom block as ONE user_details (batch mode)
+        // HIDDEN_LOGIC: report_trace — { name, stz, type } lacks etz/apm_metrics so the shim DROPS it (no request); recordCustomTrace also needs durationMs and hardcodes type:'device'
+        client.crashes.report({ error: "error", stack: "stack" }, undefined, { nonfatal: true });
+        client.crashes.addBreadcrumb("error");
+        client.remoteConfig.fetch().then(() => {}).catch(() => {});
+        client.abTesting.enrollIntoABTestsForKeys(); // enrollUserToAb() with no keys
+        client.sessions.begin(); // HIDDEN_LOGIC: track_sessions — shim also wires unload-end + activity listeners + pre-begin userData flush
+        client.views.startAutoStoppedView(window.location.pathname); // HIDDEN_LOGIC: track_pageview() — shim derives pathname name + scroll-flush/ignoreList/UTM/referrer enrichment
+        client.crashes.enableCrashReporting(); // track_errors()
+        // HIDDEN_LOGIC: track_clicks() — no per-call modern API; clicks() plugin is always-on with a divergent [CLY]_action wire shape (adds target, per-element cooldown)
+        // HIDDEN_LOGIC: track_scrolls() — no per-call modern API; scrolls() plugin is always-on with divergent flush triggers + cvid attribution
+        client.links.track(); // track_links()
+        client.forms.track(); // track_forms()
+        // SDK_GAP: collect_from_forms() — shim-only no-op stub; no modern implementation
+        // SDK_GAP: collect_from_facebook() — shim-only no-op stub; no modern implementation
+        client.optIn(); // HIDDEN_LOGIC: opt_in — shim also restarts heartbeat + drains .q + folds buffered events before any following request
+        // Window exposure (inspection hooks; mirrors legacy `window.Countly = Countly`).
+        window.Countly = client;
+        window.__cly = client;
+        window['__cly_TEST_APP_KEY1'] = client;
+
+        //initialize second instance for another app synchronously
+        const client2 = createClient({
+            appKey: "TEST_APP_KEY2", //must have different APP key
+            url: "https://your.domain.count.ly",
+            testMode: true
+
+        }).use(metrics()).use(sessions({ sessionCookie: true })).use(events()).use(orientation()).use(views({ sessionCookie: true })).use(users({ batch: true })).use(utm({ tags: undefined })).use(crashes()).use(remoteConfig({ useExplicitRcApi: false })).use(apm()).use(abTesting()).use(feedback()).use(starRating()).use(attribution()).use(location()).use(links({ autoAttach: false })).use(forms({ autoAttach: false }));
+        client2.removeConsent(); // HIDDEN_LOGIC: remove_consent() — legacy no-arg form is a warn-noop
+        client2.disableOfflineMode();
+        client2.events.track({ key: "test", count: 1, sum: 1, dur: 1, segmentation: { test: "test" } });
+        client2.events.startEvent("test");
+        client2.events.cancelEvent("gobbledygook");
+        client2.events.endEvent({ key: "test" }); // HIDDEN_LOGIC: end_event — shim wraps a bare string key to { key }
+        client2.attribution.recordDirectAttribution({ campaign_id: "camp_id", campaign_user: "camp_user_id" }); // report_conversion alias
+        client2.attribution.recordDirectAttribution({ campaign_id: "camp_id", campaign_user: "camp_user_id" });
+        client2.users.set({ name: "name" }); // HIDDEN_LOGIC: user_details — shim flushes pending userData + forces custom:{}
+        client2.users.setProperty("set", "set"); // userData.set under users({batch:true}) accumulates verbatim, matching the shim
+        client2.users.save(); // userData.save flushes the accumulated custom block as ONE user_details (batch mode)
+        // HIDDEN_LOGIC: report_trace — { name, stz, type } lacks etz/apm_metrics so the shim DROPS it; recordCustomTrace needs durationMs and hardcodes type:'device'
+        client2.crashes.report({ error: "error", stack: "stack" }, undefined, { nonfatal: true });
+        client2.crashes.addBreadcrumb("error");
+        client2.remoteConfig.fetch().then(() => {}).catch(() => {});
+        client2.abTesting.enrollIntoABTestsForKeys(); // enrollUserToAb() with no keys
+        client2.sessions.begin(); // HIDDEN_LOGIC: track_sessions — shim also wires unload-end + activity + pre-begin userData flush
+        client2.views.startAutoStoppedView(window.location.pathname); // HIDDEN_LOGIC: track_pageview() — shim derives pathname name + enrichment
+        client2.crashes.enableCrashReporting(); // track_errors()
+        // HIDDEN_LOGIC: track_clicks() — no per-call modern API; clicks() plugin is always-on with a divergent wire shape
+        // HIDDEN_LOGIC: track_scrolls() — no per-call modern API; scrolls() plugin is always-on with divergent flush triggers
+        client2.links.track(); // track_links()
+        client2.forms.track(); // track_forms()
+        // SDK_GAP: collect_from_forms() — shim-only no-op stub; no modern implementation
+        // SDK_GAP: collect_from_facebook() — shim-only no-op stub; no modern implementation
+        client2.optIn(); // HIDDEN_LOGIC: opt_in — shim also restarts heartbeat + drains .q + folds events
+        window['__cly_TEST_APP_KEY2'] = client2;
+
+        // ==================================================
+        // asynchronously
+        // ==================================================
+        //initialize third instance for another app asynchronously
+        // SDK_GAP: Countly.q.push(["init", {...}]) — the async pre-init command queue is shim-only; createClient is synchronous, there is no .q to push onto. The entire async section (instances 3 & 4) has no modern equivalent.
+        // SDK_GAP: Countly.q.push(["TEST_APP_KEY3", "remove_consent"]) — app-key-prefixed deferred dispatch is shim-only
+        // SDK_GAP: Countly.q.push(["TEST_APP_KEY3", "disable_offline_mode"]) — shim-only deferred dispatch
+        // SDK_GAP: Countly.q.push(["TEST_APP_KEY3", "add_event", {...}]) — shim-only deferred dispatch
+        // SDK_GAP: Countly.q.push(["TEST_APP_KEY3", "start_event", "test"]) — shim-only deferred dispatch
+        // SDK_GAP: Countly.q.push(["TEST_APP_KEY3", "cancel_event", "gobbledygook"]) — shim-only deferred dispatch
+        // SDK_GAP: Countly.q.push(["TEST_APP_KEY3", "end_event", "test"]) — shim-only deferred dispatch
+        // SDK_GAP: Countly.q.push(["TEST_APP_KEY3", "report_conversion", "camp_id", "camp_user_id"]) — shim-only deferred dispatch
+        // SDK_GAP: Countly.q.push(["TEST_APP_KEY3", "recordDirectAttribution", "camp_id", "camp_user_id"]) — shim-only deferred dispatch
+        // SDK_GAP: Countly.q.push(["TEST_APP_KEY3", "user_details", {...}]) — shim-only deferred dispatch
+        // SDK_GAP: Countly.q.push(["TEST_APP_KEY3", "userData.set", "set", "set"]) — shim-only deferred dispatch
+        // SDK_GAP: Countly.q.push(["TEST_APP_KEY3", "userData.save"]) — shim-only deferred dispatch
+        // SDK_GAP: Countly.q.push(["TEST_APP_KEY3", "report_trace", {...}]) — shim-only deferred dispatch
+        // SDK_GAP: Countly.q.push(["TEST_APP_KEY3", "log_error", {...}]) — shim-only deferred dispatch
+        // SDK_GAP: Countly.q.push(["TEST_APP_KEY3", "add_log", "error"]) — shim-only deferred dispatch
+        // SDK_GAP: Countly.q.push(["TEST_APP_KEY3", "fetch_remote_config"]) — shim-only deferred dispatch
+        // SDK_GAP: Countly.q.push(["TEST_APP_KEY3", "enrollUserToAb"]) — shim-only deferred dispatch
+        // SDK_GAP: Countly.q.push(["TEST_APP_KEY3", "track_sessions"]) — shim-only deferred dispatch
+        // SDK_GAP: Countly.q.push(["TEST_APP_KEY3", "track_pageview"]) — shim-only deferred dispatch
+        // SDK_GAP: Countly.q.push(["TEST_APP_KEY3", "track_errors"]) — shim-only deferred dispatch
+        // SDK_GAP: Countly.q.push(["TEST_APP_KEY3", "track_clicks"]) — shim-only deferred dispatch
+        // SDK_GAP: Countly.q.push(["TEST_APP_KEY3", "track_scrolls"]) — shim-only deferred dispatch
+        // SDK_GAP: Countly.q.push(["TEST_APP_KEY3", "track_links"]) — shim-only deferred dispatch
+        // SDK_GAP: Countly.q.push(["TEST_APP_KEY3", "track_forms"]) — shim-only deferred dispatch
+        // SDK_GAP: Countly.q.push(["TEST_APP_KEY3", "collect_from_forms"]) — shim-only deferred dispatch
+        // SDK_GAP: Countly.q.push(["TEST_APP_KEY3", "collect_from_facebook"]) — shim-only deferred dispatch
+        // SDK_GAP: Countly.q.push(["TEST_APP_KEY3", "opt_in"]) — shim-only deferred dispatch
+        // SDK_GAP: Countly.q.push(["TEST_APP_KEY3", "feedback.showNPS"]) — shim-only deferred dispatch
+        // SDK_GAP: Countly.q.push(["TEST_APP_KEY3", "content.enterContentZone"]) — shim-only deferred dispatch; content plugin factory is also EXPORT_GAP'd from browser.js
+
+        //initialize fourth instance for another app asynchronously
+        // SDK_GAP: Countly.q.push(["init", {...}]) — shim-only async pre-init queue; no modern equivalent
+        // SDK_GAP: Countly.q.push(["TEST_APP_KEY4", "remove_consent"]) — shim-only deferred dispatch
+        // SDK_GAP: Countly.q.push(["TEST_APP_KEY4", "disable_offline_mode"]) — shim-only deferred dispatch
+        // SDK_GAP: Countly.q.push(["TEST_APP_KEY4", "add_event", {...}]) — shim-only deferred dispatch
+        // SDK_GAP: Countly.q.push(["TEST_APP_KEY4", "start_event", "test"]) — shim-only deferred dispatch
+        // SDK_GAP: Countly.q.push(["TEST_APP_KEY4", "cancel_event", "gobbledygook"]) — shim-only deferred dispatch
+        // SDK_GAP: Countly.q.push(["TEST_APP_KEY4", "end_event", "test"]) — shim-only deferred dispatch
+        // SDK_GAP: Countly.q.push(["TEST_APP_KEY4", "report_conversion", "camp_id", "camp_user_id"]) — shim-only deferred dispatch
+        // SDK_GAP: Countly.q.push(["TEST_APP_KEY4", "recordDirectAttribution", "camp_id", "camp_user_id"]) — shim-only deferred dispatch
+        // SDK_GAP: Countly.q.push(["TEST_APP_KEY4", "user_details", {...}]) — shim-only deferred dispatch
+        // SDK_GAP: Countly.q.push(["TEST_APP_KEY4", "userData.set", "set", "set"]) — shim-only deferred dispatch
+        // SDK_GAP: Countly.q.push(["TEST_APP_KEY4", "userData.save"]) — shim-only deferred dispatch
+        // SDK_GAP: Countly.q.push(["TEST_APP_KEY4", "report_trace", {...}]) — shim-only deferred dispatch
+        // SDK_GAP: Countly.q.push(["TEST_APP_KEY4", "log_error", {...}]) — shim-only deferred dispatch
+        // SDK_GAP: Countly.q.push(["TEST_APP_KEY4", "add_log", "error"]) — shim-only deferred dispatch
+        // SDK_GAP: Countly.q.push(["TEST_APP_KEY4", "fetch_remote_config"]) — shim-only deferred dispatch
+        // SDK_GAP: Countly.q.push(["TEST_APP_KEY4", "enrollUserToAb"]) — shim-only deferred dispatch
+        // SDK_GAP: Countly.q.push(["TEST_APP_KEY4", "track_sessions"]) — shim-only deferred dispatch
+        // SDK_GAP: Countly.q.push(["TEST_APP_KEY4", "track_pageview"]) — shim-only deferred dispatch
+        // SDK_GAP: Countly.q.push(["TEST_APP_KEY4", "track_errors"]) — shim-only deferred dispatch
+        // SDK_GAP: Countly.q.push(["TEST_APP_KEY4", "track_clicks"]) — shim-only deferred dispatch
+        // SDK_GAP: Countly.q.push(["TEST_APP_KEY4", "track_scrolls"]) — shim-only deferred dispatch
+        // SDK_GAP: Countly.q.push(["TEST_APP_KEY4", "track_links"]) — shim-only deferred dispatch
+        // SDK_GAP: Countly.q.push(["TEST_APP_KEY4", "track_forms"]) — shim-only deferred dispatch
+        // SDK_GAP: Countly.q.push(["TEST_APP_KEY4", "collect_from_forms"]) — shim-only deferred dispatch
+        // SDK_GAP: Countly.q.push(["TEST_APP_KEY4", "collect_from_facebook"]) — shim-only deferred dispatch
+        // SDK_GAP: Countly.q.push(["TEST_APP_KEY4", "opt_in"]) — shim-only deferred dispatch
+        // SDK_GAP: Countly.q.push(["TEST_APP_KEY4", "feedback.showNPS"]) — shim-only deferred dispatch
+        // SDK_GAP: Countly.q.push(["TEST_APP_KEY4", "content.enterContentZone"]) — shim-only deferred dispatch; content plugin factory is also EXPORT_GAP'd from browser.js
+    </script>
+</head>
+</html>

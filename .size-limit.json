@@ -1,0 +1,32 @@
+[
+  {
+    "name": "core only",
+    "path": "dist/core/index.esm.js",
+    "limit": "14 KB",
+    "gzip": true
+  },
+  {
+    "name": "browser entry + sessions + events",
+    "path": "dist/entries/browser.esm.js",
+    "limit": "38 KB",
+    "gzip": true
+  },
+  {
+    "name": "edge entry",
+    "path": "dist/entries/edge.esm.js",
+    "limit": "24.5 KB",
+    "gzip": true
+  },
+  {
+    "name": "legacy UMD min",
+    "path": "dist/legacy/index.umd.min.js",
+    "limit": "62 KB",
+    "gzip": true
+  },
+  {
+    "name": "legacy IE11 UMD min",
+    "path": "dist/legacy-ie11/index.umd.min.cjs",
+    "limit": "122 KB",
+    "gzip": true
+  }
+]

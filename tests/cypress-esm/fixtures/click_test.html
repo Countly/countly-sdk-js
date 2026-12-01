@@ -1,0 +1,54 @@
+<html>
+<head>
+  <script type='module'>
+    // MODERN-ESM port of tests/cypress/fixtures/click_test.html. Methods/config only.
+    import {
+      createClient, metrics, sessions, events, orientation, views, users, utm,
+      crashes, remoteConfig, apm, abTesting, feedback, starRating, attribution,
+      location, spaViews, clicks, links, forms, content,
+    } from '../../../dist/entries/browser.esm.js';
+    import { queryExtractor } from '../support/integration_helper.js';
+
+    // here we implement a cookie and localStorage clearing logic
+    const deleteAllCookies = () => {
+      const cookies = document.cookie.split(";");
+      for (const cookie of cookies) {
+        const eqPos = cookie.indexOf("=");
+        const name = eqPos > -1 ? cookie.substr(0, eqPos) : cookie;
+        document.cookie = name + "=;expires=Thu, 01 Jan 1970 00:00:00 GMT";
+      }
+    }
+    window.localStorage.clear();
+    deleteAllCookies();
+    console.error("cleared the storage");
+    var domEl = queryExtractor(window.location.search).dom;
+    const client = createClient({
+      appKey: "TEST_APP_KEY",
+      url: "https://your.domain.count.ly",
+      enableConsoleLogging: true,  // == legacy debug:true
+      testMode: true,
+    }).use(metrics()).use(sessions({ sessionCookie: true })).use(events())
+      .use(orientation()).use(views({ sessionCookie: true })).use(users())
+      .use(utm({ tags: undefined })).use(crashes()).use(remoteConfig()).use(apm()).use(abTesting())
+      .use(feedback()).use(starRating()).use(attribution()).use(location())
+      .use(spaViews()).use(clicks({ autoAttach: false })).use(links({ autoAttach: false })).use(forms({ autoAttach: false })).use(content());
+    window.Countly = client;
+    window.__cly = client;
+    client.sessions.begin();              // track_sessions()
+    client.views.startAutoStoppedView(window.location.pathname); // track_pageview()
+    window.onload = function () {
+      // track_clicks(parent): parent-scoped runtime click listener (legacy-exact:
+      // global 1s debounce, no `target` segment). domEl from ?dom= restricts
+      // recording to that element (the DOM-restriction test).
+      client.clicks.track(document.getElementById(domEl));
+    };
+  </script>
+</head>
+<body>
+  <input type="button" id="click" onclick="" value="Click Me">
+  <input type="button" id="click2" onclick="" value="Click Me">
+  <input type="button" id="click3" onclick="" value="Click Me">
+  <input type="button" id="click4" onclick="" value="Click Me">
+  <input type="button" id="click5" onclick="" value="Click Me">
+</body>
+</html>

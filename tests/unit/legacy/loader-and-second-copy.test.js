@@ -1,0 +1,133 @@
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import {
+  PRE_INIT_QUEUED_FUNCTIONS, PRE_INIT_VALUES, PRE_INIT_CALL_LIMIT, addPreInitFunctions, isPreInitStandIn,
+} from '../../../src/legacy/pre-init.js';
+import { LEGACY_INSTANCE_METHOD_NAMES, USER_DATA_OPERATIONS } from '../../../src/legacy/instance.js';
+import { LEGACY_HOOK_NAMES } from '../../../src/legacy/legacy-config.js';
+import { DEFAULT_CONFIG } from '../../../src/core/constants.js';
+
+const APP = 'LOADER_KEY';
+const CONFIG = { app_key: APP, url: 'https://try.count.ly', test_mode: true, test_mode_eq: true, disable_sdk_behavior_settings_updates: true };
+const T = 1716800000000;
+
+let originalFetch;
+beforeEach(() => {
+  originalFetch = globalThis.fetch;
+  globalThis.fetch = vi.fn().mockResolvedValue({ ok: true, status: 200, text: async () => '{"result":"Success"}' });
+  localStorage.clear();
+  delete window.Countly;
+  vi.resetModules();
+});
+afterEach(async () => {
+  try { await window.Countly?.halt?.(); } catch { /* ignore */ }
+  globalThis.fetch = originalFetch;
+  localStorage.clear();
+  delete window.Countly;
+  vi.useRealTimers();
+});
+
+describe('the functions the loader has before the SDK loads', () => {
+  it('cover every legacy function of the SDK', () => {
+    const covered = new Set([...PRE_INIT_QUEUED_FUNCTIONS, ...Object.keys(PRE_INIT_VALUES), ...LEGACY_HOOK_NAMES]);
+    for (const name of LEGACY_INSTANCE_METHOD_NAMES) expect(covered.has(name), name).toBe(true);
+    for (const op of [...USER_DATA_OPERATIONS, 'save']) expect(covered.has(`userData.${op}`), op).toBe(true);
+    expect(PRE_INIT_VALUES.sdk_name).toBe(DEFAULT_CONFIG.sdkName);
+    expect(PRE_INIT_VALUES.sdk_version).toBe(DEFAULT_CONFIG.sdkVersion);
+  });
+
+  it('keep at most 1000 calls, with the time of each call, and ignore the calls where no page runs the SDK', () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date(T));
+    const countly = {};
+    addPreInitFunctions(countly, true);
+    for (let i = 0; i < PRE_INIT_CALL_LIMIT + 2; i++) countly.add_event({ key: `e${i}` });
+    expect(countly.q).toHaveLength(PRE_INIT_CALL_LIMIT);
+    expect(countly.clyPreInitCalls).toEqual({ kept: PRE_INIT_CALL_LIMIT, ignored: 2 });
+    expect(countly.q[0].clyCalledAt).toBe(T);
+    expect(countly.q[0].clyName).toBe('add_event');
+    expect(countly.get_device_id()).toBeUndefined();
+    expect(countly.check_consent('events')).toBe(false);
+
+    const onServer = {};
+    addPreInitFunctions(onServer, false);
+    onServer.add_event({ key: 'x' });
+    onServer.userData.set('a', 1);
+    expect(onServer.q).toEqual([]);
+  });
+
+  it('keep the functions that are already there', () => {
+    const own = () => 'mine';
+    const countly = { add_event: own };
+    addPreInitFunctions(countly, true);
+    expect(countly.add_event).toBe(own);
+    expect(isPreInitStandIn(countly.track_pageview)).toBe(true);
+  });
+});
+
+describe('countly-sdk-javascript/loader', () => {
+  it('has the SDK functions at once, loads the SDK at init, and the SDK then takes the same Countly over and runs the earlier calls in order', async () => {
+    const Countly = (await import('../../../src/legacy/loader.js')).default;
+    expect(window.Countly).toBe(Countly);
+    expect(isPreInitStandIn(Countly.add_event)).toBe(true);
+    expect(isPreInitStandIn(Countly.init)).toBe(true);
+
+    const before = Date.now();
+    Countly.add_event({ key: 'before_load' });
+    Countly.userData.set('plan', 'pro');
+    Countly.content.setTheme('dark');
+    expect(Countly.q).toHaveLength(3);
+    expect(Countly.get_device_id()).toBeUndefined();
+
+    Countly.init(CONFIG);
+    await vi.waitFor(() => expect(Countly.i && Countly.i[APP]).toBeDefined(), { timeout: 5000 });
+    expect(window.Countly).toBe(Countly);
+    expect(isPreInitStandIn(Countly.add_event)).toBe(false);
+    expect(isPreInitStandIn(Countly.init)).toBe(false);
+    expect(isPreInitStandIn(Countly.content.enterContentZone)).toBe(false);
+    expect(isPreInitStandIn(Countly.userData.set)).toBe(false);
+    expect(typeof Countly.get_device_id()).toBe('string');
+
+    Countly.add_event({ key: 'after_load' });
+    // the pending user property is saved before the next event, after the events recorded so far
+    const { requestQ, eventQ } = Countly._internals.getLocalQueues();
+    const sentFirst = JSON.parse(requestQ.find((r) => r.events !== undefined).events);
+    expect(sentFirst.map((e) => e.key)).toEqual(['before_load']);
+    expect(sentFirst[0].timestamp).toBeGreaterThanOrEqual(before);
+    expect(requestQ.some((r) => r.user_details !== undefined && JSON.parse(r.user_details).custom.plan === 'pro')).toBe(true);
+    expect(eventQ.map((e) => e.key)).toEqual(['after_load']);
+    expect(sentFirst[0].timestamp).toBeLessThanOrEqual(eventQ[0].timestamp);
+    expect(Countly.q).toHaveLength(0);
+  });
+
+  it('imported after the SDK, it is the SDK\'s Countly and replaces none of its functions', async () => {
+    const sdk = (await import('../../../src/legacy/index.js')).default;
+    const addEvent = sdk.add_event;
+    const init = sdk.init;
+    const loader = (await import('../../../src/legacy/loader.js')).default;
+    expect(loader).toBe(sdk);
+    expect(loader.add_event).toBe(addEvent);
+    expect(loader.init).toBe(init);
+  });
+});
+
+describe('a second copy of the SDK on the page', () => {
+  it('shares the first copy\'s Countly, and a storage change from another tab is handled once', async () => {
+    const first = (await import('../../../src/legacy/index.js')).default;
+    expect(window.Countly).toBe(first);
+    const instance = first.init(CONFIG);
+    await instance.ready;
+
+    vi.resetModules();
+    const second = (await import('../../../src/legacy/index.js')).default;
+    expect(second).toBe(first);
+    expect(window.Countly).toBe(first);
+    expect(second.i[APP]).toBe(instance);
+
+    let handled = 0;
+    const override = instance._overrideDeviceId;
+    instance._overrideDeviceId = (...args) => { handled++; return override.apply(instance, args); };
+    window.dispatchEvent(new StorageEvent('storage', { key: `${APP}/cly_id`, newValue: 'other_tab_device_id' }));
+    expect(handled).toBe(1);
+    expect(first.get_device_id()).toBe('other_tab_device_id');
+  });
+});

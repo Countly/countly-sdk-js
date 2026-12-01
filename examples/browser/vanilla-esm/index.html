@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Countly JS SDK — feature showcase</title>
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <link rel="stylesheet" href="/style.css" />
+  </head>
+  <body>
+    <aside class="sidebar">
+      <div class="brand">Countly<span>JS SDK feature showcase</span></div>
+      <nav id="nav"></nav>
+    </aside>
+    <main class="content">
+      <header class="masthead">
+        <h1>Feature showcase &amp; manual tester</h1>
+        <p>
+          Configure the client below (including <code>appKey</code> /
+          <code>url</code>), hit <strong>Initialize</strong>, then exercise every
+          public method of the modern SDK — one control each. With placeholder
+          credentials network sends fail and the failures appear in the live log,
+          which still demonstrates each API. Change any option and re-initialize
+          to test a different configuration without editing code.
+        </p>
+        <div id="client-info" class="pills"></div>
+      </header>
+      <div id="config-form"></div>
+      <div id="sections"></div>
+      <!-- Padding so the scrolls plugin has depth to measure. -->
+      <div style="height: 60vh"></div>
+    </main>
+    <footer class="log-panel">
+      <div class="log-head"><span>Live log</span><button id="log-clear">clear</button></div>
+      <div id="log-body"></div>
+    </footer>
+    <script type="module" src="/main.js"></script>
+  </body>
+</html>

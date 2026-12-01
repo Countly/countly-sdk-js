@@ -1,0 +1,135 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Countly SDK — vanilla &lt;script&gt; tag (legacy global)</title>
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <style>
+      /* Shared Countly example look — inline because this example has no build step. */
+      :root {
+        --cly-green: #2eb52b;
+        --cly-green-dark: #20851e;
+        --ink: #1c2522;
+        --muted: #647069;
+        --bg: #f3f6f4;
+        --card: #ffffff;
+        --border: #dfe7e2;
+        --log-bg: #101713;
+        --radius: 10px;
+        --font: system-ui, -apple-system, "Segoe UI", sans-serif;
+        --mono: ui-monospace, "Cascadia Code", Consolas, monospace;
+      }
+      * { box-sizing: border-box; }
+      body { margin: 0; font-family: var(--font); color: var(--ink); background: var(--bg); }
+      .container { max-width: 760px; margin: 0 auto; padding: 2rem 1rem; }
+      .masthead h1 { margin: 0 0 0.5rem; font-size: 1.5rem; }
+      .masthead h1::before {
+        content: ''; display: inline-block; width: 0.6em; height: 0.6em;
+        border-radius: 50%; background: var(--cly-green); margin-right: 0.4em;
+      }
+      .masthead p { color: var(--muted); max-width: 65ch; }
+      .card {
+        background: var(--card); border: 1px solid var(--border);
+        border-radius: var(--radius); padding: 1.25rem 1.5rem; margin: 1rem 0;
+        box-shadow: 0 1px 2px rgba(20, 32, 27, 0.04);
+      }
+      .card h3 { margin: 0 0 0.5rem; font-size: 1rem; }
+      button {
+        font: inherit; font-size: 0.85rem; background: var(--cly-green); color: #fff;
+        border: 0; border-radius: 7px; padding: 0.45rem 0.9rem; cursor: pointer;
+        margin: 0.15rem 0.35rem 0.15rem 0;
+      }
+      button:hover { background: var(--cly-green-dark); }
+      code { font-family: var(--mono); background: #e8efe9; padding: 0.1em 0.35em; border-radius: 4px; font-size: 0.9em; }
+      #log {
+        background: var(--log-bg); color: #9fb3a8; border-top: 3px solid var(--cly-green);
+        border-radius: var(--radius); padding: 0.75rem 0.9rem; min-height: 6rem;
+        font-family: var(--mono); font-size: 0.78rem; line-height: 1.5; white-space: pre-wrap;
+      }
+    </style>
+  </head>
+  <body>
+    <div class="container">
+      <header class="masthead">
+        <h1>Countly SDK — vanilla &lt;script&gt; tag</h1>
+        <p>
+          The <strong>legacy global API</strong>: the <code>Countly.q.push(...)</code>
+          pre-init pattern familiar to <code>countly-sdk-web</code> users, loaded via
+          the built UMD bundle at <code>dist/legacy/index.umd.min.js</code>. New
+          projects should prefer the modern <code>createClient</code> API — see
+          <code>../vanilla-esm</code> for the full feature showcase.
+        </p>
+        <p>
+          <strong>Setup:</strong> from the repo root run
+          <code>npm install &amp;&amp; npm run build</code> to generate
+          <code>dist/</code>, then open this file in a browser.
+        </p>
+      </header>
+
+      <section class="card">
+        <h3>Legacy calls</h3>
+        <button id="btn-click">add_event</button>
+        <button id="btn-view">track_pageview('/dashboard')</button>
+        <button id="btn-crash">log_error</button>
+        <button id="btn-flush">flush (modern client handle)</button>
+      </section>
+
+      <section class="card">
+        <h3>Log</h3>
+        <div id="log">Open the browser console for SDK logs.</div>
+      </section>
+    </div>
+
+    <!--
+      Path is relative to this file's location:
+        examples/browser/vanilla-script-tag/index.html  →  ../../../dist/legacy/index.umd.min.js
+    -->
+    <script src="../../../dist/legacy/index.umd.min.js"></script>
+    <script>
+      // ─── pre-init: queue style (drop-in for legacy countly-sdk-web) ─────────
+      // Anything pushed to Countly.q before init() is replayed after init.
+      Countly.q.push(['track_pageview', location.pathname]);
+
+      // ─── init ───────────────────────────────────────────────────────────────
+      // NOTE: replace app_key and url with your own Countly server credentials.
+      Countly.init({
+        app_key: 'YOUR_APP_KEY',
+        url:     'https://api.count.ly',
+        // Classic debug flag — still supported; it maps onto the modern
+        // `enableConsoleLogging` master switch (log verbosity follows the
+        // modern `logLevel` config, default 'verbose').
+        debug:   true,
+      });
+
+      // After init() everything is available as direct calls on the global.
+      const log = (msg) => {
+        const el = document.getElementById('log');
+        el.textContent += '\n' + msg;
+      };
+
+      document.getElementById('btn-click').addEventListener('click', () => {
+        Countly.add_event({ key: 'button_click', segmentation: { id: 'btn-click' } });
+        log('queued: button_click');
+      });
+
+      document.getElementById('btn-view').addEventListener('click', () => {
+        Countly.track_pageview('/dashboard');
+        log('queued: view /dashboard');
+      });
+
+      document.getElementById('btn-crash').addEventListener('click', () => {
+        try { throw new Error('Demo handled error'); }
+        catch (e) { Countly.log_error(e); log('queued: handled error'); }
+      });
+
+      document.getElementById('btn-flush').addEventListener('click', async () => {
+        // After init() each app-key gets a modern client in Countly.i[<appKey>].
+        const client = Countly.i?.['YOUR_APP_KEY'];
+        if (client?.flush) {
+          await client.flush();
+          log('flushed');
+        }
+      });
+    </script>
+  </body>
+</html>

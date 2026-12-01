@@ -1,0 +1,109 @@
+import { defineConfig } from 'cypress';
+import { createRequire } from 'module';
+
+const require = createRequire(import.meta.url);
+
+export default defineConfig({
+  e2e: {
+    supportFile: 'tests/cypress/support/index.js',
+    fixturesFolder: 'tests/cypress/fixtures',
+    specPattern: 'tests/cypress/e2e/**/*.cy.js',
+    setupNodeEvents(on, config) {
+      // Register @cypress/code-coverage task hook (no-op when instrumentation
+      // is not present, but required so the support-file plugin doesn't error).
+      const codeCoverageTask = require('@cypress/code-coverage/task');
+      codeCoverageTask(on, config);
+
+      // HTTP test-server used by the legacy specs ported from countly-sdk-js.
+      // Mirrors the reference cypress.config.js — same port, same payloads.
+      const http = require('http');
+      let server = null;
+      let responseDelay = 0;
+      let requests = [];
+
+      on('task', {
+        startServer() {
+          return new Promise((resolve) => {
+            requests = [];
+            server = http.createServer((req, res) => {
+              res.setHeader('Access-Control-Allow-Origin', '*');
+              res.setHeader('Access-Control-Allow-Methods', 'GET,POST,OPTIONS');
+              res.setHeader('Access-Control-Allow-Headers', 'Content-Type');
+
+              if (req.method === 'OPTIONS') {
+                res.writeHead(204);
+                return res.end();
+              }
+
+              let body = '';
+              req.on('data', (chunk) => { body += chunk; });
+              req.on('end', () => {
+                // The reference suite's SDK sent EVERYTHING as POST (legacy
+                // #sendXmlHttpRequest initializes method to "POST"
+                // unconditionally), so its specs grep request CONTENT via
+                // `body`. The modern SDK legitimately uses GET with query
+                // params for small requests — record the raw query string as
+                // the body fallback so those content greps stay
+                // transport-agnostic (request_backoff spec).
+                const qIdx = req.url ? req.url.indexOf('?') : -1;
+                const recordedBody = body || (qIdx !== -1 ? req.url.slice(qIdx + 1) : '');
+                requests.push({ method: req.method, url: req.url, headers: req.headers, body: recordedBody });
+
+                let payload = { result: 'Success' };
+
+                if (req.url && req.url.indexOf('/o/sdk/content') !== -1) {
+                  payload = {
+                    html: 'http://test/_external/content?id=111&uid=tester&app_id=222',
+                    geo: {
+                      l: { x: 282, y: 56,    w: 303, h: 300 },
+                      p: { x: 62,  y: 325.5, w: 288, h: 216 },
+                    },
+                  };
+                }
+
+                setTimeout(() => {
+                  res.writeHead(200, { 'Content-Type': 'application/json' });
+                  res.end(JSON.stringify(payload));
+                }, responseDelay);
+              });
+            });
+            server.listen(9000, () => {
+              console.log('Test server running on http://localhost:9000');
+              resolve(null);
+            });
+          });
+        },
+        stopServer() {
+          return new Promise((resolve) => {
+            if (server) {
+              server.close(() => {
+                requests = [];
+                console.log('Test server stopped');
+                resolve(null);
+              });
+            } else {
+              resolve(null);
+            }
+          });
+        },
+        setResponseDelay(ms) {
+          responseDelay = ms;
+          return null;
+        },
+        getRequests() {
+          return requests;
+        },
+        clearRequests() {
+          requests = [];
+          return null;
+        },
+      });
+
+      // Return (possibly mutated) config so coverage plugin's edits stick.
+      return config;
+    },
+  },
+  // Override default Chrome User-Agent so the SDK's bot-detection regex
+  // (matches /headless|cypress|bot|crawl|spider/i etc.) does not trip.
+  userAgent: 'abcd',
+});

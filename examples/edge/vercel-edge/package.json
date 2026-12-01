@@ -1,0 +1,16 @@
+{
+  "name": "countly-example-vercel-edge",
+  "private": true,
+  "version": "0.0.0",
+  "type": "module",
+  "scripts": {
+    "dev": "vercel dev",
+    "deploy": "vercel deploy"
+  },
+  "dependencies": {
+    "countly-sdk-javascript": "file:../../.."
+  },
+  "devDependencies": {
+    "vercel": "^37.0.0"
+  }
+}

@@ -1,0 +1,120 @@
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
+import Countly from '../../../src/legacy/index.js';
+import { createClient } from '../../../src/entries/browser.js';
+import { events } from '../../../src/plugins/events/index.js';
+
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const keysOf = (app) => Object.keys(localStorage).filter((k) => k.includes(app));
+const clearCookies = () => {
+  for (const c of document.cookie.split(';')) {
+    const name = c.split('=')[0].trim();
+    if (name) document.cookie = `${name}=; expires=Thu, 01 Jan 1970 00:00:00 GMT; path=/`;
+  }
+};
+const init = (extra) => Countly.init({
+  url: 'https://try.count.ly', test_mode: true, disable_sdk_behavior_settings_updates: true, ...extra,
+});
+
+describe('storage modes (guide § Platform Specifics, Storage Modes)', () => {
+  let originalFetch;
+  beforeEach(() => {
+    originalFetch = globalThis.fetch;
+    globalThis.fetch = vi.fn().mockResolvedValue({ ok: true, status: 200, text: async () => '{"result":"Success"}' });
+    localStorage.clear();
+    clearCookies();
+  });
+  afterEach(async () => {
+    try { await Countly.halt?.(); } catch { /* ignore */ }
+    vi.restoreAllMocks();
+    globalThis.fetch = originalFetch;
+    localStorage.clear();
+    clearCookies();
+  });
+
+  it('"none" stores nothing and keeps working in memory', async () => {
+    const inst = init({ app_key: 'NONE_KEY', storage: 'none' });
+    await inst.ready;
+    Countly.add_event({ key: 'kept-in-memory' });
+    await sleep(250);
+    expect(keysOf('NONE_KEY')).toEqual([]);
+    expect(document.cookie).not.toContain('NONE_KEY');
+    const { eq, rq } = inst.snapshotQueues();
+    expect([...rq.flatMap((r) => r.payload.events || []), ...eq].map((e) => e.key)).toEqual(['kept-in-memory']);
+  });
+
+  it('"cookie" keeps the data in cookies and nothing in localStorage', async () => {
+    const inst = init({ app_key: 'COOKIE_KEY', storage: 'cookie' });
+    await inst.ready;
+    await sleep(250);
+    expect(keysOf('COOKIE_KEY')).toEqual([]);
+    expect(decodeURIComponent(document.cookie)).toContain('countly:COOKIE_KEY:deviceId');
+  });
+
+  it('a storage object with getItem, setItem and removeItem receives the data, and init does not throw', async () => {
+    const store = {};
+    const custom = {
+      getItem: (k) => (k in store ? store[k] : null),
+      setItem: (k, v) => { store[k] = v; },
+      removeItem: (k) => { delete store[k]; },
+    };
+    let inst;
+    expect(() => { inst = init({ app_key: 'OBJ_KEY', storage: custom }); }).not.toThrow();
+    await inst.ready;
+    Countly.add_event({ key: 'into-object' });
+    await sleep(250);
+    expect(Object.keys(store)).toEqual(expect.arrayContaining(['countly:OBJ_KEY:deviceId', 'countly:OBJ_KEY:eventQueue']));
+    expect(keysOf('OBJ_KEY')).toEqual([]);
+  });
+
+  it('the default mode falls back to cookies when localStorage cannot be written', async () => {
+    vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => { throw new Error('denied'); });
+    const inst = init({ app_key: 'FALLBACK_KEY' });
+    await inst.ready;
+    await sleep(250);
+    expect(decodeURIComponent(document.cookie)).toContain('countly:FALLBACK_KEY:deviceId');
+  });
+
+  it('a stored device id survives a re-init in cookie mode', async () => {
+    const first = init({ app_key: 'COOKIE_ID', storage: 'cookie' });
+    await first.ready;
+    await sleep(150);
+    const id = Countly.get_device_id();
+    Countly.halt();
+    const second = init({ app_key: 'COOKIE_ID', storage: 'cookie' });
+    await second.ready;
+    expect(Countly.get_device_id()).toBe(id);
+  });
+});
+
+describe('namespace (guide: every key starts with the app key and the namespace)', () => {
+  beforeEach(() => { localStorage.clear(); });
+  afterEach(() => { localStorage.clear(); });
+
+  it('two setups with one app key and different namespaces keep separate data', async () => {
+    const opts = { appKey: 'NS_KEY', url: 'https://try.count.ly', testMode: true, disableSBSUpdates: true, disableHealthCheck: true, disableHeartbeat: true };
+    const a = createClient({ ...opts, namespace: 'site-a' }).use(events());
+    const b = createClient({ ...opts, namespace: 'site-b' }).use(events());
+    await a.ready; await b.ready;
+    await sleep(150);
+    expect(a.deviceId).not.toBe(b.deviceId);
+    expect(JSON.parse(localStorage.getItem('site-a:countly:NS_KEY:deviceId')).id).toBe(a.deviceId);
+    expect(JSON.parse(localStorage.getItem('site-b:countly:NS_KEY:deviceId')).id).toBe(b.deviceId);
+    await a.destroy(); await b.destroy();
+  });
+
+  it('the modern entry accepts a storage mode too', async () => {
+    const problems = [];
+    const c = createClient({
+      appKey: 'MODERN_NONE', url: 'https://try.count.ly', storage: 'none',
+      disableSBSUpdates: true, disableHealthCheck: true, disableHeartbeat: true,
+      logger: (msg, level) => { if (level === 'warn' || level === 'error') problems.push(msg); },
+    }).use(events());
+    await c.ready;
+    c.events.track({ key: 'x' });
+    await sleep(250);
+    expect(keysOf('MODERN_NONE')).toEqual([]);
+    expect(c.snapshotQueues().eq.map((e) => e.key)).toEqual(['x']);
+    expect(problems).toEqual([]);
+    await c.destroy();
+  });
+});

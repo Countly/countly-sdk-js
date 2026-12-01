@@ -1,0 +1,124 @@
+{
+  "name": "countly-sdk-javascript",
+  "version": "26.6.0",
+  "description": "Modular Countly SDK for browsers and edge runtimes",
+  "type": "module",
+  "sideEffects": false,
+  "engines": {
+    "node": ">=18"
+  },
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/Countly/countly-sdk-javascript"
+  },
+  "homepage": "https://countly.com",
+  "files": [
+    "dist",
+    "README.md",
+    "LICENSE",
+    "CHANGELOG.md",
+    "SECURITY.md"
+  ],
+  "exports": {
+    ".": {
+      "browser": {
+        "types": "./dist/types/entries/browser.d.ts",
+        "import": "./dist/entries/browser.esm.js",
+        "require": "./dist/entries/browser.cjs"
+      },
+      "worker": {
+        "types": "./dist/types/entries/edge.d.ts",
+        "import": "./dist/entries/edge.esm.js",
+        "require": "./dist/entries/edge.cjs"
+      },
+      "default": {
+        "types": "./dist/types/entries/edge.d.ts",
+        "import": "./dist/entries/edge.esm.js",
+        "require": "./dist/entries/edge.cjs"
+      }
+    },
+    "./browser": {
+      "types": "./dist/types/entries/browser.d.ts",
+      "import": "./dist/entries/browser.esm.js",
+      "require": "./dist/entries/browser.cjs"
+    },
+    "./edge": {
+      "types": "./dist/types/entries/edge.d.ts",
+      "import": "./dist/entries/edge.esm.js",
+      "require": "./dist/entries/edge.cjs"
+    },
+    "./legacy": {
+      "types": "./dist/types/legacy/index.d.ts",
+      "import": "./dist/legacy/index.esm.js",
+      "require": "./dist/legacy/index.cjs"
+    },
+    "./loader": {
+      "types": "./dist/types/legacy/loader.d.ts",
+      "import": "./dist/legacy/loader.esm.js",
+      "require": "./dist/legacy/loader.cjs"
+    },
+    "./legacy-ie11": "./dist/legacy-ie11/index.umd.min.cjs",
+    "./plugins/*": {
+      "types": "./dist/types/plugins/*/index.d.ts",
+      "import": "./dist/plugins/*/index.esm.js",
+      "require": "./dist/plugins/*/index.cjs"
+    },
+    "./adapters/*": {
+      "types": "./dist/types/adapters/*/index.d.ts",
+      "import": "./dist/adapters/*/index.esm.js",
+      "require": "./dist/adapters/*/index.cjs"
+    },
+    "./testing": {
+      "types": "./dist/types/testing/index.d.ts",
+      "import": "./dist/testing/index.esm.js",
+      "require": "./dist/testing/index.cjs"
+    },
+    "./testing/freeze-time": {
+      "types": "./dist/types/testing/freeze-time.d.ts",
+      "import": "./dist/testing/freeze-time.esm.js",
+      "require": "./dist/testing/freeze-time.cjs"
+    },
+    "./countly_sw.js": "./dist/countly_sw.js"
+  },
+  "scripts": {
+    "prepack": "npm run clean && npm run build",
+    "build": "node scripts/build.mjs",
+    "lint": "eslint src tests",
+    "type-check": "tsc -p tsconfig.types.json --noEmit && tsc -p tests/types/tsconfig.json",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "test:cov": "vitest run --coverage",
+    "test:e2e": "cypress run --config-file cypress.config.js",
+    "cypress:open": "cypress open --config-file cypress.config.js",
+    "prepare:cypress": "cypress install",
+    "size": "size-limit",
+    "clean": "rimraf dist coverage .nyc_output"
+  },
+  "devDependencies": {
+    "@babel/preset-env": "^7.24.0",
+    "@cypress/code-coverage": "3.13.7",
+    "@rollup/plugin-babel": "^6.0.0",
+    "@rollup/plugin-commonjs": "^29.0.3",
+    "@rollup/plugin-node-resolve": "^15.0.0",
+    "@rollup/plugin-replace": "^5.0.0",
+    "@rollup/plugin-terser": "^0.4.0",
+    "@size-limit/preset-small-lib": "^12.1.0",
+    "@vitest/coverage-v8": "^2.0.0",
+    "acorn": "^8.18.0",
+    "core-js": "^3.36.0",
+    "cypress": "^13.6.0",
+    "cypress-localstorage-commands": "2.2.5",
+    "esbuild": "^0.20.0",
+    "eslint": "^8.57.0",
+    "eslint-plugin-jsdoc": "^48.0.0",
+    "happy-dom": "^14.0.0",
+    "rimraf": "^5.0.0",
+    "rollup": "^4.6.0",
+    "rollup-plugin-esbuild": "^6.1.0",
+    "size-limit": "^11.0.0",
+    "typescript": "^5.4.0",
+    "vitest": "^2.0.0",
+    "whatwg-fetch": "^3.6.20"
+  }
+}

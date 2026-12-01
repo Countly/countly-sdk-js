@@ -1,0 +1,25 @@
+<html>
+<head>
+<script type='module'>
+// MODERN-ESM port of tests/cypress/fixtures/user_agent.html. The legacy
+// Countly._internals.userAgentDeviceDetection / userAgentSearchBotDetection are
+// now EXPORTED from the browser entry (src/entries/browser.js) as standalone
+// helpers, so the port reaches them directly — no shim, no _internals.
+import { createClient, userAgentDeviceDetection, userAgentSearchBotDetection } from '../../../dist/entries/browser.esm.js';
+const client = createClient({
+	appKey: "TEST_APP_KEY",
+	url: "https://your.domain.count.ly",
+	enableConsoleLogging: true,  // == legacy debug:true
+})
+window.Countly = client;
+window.__cly = client;
+ // create a new button element and assign values of user agent functions to them here:
+var cly = document.createElement('button');
+cly.value = userAgentDeviceDetection();
+cly.name = userAgentSearchBotDetection();
+var s = document.getElementsByTagName('script')[0]; s.parentNode.insertBefore(cly, s);
+</script>
+</head>
+<body>
+</body>
+</html>

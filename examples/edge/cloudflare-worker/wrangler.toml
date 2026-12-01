@@ -1,0 +1,13 @@
+name = "countly-edge-example"
+main = "src/index.js"
+compatibility_date = "2025-01-01"
+compatibility_flags = ["nodejs_compat"]
+
+# KV namespace for the Countly storage adapter. Create the namespace once with:
+#
+#     npx wrangler kv:namespace create "COUNTLY_KV"
+#
+# then copy the returned `id` into the line below.
+[[kv_namespaces]]
+binding = "COUNTLY_KV"
+id      = "REPLACE_WITH_YOUR_KV_ID"

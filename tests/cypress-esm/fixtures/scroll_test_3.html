@@ -1,0 +1,84 @@
+<html>
+<head>
+<script type='module'>
+// MODERN-ESM port of tests/cypress/fixtures/scroll_test_3.html (single-page app).
+// Methods/config only.
+import {
+  createClient, metrics, sessions, events, orientation, views, users, utm,
+  crashes, remoteConfig, apm, abTesting, feedback, starRating, attribution,
+  location, spaViews, scrolls, links, forms, content,
+} from '../../../dist/entries/browser.esm.js';
+// here we implement a cookie and localStorage clearing logic
+const deleteAllCookies = () => {
+const cookies = document.cookie.split(";");
+for (const cookie of cookies) {
+    const eqPos = cookie.indexOf("=");
+    const name = eqPos > -1 ? cookie.substr(0, eqPos) : cookie;
+    document.cookie = name + "=;expires=Thu, 01 Jan 1970 00:00:00 GMT";
+  }
+}
+window.localStorage.clear();
+deleteAllCookies();
+console.error("cleared the storage");
+const client = createClient({
+  appKey: "TEST_APP_KEY",
+  url: "https://your.domain.count.ly",
+  enableConsoleLogging: true,  // == legacy debug:true
+  testMode: true,
+}).use(metrics()).use(sessions({ sessionCookie: true })).use(events())
+  .use(orientation()).use(views({ sessionCookie: true })).use(users())
+  .use(utm({ tags: undefined })).use(crashes()).use(remoteConfig()).use(apm()).use(abTesting())
+  .use(feedback()).use(starRating()).use(attribution()).use(location())
+  .use(spaViews()).use(scrolls({ autoAttach: false })).use(links({ autoAttach: false })).use(forms({ autoAttach: false })).use(content());
+window.Countly = client;
+window.__cly = client;
+client.sessions.begin();                                    // track_sessions()
+client.views.startAutoStoppedView(window.location.pathname); // track_pageview()
+client.scrolls.track();                                      // track_scrolls()
+</script>
+</head>
+<body>
+<script type='text/javascript'>
+  function view1() {
+    window.Countly.views.startAutoStoppedView("v1");          // track_pageview("v1")
+    console.log("scroll test, v1 triggered");
+  }
+  function view2() {
+    window.Countly.views.startAutoStoppedView("v2");          // track_pageview("v2")
+    console.log("scroll test, v2 triggered");
+  }
+  </script>
+<input type="button" id="b1" onclick="view1()" >
+<input type="button" id="b2" onclick="view2()" >
+<h1>page3</h1>
+<h2>text</h2>
+<h3>text</h3>
+<h4>text</h4>
+<h5>text</h5>
+<h6>text</h6>
+<h1>text</h1>
+<h2>text</h2>
+<h3>text</h3>
+<h4>text</h4>
+<h5>text</h5>
+<h6>text</h6>
+<h1>text</h1>
+<h2>text</h2>
+<h3>text</h3>
+<h4>text</h4>
+<h5>text</h5>
+<h6>text</h6>
+<h1>text</h1>
+<h2>text</h2>
+<h3>text</h3>
+<h4>text</h4>
+<h5>text</h5>
+<h6>text</h6>
+<h1>text</h1>
+<h2>text</h2>
+<h3>text</h3>
+<h4>text</h4>
+<h5>text</h5>
+<h6>text</h6>
+</body>
+</html>

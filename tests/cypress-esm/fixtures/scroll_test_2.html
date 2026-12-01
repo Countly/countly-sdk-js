@@ -1,0 +1,59 @@
+<html>
+<head>
+  <script type='module'>
+  // MODERN-ESM port of tests/cypress/fixtures/scroll_test_2.html. Methods/config only.
+  import {
+    createClient, metrics, sessions, events, orientation, views, users, utm,
+    crashes, remoteConfig, apm, abTesting, feedback, starRating, attribution,
+    location, spaViews, scrolls, links, forms, content,
+  } from '../../../dist/entries/browser.esm.js';
+  const client = createClient({
+    appKey: "TEST_APP_KEY",
+    url: "https://your.domain.count.ly",
+    enableConsoleLogging: true,  // == legacy debug:true
+    testMode: true,
+  }).use(metrics()).use(sessions({ sessionCookie: true })).use(events())
+    .use(orientation()).use(views({ sessionCookie: true })).use(users())
+    .use(utm({ tags: undefined })).use(crashes()).use(remoteConfig()).use(apm()).use(abTesting())
+    .use(feedback()).use(starRating()).use(attribution()).use(location())
+    .use(spaViews()).use(scrolls({ autoAttach: false })).use(links({ autoAttach: false })).use(forms({ autoAttach: false })).use(content());
+  window.Countly = client;
+  window.__cly = client;
+  client.sessions.begin();                                    // track_sessions()
+  client.views.startAutoStoppedView(window.location.pathname); // track_pageview()
+  client.scrolls.track();                                      // track_scrolls()
+  </script>
+</head>
+<body>
+<h1>page2</h1>
+<h2>text</h2>
+<h3>text</h3>
+<h4>text</h4>
+<h5>text</h5>
+<h6>text</h6>
+<h1>text</h1>
+<h2>text</h2>
+<h3>text</h3>
+<h4>text</h4>
+<h5>text</h5>
+<h6>text</h6>
+<h1>text</h1>
+<h2>text</h2>
+<h3>text</h3>
+<h4>text</h4>
+<h5>text</h5>
+<h6>text</h6>
+<h1>text</h1>
+<h2>text</h2>
+<h3>text</h3>
+<h4>text</h4>
+<h5>text</h5>
+<h6>text</h6>
+<h1>text</h1>
+<h2>text</h2>
+<h3>text</h3>
+<h4>text</h4>
+<h5>text</h5>
+<h6>text</h6>
+</body>
+</html>

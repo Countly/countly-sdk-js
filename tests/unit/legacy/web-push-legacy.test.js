@@ -1,0 +1,86 @@
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
+import Countly from '../../../src/legacy/index.js';
+
+const APP = 'PUSH_KEY';
+const keyBytes = Uint8Array.from([4, ...Array.from({ length: 64 }, (_, i) => (i * 5 + 1) % 256)]);
+const VAPID = btoa(String.fromCharCode(...keyBytes)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+
+const pushEnv = () => {
+  const listeners = {};
+  let subscription = null;
+  const worker = { scriptURL: new URL('/countly_sw.js', location.href).href, state: 'activated', postMessage() {}, addEventListener() {}, removeEventListener() {} };
+  const pushManager = {
+    getSubscription: vi.fn(async () => subscription),
+    subscribe: vi.fn(async () => {
+      subscription = {
+        endpoint: 'https://push.example/legacy',
+        options: { applicationServerKey: keyBytes.buffer },
+        toJSON: () => ({ endpoint: 'https://push.example/legacy', keys: { p256dh: 'p', auth: 'a' } }),
+        unsubscribe: vi.fn(async () => { subscription = null; return true; }),
+      };
+      return subscription;
+    }),
+  };
+  const registration = { scope: new URL('/countly-push/', location.href).href, active: worker, pushManager, update: vi.fn(async () => {}) };
+  Object.defineProperty(navigator, 'serviceWorker', {
+    configurable: true,
+    value: {
+      controller: null,
+      getRegistration: vi.fn(async () => undefined),
+      register: vi.fn(async () => registration),
+      addEventListener: (type, fn) => { (listeners[type] = listeners[type] || []).push(fn); },
+      removeEventListener() {},
+    },
+  });
+  window.PushManager = function PushManager() {};
+  globalThis.Notification = { permission: 'granted', requestPermission: vi.fn(async () => 'granted') };
+  return { deliver: (data) => (listeners.message || []).forEach((fn) => fn({ data, source: worker })) };
+};
+
+describe('legacy web push methods and options', () => {
+  let originalFetch;
+
+  beforeEach(() => {
+    originalFetch = globalThis.fetch;
+    globalThis.fetch = vi.fn().mockResolvedValue({ ok: true, status: 200, text: async () => '{"result":"Success"}' });
+    localStorage.clear();
+  });
+
+  afterEach(async () => {
+    try { await Countly.halt?.(); } catch { /* ignore */ }
+    globalThis.fetch = originalFetch;
+    delete navigator.serviceWorker;
+    delete window.PushManager;
+    delete globalThis.Notification;
+    localStorage.clear();
+  });
+
+  const queued = () => Countly._internals.getLocalQueues().requestQ;
+
+  it('enable_push_notifications, record_push_action, the listener options and disable_push_notifications', async () => {
+    const env = pushEnv();
+    const heard = [];
+    const inst = Countly.init({
+      app_key: APP, url: 'https://try.count.ly', test_mode: true,
+      disable_sdk_behavior_settings_updates: true,
+      push_vapid_public_key: VAPID, push_auto_register: false,
+      push_notification_listener: (e) => heard.push(e.type),
+    });
+    await inst.ready;
+    expect(await Countly.enable_push_notifications()).toEqual({ subscribed: true, endpoint: 'https://push.example/legacy' });
+    expect(queued().some((r) => r.token_provider === 'WEB' && JSON.parse(r.web_token).endpoint === 'https://push.example/legacy')).toBe(true);
+
+    Countly.record_push_action('m1', 2);
+    const action = queued().flatMap((r) => (r.events ? JSON.parse(r.events) : [])).find((e) => e.key === '[CLY]_push_action');
+    expect(action.segmentation).toEqual({ i: 'm1', b: 2, p: 'w' });
+
+    env.deliver({ type: 'countly_push_received', messageId: 'm2' });
+    const others = [];
+    Countly.set_push_notification_listener((e) => others.push(e.type));
+    env.deliver({ type: 'countly_push_closed', messageId: 'm2' });
+    expect([heard, others]).toEqual([['received'], ['closed']]);
+
+    expect(await Countly.disable_push_notifications()).toEqual({ unsubscribed: true });
+    expect(queued().filter((r) => r.web_token === '')).toHaveLength(1);
+  });
+});

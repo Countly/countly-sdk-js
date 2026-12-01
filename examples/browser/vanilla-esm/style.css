@@ -1,0 +1,250 @@
+/* Countly showcase design system. The react/vue/script-tag examples reuse
+   these tokens (minus the sidebar/grid) so all browser examples share one
+   visual language. */
+:root {
+  --cly-green: #2eb52b;
+  --cly-green-dark: #20851e;
+  --ink: #1c2522;
+  --muted: #647069;
+  --bg: #f3f6f4;
+  --card: #ffffff;
+  --border: #dfe7e2;
+  --sidebar-bg: #14201b;
+  --sidebar-ink: #c9d6cf;
+  --log-bg: #101713;
+  --radius: 10px;
+  --font: system-ui, -apple-system, "Segoe UI", sans-serif;
+  --mono: ui-monospace, "Cascadia Code", Consolas, monospace;
+}
+
+* { box-sizing: border-box; }
+
+body {
+  margin: 0;
+  font-family: var(--font);
+  color: var(--ink);
+  background: var(--bg);
+  display: grid;
+  grid-template-columns: 250px 1fr;
+  grid-template-rows: 1fr 220px;
+  height: 100vh;
+}
+
+/* ── sidebar ──────────────────────────────────────────────────────────── */
+.sidebar {
+  grid-row: 1 / 3;
+  background: var(--sidebar-bg);
+  color: var(--sidebar-ink);
+  padding: 1.25rem 0;
+  overflow-y: auto;
+}
+.brand {
+  font-size: 1.2rem;
+  font-weight: 700;
+  color: #fff;
+  padding: 0 1.25rem 1rem;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+}
+.brand::before {
+  content: '';
+  display: inline-block;
+  width: 0.65em;
+  height: 0.65em;
+  border-radius: 50%;
+  background: var(--cly-green);
+  margin-right: 0.5em;
+}
+.brand span {
+  display: block;
+  font-size: 0.7rem;
+  font-weight: 400;
+  color: var(--sidebar-ink);
+  margin-top: 0.25rem;
+}
+#nav { display: flex; flex-direction: column; padding: 0.75rem 0; }
+#nav a {
+  color: var(--sidebar-ink);
+  text-decoration: none;
+  padding: 0.45rem 1.25rem;
+  font-size: 0.9rem;
+  border-left: 3px solid transparent;
+}
+#nav a:hover {
+  color: #fff;
+  background: rgba(255, 255, 255, 0.05);
+  border-left-color: var(--cly-green);
+}
+
+/* ── main content ─────────────────────────────────────────────────────── */
+.content { overflow-y: auto; padding: 2rem 2.5rem; }
+.masthead h1 { margin: 0 0 0.5rem; font-size: 1.6rem; }
+.masthead p { color: var(--muted); max-width: 65ch; }
+.pills { display: flex; flex-wrap: wrap; gap: 0.5rem; margin: 0.75rem 0 1.5rem; }
+.pill {
+  background: #e2f3e1;
+  color: var(--cly-green-dark);
+  border-radius: 999px;
+  padding: 0.25rem 0.75rem;
+  font-size: 0.78rem;
+  font-family: var(--mono);
+}
+
+.card {
+  background: var(--card);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  padding: 1.25rem 1.5rem;
+  margin-bottom: 1.5rem;
+  box-shadow: 0 1px 2px rgba(20, 32, 27, 0.04);
+  scroll-margin-top: 1rem;
+}
+.card h2 { margin: 0 0 0.25rem; font-size: 1.05rem; }
+.blurb { color: var(--muted); font-size: 0.85rem; margin: 0.25rem 0 0.75rem; }
+
+.control {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  align-items: center;
+  padding: 0.45rem 0;
+  border-top: 1px solid var(--border);
+}
+.control button,
+.demo-form button {
+  font: inherit;
+  font-size: 0.85rem;
+  background: var(--cly-green);
+  color: #fff;
+  border: 0;
+  border-radius: 7px;
+  padding: 0.45rem 0.9rem;
+  cursor: pointer;
+}
+.control button:hover,
+.demo-form button:hover { background: var(--cly-green-dark); }
+.control input,
+.demo-form input {
+  font: inherit;
+  font-size: 0.85rem;
+  padding: 0.4rem 0.6rem;
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  min-width: 10rem;
+}
+.hint { color: var(--muted); font-size: 0.78rem; }
+.demo-form { display: flex; gap: 0.5rem; margin-top: 0.75rem; }
+
+/* ── config form ──────────────────────────────────────────────────────── */
+.config-card { border-color: var(--cly-green); }
+.config-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(320px, 1fr));
+  gap: 0.75rem 1.5rem;
+  margin-top: 0.75rem;
+}
+.config-group { min-width: 0; }
+.config-group-title {
+  margin: 0.5rem 0 0.35rem;
+  font-size: 0.7rem;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  color: var(--cly-green-dark);
+  border-bottom: 1px solid var(--border);
+  padding-bottom: 0.2rem;
+}
+.config-field {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.4rem;
+  padding: 0.25rem 0;
+  font-size: 0.82rem;
+}
+.config-field.is-toggle { gap: 0.5rem; }
+.config-name { color: var(--ink); min-width: 9rem; font-family: var(--mono); font-size: 0.78rem; }
+.config-input {
+  font: inherit;
+  font-size: 0.8rem;
+  padding: 0.3rem 0.5rem;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  flex: 1;
+  min-width: 8rem;
+}
+textarea.config-input { font-family: var(--mono); resize: vertical; width: 100%; flex-basis: 100%; }
+.config-field.is-toggle input[type="checkbox"] { width: 1.05rem; height: 1.05rem; accent-color: var(--cly-green); flex: none; }
+.config-field.is-toggle .config-name { min-width: 0; }
+.config-field .hint { flex-basis: 100%; margin-left: 9.4rem; }
+.config-field.is-toggle .hint { margin-left: 0; }
+.config-actions { margin-top: 1rem; border-top: 1px solid var(--border); padding-top: 0.9rem; }
+.config-actions button {
+  font: inherit;
+  font-size: 0.9rem;
+  font-weight: 600;
+  background: var(--cly-green);
+  color: #fff;
+  border: 0;
+  border-radius: 7px;
+  padding: 0.55rem 1.2rem;
+  cursor: pointer;
+}
+.config-actions button:hover { background: var(--cly-green-dark); }
+
+code {
+  font-family: var(--mono);
+  background: #e8efe9;
+  padding: 0.1em 0.35em;
+  border-radius: 4px;
+  font-size: 0.9em;
+}
+
+/* ── log panel ────────────────────────────────────────────────────────── */
+.log-panel {
+  grid-column: 2;
+  display: flex;
+  flex-direction: column;
+  background: var(--log-bg);
+  color: #d6e2da;
+  border-top: 3px solid var(--cly-green);
+  min-height: 0;
+}
+.log-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: 0.4rem 0.9rem;
+  font-size: 0.8rem;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  color: #8da396;
+}
+.log-head button {
+  font: inherit;
+  font-size: 0.75rem;
+  background: none;
+  border: 1px solid #3a4a40;
+  color: #8da396;
+  border-radius: 6px;
+  padding: 0.15rem 0.6rem;
+  cursor: pointer;
+}
+#log-body {
+  flex: 1;
+  overflow-y: auto;
+  padding: 0 0.9rem 0.6rem;
+  font-family: var(--mono);
+  font-size: 0.78rem;
+  line-height: 1.5;
+}
+.log-line { white-space: pre-wrap; word-break: break-word; }
+.log-error { color: #ff8a80; }
+.log-warn { color: #ffd54f; }
+.log-ok { color: #7ee787; }
+.log-bus { color: #79b8ff; }
+.log-info, .log-debug, .log-verbose { color: #9fb3a8; }
+
+@media (max-width: 900px) {
+  body { grid-template-columns: 1fr; }
+  .sidebar { display: none; }
+  .log-panel { grid-column: 1; }
+}
