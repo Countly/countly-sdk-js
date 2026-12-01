@@ -2114,10 +2114,12 @@ class CountlyClass {
             this.#consentTimer = null;
         }
         this.#consentTimer = sdkSetTimeout(() => {
-            // this SDK's own features: Countly.features is shared with any other copy of the SDK on the page
+            // this SDK's own features: Countly.features is shared with any other copy of the SDK on the page.
+            // Each as check_consent answers it: while consent is not required every feature is on, so the
+            // server is not told a visitor refused clicks or scrolls when only session_replay was asked for
             var consentMessage = {};
             for (var i = 0; i < featureList.length; i++) {
-                consentMessage[featureList[i]] = this.#consents[featureList[i]].optin === true;
+                consentMessage[featureList[i]] = this.#consentGiven(featureList[i]);
             }
             this.#toRequestQueue({ consent: JSON.stringify(consentMessage) });
             this.#log(logLevelEnums.DEBUG, "Consent update request has been sent to the queue.");
@@ -2379,6 +2381,19 @@ class CountlyClass {
     * @param {string} feature - name of the feature, possible values, "sessions","events","views","scrolls","clicks","forms","crashes","attribution","users" or custom provided through {@link Countly.group_features}
     * @returns {Boolean} true if consent was given for the feature or false if it was not
     */
+    /**
+     * What check_consent answers for a feature, without its log lines: session replay needs its own
+     * consent, every other feature only while consent is required
+     * @param {string} feature - a feature of featureList
+     * @returns {boolean} whether the feature has consent
+     */
+    #consentGiven = (feature) => {
+        if (feature !== featureEnums.SESSION_REPLAY && !this.#SCEnableConsentRequired) {
+            return true;
+        }
+        return !!(this.#consents[feature] && this.#consents[feature].optin);
+    };
+
     check_consent = (feature) => {
         this.#log(logLevelEnums.INFO, "check_consent, Checking if consent is given for specific feature:[" + feature + "]");
         if (feature === featureEnums.SESSION_REPLAY) {

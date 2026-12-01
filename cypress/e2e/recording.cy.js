@@ -179,6 +179,22 @@ describe("Session Replay recording", () => {
         });
     });
 
+    it("with require_consent off, tells the server the session_replay consent and that the other features are on", () => {
+        var uploads = acceptUploads();
+        openPage(uploads, { recording: { keyframeInterval: 2 } }, true);
+        cy.wait(1500);
+        cy.fetch_local_request_queue().then((rq) => {
+            var consents = rq.filter((r) => r.consent).map((r) => JSON.parse(r.consent));
+            expect(consents, "a consent request").to.have.length.of.at.least(1);
+            var last = consents[consents.length - 1];
+            expect(last.session_replay, "session_replay").to.equal(true);
+            // consent is not required: the SDK tracks these, and the server is told so
+            ["sessions", "events", "views", "clicks", "scrolls", "forms", "crashes", "users"].forEach((f) => {
+                expect(last[f], f).to.equal(true);
+            });
+        });
+    });
+
     it("tells the server of the session_replay consent even when another copy of the SDK on the page replaced Countly.features", () => {
         var uploads = acceptUploads();
         openPage(uploads, { recording: { keyframeInterval: 2 } }, false);
