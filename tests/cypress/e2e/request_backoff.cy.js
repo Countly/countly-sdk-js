@@ -1,5 +1,4 @@
 /* eslint-disable require-jsdoc */
-const exp = require("constants");
 var Countly = require("../../../dist/legacy/index.cjs");
 var hp = require("../support/helper");
 
