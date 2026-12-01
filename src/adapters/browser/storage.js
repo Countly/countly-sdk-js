@@ -35,9 +35,9 @@ export function localStorageBackend() {
 
 /**
  * Cookies as a backend, kept for 30 days. Names and values are URI-encoded.
- * `getRawItem` reads a cookie as it is stored, for cookies that another
- * script wrote without this encoding.
- * @returns {{ getItem: Function, setItem: Function, removeItem: Function, keys: Function, getRawItem: Function } | null}
+ * `getRawItem` and `removeRawItem` read and delete a cookie by its name as it
+ * is stored, for cookies that another script wrote without this encoding.
+ * @returns {{ getItem: Function, setItem: Function, removeItem: Function, keys: Function, getRawItem: Function, removeRawItem: Function } | null}
  *   null when the page has no cookie access
  */
 export function cookieBackend() {
@@ -68,6 +68,7 @@ export function cookieBackend() {
       }
       return null;
     },
+    removeRawItem: (k) => { document.cookie = `${k}=; expires=${new Date(0).toUTCString()}; path=/`; },
   };
 }
 
@@ -153,6 +154,7 @@ export function resolveStorageBackend(mode, namespace, logger) {
       .filter((k) => k.indexOf(prefix) === 0)
       .map((k) => k.slice(prefix.length)),
     ...(typeof backend.getRawItem === 'function' ? { getRawItem: (k) => backend.getRawItem(own(k)) } : {}),
+    ...(typeof backend.removeRawItem === 'function' ? { removeRawItem: (k) => backend.removeRawItem(own(k)) } : {}),
   };
 }
 

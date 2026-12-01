@@ -94,6 +94,23 @@ describe('upgrade from countly-sdk-js with storage: "cookie"', () => {
     expect(Countly.get_device_id_type()).toBe(Countly.DeviceIdType.DEVELOPER_SUPPLIED);
   });
 
+  it('deletes the old device ID cookies at clear_stored_id', async () => {
+    oldCookie(`${APP}/cly_id`, 'old-device');
+    oldCookie(`${APP}/cly_id_type`, '0');
+    const inst = init({ clear_stored_id: true });
+    await inst.ready;
+    expect(Countly.get_device_id()).not.toBe('old-device');
+    expect(document.cookie).not.toContain(`${APP}/cly_id=`);
+    expect(document.cookie).not.toContain(`${APP}/cly_id_type=`);
+  });
+
+  it('deletes them under a namespace too', async () => {
+    oldCookie(`shop/${APP}/cly_id`, 'old-device');
+    const inst = init({ namespace: 'shop', clear_stored_id: true });
+    await inst.ready;
+    expect(document.cookie).not.toContain(`shop/${APP}/cly_id=`);
+  });
+
   it('keeps the percent signs of a value that the old SDK wrote as it is', async () => {
     oldCookie(`${APP}/cly_id`, 'old-device');
     oldCookie(`${APP}/cly_remote_configs`, JSON.stringify({ discount: '100%', banner: 'spring%20sale' }));

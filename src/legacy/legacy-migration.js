@@ -66,9 +66,20 @@ const backendOf = (kv) => kv || localStorageBackend();
  * @param {string} key - legacy storage key
  * @returns {string|null} the stored value, null when there is none
  */
-const readLegacy =(store, key) => (typeof store.getRawItem === 'function'
+const readLegacy = (store, key) => (typeof store.getRawItem === 'function'
   ? decodeLegacyCookieValue(store.getRawItem(key))
   : store.getItem(key));
+
+/**
+ * Delete a value of the legacy web SDK's storage: a cookie by its name as that
+ * SDK wrote it, any other storage by its key.
+ * @param {{ removeItem: Function, removeRawItem?: Function }} store
+ * @param {string} key - legacy storage key
+ */
+const removeLegacy = (store, key) => {
+  if (typeof store.removeRawItem === 'function') store.removeRawItem(key);
+  else store.removeItem(key);
+};
 
 /**
  * Upgrade parity: seed the modern device-id storage key from the legacy web
@@ -203,8 +214,8 @@ export function clearLegacyDeviceIdKeys(appKey, namespace, kv) {
   try {
     const store = backendOf(kv);
     if (!store || !appKey) return;
-    store.removeItem(legacyKey(appKey, 'cly_id', namespace));
-    store.removeItem(legacyKey(appKey, 'cly_id_type', namespace));
+    removeLegacy(store, legacyKey(appKey, 'cly_id', namespace));
+    removeLegacy(store, legacyKey(appKey, 'cly_id_type', namespace));
   } catch { /* storage unavailable — nothing to wipe */ }
 }
 
