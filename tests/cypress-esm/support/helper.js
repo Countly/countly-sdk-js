@@ -27,6 +27,7 @@ function haltAndClearStorage(callback) {
         // next test's client rehydrates from empty. cy.clearAllLocalStorage
         // targets AUT origins, not necessarily this frame, so it is insufficient.
         try { window.localStorage.clear(); } catch (e) { /* no localStorage */ }
+        try { window.sessionStorage.clear(); } catch (e) { /* no sessionStorage */ }
     }
     cy.wait(sWait).then(() => {
         cy.clearAllCookies();
@@ -329,8 +330,20 @@ function createFakeRequestHandler(opts = {}) {
     };
 }
 
+/**
+ * What waits to be sent: the requests parked in the shared list while sending fails, then the live queue of the client
+ * @param {String} key - app key, the default test app key if not given
+ * @returns {Array<Object>} the request envelopes, in the order they would be sent
+ */
+function waitingRequests(key) {
+    var shared = JSON.parse(window.localStorage.getItem("countly:" + (key || appKey) + ":queue") || "[]");
+    var live = window.__cly && typeof window.__cly.snapshotQueues === "function" ? window.__cly.snapshotQueues().rq : [];
+    return (Array.isArray(shared) ? shared : []).concat(live);
+}
+
 module.exports = {
     haltAndClearStorage,
+    waitingRequests,
     sWait,
     appKey,
     validateDefaultUtmTags,
