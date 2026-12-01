@@ -65,3 +65,9 @@ Countly.change_app_key('OTHER_APP_KEY');
 Countly.flush_queues();
 Countly.replace_all_app_keys_in_queue_with_current_app_key();
 Countly.remove_different_app_keys_from_queue();
+
+const anyConsent: boolean = Countly.check_any_consent();
+void anyConsent;
+Countly.recordRatingWidgetWithID({ widget_id: 'WIDGET_ID', rating: 4, comment: 'Good', email: 'you@example.com', contactMe: true });
+// @ts-expect-error a rating widget report needs the widget ID
+Countly.recordRatingWidgetWithID({ rating: 4 });

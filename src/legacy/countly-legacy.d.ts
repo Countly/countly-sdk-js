@@ -261,6 +261,12 @@ declare namespace Countly {
   function check_consent(feature: string): boolean;
 
   /**
+   * Check whether consent is given for any feature, for example before a call that needs the device ID
+   * @returns {Boolean} true when at least one feature has consent; always true while consent is not required
+   */
+  function check_any_consent(): boolean;
+
+  /**
    * The names of the features consent can be given for, sorted, for building a consent form
    * without typing the names.
    */
@@ -810,6 +816,27 @@ declare namespace Countly {
         }
       | null
   ): void;
+
+  /**
+   * Report the result of a rating widget that your own interface showed
+   * @param {Object} ratingWidget - the rating widget result
+   * @param {string} ratingWidget.widget_id - ID of the rating widget in the dashboard
+   * @param {number} ratingWidget.rating - the rating, a whole number from 1 to 5; any other value is ignored with a warning
+   * @param {boolean} [ratingWidget.contactMe] - whether the user agreed to be contacted
+   * @param {string} [ratingWidget.platform] - the user's platform
+   * @param {string} [ratingWidget.app_version] - the app version; the app_version init option when not given
+   * @param {string} [ratingWidget.email] - the user's email
+   * @param {string} [ratingWidget.comment] - the user's comment
+   */
+  function recordRatingWidgetWithID(ratingWidget: {
+    widget_id: string;
+    rating: number;
+    contactMe?: boolean;
+    platform?: string;
+    app_version?: string;
+    email?: string;
+    comment?: string;
+  }): void;
 
   /**
    * Feedback interface with convenience methods for feedback widgets:
