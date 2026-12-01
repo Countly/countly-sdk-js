@@ -1,5 +1,6 @@
 import { DeviceIdType, TEMPORARY_ID_VALUE } from '../core/constants.js';
 import { localStorageBackend } from '../adapters/browser/storage.js';
+import { decodeLegacyCookieValue } from './legacy-cookie.js';
 // legacy web's cly_id placeholder === the core constant
 
 // Legacy countly-sdk-js stored the identity under `${appKey}/cly_id` with a
@@ -58,6 +59,18 @@ const decodeQueryPart = (part) => {
 const backendOf = (kv) => kv || localStorageBackend();
 
 /**
+ * A value of the legacy web SDK's storage, read as that SDK reads it: a cookie
+ * as it is stored (a value with the `~cly~` prefix URI-decoded), any other
+ * storage as it is.
+ * @param {{ getItem: Function, getRawItem?: Function }} store
+ * @param {string} key - legacy storage key
+ * @returns {string|null} the stored value, null when there is none
+ */
+const readLegacy =(store, key) => (typeof store.getRawItem === 'function'
+  ? decodeLegacyCookieValue(store.getRawItem(key))
+  : store.getItem(key));
+
+/**
  * Upgrade parity: seed the modern device-id storage key from the legacy web
  * SDK's keys so an upgrading page keeps its identity (SDK Development Guide,
  * Storage: "the stored device ID takes precedence"). Synchronous
@@ -77,13 +90,13 @@ export function seedModernDeviceIdFromLegacy(appKey, namespace, codec, kv) {
     if (!store || !appKey) return;
     const modernKey = `countly:${appKey}:deviceId`;
     if (store.getItem(modernKey) !== null) return;
-    const legacyId = decodeStored(store.getItem(legacyKey(appKey, 'cly_id', namespace)), codec);
+    const legacyId = decodeStored(readLegacy(store, legacyKey(appKey, 'cly_id', namespace)), codec);
     if (legacyId === null || legacyId === '') return;
     if (legacyId === TEMPORARY_ID_VALUE) {
       store.setItem(modernKey, encodeStored(JSON.stringify({ id: TEMPORARY_ID_VALUE, type: DeviceIdType.TEMPORARY_ID }), codec));
       return;
     }
-    const rawType = decodeStored(store.getItem(legacyKey(appKey, 'cly_id_type', namespace)), codec);
+    const rawType = decodeStored(readLegacy(store, legacyKey(appKey, 'cly_id_type', namespace)), codec);
     const legacyType = (rawType !== null ? LEGACY_TYPE_MAP[Number(rawType)] : undefined)
       ?? DeviceIdType.SDK_GENERATED;
     store.setItem(modernKey, encodeStored(JSON.stringify({ id: String(legacyId), type: legacyType }), codec));
@@ -214,7 +227,7 @@ export function seedModernRemoteConfigFromLegacy(appKey, namespace, codec, kv) {
     if (!store || !appKey) return;
     const modernKey = `countly:${appKey}:remote-config`;
     if (store.getItem(modernKey) !== null) return;
-    const raw = decodeStored(store.getItem(legacyKey(appKey, 'cly_remote_configs', namespace)), codec);
+    const raw = decodeStored(readLegacy(store, legacyKey(appKey, 'cly_remote_configs', namespace)), codec);
     if (raw === null || raw === '') return;
     const parsed = JSON.parse(raw);
     if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return;
@@ -240,10 +253,10 @@ export function seedCampaignDataFromLegacy(appKey, namespace, codec, kv) {
     const store = backendOf(kv);
     if (!store || !appKey) return;
     if (store.getItem(`countly:${appKey}:cmp_id`) !== null) return;
-    const legacyId = decodeStored(store.getItem(legacyKey(appKey, 'cly_cmp_id', namespace)), codec);
+    const legacyId = decodeStored(readLegacy(store, legacyKey(appKey, 'cly_cmp_id', namespace)), codec);
     if (legacyId === null || legacyId === '') return;
     store.setItem(`countly:${appKey}:cmp_id`, encodeStored(legacyId, codec));
-    const legacyUid = decodeStored(store.getItem(legacyKey(appKey, 'cly_cmp_uid', namespace)), codec);
+    const legacyUid = decodeStored(readLegacy(store, legacyKey(appKey, 'cly_cmp_uid', namespace)), codec);
     if (legacyUid !== null && legacyUid !== '') {
       store.setItem(`countly:${appKey}:cmp_uid`, encodeStored(legacyUid, codec));
     }
@@ -280,7 +293,7 @@ export function seedModernRequestQueueFromLegacy(appKey, namespace, codec, kv) {
     if (!store || !appKey) return;
     const modernKey = `countly:${appKey}:queue`;
     if (store.getItem(modernKey) !== null) return;
-    const raw = decodeStored(store.getItem(legacyKey(appKey, 'cly_queue', namespace)), codec);
+    const raw = decodeStored(readLegacy(store, legacyKey(appKey, 'cly_queue', namespace)), codec);
     if (raw === null || raw === '') return;
     const arr = JSON.parse(raw);
     if (!Array.isArray(arr) || arr.length === 0) return;
@@ -322,7 +335,7 @@ export function seedModernEventBufferFromLegacy(appKey, namespace, codec, kv) {
     if (!store || !appKey) return;
     const modernKey = `countly:${appKey}:eventQueue`;
     if (store.getItem(modernKey) !== null) return;
-    const raw = decodeStored(store.getItem(legacyKey(appKey, 'cly_event', namespace)), codec);
+    const raw = decodeStored(readLegacy(store, legacyKey(appKey, 'cly_event', namespace)), codec);
     if (raw === null || raw === '') return;
     const arr = JSON.parse(raw);
     if (!Array.isArray(arr) || arr.length === 0) return;
@@ -396,7 +409,7 @@ export function seedModernOptOutFromLegacy(appKey, namespace, codec, kv) {
     if (!store || !appKey) return;
     const modernKey = `countly:${appKey}:optout`;
     if (store.getItem(modernKey) !== null) return;
-    const raw = decodeStored(store.getItem(legacyKey(appKey, 'cly_ignore', namespace)), codec);
+    const raw = decodeStored(readLegacy(store, legacyKey(appKey, 'cly_ignore', namespace)), codec);
     if (raw === null || raw === '') return;
     let legacyValue = raw;
     try { legacyValue = JSON.parse(raw); } catch { /* a bare string is judged as-is */ }

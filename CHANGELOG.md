@@ -51,7 +51,10 @@ you switch packages, and what you should expect to behave differently.
   (`cly_queue`), buffered events (`cly_event`), the cached remote config
   (`cly_remote_configs`) and campaign data are adopted into the new storage
   keys `countly:<app_key>:*`. Migration is keyed by `app_key`, runs once, and
-  leaves the legacy keys in place, so downgrading is possible. A stored
+  leaves the legacy keys in place, so downgrading is possible. With
+  `storage: 'cookie'`, the old cookies are read as the old SDK wrote them: a
+  value stays as it is (a device id such as `user%40example.com` keeps its
+  `%40`), and a value it wrote with the `~cly~` prefix is decoded. A stored
   temporary id (`[CLY]_temp_id`) resumes offline mode. A visitor who called
   `opt_out()` under the old SDK (`cly_ignore`) stays opted out. The live
   session cookie is not carried over: a session in progress at upgrade time is

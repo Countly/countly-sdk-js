@@ -78,6 +78,21 @@ describe('legacy storage (_internals.*ValueFromStorage parity)', () => {
       s.removeValueFromStorage('key');
       expect(s.getValueFromStorage('key')).toBeNull();
     });
+
+    it('keeps a value with a semicolon, written with the ~cly~ prefix as countly-sdk-js writes it', () => {
+      const s = createLegacyStorage();
+      s.configure({ appKey: APP, mode: 'cookie' });
+      s.setValueInStorage('key', 'a;b');
+      expect(cookieHas(`${APP}/key`, '~cly~a%3Bb')).toBe(true);
+      expect(s.getValueFromStorage('key')).toBe('a;b');
+    });
+
+    it('reads a value that countly-sdk-js wrote with the ~cly~ prefix', () => {
+      document.cookie = `${APP}/key=~cly~${encodeURIComponent(' padded ')}; path=/`;
+      const s = createLegacyStorage();
+      s.configure({ appKey: APP, mode: 'cookie' });
+      expect(s.getValueFromStorage('key')).toBe(' padded ');
+    });
   });
 
   describe('none mode (disabled)', () => {
