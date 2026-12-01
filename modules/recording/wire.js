@@ -20,7 +20,8 @@ import * as zoneFree from "./zone-free.js";
 
 var VERSION = "0.1.0";
 var MAX_NODES = 1500;
-var MAX_TEXT = 300;
+// a whole paragraph: a replay that cut text at a few hundred characters ended answers and posts mid-word
+var MAX_TEXT = 2000;
 // How far beyond the viewport the scene reaches, in viewports: enough to scroll without gaps.
 var BAND = 1.5;
 

@@ -573,6 +573,28 @@ describe("Session Replay recording", () => {
             });
         });
 
+        it("keeps a paragraph whole, up to 2000 characters", () => {
+            var uploads = acceptUploads();
+            openPage(uploads, { recording: { keyframeInterval: 2 } }, true);
+            cy.window().its("Countly.recording").invoke("status").its("buffering").should("equal", true);
+            var long = "Enterprise is priced per deployment. ".repeat(30).trim();
+            var longer = "x".repeat(2500);
+            cy.window().then((win) => {
+                [long, longer].forEach((text) => {
+                    var p = win.document.createElement("p");
+                    p.textContent = text;
+                    win.document.body.appendChild(p);
+                });
+            });
+            cy.wait(2500);
+            sealedNodes().then((nodes) => {
+                var shown = texts(nodes);
+                expect(long.length, "the paragraph's length").to.be.above(1000);
+                expect(shown, "a 1100-character paragraph, whole").to.include(long);
+                expect(shown, "a longer one, cut at 2000").to.include("x".repeat(2000));
+            });
+        });
+
         it("keeps a text's font stack, so a site's own webfont still replays in its kind of face", () => {
             var uploads = acceptUploads();
             openPage(uploads, { recording: { keyframeInterval: 2 } }, true);
