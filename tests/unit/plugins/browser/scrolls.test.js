@@ -4,7 +4,6 @@ import { freezeTime } from '../../../../src/testing/freeze-time.js';
 import { events } from '../../../../src/plugins/events/index.js';
 import { scrolls } from '../../../../src/plugins/browser/scrolls/index.js';
 import { views } from '../../../../src/plugins/views/index.js';
-import { BusEvent } from '../../../../src/core/constants.js';
 
 beforeEach(() => freezeTime(1716800000000));
 afterEach(() => vi.useRealTimers());

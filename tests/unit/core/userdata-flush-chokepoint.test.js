@@ -1,5 +1,5 @@
-import { describe, it, expect, vi } from 'vitest';
-import { createTestClient, inspectRequests } from '../../../src/testing/index.js';
+import { describe, it, expect } from 'vitest';
+import { createTestClient } from '../../../src/testing/index.js';
 
 // A tap plugin that registers a recording flusher and exposes the two enqueue
 // primitives so the test can drive them directly.

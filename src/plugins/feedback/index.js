@@ -135,7 +135,6 @@ export function feedback(opts = {}) {
       };
 
       let currentWrapper = null;
-      let currentIframe  = null;
       let currentCallbacks = null;
       let loadTimer = null;
       const LOAD_TIMEOUT_MS = 60000;
@@ -174,7 +173,6 @@ export function feedback(opts = {}) {
         const csbg = document.getElementById('csbg');
         if (csbg && csbg.parentNode) csbg.parentNode.removeChild(csbg);
         currentWrapper = null;
-        currentIframe = null;
       };
 
       const interpretFeedbackWidgetMessage = (messageEvent, wrapper, iframe) => {
@@ -355,7 +353,6 @@ export function feedback(opts = {}) {
           wrapper.appendChild(iframe);
 
           currentWrapper = wrapper;
-          currentIframe = iframe;
           currentCallbacks = callbacks || null;
           if (loadTimer) sdkClearTimeout(loadTimer);
           loadTimer = sdkSetTimeout(() => {
