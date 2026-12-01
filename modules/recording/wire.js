@@ -7,8 +7,12 @@
 //   upsert = [id, parent, kind, x, y, w, h, style, text, flags]
 //     kind:  0 surface, 1 text, 2 button, 3 field, 4 image, 5 media, 6 blocked, 7 frame
 //     x, y:  page coordinates (fixed elements: viewport coordinates, flag 1)
-//     style: index into styles: [background, color, border, radius, fontSize, fontWeight, fontFamily, textAlign, opacity, shadow]
+//     style: index into styles: [background, color, border, radius, fontSize, fontWeight, fontFamily, textAlign, opacity, shadow, lineHeight]
+//            (lineHeight was added later: a player reads ten or eleven fields)
 //     text:  visible text, masked on the device when the privacy rules say so (null when none)
+//     An element whose own text does not start at its box's corner (padding, a child block on the
+//     first line, centred text) gets that text as a text node (kind 1) of its own, child of the
+//     element, placed on the text's line boxes; the element then carries no text.
 //     flags: 1 fixed, 2 text masked, 4 field (value never recorded), 8 checked
 // The format's renderer is in the Countly dashboard (session-replays plugin).
 
@@ -46,6 +50,66 @@ function ownText(el) {
         }
     }
     return text.replace(/\s+/g, " ").trim().slice(0, MAX_TEXT);
+}
+
+/**
+ * Where an element's own text sits: the line boxes of its direct text nodes, in viewport
+ * coordinates, clipped to the element when it clips its content. A text node's client rects
+ * are its glyph boxes; a line box is taller by the line height's leading, half above, half below.
+ * @param {Element} el - element
+ * @param {DOMRect} rect - the element's box
+ * @param {CSSStyleDeclaration} style - its computed style
+ * @param {Range} range - a range to measure with
+ * @returns {Object|null} {left, top, right, bottom}, or null when the text has no box
+ */
+function textBox(el, rect, style, range) {
+    var left = Infinity;
+    var top = Infinity;
+    var right = -Infinity;
+    var bottom = -Infinity;
+    var firstHeight = 0;
+    var lastHeight = 0;
+    for (var child = el.firstChild; child; child = child.nextSibling) {
+        if (child.nodeType !== 3 || !/\S/.test(child.nodeValue)) {
+            continue;
+        }
+        range.selectNodeContents(child);
+        var rects = range.getClientRects();
+        for (var i = 0; i < rects.length; i++) {
+            var r = rects[i];
+            if (!r.width || !r.height) {
+                continue;
+            }
+            if (r.top < top) {
+                top = r.top;
+                firstHeight = r.height;
+            }
+            if (r.bottom > bottom) {
+                bottom = r.bottom;
+                lastHeight = r.height;
+            }
+            left = Math.min(left, r.left);
+            right = Math.max(right, r.right);
+        }
+    }
+    if (left === Infinity) {
+        return null;
+    }
+    var lineHeight = parseFloat(style.lineHeight);
+    if (lineHeight > 0) {
+        top -= Math.max(0, (lineHeight - firstHeight) / 2);
+        bottom += Math.max(0, (lineHeight - lastHeight) / 2);
+    }
+    if (style.overflowX !== "visible" || style.overflowY !== "visible") {
+        left = Math.max(left, rect.left);
+        top = Math.max(top, rect.top);
+        right = Math.min(right, rect.right);
+        bottom = Math.min(bottom, rect.bottom);
+        if (right <= left || bottom <= top) {
+            return null;
+        }
+    }
+    return { left: left, top: top, right: right, bottom: bottom };
 }
 
 /**
@@ -105,6 +169,8 @@ function createWireRecorder(options) {
     var privacy = (options && options.privacy) || {};
     var clock = (options && options.clock) || Date.now;
     var ids = new WeakMap();
+    // an element's text, when it is drawn as a node of its own
+    var textIds = new WeakMap();
     var nextId = 1;
     var previous = new Map();
     var sink = null;
@@ -127,6 +193,19 @@ function createWireRecorder(options) {
     }
 
     /**
+     * @param {Element} el - element
+     * @returns {number} the stable scene id of its text node
+     */
+    function textIdOf(el) {
+        var id = textIds.get(el);
+        if (!id) {
+            id = nextId++;
+            textIds.set(el, id);
+        }
+        return id;
+    }
+
+    /**
      * Read the visible scene: significant elements in the viewport band, in DOM (paint) order.
      * @returns {Map} id -> upsert tuple without the style index resolved (style is a string key)
      */
@@ -139,6 +218,7 @@ function createWireRecorder(options) {
         var bottom = vh * (1 + BAND);
         var maskAll = !!privacy.maskAllText;
         var count = 0;
+        var range = document.createRange();
 
         /**
          * @param {Element} el - element to visit
@@ -165,7 +245,9 @@ function createWireRecorder(options) {
             var nowMasked = masked || (classList && classList.contains("cly-mask"));
             var inBand = rect.bottom >= top && rect.top <= bottom && rect.width > 0 && rect.height > 0;
             var kind = blocked ? KIND.BLOCKED : kindOf(el);
-            var text = kind === KIND.FIELD || blocked ? "" : ownText(el);
+            // a closed <details> shows its summary only: the rest is laid out but not painted
+            var closedDetails = tag === "DETAILS" && !el.open;
+            var text = kind === KIND.FIELD || blocked || closedDetails ? "" : ownText(el);
             // an input button's label is its value, which the page sets, not the user
             if (kind === KIND.BUTTON && el.tagName === "INPUT" && !text) {
                 text = String(el.value || "").replace(/\s+/g, " ").trim().slice(0, MAX_TEXT);
@@ -200,26 +282,58 @@ function createWireRecorder(options) {
                         flags |= FLAG.CHECKED;
                     }
                 }
+                var font = fontStack(style.fontFamily);
                 var styleKey = [
                     style.backgroundColor, style.color,
                     style.borderTopWidth !== "0px" ? style.borderTopWidth + " " + style.borderTopStyle + " " + style.borderTopColor : "",
-                    style.borderTopLeftRadius, style.fontSize, style.fontWeight, fontStack(style.fontFamily), style.textAlign,
-                    style.opacity, style.boxShadow === "none" ? "" : "1"
+                    style.borderTopLeftRadius, style.fontSize, style.fontWeight, font, style.textAlign,
+                    style.opacity, style.boxShadow === "none" ? "" : "1", style.lineHeight
                 ];
+                var offsetX = isFixed ? 0 : scrollX;
+                var offsetY = isFixed ? 0 : scrollY;
+                // a text that does not start at the box's corner is drawn where it is, as a node of its own
+                var textAt = null;
+                if (shown && kind === KIND.SURFACE) {
+                    var box = textBox(el, rect, style, range);
+                    if (box && (Math.abs(box.left - rect.left) > 4 || Math.abs(box.top - rect.top) > 4)) {
+                        textAt = box;
+                    }
+                }
                 scene.set(id, [
                     id, parentId, kind,
-                    Math.round(rect.left + (isFixed ? 0 : scrollX)),
-                    Math.round(rect.top + (isFixed ? 0 : scrollY)),
+                    Math.round(rect.left + offsetX),
+                    Math.round(rect.top + offsetY),
                     Math.round(rect.width), Math.round(rect.height),
-                    styleKey, shown, flags
+                    styleKey, textAt ? null : shown, textAt ? flags & ~FLAG.MASKED : flags
                 ]);
+                if (textAt) {
+                    var textId = textIdOf(el);
+                    scene.set(textId, [
+                        textId, id, KIND.TEXT,
+                        Math.round(textAt.left + offsetX),
+                        Math.round(textAt.top + offsetY),
+                        // a little room: the viewer's fallback font may run wider than the page's own
+                        Math.ceil(textAt.right - textAt.left) + 2,
+                        Math.ceil(textAt.bottom - textAt.top) + Math.ceil(parseFloat(style.fontSize) / 4 || 0),
+                        ["rgba(0, 0, 0, 0)", style.color, "", "0px", style.fontSize, style.fontWeight, font, style.textAlign, style.opacity, "", style.lineHeight],
+                        shown, flags & (FLAG.FIXED | FLAG.MASKED)
+                    ]);
+                    count++;
+                }
                 count++;
             }
             if (blocked || kind === KIND.FIELD || kind === KIND.IMAGE || kind === KIND.MEDIA || kind === KIND.FRAME) {
                 return;
             }
+            // contents that are laid out but not painted
+            if (style.contentVisibility === "hidden") {
+                return;
+            }
             // elements far outside the band can still have visible (e.g. fixed) children
             for (var child = el.firstElementChild; child; child = child.nextElementSibling) {
+                if (closedDetails && child.tagName !== "SUMMARY") {
+                    continue;
+                }
                 visit(child, id, nowMasked || maskAll, isFixed);
             }
         }

@@ -446,6 +446,91 @@ describe("Session Replay recording", () => {
     });
 
     describe("the scene", () => {
+        /**
+         * The nodes of the chunks the buffer's mirror keeps, each as its last frame drew it.
+         * @returns {Cypress.Chainable<Map>} id -> {id, parent, kind, x, y, w, h, style, text, flags}
+         */
+        function sealedNodes() {
+            return cy.window().then((win) => new Cypress.Promise((resolve) => {
+                var req = win.indexedDB.open("countly_recordings");
+                req.onsuccess = () => {
+                    var all = req.result.transaction("buffer").objectStore("buffer").getAll();
+                    all.onsuccess = () => {
+                        req.result.close();
+                        resolve(all.result);
+                    };
+                };
+            })).then((rows) => {
+                var nodes = new Map();
+                rows.sort((a, b) => a.t0 - b.t0).forEach((row) => {
+                    var data = row.chunk.data;
+                    data.frames.forEach((frame) => {
+                        frame[5].forEach((id) => nodes.delete(id));
+                        frame[4].forEach((n) => nodes.set(n[0], { id: n[0], parent: n[1], kind: n[2], x: n[3], y: n[4], w: n[5], h: n[6], style: data.styles[n[7]], text: n[8], flags: n[9] }));
+                    });
+                });
+                return nodes;
+            });
+        }
+        const texts = (nodes) => [...nodes.values()].map((n) => n.text).filter(Boolean);
+
+        it("draws a closed <details> as its summary only, and what it holds once it opens", () => {
+            var uploads = acceptUploads();
+            openPage(uploads, { recording: { keyframeInterval: 2 } }, true);
+            cy.window().its("Countly.recording").invoke("status").its("buffering").should("equal", true);
+            cy.window().then((win) => {
+                var details = win.document.createElement("details");
+                details.id = "faq";
+                details.innerHTML = "<summary>How is Enterprise priced?</summary><p>Per deployment, billed annually.</p>";
+                win.document.body.appendChild(details);
+            });
+            cy.wait(2500);
+            sealedNodes().then((nodes) => {
+                expect(texts(nodes)).to.include("How is Enterprise priced?");
+                expect(texts(nodes), "a closed answer is not drawn").not.to.include("Per deployment, billed annually.");
+            });
+            cy.window().then((win) => {
+                win.document.getElementById("faq").open = true;
+            });
+            cy.wait(2500);
+            sealedNodes().then((nodes) => {
+                expect(texts(nodes), "the answer, once open").to.include("Per deployment, billed annually.");
+            });
+        });
+
+        it("draws a text where it is: past the padding, under a block on its first line, with its line height", () => {
+            var uploads = acceptUploads();
+            openPage(uploads, { recording: { keyframeInterval: 2 } }, true);
+            cy.window().its("Countly.recording").invoke("status").its("buffering").should("equal", true);
+            cy.window().then((win) => {
+                var h = win.document.createElement("h1");
+                h.style.cssText = "padding: 24px; margin: 0; font-size: 32px; line-height: 40px; background: #111; color: #eee";
+                h.innerHTML = "<span style=\"display: block\">Countly.</span>Product intelligence";
+                win.document.body.appendChild(h);
+                var p = win.document.createElement("p");
+                p.style.cssText = "margin: 0; font-size: 16px";
+                p.textContent = "Plain paragraph";
+                win.document.body.appendChild(p);
+            });
+            cy.wait(2500);
+            sealedNodes().then((nodes) => {
+                var all = [...nodes.values()];
+                var block = all.find((n) => n.text === "Countly.");
+                var text = all.find((n) => n.text === "Product intelligence");
+                var heading = nodes.get(text.parent);
+                expect(text.kind, "a text node of its own").to.equal(1);
+                expect(heading.text, "the heading itself carries no text").to.equal(null);
+                expect(text.x, "past the padding").to.be.within(heading.x + 22, heading.x + 26);
+                expect(text.y, "on the second line, under the block").to.be.within(block.y + block.h - 1, block.y + block.h + 1);
+                expect(text.h, "one line box and a little room").to.be.within(40, 50);
+                expect(text.style[10], "the line height").to.equal("40px");
+                expect(text.style[0], "no background of its own").to.equal("rgba(0, 0, 0, 0)");
+                // a text at its box's corner stays in its element
+                var plain = all.find((n) => n.text === "Plain paragraph");
+                expect(plain.kind).to.equal(0);
+            });
+        });
+
         it("keeps a text's font stack, so a site's own webfont still replays in its kind of face", () => {
             var uploads = acceptUploads();
             openPage(uploads, { recording: { keyframeInterval: 2 } }, true);
