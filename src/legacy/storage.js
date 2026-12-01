@@ -19,6 +19,7 @@
  */
 
 import { defaultSerialize, defaultDeserialize } from './legacy-config.js';
+import { encodeLegacyCookieValue, decodeLegacyCookieValue } from './legacy-cookie.js';
 
 /**
  * Build the legacy storage accessor surface. State (app key / namespace /
@@ -61,7 +62,7 @@ export function createLegacyStorage() {
       let cookie = cookieArray[i];
       while (cookie.charAt(0) === ' ') cookie = cookie.substring(1, cookie.length);
       if (cookie.indexOf(cookieID) === 0) {
-        return cookie.substring(cookieID.length, cookie.length);
+        return decodeLegacyCookieValue(cookie.substring(cookieID.length, cookie.length));
       }
     }
     return null;
@@ -72,7 +73,7 @@ export function createLegacyStorage() {
     const date = new Date();
     date.setTime(date.getTime() + (exp * 24 * 60 * 60 * 1000));
     const expires = '; expires=' + date.toGMTString();
-    document.cookie = cookieKey + '=' + cookieVal + expires + '; path=/';
+    document.cookie = cookieKey + '=' + encodeLegacyCookieValue(cookieVal) + expires + '; path=/';
   };
 
   return {
