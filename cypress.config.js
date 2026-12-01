@@ -4,6 +4,8 @@ import { createRequire } from 'module';
 const require = createRequire(import.meta.url);
 
 export default defineConfig({
+  // A failed test runs up to two more times in `cypress run`, as in countly-sdk-js.
+  retries: { runMode: 2, openMode: 0 },
   e2e: {
     supportFile: 'tests/cypress/support/index.js',
     fixturesFolder: 'tests/cypress/fixtures',

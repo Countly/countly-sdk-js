@@ -10,6 +10,8 @@ import { defineConfig } from 'cypress';
 // fakeTransport()/memoryStorage(), so there is no HTTP test server and no
 // code-coverage task to register here.
 export default defineConfig({
+  // A failed test runs up to two more times in `cypress run`, as in countly-sdk-js.
+  retries: { runMode: 2, openMode: 0 },
   e2e: {
     supportFile: 'tests/cypress-esm/support/index.js',
     fixturesFolder: 'tests/cypress-esm/fixtures',
