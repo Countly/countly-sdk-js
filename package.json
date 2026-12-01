@@ -89,6 +89,7 @@
     "test": "vitest run",
     "test:watch": "vitest",
     "test:cov": "vitest run --coverage",
+    "requests:update": "node scripts/requests-update.mjs",
     "test:e2e": "cypress run --config-file cypress.config.js",
     "cypress:open": "cypress open --config-file cypress.config.js",
     "prepare:cypress": "cypress install",
