@@ -504,6 +504,7 @@ describe("Session Replay recording", () => {
             cy.window().its("Countly.recording").invoke("status").its("buffering").should("equal", true);
             cy.window().then((win) => {
                 var h = win.document.createElement("h1");
+                h.id = "mixed";
                 h.style.cssText = "padding: 24px; margin: 0; font-size: 32px; line-height: 40px; background: #111; color: #eee";
                 h.innerHTML = "<span style=\"display: block\">Countly.</span>Product intelligence";
                 win.document.body.appendChild(h);
@@ -511,6 +512,11 @@ describe("Session Replay recording", () => {
                 p.style.cssText = "margin: 0; font-size: 16px";
                 p.textContent = "Plain paragraph";
                 win.document.body.appendChild(p);
+                var c = win.document.createElement("h2");
+                c.id = "centred";
+                c.style.cssText = "margin: 0; width: 600px; text-align: center; font-size: 20px; line-height: 24px";
+                c.textContent = "Centred title";
+                win.document.body.appendChild(c);
             });
             cy.wait(2500);
             sealedNodes().then((nodes) => {
@@ -522,12 +528,30 @@ describe("Session Replay recording", () => {
                 expect(heading.text, "the heading itself carries no text").to.equal(null);
                 expect(text.x, "past the padding").to.be.within(heading.x + 22, heading.x + 26);
                 expect(text.y, "on the second line, under the block").to.be.within(block.y + block.h - 1, block.y + block.h + 1);
-                expect(text.h, "one line box and a little room").to.be.within(40, 50);
+                // room for a wider fallback font: a fifth more width, and a line more height
+                expect(text.h, "one line box and a line of room").to.be.within(80, 82);
                 expect(text.style[10], "the line height").to.equal("40px");
                 expect(text.style[0], "no background of its own").to.equal("rgba(0, 0, 0, 0)");
+            });
+            cy.window().then((win) => {
+                // the text's own width in the page
+                var range = win.document.createRange();
+                range.selectNodeContents(win.document.getElementById("mixed").lastChild);
+                return range.getBoundingClientRect().width;
+            }).then((width) => sealedNodes().then((nodes) => {
+                var text = [...nodes.values()].find((n) => n.text === "Product intelligence");
+                expect(text.w, "the text's width, a fifth more and 6 px").to.be.within(Math.ceil(width) + Math.ceil(width * 0.2) + 5, Math.ceil(width) + Math.ceil(width * 0.2) + 7);
+            }));
+            sealedNodes().then((nodes) => {
+                var all = [...nodes.values()];
                 // a text at its box's corner stays in its element
                 var plain = all.find((n) => n.text === "Plain paragraph");
                 expect(plain.kind).to.equal(0);
+                // centred text grows to both sides, so its middle stays the page's
+                var centred = all.find((n) => n.text === "Centred title");
+                var title = nodes.get(centred.parent);
+                expect(centred.kind).to.equal(1);
+                expect(centred.x + centred.w / 2, "the text's middle").to.be.within(title.x + title.w / 2 - 2, title.x + title.w / 2 + 2);
             });
         });
 

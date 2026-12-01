@@ -308,13 +308,21 @@ function createWireRecorder(options) {
                 ]);
                 if (textAt) {
                     var textId = textIdOf(el);
+                    // room for the viewer's font: the page's own webfont is not where the replay is
+                    // watched, and a fallback running wider would wrap a line and lose its end. The
+                    // node draws nothing outside its text, so the room is free; the text keeps its
+                    // place by growing away from its alignment.
+                    var textWidth = textAt.right - textAt.left;
+                    var room = Math.ceil(textWidth * 0.2) + 6;
+                    var align = style.textAlign;
+                    var shift = align === "center" ? room / 2 : (align === "right" || align === "end" ? room : 0);
+                    var lineRoom = parseFloat(style.lineHeight) || (parseFloat(style.fontSize) * 1.25) || 0;
                     scene.set(textId, [
                         textId, id, KIND.TEXT,
-                        Math.round(textAt.left + offsetX),
+                        Math.round(textAt.left + offsetX - shift),
                         Math.round(textAt.top + offsetY),
-                        // a little room: the viewer's fallback font may run wider than the page's own
-                        Math.ceil(textAt.right - textAt.left) + 2,
-                        Math.ceil(textAt.bottom - textAt.top) + Math.ceil(parseFloat(style.fontSize) / 4 || 0),
+                        Math.ceil(textWidth) + room,
+                        Math.ceil(textAt.bottom - textAt.top + lineRoom),
                         ["rgba(0, 0, 0, 0)", style.color, "", "0px", style.fontSize, style.fontWeight, font, style.textAlign, style.opacity, "", style.lineHeight],
                         shown, flags & (FLAG.FIXED | FLAG.MASKED)
                     ]);
