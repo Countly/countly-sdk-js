@@ -105,7 +105,8 @@ jobs:
   e2e:
     name: Cypress ${{ matrix.suite }} (${{ matrix.browser }})
     runs-on: ubuntu-24.04
-    timeout-minutes: 45
+    # a failed test runs 3 times, so a run with many failures takes well over an hour
+    timeout-minutes: 120
     permissions:
       contents: read
       checks: write
