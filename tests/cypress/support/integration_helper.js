@@ -1,7 +1,4 @@
 /* eslint-disable no-unused-vars */
-// Ported verbatim from countly-sdk-js cypress/support/integration_helper.js
-// (storage_change.cy.js imports triggerStorageChange; integration specs use
-// queryExtractor).
 
 /**
  *  Extracts the query from url and returns an object with config values

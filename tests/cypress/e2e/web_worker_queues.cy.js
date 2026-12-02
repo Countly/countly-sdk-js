@@ -31,4 +31,25 @@ describe("Web Worker Local Queue Tests", () => {
             cy.check_session(requestQueue[1], 0, false, false, false);
         });
     });
+    it("Does not record a failed immediate request for the health check", () => {
+        let myWorker;
+        let health;
+        cy.intercept("POST", "https://your.domain.count.ly/i", { statusCode: 200, body: "{\"result\":\"Success\"}" });
+        // the server configuration request at start fails
+        cy.intercept("POST", "https://your.domain.count.ly/o/sdk", { statusCode: 503, body: "{\"result\":\"Service Unavailable\"}" }).as("serverConfig").then(() => {
+            myWorker = new Worker("../../test_workers/worker_for_test.js", { type: "module" });
+            myWorker.onmessage = function(e) {
+                health = e.data;
+                myWorker.terminate();
+            };
+        });
+        cy.wait("@serverConfig");
+        cy.wait(1000).then(() => {
+            myWorker.postMessage({ data: "health", type: "hc" });
+        });
+        cy.wait(1000).then(() => {
+            // only queued requests the server refused fill in the status code and message
+            expect(health).to.deep.equal({ sc: -1, em: "" });
+        });
+    });
 });

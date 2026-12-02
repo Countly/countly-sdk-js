@@ -12,6 +12,8 @@ export {
   getUserAgentClientHints,
 } from '../../src/adapters/browser/user-agent.js';
 
+export { gzipRequestBody } from '../../src/adapters/shared/gzip-body.js';
+
 /**
  * SHA-256 checksum of `data + salt`, UPPERCASE hex — matching the web SDK's
  * wire format (and the new SDK's checksum256).

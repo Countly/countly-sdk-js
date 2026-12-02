@@ -105,7 +105,7 @@ describe("View with utm and referrer tests ", () => {
                 const custom = JSON.parse(rq[0].user_details).custom;
                 hp.validateDefaultUtmTags(custom, undefined, undefined, undefined, undefined, undefined);
                 expect(custom.utm_aa).to.eq("hehe");
-                expect(custom.utm_bb).to.eq(null);
+                expect(custom.utm_bb).to.eq("");
             });
         });
     });
@@ -218,6 +218,10 @@ describe("View with utm and referrer tests ", () => {
     // then we check if the referrer is recorded correctly
     // also we verify utms are recorded properly too
     it("Check if referrer is recorded correctly", () => {
+        // the instances the test above used would hand their queues over when the page's own instance sets the device ID, as another tab does
+        if (Countly.halt !== undefined) {
+            Countly.halt();
+        }
         cy.visit("./tests/cypress/fixtures/referrer.html", {
             onBeforeLoad(win) {
                 Object.defineProperty(win.document, "referrer", {

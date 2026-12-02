@@ -12,7 +12,7 @@ const lWait = 10000;
 function haltAndClearStorage(callback) {
     if (Countly.halt !== undefined) {
         Countly.halt();
-        Countly._internals.closeContent();   // remove a lingering content iframe (legacy harness parity)
+        Countly._internals.closeContent();
     }
     cy.wait(sWait).then(() => {
         cy.clearAllLocalStorage();
@@ -39,7 +39,7 @@ function waitForContentZone(entered, what) {
 }
 
 /**
- * What waits to be sent: the requests left in the shared storage, as while sending fails, then what the tab keeps
+ * what waits to be sent: the requests left in the shared storage, as while sending fails, then what the tab keeps
  * @param {String} key - app key, the default test app key if not given
  * @returns {Object} the tab's event queue and the waiting requests, in the order they would be sent
  */
@@ -289,8 +289,8 @@ function testNormalFlowInt(rq, viewName, countlyAppKey) {
     // 9 - Session duration check
     expect(rq[8].session_duration).to.equal(30);
     
-    // 10 - End session duration check
-    expect(rq[9].session_duration).to.equal(0);
+    // 10 - End session duration check, begin and end can fall on either side of a clock second
+    expect(rq[9].session_duration).to.be.within(0, 1);
     
     // 11 - View event end
     const eleventhRequest = JSON.parse(rq[10].events);
@@ -409,33 +409,32 @@ function testNormalFlow(rq, viewName, countlyAppKey) {
  * @param {*} content - utm_content
  */
 function validateDefaultUtmTags(aq, source, medium, campaign, term, content) {
-    const cleared = (value) => (value === "" ? null : value);
     if (typeof source === "string") {
-        expect(aq.utm_source).to.eq(cleared(source));
+        expect(aq.utm_source).to.eq(source);
     }
     else {
         expect(aq.utm_source).to.not.exist;
     }
     if (typeof medium === "string") {
-        expect(aq.utm_medium).to.eq(cleared(medium));
+        expect(aq.utm_medium).to.eq(medium);
     }
     else {
         expect(aq.utm_medium).to.not.exist;
     }
     if (typeof campaign === "string") {
-        expect(aq.utm_campaign).to.eq(cleared(campaign));
+        expect(aq.utm_campaign).to.eq(campaign);
     }
     else {
         expect(aq.utm_campaign).to.not.exist;
     }
     if (typeof term === "string") {
-        expect(aq.utm_term).to.eq(cleared(term));
+        expect(aq.utm_term).to.eq(term);
     }
     else {
         expect(aq.utm_term).to.not.exist;
     }
     if (typeof content === "string") {
-        expect(aq.utm_content).to.eq(cleared(content));
+        expect(aq.utm_content).to.eq(content);
     }
     else {
         expect(aq.utm_content).to.not.exist;
@@ -453,7 +452,7 @@ function check_commons(paramsObject) {
     expect(paramsObject.dow).to.be.within(0, 7);
     expect(paramsObject.app_key).to.equal(appKey);
     expect(paramsObject.device_id).to.be.ok;
-    expect(paramsObject.sdk_name).to.equal("countly-sdk-javascript");
+    expect(paramsObject.sdk_name).to.equal("javascript_native_web");
     expect(paramsObject.sdk_version).to.be.ok;
     expect(paramsObject.t).to.be.within(0, 3);
     expect(paramsObject.av).to.equal(0); // av is 0 as we parsed parsable things

@@ -31,46 +31,6 @@ function initMain(beat, time, test_mode, backoff, sc) {
     });
 }
 
-/**
- * Condition-based wait for the persisted request queue to drain to exactly
- * `expected` entries, polling up to `maxWaitMs` before asserting.
- *
- * ROOT CAUSE of the flaky "expected 1 to equal 0" these cases hit: the queue
- * drains through a SINGLE in-flight slot (request-queue `inFlight`). In phase 1
- * the server delay is 11 s; a phase-1 request whose 11 s response straddles the
- * phase boundary keeps `inFlight` occupied, so `drainOnce` no-ops (NOT backoff,
- * NOT the fail-cooldown — instrumentation confirmed both gates stay false; the
- * sole blocker is the in-flight slot) until that ~11 s response completes. The
- * phase-2 `test_2` request therefore can sit queued for up to ~11 s before it
- * gets a drain tick. A bare `cy.wait(7000)` then a single read is SHORTER than
- * that worst case, so it intermittently observes 1.
- *
- * Polling for the real condition with a window comfortably larger than the
- * 11 s in-flight straddle removes the race WITHOUT relaxing the assertion: the
- * request DOES drain once the slot frees, and if it genuinely never drains the
- * poll exhausts and the final expect() still fails. The timeout is sized to
- * the KNOWN 11 s in-flight duration, not guessed.
- *
- * @param {number} expected - target queue length (0 for the drain cases)
- * @param {number} [maxWaitMs] - upper bound on the polling window; default
- *   18 s comfortably exceeds the 11 s worst-case in-flight straddle.
- */
-function waitForQueueLength(expected, maxWaitMs) {
-    maxWaitMs = (typeof maxWaitMs === "number") ? maxWaitMs : 18000;
-    const step = 500;
-    const poll = (remaining) => {
-        cy.fetch_local_request_queue().then((rq) => {
-            if (rq.length === expected || remaining <= 0) {
-                cy.log("Request Queue: " + JSON.stringify(rq));
-                expect(rq.length).to.equal(expected);
-                return;
-            }
-            cy.wait(step).then(() => poll(remaining - step));
-        });
-    };
-    poll(maxWaitMs);
-}
-
 describe("Request Back-off Mechanism Tests", () => {
     beforeEach(() => {
         cy.wait(1000);
@@ -82,9 +42,11 @@ describe("Request Back-off Mechanism Tests", () => {
     it("1_Basic test checking server works", () => {
         hp.haltAndClearStorage(() => {
             cy.task("setResponseDelay", 0);
-            cy.task("startServer");
-            initMain();
-            Countly.add_event({key: "test_1"});
+            // the SDK starts sending as soon as it is initialized, so the server has to be up first
+            cy.task("startServer").then(() => {
+                initMain();
+                Countly.add_event({key: "test_1"});
+            });
                 cy.wait(3000).then(() => {
                     cy.fetch_local_request_queue().then((rq) => {
                         cy.log("Request Queue: " + JSON.stringify(rq));
@@ -97,9 +59,11 @@ describe("Request Back-off Mechanism Tests", () => {
     it("2_Basic timeout test", () => {
         hp.haltAndClearStorage(() => {
             cy.task("setResponseDelay", 31000);
-            cy.task("startServer");
-            initMain();
-            Countly.add_event({ key: "test_1" });
+            // the SDK starts sending as soon as it is initialized, so the server has to be up first
+            cy.task("startServer").then(() => {
+                initMain();
+                Countly.add_event({ key: "test_1" });
+            });
             cy.wait(40000).then(() => {
                 cy.fetch_local_request_queue().then((rq) => {
                     cy.log("Request Queue: " + JSON.stringify(rq));
@@ -112,9 +76,11 @@ describe("Request Back-off Mechanism Tests", () => {
     it("3_Initial backoff test Delay", () => {
         hp.haltAndClearStorage(() => {
             cy.task("setResponseDelay", 11000);
-            cy.task("startServer");
-            initMain();
-            Countly.add_event({ key: "test_1" });
+            // the SDK starts sending as soon as it is initialized, so the server has to be up first
+            cy.task("startServer").then(() => {
+                initMain();
+                Countly.add_event({ key: "test_1" });
+            });
             cy.wait(15000).then(() => {
                 cy.fetch_local_request_queue().then((rq) => {
                     cy.log("Request Queue: " + JSON.stringify(rq));
@@ -156,12 +122,14 @@ describe("Request Back-off Mechanism Tests", () => {
                                     cy.log("Request Queue: " + JSON.stringify(rq));
                                     expect(rq.length).to.equal(0);
                                     Countly.add_event({ key: "test_3" });
-                                    cy.wait(2000).then(() => {
-                                        cy.fetch_local_request_queue().then((rq) => {
-                                            cy.log("Request Queue: " + JSON.stringify(rq));
-                                            expect(rq.length).to.equal(0);
-                                            cy.task("stopServer");
-                                        });
+                                    // with the back-off over the event goes out right away, a new back-off would hold it past this wait
+                                    cy.window({ timeout: 10000 }).should(() => {
+                                        expect(Countly._internals.getEventQueue().length + Countly._internals.getRequestQueue().length, "events and requests not sent yet").to.equal(0);
+                                    });
+                                    cy.fetch_local_request_queue().then((rq) => {
+                                        cy.log("Request Queue: " + JSON.stringify(rq));
+                                        expect(rq.length).to.equal(0);
+                                        cy.task("stopServer");
                                     });
                                 });
                             });
@@ -174,21 +142,27 @@ describe("Request Back-off Mechanism Tests", () => {
     it("3_B_backoff turned off Delay", () => {
         hp.haltAndClearStorage(() => {
             cy.task("setResponseDelay", 11000);
-            cy.task("startServer");
-            initMain(undefined, undefined, undefined, true);
-            Countly.add_event({ key: "test_1" });
+            // the SDK starts sending as soon as it is initialized, so the server has to be up first
+            cy.task("startServer").then(() => {
+                initMain(undefined, undefined, undefined, true);
+                Countly.add_event({ key: "test_1" });
+            });
             cy.wait(15000).then(() => {
                 cy.fetch_local_request_queue().then((rq) => {
                     cy.log("Request Queue: " + JSON.stringify(rq));
                     expect(rq.length).to.equal(0);
-                    cy.task("setResponseDelay", 0);
-                    Countly.add_event({ key: "test_2" });
-                    Countly.attempt_to_send_stored_requests();
-                    // Poll for the drain (window > the 11 s in-flight straddle)
-                    // instead of a single read after a fixed wait — see
-                    // waitForQueueLength for the root cause.
-                    waitForQueueLength(0, 18000);
-                    cy.then(() => { cy.task("stopServer"); });
+                    // the task only runs after this callback, so the next request waits for it, or it would still get the long delay
+                    cy.task("setResponseDelay", 0).then(() => {
+                        Countly.add_event({ key: "test_2" });
+                        Countly.attempt_to_send_stored_requests();
+                    });
+                    cy.wait(7000).then(() => {
+                        cy.fetch_local_request_queue().then((rq) => {
+                            cy.log("Request Queue: " + JSON.stringify(rq));
+                            expect(rq.length).to.equal(0);
+                            cy.task("stopServer");
+                        });
+                    });
                 });
             });
         });
@@ -196,32 +170,42 @@ describe("Request Back-off Mechanism Tests", () => {
     it("3_C_sc backoff turned off Delay", () => {
         hp.haltAndClearStorage(() => {
             cy.task("setResponseDelay", 11000);
-            cy.task("startServer");
-            initMain(undefined, undefined, undefined, undefined, {c:{ bom: false}});
-            Countly.add_event({ key: "test_1" });
+            // the SDK starts sending as soon as it is initialized, so the server has to be up first
+            cy.task("startServer").then(() => {
+                initMain(undefined, undefined, undefined, undefined, {c:{ bom: false}});
+                Countly.add_event({ key: "test_1" });
+            });
             cy.wait(15000).then(() => {
                 cy.fetch_local_request_queue().then((rq) => {
                     cy.log("Request Queue: " + JSON.stringify(rq));
                     expect(rq.length).to.equal(0);
-                    cy.task("setResponseDelay", 0);
-                    Countly.add_event({ key: "test_2" });
-                    Countly.attempt_to_send_stored_requests();
-                    // Poll for the drain (window > the 11 s in-flight straddle)
-                    // instead of a single read after a fixed wait — see
-                    // waitForQueueLength for the root cause.
-                    waitForQueueLength(0, 18000);
-                    cy.then(() => { cy.task("stopServer"); });
+                    // the task only runs after this callback, so the next request waits for it, or it would still get the long delay
+                    cy.task("setResponseDelay", 0).then(() => {
+                        Countly.add_event({ key: "test_2" });
+                        Countly.attempt_to_send_stored_requests();
+                    });
+                    cy.wait(8000).then(() => {
+                        cy.fetch_local_request_queue().then((rq) => {
+                            cy.log("Request Queue: " + JSON.stringify(rq));
+                            expect(rq.length).to.equal(0);
+                            cy.task("stopServer");
+                        });
+                    });
                 });
             });
         });
     });
     it("3_D_sc timeout and duration Delay", () => {
         hp.haltAndClearStorage(() => {
-            cy.task("setResponseDelay", 3500);
-            cy.task("startServer");
-            initMain(undefined, undefined, undefined, undefined, { c: { bom_at: 3, bom_d: 15 } });
-            Countly.add_event({ key: "test_1" });
-            cy.wait(5000).then(() => {
+            // request durations are measured in whole seconds, so a 3.5s delay reads as 3 or 4 and only
+            // sometimes exceeds bom_at 3; 4s always does
+            cy.task("setResponseDelay", 4000);
+            // the SDK starts sending as soon as it is initialized, so the server has to be up first
+            cy.task("startServer").then(() => {
+                initMain(undefined, undefined, undefined, undefined, { c: { bom_at: 3, bom_d: 15 } });
+                Countly.add_event({ key: "test_1" });
+            });
+            cy.wait(6000).then(() => {
                 cy.fetch_local_request_queue().then((rq) => {
                     cy.log("Request Queue: " + JSON.stringify(rq));
                     expect(rq.length).to.equal(0);
@@ -231,7 +215,7 @@ describe("Request Back-off Mechanism Tests", () => {
                     cy.wait(5000).then(() => {
                         cy.task("getRequests").then((reqs) => {
                             cy.log("Server Requests: " + JSON.stringify(reqs));
-                            expect(reqs.length).to.equal(4);
+                            expect(reqs.length, "server saw: " + JSON.stringify(reqs.map((r) => r.body.slice(0, 60)))).to.equal(4);
                             let found_test_1 = 0;
                             let found_sc = 0;
                             let found_feedback = 0;
@@ -258,18 +242,22 @@ describe("Request Back-off Mechanism Tests", () => {
                         cy.fetch_local_request_queue().then((rq) => {
                             cy.log("Request Queue: " + JSON.stringify(rq));
                             expect(rq.length).to.equal(1);
-                            // backoff pause (bom_d:15s) must expire and the queue
-                            // drain to 0 — poll for the drain instead of a single
-                            // read after a fixed wait (removes the timing race;
-                            // see waitForQueueLength). The poll window covers the
-                            // remainder of the 15 s pause not yet elapsed.
-                            cy.wait(9000).then(() => {
-                                waitForQueueLength(0, 18000);
-                                cy.then(() => {
+                            // bom_d 15 counted from the slow request's completion, leave a margin past it
+                            cy.wait(11000).then(() => {
+                                cy.fetch_local_request_queue().then((rq) => {
+                                    cy.log("Request Queue: " + JSON.stringify(rq));
+                                    expect(rq.length).to.equal(0);
                                     Countly.add_event({ key: "test_3" });
+                                    // with the back-off over the event goes out right away, a new back-off would hold it past this wait
+                                    cy.window({ timeout: 10000 }).should(() => {
+                                        expect(Countly._internals.getEventQueue().length + Countly._internals.getRequestQueue().length, "events and requests not sent yet").to.equal(0);
+                                    });
+                                    cy.fetch_local_request_queue().then((rq) => {
+                                        cy.log("Request Queue: " + JSON.stringify(rq));
+                                        expect(rq.length).to.equal(0);
+                                        cy.task("stopServer");
+                                    });
                                 });
-                                waitForQueueLength(0, 18000);
-                                cy.then(() => { cy.task("stopServer"); });
                             });
                         });
                     });
@@ -280,10 +268,12 @@ describe("Request Back-off Mechanism Tests", () => {
     it("3_E_sc timeout, duration and age Delay", () => {
         hp.haltAndClearStorage(() => {
             cy.task("setResponseDelay", 3500);
-            cy.task("startServer");
-            var oldTimestamp = Math.floor(Date.now() / 1000) - 2 * 60 * 60; // 2 hours ago
-            initMain(undefined, oldTimestamp, undefined, undefined, { c: { bom_at: 3, bom_d: 15, bom_ra: 1 } });
-            Countly.add_event({ key: "test_1" });
+            // the SDK starts sending as soon as it is initialized, so the server has to be up first
+            cy.task("startServer").then(() => {
+                var oldTimestamp = Date.now() - 2 * 60 * 60 * 1000; // 2 hours ago, in ms as the SDK stamps requests
+                initMain(undefined, oldTimestamp, undefined, undefined, { c: { bom_at: 3, bom_d: 15, bom_ra: 1 } });
+                Countly.add_event({ key: "test_1" });
+            });
             cy.wait(5000).then(() => {
                 cy.fetch_local_request_queue().then((rq) => {
                     cy.log("Request Queue: " + JSON.stringify(rq));
@@ -332,13 +322,15 @@ describe("Request Back-off Mechanism Tests", () => {
     it("3_F_sc request queue percentage Delay", () => {
         hp.haltAndClearStorage(() => {
             cy.task("setResponseDelay", 3500);
-            cy.task("startServer");
-            initMain(undefined, undefined, undefined, undefined, { c: { bom_at: 3, bom_d: 15, bom_rqp: 0.1 } });
-            Countly.add_event({ key: "test_1" });
-            Countly.attempt_to_send_stored_requests();
-            Countly.add_event({ key: "test_1" });
-            Countly.attempt_to_send_stored_requests();
-            Countly.add_event({ key: "test_1" });
+            // the SDK starts sending as soon as it is initialized, so the server has to be up first
+            cy.task("startServer").then(() => {
+                initMain(undefined, undefined, undefined, undefined, { c: { bom_at: 3, bom_d: 15, bom_rqp: 0.1 } });
+                Countly.add_event({ key: "test_1" });
+                Countly.attempt_to_send_stored_requests();
+                Countly.add_event({ key: "test_1" });
+                Countly.attempt_to_send_stored_requests();
+                Countly.add_event({ key: "test_1" });
+            });
             cy.wait(12000).then(() => {
                 cy.fetch_local_request_queue().then((rq) => {
                     cy.log("Request Queue: " + JSON.stringify(rq));
@@ -351,20 +343,22 @@ describe("Request Back-off Mechanism Tests", () => {
     it("4_No backoff if queue is crowded Delay_FullQueue", () => {
         hp.haltAndClearStorage(() => {
             cy.task("setResponseDelay", 31000);
-            cy.task("startServer");
-            initMain();
-            Countly.add_event({ key: "test_1" });
-            Countly.userData.set("key", "value");
-            Countly.userData.save();
-            Countly.add_event({ key: "test_1" });
-            Countly.userData.set("key", "value");
-            Countly.userData.save();
-            Countly.add_event({ key: "test_1" });
-            Countly.userData.set("key", "value");
-            Countly.userData.save();
-            Countly.add_event({ key: "test_1" });
-            Countly.userData.set("key", "value");
-            Countly.userData.save();
+            // the SDK starts sending as soon as it is initialized, so the server has to be up first
+            cy.task("startServer").then(() => {
+                initMain();
+                Countly.add_event({ key: "test_1" });
+                Countly.userData.set("key", "value");
+                Countly.userData.save();
+                Countly.add_event({ key: "test_1" });
+                Countly.userData.set("key", "value");
+                Countly.userData.save();
+                Countly.add_event({ key: "test_1" });
+                Countly.userData.set("key", "value");
+                Countly.userData.save();
+                Countly.add_event({ key: "test_1" });
+                Countly.userData.set("key", "value");
+                Countly.userData.save();
+            });
             cy.wait(42000).then(() => {
                 cy.fetch_local_request_queue().then((rq) => {
                     cy.log("Request Queue: " + JSON.stringify(rq));
@@ -397,25 +391,27 @@ describe("Request Back-off Mechanism Tests", () => {
     it("5_No backoff if queue is crowded Delay_FullQueue_OldRequest", () => {
         hp.haltAndClearStorage(() => {
             cy.task("setResponseDelay", 31000);
-            cy.task("startServer");
-            var oldTimestamp = Math.floor(Date.now() / 1000) - 10 * 365 * 24 * 60 * 60; // 10 years old timestamp in ms
-            initMain(undefined, oldTimestamp);
-            Countly.add_event({ key: "test_1" });
-            Countly.attempt_to_send_stored_requests();
-            Countly.add_event({ key: "test_1" });
-            Countly.attempt_to_send_stored_requests();
-            Countly.add_event({ key: "test_1"});
-            Countly.attempt_to_send_stored_requests();
-            Countly.add_event({ key: "test_1"});
-            Countly.attempt_to_send_stored_requests();
-            Countly.add_event({ key: "test_1"});
-            Countly.attempt_to_send_stored_requests();
-            Countly.add_event({ key: "test_1"});
-            Countly.attempt_to_send_stored_requests();
-            Countly.add_event({ key: "test_1"});
-            Countly.attempt_to_send_stored_requests();
-            Countly.add_event({ key: "test_1"});
-            Countly.attempt_to_send_stored_requests();
+            // the SDK starts sending as soon as it is initialized, so the server has to be up first
+            cy.task("startServer").then(() => {
+                var oldTimestamp = Date.now() - 10 * 365 * 24 * 60 * 60 * 1000; // 10 years old timestamp in ms
+                initMain(undefined, oldTimestamp);
+                Countly.add_event({ key: "test_1" });
+                Countly.attempt_to_send_stored_requests();
+                Countly.add_event({ key: "test_1" });
+                Countly.attempt_to_send_stored_requests();
+                Countly.add_event({ key: "test_1"});
+                Countly.attempt_to_send_stored_requests();
+                Countly.add_event({ key: "test_1"});
+                Countly.attempt_to_send_stored_requests();
+                Countly.add_event({ key: "test_1"});
+                Countly.attempt_to_send_stored_requests();
+                Countly.add_event({ key: "test_1"});
+                Countly.attempt_to_send_stored_requests();
+                Countly.add_event({ key: "test_1"});
+                Countly.attempt_to_send_stored_requests();
+                Countly.add_event({ key: "test_1"});
+                Countly.attempt_to_send_stored_requests();
+            });
             cy.wait(42000).then(() => {
                 cy.fetch_local_request_queue().then((rq) => {
                     cy.log("Request Queue: " + JSON.stringify(rq));
@@ -442,19 +438,22 @@ describe("Request Back-off Mechanism Tests", () => {
     it("6_No backoff if queue is crowded Delay_OldRequest", () => {
         hp.haltAndClearStorage(() => {
             cy.task("setResponseDelay", 11000);
-            cy.task("startServer");
-            var oldTimestamp = Math.floor(Date.now() / 1000) - 25 * 60 * 60; // 25 hours old timestamp in ms
-            initMain(undefined, oldTimestamp, true);
-            Countly.add_event({ key: "test_1"});
-            Countly.attempt_to_send_stored_requests();
-            Countly.add_event({ key: "test_1"});
-            Countly.attempt_to_send_stored_requests();
-            Countly.add_event({ key: "test_1"});
-            Countly.attempt_to_send_stored_requests();
-            Countly.add_event({ key: "test_1"});
-            Countly.attempt_to_send_stored_requests();
-            Countly.test_mode_rq(false);
-            cy.wait(45000).then(() => {
+            // the SDK starts sending as soon as it is initialized, so the server has to be up first
+            cy.task("startServer").then(() => {
+                var oldTimestamp = Date.now() - 25 * 60 * 60 * 1000; // 25 hours old timestamp in ms
+                initMain(undefined, oldTimestamp, true);
+                Countly.add_event({ key: "test_1"});
+                Countly.attempt_to_send_stored_requests();
+                Countly.add_event({ key: "test_1"});
+                Countly.attempt_to_send_stored_requests();
+                Countly.add_event({ key: "test_1"});
+                Countly.attempt_to_send_stored_requests();
+                Countly.add_event({ key: "test_1"});
+                Countly.attempt_to_send_stored_requests();
+                Countly.test_mode_rq(false);
+            });
+            // four queued requests at 11s each need 44s plus heartbeat and network overhead
+            cy.wait(50000).then(() => {
                 cy.fetch_local_request_queue().then((rq) => {
                     cy.log("Request Queue: " + JSON.stringify(rq));
                     expect(rq.length).to.equal(0);
@@ -467,26 +466,28 @@ describe("Request Back-off Mechanism Tests", () => {
     it("7_No backoff if queue is crowded FullQueue_OldRequest", () => {
         hp.haltAndClearStorage(() => {
             cy.task("setResponseDelay", 0);
-            cy.task("startServer");
-            var oldTimestamp = Math.floor(Date.now() / 1000) - 25 * 60 * 60; // 25 hours old timestamp in ms
-            initMain(undefined, oldTimestamp, true);
-            Countly.add_event({ key: "test_1" });
-            Countly.attempt_to_send_stored_requests();
-            Countly.add_event({ key: "test_1" });
-            Countly.attempt_to_send_stored_requests();
-            Countly.add_event({ key: "test_1" });
-            Countly.attempt_to_send_stored_requests();
-            Countly.add_event({ key: "test_1" });
-            Countly.attempt_to_send_stored_requests();
-            Countly.add_event({ key: "test_1" });
-            Countly.attempt_to_send_stored_requests();
-            Countly.add_event({ key: "test_1" });
-            Countly.attempt_to_send_stored_requests();
-            Countly.add_event({ key: "test_1" });
-            Countly.attempt_to_send_stored_requests();
-            Countly.add_event({ key: "test_1" });
-            Countly.attempt_to_send_stored_requests();
-            Countly.test_mode_rq(false);
+            // the SDK starts sending as soon as it is initialized, so the server has to be up first
+            cy.task("startServer").then(() => {
+                var oldTimestamp = Date.now() - 25 * 60 * 60 * 1000; // 25 hours old timestamp in ms
+                initMain(undefined, oldTimestamp, true);
+                Countly.add_event({ key: "test_1" });
+                Countly.attempt_to_send_stored_requests();
+                Countly.add_event({ key: "test_1" });
+                Countly.attempt_to_send_stored_requests();
+                Countly.add_event({ key: "test_1" });
+                Countly.attempt_to_send_stored_requests();
+                Countly.add_event({ key: "test_1" });
+                Countly.attempt_to_send_stored_requests();
+                Countly.add_event({ key: "test_1" });
+                Countly.attempt_to_send_stored_requests();
+                Countly.add_event({ key: "test_1" });
+                Countly.attempt_to_send_stored_requests();
+                Countly.add_event({ key: "test_1" });
+                Countly.attempt_to_send_stored_requests();
+                Countly.add_event({ key: "test_1" });
+                Countly.attempt_to_send_stored_requests();
+                Countly.test_mode_rq(false);
+            });
             cy.wait(10000).then(() => {
                 cy.fetch_local_request_queue().then((rq) => {
                     cy.log("Request Queue: " + JSON.stringify(rq));
@@ -500,18 +501,20 @@ describe("Request Back-off Mechanism Tests", () => {
     it("8_No backoff OldRequest", () => {
         hp.haltAndClearStorage(() => {
             cy.task("setResponseDelay", 0);
-            cy.task("startServer");
-            var oldTimestamp = Math.floor(Date.now() / 1000) - 25 * 60 * 60; // 25 hours old timestamp in ms
-            initMain(undefined, oldTimestamp, true);
-            Countly.add_event({ key: "test_1" });
-            Countly.attempt_to_send_stored_requests();
-            Countly.add_event({ key: "test_1" });
-            Countly.attempt_to_send_stored_requests();
-            Countly.add_event({ key: "test_1" });
-            Countly.attempt_to_send_stored_requests();
-            Countly.add_event({ key: "test_1" });
-            Countly.attempt_to_send_stored_requests();
-            Countly.test_mode_rq(false);
+            // the SDK starts sending as soon as it is initialized, so the server has to be up first
+            cy.task("startServer").then(() => {
+                var oldTimestamp = Date.now() - 25 * 60 * 60 * 1000; // 25 hours old timestamp in ms
+                initMain(undefined, oldTimestamp, true);
+                Countly.add_event({ key: "test_1" });
+                Countly.attempt_to_send_stored_requests();
+                Countly.add_event({ key: "test_1" });
+                Countly.attempt_to_send_stored_requests();
+                Countly.add_event({ key: "test_1" });
+                Countly.attempt_to_send_stored_requests();
+                Countly.add_event({ key: "test_1" });
+                Countly.attempt_to_send_stored_requests();
+                Countly.test_mode_rq(false);
+            });
             cy.wait(10000).then(() => {
                 cy.fetch_local_request_queue().then((rq) => {
                     cy.log("Request Queue: " + JSON.stringify(rq));
@@ -525,25 +528,27 @@ describe("Request Back-off Mechanism Tests", () => {
     it("9_No backoff FullQueue", () => {
         hp.haltAndClearStorage(() => {
             cy.task("setResponseDelay", 0);
-            cy.task("startServer");
-            initMain(undefined, undefined, true);
-            Countly.add_event({ key: "test_1" });
-            Countly.attempt_to_send_stored_requests();
-            Countly.add_event({ key: "test_1" });
-            Countly.attempt_to_send_stored_requests();
-            Countly.add_event({ key: "test_1" });
-            Countly.attempt_to_send_stored_requests();
-            Countly.add_event({ key: "test_1" });
-            Countly.attempt_to_send_stored_requests();
-            Countly.add_event({ key: "test_1" });
-            Countly.attempt_to_send_stored_requests();
-            Countly.add_event({ key: "test_1" });
-            Countly.attempt_to_send_stored_requests();
-            Countly.add_event({ key: "test_1" });
-            Countly.attempt_to_send_stored_requests();
-            Countly.add_event({ key: "test_1" });
-            Countly.attempt_to_send_stored_requests();
-            Countly.test_mode_rq(false);
+            // the SDK starts sending as soon as it is initialized, so the server has to be up first
+            cy.task("startServer").then(() => {
+                initMain(undefined, undefined, true);
+                Countly.add_event({ key: "test_1" });
+                Countly.attempt_to_send_stored_requests();
+                Countly.add_event({ key: "test_1" });
+                Countly.attempt_to_send_stored_requests();
+                Countly.add_event({ key: "test_1" });
+                Countly.attempt_to_send_stored_requests();
+                Countly.add_event({ key: "test_1" });
+                Countly.attempt_to_send_stored_requests();
+                Countly.add_event({ key: "test_1" });
+                Countly.attempt_to_send_stored_requests();
+                Countly.add_event({ key: "test_1" });
+                Countly.attempt_to_send_stored_requests();
+                Countly.add_event({ key: "test_1" });
+                Countly.attempt_to_send_stored_requests();
+                Countly.add_event({ key: "test_1" });
+                Countly.attempt_to_send_stored_requests();
+                Countly.test_mode_rq(false);
+            });
             cy.wait(10000).then(() => {
                 cy.fetch_local_request_queue().then((rq) => {
                     cy.log("Request Queue: " + JSON.stringify(rq));

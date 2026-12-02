@@ -72,9 +72,49 @@ describe("Session tests ", () => {
             });
         });
     });
+    it("Records one orientation event for each resize after sessions started again on the page", () => {
+        hp.haltAndClearStorage(() => {
+            var sent = [];
+            // recorded ones: sent, or still waiting in the queues
+            var orientations = () => {
+                var waiting = hp.waitingQueues();
+                var inRequests = sent.concat(waiting.requestQ).filter((p) => p.events).reduce((n, p) => n + JSON.parse(p.events).filter((e) => e.key === "[CLY]_orientation").length, 0);
+                return inRequests + waiting.eventQ.filter((e) => e.key === "[CLY]_orientation").length;
+            };
+            Countly.init({
+                app_key: "TEST_APP_KEY",
+                url: "https://your.domain.count.ly",
+                device_id: "first user",
+                fake_request_handler: (req) => {
+                    sent.push(req.params);
+                    return { status: 200, responseText: "{\"result\":\"Success\"}" };
+                }
+            });
+            Countly.track_sessions();
+            cy.wait(1000).then(() => {
+                // a user switch without merge starts a session for the next user
+                Countly.change_id("second user", false);
+                cy.wait(1000).then(() => {
+                    Countly.change_id("third user", false);
+                    cy.wait(2500).then(() => {
+                        expect(sent.filter((p) => p.begin_session).length, "sessions started").to.equal(3);
+                        var before = orientations();
+                        window.dispatchEvent(new Event("resize"));
+                        cy.wait(1500).then(() => {
+                            expect(orientations() - before, "orientation events for one resize").to.equal(1);
+                        });
+                    });
+                });
+            });
+        });
+    });
 });
 describe("Browser session tests, auto", () => {
     it("Single session test with auto sessions", () => {
+        // the instance the tests above used would hand its queue over when the page's own instance sets the device ID, as another tab does
+        if (Countly.halt !== undefined) {
+            Countly.halt();
+        }
         cy.visit("./tests/cypress/fixtures/session_test_auto.html?use_session_cookie=true")
             .wait(waitTime);
         cy.contains("Event").click().wait(300);
@@ -117,7 +157,11 @@ describe("Browser session tests, manual 1", () => {
 describe("Browser session tests, manual 2", () => {
     it("Single bounce test with manual sessions 2", () => {
         cy.visit("./tests/cypress/fixtures/session_test_manual_2.html?use_session_cookie=true").wait(waitTime);
-        cy.contains("Event").click().wait(300);
+        cy.contains("Event").click();
+        // the page ends its session as it unloads, so it is left only once the heartbeat queued the event before that
+        cy.window().should((win) => {
+            expect(win.Countly._internals.getEventQueue()).to.have.length(0);
+        });
         cy.visit("./tests/cypress/fixtures/base.html");
         cy.fetch_local_request_queue(app_key).then((rq) => {
             cy.log(rq);
@@ -178,7 +222,11 @@ describe("Browser session tests, manual 1, no cookie", () => {
 describe("Browser session tests, manual 2, no cookie", () => {
     it("Single bounce test with manual sessions 2 and no cookies", () => {
         cy.visit("./tests/cypress/fixtures/session_test_manual_2.html").wait(waitTime);
-        cy.contains("Event").click().wait(500);
+        cy.contains("Event").click();
+        // the page ends its session as it unloads, so it is left only once the heartbeat queued the event before that
+        cy.window().should((win) => {
+            expect(win.Countly._internals.getEventQueue()).to.have.length(0);
+        });
         cy.visit("./tests/cypress/fixtures/base.html");
         cy.fetch_local_request_queue(app_key).then((rq) => {
             cy.log(rq);

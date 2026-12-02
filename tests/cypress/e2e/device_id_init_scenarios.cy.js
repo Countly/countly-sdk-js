@@ -149,9 +149,6 @@ function checkEachStoredReqForIDandT(afterInitDeviceId, afterInitDeviceIdType) {
     }
 }
 
-// the SDK went offline after an online start (not after an offline start, as with true)
-var ONLINE_THEN_OFFLINE = 4;
-
 function checkStoredReqQueueAfterIDChange(changedID, changedIDType, afterOffline) {
     var queues = hp.waitingQueues(); // get what waits to be sent
     cy.log("QueuesE: " + JSON.stringify(queues.eventQ));
@@ -166,16 +163,11 @@ function checkStoredReqQueueAfterIDChange(changedID, changedIDType, afterOffline
     if (afterOffline) {
         expectedL = 3; // basic after offline tests where entering offline mode should not trigger session end and getting out of offline mode should not trigger session begin (default 6 with those)
     }
-    // entering offline mode with a session works like a change without merge: it sends the view end and the session
-    // end under the current ID first, so the next begin_session starts a new session (3 requests more than in countly-sdk-js)
     if (afterOffline == 2) {
-        expectedL = 10; // offline mode with change id
-    }
-    if (afterOffline == 3) {
         expectedL = 7; // offline mode with change id
     }
-    if (afterOffline === ONLINE_THEN_OFFLINE) {
-        expectedL = 6;
+    if (afterOffline == 3) {
+        expectedL = 4; // offline mode with change id
     }
 
     expect(queues.requestQ.length).to.eq(expectedL);
@@ -196,7 +188,7 @@ function setURLCheck(deviceID) {
     const afterInitDeviceId = Countly.get_device_id();
     const afterInitDeviceIdType = Countly.get_device_id_type();
 
-    expect(afterInitDeviceIdType).to.equal(Countly.DeviceIdType.URL_PROVIDED);
+    expect(afterInitDeviceIdType).to.equal(Countly.DeviceIdType.DEVELOPER_SUPPLIED);
     expect(afterInitDeviceId).to.eq(deviceID);
     validateInternalDeviceIdType(DeviceIdTypeInternalEnumsTest.URL_PROVIDED);
 
@@ -524,7 +516,7 @@ describe("Device Id tests during first init", ()=>{
                     checkEachDirectReqForIDandT(afterInitDeviceId, afterInitDeviceIdType, false, true);
 
                     // after ID events
-                    checkStoredReqQueueAfterIDChange(changedID, changedIDType, ONLINE_THEN_OFFLINE);
+                    checkStoredReqQueueAfterIDChange(changedID, changedIDType, true); // no end and begin session in offline mode => device id change scenario
                 });
             });
         });
@@ -600,7 +592,7 @@ describe("Device Id tests during first init", ()=>{
                     checkEachDirectReqForIDandT(afterInitDeviceId, afterInitDeviceIdType, false, true);
 
                     // after ID events
-                    checkStoredReqQueueAfterIDChange(changedID, changedIDType, ONLINE_THEN_OFFLINE);
+                    checkStoredReqQueueAfterIDChange(changedID, changedIDType, true);
                 });
             });
         });
@@ -689,7 +681,7 @@ describe("Device Id tests during first init", ()=>{
             const afterInitDeviceId = Countly.get_device_id();
             const afterInitDeviceIdType = Countly.get_device_id_type();
 
-            expect(afterInitDeviceIdType).to.equal(Countly.DeviceIdType.URL_PROVIDED);
+            expect(afterInitDeviceIdType).to.equal(Countly.DeviceIdType.DEVELOPER_SUPPLIED);
             expect(afterInitDeviceId).to.eq("someID");
             validateInternalDeviceIdType(DeviceIdTypeInternalEnumsTest.URL_PROVIDED);
             generateSomeEvents();
@@ -726,7 +718,7 @@ describe("Device Id tests during first init", ()=>{
             const afterInitDeviceId = Countly.get_device_id();
             const afterInitDeviceIdType = Countly.get_device_id_type();
 
-            expect(afterInitDeviceIdType).to.equal(Countly.DeviceIdType.URL_PROVIDED);
+            expect(afterInitDeviceIdType).to.equal(Countly.DeviceIdType.DEVELOPER_SUPPLIED);
             expect(afterInitDeviceId).to.eq("someID");
             validateInternalDeviceIdType(DeviceIdTypeInternalEnumsTest.URL_PROVIDED);
             generateSomeEvents();
@@ -752,7 +744,7 @@ describe("Device Id tests during first init", ()=>{
                     checkEachDirectReqForIDandT(afterInitDeviceId, DeviceIdTypeInternalEnumsTest.URL_PROVIDED, false, true);
 
                     // after ID events
-                    checkStoredReqQueueAfterIDChange(changedID, changedIDType, ONLINE_THEN_OFFLINE);
+                    checkStoredReqQueueAfterIDChange(changedID, changedIDType, true);
                 });
             });
         });
@@ -870,7 +862,7 @@ describe("Device Id tests during first init", ()=>{
                 const afterInitDeviceId = Countly.get_device_id();
                 const afterInitDeviceIdType = Countly.get_device_id_type();
 
-                expect(afterInitDeviceIdType).to.equal(Countly.DeviceIdType.URL_PROVIDED);
+                expect(afterInitDeviceIdType).to.equal(Countly.DeviceIdType.DEVELOPER_SUPPLIED);
                 expect(afterInitDeviceId).to.eq("abab");
                 validateInternalDeviceIdType(DeviceIdTypeInternalEnumsTest.URL_PROVIDED);
 
@@ -920,7 +912,7 @@ describe("Device Id tests during first init", ()=>{
                 const afterInitDeviceId = Countly.get_device_id();
                 const afterInitDeviceIdType = Countly.get_device_id_type();
 
-                expect(afterInitDeviceIdType).to.equal(Countly.DeviceIdType.URL_PROVIDED);
+                expect(afterInitDeviceIdType).to.equal(Countly.DeviceIdType.DEVELOPER_SUPPLIED);
                 expect(afterInitDeviceId).to.eq("abab");
                 validateInternalDeviceIdType(DeviceIdTypeInternalEnumsTest.URL_PROVIDED);
 
@@ -945,7 +937,7 @@ describe("Device Id tests during first init", ()=>{
                 const afterInitDeviceId = Countly.get_device_id();
                 const afterInitDeviceIdType = Countly.get_device_id_type();
 
-                expect(afterInitDeviceIdType).to.equal(Countly.DeviceIdType.URL_PROVIDED);
+                expect(afterInitDeviceIdType).to.equal(Countly.DeviceIdType.DEVELOPER_SUPPLIED);
                 expect(afterInitDeviceId).to.eq("abab");
                 validateInternalDeviceIdType(DeviceIdTypeInternalEnumsTest.URL_PROVIDED);
 
@@ -970,7 +962,7 @@ describe("Device Id tests during first init", ()=>{
                 const afterInitDeviceId = Countly.get_device_id();
                 const afterInitDeviceIdType = Countly.get_device_id_type();
 
-                expect(afterInitDeviceIdType).to.equal(Countly.DeviceIdType.URL_PROVIDED);
+                expect(afterInitDeviceIdType).to.equal(Countly.DeviceIdType.DEVELOPER_SUPPLIED);
                 expect(afterInitDeviceId).to.eq("abab");
                 validateInternalDeviceIdType(DeviceIdTypeInternalEnumsTest.URL_PROVIDED);
 
@@ -1073,7 +1065,7 @@ describe("Device Id tests during first init", ()=>{
                 const afterInitDeviceId = Countly.get_device_id();
                 const afterInitDeviceIdType = Countly.get_device_id_type();
 
-                expect(afterInitDeviceIdType).to.equal(Countly.DeviceIdType.URL_PROVIDED);
+                expect(afterInitDeviceIdType).to.equal(Countly.DeviceIdType.DEVELOPER_SUPPLIED);
                 expect(afterInitDeviceId).to.eq("abab");
                 validateInternalDeviceIdType(DeviceIdTypeInternalEnumsTest.URL_PROVIDED);
 
@@ -1123,7 +1115,7 @@ describe("Device Id tests during first init", ()=>{
                 const afterInitDeviceId = Countly.get_device_id();
                 const afterInitDeviceIdType = Countly.get_device_id_type();
 
-                expect(afterInitDeviceIdType).to.equal(Countly.DeviceIdType.URL_PROVIDED);
+                expect(afterInitDeviceIdType).to.equal(Countly.DeviceIdType.DEVELOPER_SUPPLIED);
                 expect(afterInitDeviceId).to.eq("abab");
                 validateInternalDeviceIdType(DeviceIdTypeInternalEnumsTest.URL_PROVIDED);
 
@@ -1148,7 +1140,7 @@ describe("Device Id tests during first init", ()=>{
                 const afterInitDeviceId = Countly.get_device_id();
                 const afterInitDeviceIdType = Countly.get_device_id_type();
 
-                expect(afterInitDeviceIdType).to.equal(Countly.DeviceIdType.URL_PROVIDED);
+                expect(afterInitDeviceIdType).to.equal(Countly.DeviceIdType.DEVELOPER_SUPPLIED);
                 expect(afterInitDeviceId).to.eq("abab");
                 validateInternalDeviceIdType(DeviceIdTypeInternalEnumsTest.URL_PROVIDED);
 
@@ -1173,7 +1165,7 @@ describe("Device Id tests during first init", ()=>{
                 const afterInitDeviceId = Countly.get_device_id();
                 const afterInitDeviceIdType = Countly.get_device_id_type();
 
-                expect(afterInitDeviceIdType).to.equal(Countly.DeviceIdType.URL_PROVIDED);
+                expect(afterInitDeviceIdType).to.equal(Countly.DeviceIdType.DEVELOPER_SUPPLIED);
                 expect(afterInitDeviceId).to.eq("abab");
                 validateInternalDeviceIdType(DeviceIdTypeInternalEnumsTest.URL_PROVIDED);
 
@@ -1275,7 +1267,7 @@ describe("Device Id tests during first init", ()=>{
                 const afterInitDeviceId = Countly.get_device_id();
                 const afterInitDeviceIdType = Countly.get_device_id_type();
 
-                expect(afterInitDeviceIdType).to.equal(Countly.DeviceIdType.URL_PROVIDED);
+                expect(afterInitDeviceIdType).to.equal(Countly.DeviceIdType.DEVELOPER_SUPPLIED);
                 expect(afterInitDeviceId).to.eq("abab");
                 validateInternalDeviceIdType(DeviceIdTypeInternalEnumsTest.URL_PROVIDED);
 
@@ -1325,7 +1317,7 @@ describe("Device Id tests during first init", ()=>{
                 const afterInitDeviceId = Countly.get_device_id();
                 const afterInitDeviceIdType = Countly.get_device_id_type();
 
-                expect(afterInitDeviceIdType).to.equal(Countly.DeviceIdType.URL_PROVIDED);
+                expect(afterInitDeviceIdType).to.equal(Countly.DeviceIdType.DEVELOPER_SUPPLIED);
                 expect(afterInitDeviceId).to.eq("abab");
                 validateInternalDeviceIdType(DeviceIdTypeInternalEnumsTest.URL_PROVIDED);
 
@@ -1350,7 +1342,7 @@ describe("Device Id tests during first init", ()=>{
                 const afterInitDeviceId = Countly.get_device_id();
                 const afterInitDeviceIdType = Countly.get_device_id_type();
 
-                expect(afterInitDeviceIdType).to.equal(Countly.DeviceIdType.URL_PROVIDED);
+                expect(afterInitDeviceIdType).to.equal(Countly.DeviceIdType.DEVELOPER_SUPPLIED);
                 expect(afterInitDeviceId).to.eq("abab");
                 validateInternalDeviceIdType(DeviceIdTypeInternalEnumsTest.URL_PROVIDED);
 
@@ -1375,7 +1367,7 @@ describe("Device Id tests during first init", ()=>{
                 const afterInitDeviceId = Countly.get_device_id();
                 const afterInitDeviceIdType = Countly.get_device_id_type();
 
-                expect(afterInitDeviceIdType).to.equal(Countly.DeviceIdType.URL_PROVIDED);
+                expect(afterInitDeviceIdType).to.equal(Countly.DeviceIdType.DEVELOPER_SUPPLIED);
                 expect(afterInitDeviceId).to.eq("abab");
                 validateInternalDeviceIdType(DeviceIdTypeInternalEnumsTest.URL_PROVIDED);
 
@@ -1574,7 +1566,7 @@ describe("Device Id tests during first init", ()=>{
             var oldUUID = Countly.get_device_id();
             Countly.halt();
             initMain(undefined, false, "?cly_device_id=abab", true);
-            expect(Countly.get_device_id_type()).to.equal(Countly.DeviceIdType.URL_PROVIDED);
+            expect(Countly.get_device_id_type()).to.equal(Countly.DeviceIdType.DEVELOPER_SUPPLIED);
             expect(Countly.get_device_id()).to.not.eq(oldUUID);
             validateInternalDeviceIdType(DeviceIdTypeInternalEnumsTest.URL_PROVIDED);
             Countly.begin_session();
@@ -1604,7 +1596,7 @@ describe("Device Id tests during first init", ()=>{
             var oldUUID = Countly.get_device_id();
             Countly.halt();
             initMain("counterID", false, "?cly_device_id=abab", true);
-            expect(Countly.get_device_id_type()).to.equal(Countly.DeviceIdType.URL_PROVIDED);
+            expect(Countly.get_device_id_type()).to.equal(Countly.DeviceIdType.DEVELOPER_SUPPLIED);
             expect(Countly.get_device_id()).to.not.eq(oldUUID);
             validateInternalDeviceIdType(DeviceIdTypeInternalEnumsTest.URL_PROVIDED);
             Countly.begin_session();
@@ -1619,7 +1611,7 @@ describe("Device Id tests during first init", ()=>{
             var oldUUID = Countly.get_device_id();
             Countly.halt();
             initMain(undefined, true, "?cly_device_id=abab", true);
-            expect(Countly.get_device_id_type()).to.equal(Countly.DeviceIdType.URL_PROVIDED);
+            expect(Countly.get_device_id_type()).to.equal(Countly.DeviceIdType.DEVELOPER_SUPPLIED);
             expect(Countly.get_device_id()).to.not.eq(oldUUID);
             validateInternalDeviceIdType(DeviceIdTypeInternalEnumsTest.URL_PROVIDED);
             Countly.begin_session();
@@ -1634,7 +1626,7 @@ describe("Device Id tests during first init", ()=>{
             var oldUUID = Countly.get_device_id();
             Countly.halt();
             initMain("counterID", true, "?cly_device_id=abab", true);
-            expect(Countly.get_device_id_type()).to.equal(Countly.DeviceIdType.URL_PROVIDED);
+            expect(Countly.get_device_id_type()).to.equal(Countly.DeviceIdType.DEVELOPER_SUPPLIED);
             expect(Countly.get_device_id()).to.not.eq(oldUUID);
             validateInternalDeviceIdType(DeviceIdTypeInternalEnumsTest.URL_PROVIDED);
             Countly.begin_session();
@@ -1821,7 +1813,7 @@ describe("Device Id tests during first init", ()=>{
                     checkEachDirectReqForIDandT(afterInitDeviceId, afterInitDeviceIdType, false, true);
 
                     // after ID events
-                    checkStoredReqQueueAfterIDChange(changedID, changedIDType, ONLINE_THEN_OFFLINE);
+                    checkStoredReqQueueAfterIDChange(changedID, changedIDType, true); // no end and begin session in offline mode => device id change scenario
                 });
             });
         });
@@ -1897,7 +1889,7 @@ describe("Device Id tests during first init", ()=>{
                     checkEachDirectReqForIDandT(afterInitDeviceId, afterInitDeviceIdType, false, true);
 
                     // after ID events
-                    checkStoredReqQueueAfterIDChange(changedID, changedIDType, ONLINE_THEN_OFFLINE);
+                    checkStoredReqQueueAfterIDChange(changedID, changedIDType, true);
                 });
             });
         });
@@ -1986,7 +1978,7 @@ describe("Device Id tests during first init", ()=>{
             const afterInitDeviceId = Countly.get_device_id();
             const afterInitDeviceIdType = Countly.get_device_id_type();
 
-            expect(afterInitDeviceIdType).to.equal(Countly.DeviceIdType.URL_PROVIDED);
+            expect(afterInitDeviceIdType).to.equal(Countly.DeviceIdType.DEVELOPER_SUPPLIED);
             expect(afterInitDeviceId).to.eq("someID");
             validateInternalDeviceIdType(DeviceIdTypeInternalEnumsTest.URL_PROVIDED);
             generateSomeEvents();
@@ -2023,7 +2015,7 @@ describe("Device Id tests during first init", ()=>{
             const afterInitDeviceId = Countly.get_device_id();
             const afterInitDeviceIdType = Countly.get_device_id_type();
 
-            expect(afterInitDeviceIdType).to.equal(Countly.DeviceIdType.URL_PROVIDED);
+            expect(afterInitDeviceIdType).to.equal(Countly.DeviceIdType.DEVELOPER_SUPPLIED);
             expect(afterInitDeviceId).to.eq("someID");
             validateInternalDeviceIdType(DeviceIdTypeInternalEnumsTest.URL_PROVIDED);
             generateSomeEvents();
@@ -2049,7 +2041,7 @@ describe("Device Id tests during first init", ()=>{
                     checkEachDirectReqForIDandT(afterInitDeviceId, DeviceIdTypeInternalEnumsTest.URL_PROVIDED, false, true);
 
                     // after ID events
-                    checkStoredReqQueueAfterIDChange(changedID, changedIDType, ONLINE_THEN_OFFLINE);
+                    checkStoredReqQueueAfterIDChange(changedID, changedIDType, true);
                 });
             });
         });
@@ -2063,27 +2055,22 @@ describe("Requests queued under a temporary device ID", () => {
         return cy.setLocalStorage("TEST_APP_KEY/cly_id_type", DeviceIdTypeInternalEnumsTest.TEMPORARY_ID);
     }
     function queuedWhileTemporary() {
-        return hp.waitingQueues().requestQ.filter((r) => r.events && r.events.indexOf("while_temporary") !== -1);
+        return Countly._internals.getLocalQueues().requestQ.filter((r) => r.events && r.events.indexOf("while_temporary") !== -1);
     }
-    // this SDK loads its stored queue after init and takes the waiting requests over a moment after it is ready, so
-    // the checks wait for the instance and then retry until the request is there
     function initWithoutSending(deviceId, clear) {
-        return Countly.init({ app_key: "TEST_APP_KEY", url: "https://d.count.ly", device_id: deviceId, clear_stored_id: clear, test_mode: true, debug: true, getSearchQuery: () => "" });
+        Countly.init({ app_key: "TEST_APP_KEY", url: "https://d.count.ly", device_id: deviceId, clear_stored_id: clear, test_mode: true, debug: true, getSearchQuery: () => "" });
     }
 
     it("are sent with the device ID the SDK starts with", () => {
         hp.haltAndClearStorage(() => {
             seedTemporaryIdSession().then(() => {
-                cy.wrap(initWithoutSending("realID").ready).then(() => {
-                    cy.window().should(() => {
-                        var queued = queuedWhileTemporary();
-                        expect(queued.length).to.eq(1);
-                        expect(queued[0].device_id).to.eq("realID");
-                        expect(queued[0].t).to.eq(DeviceIdTypeInternalEnumsTest.DEVELOPER_SUPPLIED);
-                    });
-                    cy.fetch_local_request_queue().then((stored) => {
-                        expect(stored[0].device_id).to.eq("realID");
-                    });
+                initWithoutSending("realID");
+                var queued = queuedWhileTemporary();
+                expect(queued.length).to.eq(1);
+                expect(queued[0].device_id).to.eq("realID");
+                expect(queued[0].t).to.eq(DeviceIdTypeInternalEnumsTest.DEVELOPER_SUPPLIED);
+                cy.fetch_local_request_queue().then((stored) => {
+                    expect(stored[0].device_id).to.eq("realID");
                 });
             });
         });
@@ -2091,27 +2078,23 @@ describe("Requests queued under a temporary device ID", () => {
     it("are sent with the generated device ID when the stored one is cleared", () => {
         hp.haltAndClearStorage(() => {
             seedTemporaryIdSession().then(() => {
-                cy.wrap(initWithoutSending(undefined, true).ready).then(() => {
-                    cy.window().should(() => {
-                        var queued = queuedWhileTemporary();
-                        expect(queued.length).to.eq(1);
-                        validateSdkGeneratedId(queued[0].device_id);
-                        expect(queued[0].device_id).to.eq(Countly.get_device_id());
-                        expect(queued[0].t).to.eq(DeviceIdTypeInternalEnumsTest.SDK_GENERATED);
-                    });
-                });
+                initWithoutSending(undefined, true);
+                var queued = queuedWhileTemporary();
+                expect(queued.length).to.eq(1);
+                validateSdkGeneratedId(queued[0].device_id);
+                expect(queued[0].device_id).to.eq(Countly.get_device_id());
+                expect(queued[0].t).to.eq(DeviceIdTypeInternalEnumsTest.SDK_GENERATED);
             });
         });
     });
     it("keep the temporary ID while the SDK stays in temporary ID mode", () => {
         hp.haltAndClearStorage(() => {
             seedTemporaryIdSession().then(() => {
-                cy.wrap(initWithoutSending(undefined).ready).then(() => {
-                    expect(Countly.get_device_id()).to.eq("[CLY]_temp_id");
-                    var queued = queuedWhileTemporary();
-                    expect(queued.length).to.eq(1);
-                    expect(queued[0].device_id).to.eq("[CLY]_temp_id");
-                });
+                initWithoutSending(undefined);
+                expect(Countly.get_device_id()).to.eq("[CLY]_temp_id");
+                var queued = queuedWhileTemporary();
+                expect(queued.length).to.eq(1);
+                expect(queued[0].device_id).to.eq("[CLY]_temp_id");
             });
         });
     });

@@ -1,9 +1,6 @@
 <html>
 <head>
     <script type='module'>
-        // Repo-layout fix: this fixture is served from tests/cypress/fixtures
-        // (legacy repo served from root cypress/fixtures), so the SDK entry is
-        // three levels up.
         import Countly from '../../../dist/legacy/sdk.esm.js';
         import { triggerStorageChange } from '../support/integration_helper.js';
         // here we implement a cookie and localStorage clearing logic

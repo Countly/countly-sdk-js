@@ -54,6 +54,60 @@ describe("Behavior settings filters", () => {
         });
     });
 
+    it("event whitelist leaves the SDK's own events alone", () => {
+        hp.haltAndClearStorage(() => {
+            initWithBehavior({ c: { ew: ["kept"] } });
+            Countly.track_pageview("filtered_page");
+            Countly.add_event({ key: "other", count: 1 });
+            cy.wait(200).then(() => collectEventKeysFromQueues()).then((events) => {
+                const keys = events.map((e) => e.key);
+                expect(keys).to.include("[CLY]_view");
+                expect(keys).to.not.include("other");
+            });
+        });
+    });
+
+    it("segmentation whitelist leaves the SDK's own events alone", () => {
+        hp.haltAndClearStorage(() => {
+            initWithBehavior({ c: { sw: ["keep"] } });
+            Countly.track_pageview("filtered_page");
+            cy.wait(200).then(() => collectEventKeysFromQueues()).then((events) => {
+                const view = events.filter((e) => e.key === "[CLY]_view")[0];
+                expect(view.segmentation.name).to.equal("filtered_page");
+            });
+        });
+    });
+
+    it("event and segmentation filters leave the content's own events alone", () => {
+        hp.haltAndClearStorage(() => {
+            Countly.init({
+                app_key: hp.appKey,
+                url: "https://your.domain.count.ly",
+                debug: true,
+                test_mode_eq: true,
+                behavior_settings: { c: { ew: ["kept"], sw: ["keep"] } },
+                fake_request_handler: (req) => {
+                    if (req.params && req.params.method === "queue") {
+                        return { status: 200, responseText: JSON.stringify({ html: "https://your.domain.count.ly/_external/content?id=1", geo: { l: { x: 0, y: 0, w: 100, h: 100 }, p: { x: 0, y: 0, w: 100, h: 100 } } }) };
+                    }
+                    return { status: 200, responseText: "{\"result\":\"Success\"}" };
+                }
+            });
+            Countly.content.enterContentZone();
+            hp.waitForContentZone(() => !!document.getElementById("cly-content-iframe"), "content is shown").then(() => {
+                var frame = document.getElementById("cly-content-iframe");
+                expect(frame, "content is shown").to.exist;
+                window.dispatchEvent(new MessageEvent("message", { data: { event: [{ key: "[CLY]_content_shown", segmentation: { content_id: "c1" } }, { key: "banner_click", segmentation: { keep: 1 } }] }, origin: "https://your.domain.count.ly", source: frame.contentWindow }));
+                var queued = Countly._internals.getEventQueue();
+                var shown = queued.filter((e) => e.key === "[CLY]_content_shown");
+                expect(shown, "the content's own event").to.have.length(1);
+                expect(shown[0].segmentation).to.include({ content_id: "c1" });
+                expect(queued.filter((e) => e.key === "banner_click"), "a custom event the content sends is still filtered").to.have.length(0);
+                frame.remove();
+            });
+        });
+    });
+
     it("global segmentation blacklist/whitelist applied", () => {
         hp.haltAndClearStorage(() => {
             initWithBehavior({ c: { sb: ["secret"] } });
@@ -472,7 +526,7 @@ describe("Journey trigger behavior settings", () => {
         });
     });
 
-    it("multiple journey events trigger content request each time", () => {
+    it("journey events repeated within the gap ask for content once and leave the rest to the regular sending", () => {
         hp.haltAndClearStorage(() => {
             var fakeServer = hp.createFakeRequestHandler({
                 onRequest: function(req) {
@@ -504,20 +558,22 @@ describe("Journey trigger behavior settings", () => {
             cy.wait(4000).then(() => {
                 var requests = fakeServer.requests;
                 cy.log(requests);
-                // Expected: hc + sc + journey_event (with all 3 events separate) + 1 content = 6
-                expect(requests.length).to.equal(6);
+                // hc + sc + the first journey event sent right away + 1 content request; the same event again within
+                // its gap neither sends the queue nor asks, so the other two wait for the regular sending
+                expect(requests.length).to.equal(4);
                 const healthReq = requests.find((r) => r.functionName.includes("[healthCheck]"));
                 const sbsReq = requests.find((r) => r.functionName.includes("server_config"));
                 const journeyReq = requests.find((r) => r.functionName.includes("journey_trigger_send_request"));
                 const journeyReqs = requests.filter((r) => r.functionName.includes("journey_trigger_send_request"));
-                expect(journeyReqs.length).to.equal(3);
+                expect(journeyReqs.length).to.equal(1);
                 const contentReqs = requests.filter((r) => r.functionName.includes("sendContentRequest"));
                 expect(healthReq).to.exist;
                 expect(sbsReq).to.exist;
                 expect(journeyReq).to.exist;
-                expect(contentReqs.length).to.equal(1); // only 1 content request despite 3 journey events
+                expect(contentReqs.length).to.equal(1);
                 // Verify content request comes after journey request
                 expect(requests.indexOf(contentReqs[0])).to.be.greaterThan(requests.indexOf(journeyReq));
+                expect(Countly._internals.getLocalQueues().eventQ.length, "the repeated events wait for the regular sending").to.equal(2);
             });
         });
     });
@@ -570,8 +626,72 @@ describe("Journey trigger behavior settings", () => {
                 expect(sbsReq).to.exist;
                 expect(journeyReq).to.exist;
                 expect(contentReqs.length).to.equal(1); // only 1 content request for 2 journey events
-                expect(requests[3]).to.equal(contentReqs[0]); // one before last request
-                expect(requests[4]).to.equal(journeyReqs[1]); // last request
+                // the health check of the page load goes out after the first heartbeat, wherever that falls among the others
+                const withoutHealthCheck = requests.filter((r) => !r.functionName.includes("[healthCheck]"));
+                expect(withoutHealthCheck[2]).to.equal(contentReqs[0]); // one before last request
+                expect(withoutHealthCheck[3]).to.equal(journeyReqs[1]); // last request
+            });
+        });
+    });
+});
+
+describe("Drop old request time (dort)", () => {
+    /**
+     * Leaves a request recorded hoursAgo hours ago in the browser's storage, as a page that could not send it did
+     * @param {Number} hoursAgo - age of the request
+     * @param {String} key - key of the event the request carries
+     */
+    function leaveRequestFrom(hoursAgo, key) {
+        var ts = Date.now() - hoursAgo * 60 * 60 * 1000;
+        localStorage.setItem(hp.appKey + "/cly_queue", JSON.stringify([{ app_key: hp.appKey, device_id: "visitor", t: 0, timestamp: ts, events: JSON.stringify([{ key: key, count: 1, timestamp: ts }]) }]));
+    }
+
+    /**
+     * Starts the SDK with the given behavior settings and a request handler that answers with success
+     * @param {Array} sent - collects the parameters of every request
+     * @param {Object} settings - behavior settings
+     */
+    function initSending(sent, settings) {
+        Countly.init({
+            app_key: hp.appKey,
+            url: "https://example.count.ly",
+            device_id: "visitor",
+            behavior_settings: settings,
+            fake_request_handler: (req) => {
+                sent.push(req.params);
+                return { status: 200, responseText: "{\"result\":\"Success\"}" };
+            }
+        });
+    }
+
+    /**
+     * Keys of the events in the sent requests, in the order they were sent
+     * @param {Array} sent - parameters of the sent requests
+     * @returns {Array} event keys
+     */
+    function sentEventKeys(sent) {
+        return sent.filter((p) => p.events).reduce((all, p) => all.concat(JSON.parse(p.events).map((e) => e.key)), []);
+    }
+
+    it("drops queued requests older than dort hours instead of sending them", () => {
+        hp.haltAndClearStorage(() => {
+            var sent = [];
+            leaveRequestFrom(2, "two_hours_old");
+            initSending(sent, { c: { dort: 1 } });
+            Countly.add_event({ key: "fresh" });
+            cy.wait(1500).then(() => {
+                expect(sentEventKeys(sent)).to.deep.equal(["fresh"]);
+            });
+        });
+    });
+    it("sends queued requests younger than dort hours", () => {
+        hp.haltAndClearStorage(() => {
+            var sent = [];
+            leaveRequestFrom(2, "two_hours_old");
+            initSending(sent, { c: { dort: 3 } });
+            Countly.add_event({ key: "fresh" });
+            cy.wait(1500).then(() => {
+                expect(sentEventKeys(sent)).to.deep.equal(["two_hours_old", "fresh"]);
             });
         });
     });

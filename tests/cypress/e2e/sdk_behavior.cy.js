@@ -1,6 +1,7 @@
 /* eslint-disable require-jsdoc */
 var Countly = require("../../../dist/legacy/index.cjs");
 var hp = require("../support/helper");
+import { triggerStorageChange } from "../support/integration_helper";
 
 function initMain(val, disableSync) {
     Countly.init({
@@ -32,7 +33,7 @@ function sentReqList(size, expectedKeywords, nonexistingKeywords) {
     }
 }
 function queues(eqsize, rqsize, expectedKeywords, nonexistingKeywords) {
-    var queues = Countly._internals.getLocalQueues(); // get local queues
+    var queues = hp.waitingQueues("spp"); // get what waits to be sent
     const allKeysE = queues.eventQ.flatMap(item => Object.keys(item));
     const allKeysQ = queues.requestQ.flatMap(item => Object.keys(item));
     const uniqueKeys = [...new Set(allKeysE), ...new Set(allKeysQ)];
@@ -84,8 +85,8 @@ describe("SDK Behavior test", () => {
             cy.wait(waitT).then(() => {
                 cy.fetch_local_request_queue().then((rq) => {
                     cy.log("Request Queue: " + JSON.stringify(rq));
-                    sentReqList(9, ["server_config", "[healthCheck]", "enrollUserToAb", "fetch_remote_config_explicit", "send_request_queue", "get_available_feedback_widgets,"]);
-                    queues(0, 14); // modern batches the buffered orientation+view events into one events envelope where legacy flushed them across two — same event content, one fewer request (fold cadence)
+                    sentReqList(10, ["server_config", "[healthCheck]", "enrollUserToAb", "fetch_remote_config_explicit", "send_request_queue", "get_available_feedback_widgets,"]);
+                    queues(0, 15);
                 });
             });
         });
@@ -102,13 +103,72 @@ describe("SDK Behavior test", () => {
             cy.wait(waitT).then(() => {
                 cy.fetch_local_request_queue().then((rq) => {
                     cy.log("Request Queue: " + JSON.stringify(rq));
-                    sentReqList(1, ["server_config"]);
-                    queues(0, 14); // modern batches the buffered orientation+view events into one events envelope where legacy flushed them across two — same event content, one fewer request (fold cadence)
+                    sentReqList(2, ["server_config"]);
+                    queues(0, 15);
                 });
             });
         });
     });
     
+    it("Sends the queued requests on the same page once networking is switched back on", () => {
+        hp.haltAndClearStorage(() => {
+            initMain({ c: { networking: false } });
+            Countly.add_event({ key: "waits_for_networking" });
+            cy.wait(waitT).then(() => {
+                var sentWhileOff = Countly._internals.testingGetRequests().filter((r) => r.functionName === "send_request_queue");
+                expect(sentWhileOff.length, "nothing is sent while networking is off").to.equal(0);
+                triggerStorageChange("spp/cly_config", JSON.stringify({ v: 2, t: 2, c: { networking: true } }));
+                cy.wait(waitT).then(() => {
+                    var sent = Countly._internals.testingGetRequests().filter((r) => r.functionName === "send_request_queue");
+                    expect(sent.length).to.be.greaterThan(0);
+                });
+            });
+        });
+    });
+
+    it("Reports a request it could not build instead of stalling silently", () => {
+        hp.haltAndClearStorage(() => {
+            cy.spy(console, "error").as("consoleError");
+            Countly.init({ app_key: "spp", url: "https://hey.some.ly", debug: true, headers: { "bad header": "1" } });
+            Countly.add_event({ key: "with_a_bad_header" });
+            cy.wait(waitT).then(() => {
+                cy.get("@consoleError").should((spy) => {
+                    var lines = spy.getCalls().map((call) => String(call.args[0]));
+                    expect(lines.some((line) => line.indexOf("send_request_queue") !== -1)).to.equal(true);
+                });
+            });
+        });
+    });
+
+    it("Calls back once when a request times out", () => {
+        // on a timeout a browser reports the request as done with status 0 and then as timed out
+        function TimingOutXhr() {}
+        TimingOutXhr.prototype.open = function () {};
+        TimingOutXhr.prototype.setRequestHeader = function () {};
+        TimingOutXhr.prototype.send = function () {
+            setTimeout(() => {
+                this.readyState = 4;
+                this.status = 0;
+                this.responseText = "";
+                this.onreadystatechange();
+                this.ontimeout();
+            }, 50);
+        };
+        hp.haltAndClearStorage(() => {
+            Countly.init({ app_key: "spp", url: "https://hey.some.ly", test_mode: true, debug: true });
+            var original = window.XMLHttpRequest;
+            window.XMLHttpRequest = TimingOutXhr;
+            var calls = 0;
+            Countly._internals.sendXmlHttpRequest("timeout_test", "https://hey.some.ly/i", { a: 1 }, () => {
+                calls++;
+            });
+            cy.wait(500).then(() => {
+                window.XMLHttpRequest = original;
+                expect(calls).to.equal(1);
+            });
+        });
+    });
+
     it("Config with tracking disabled", () => {
         hp.haltAndClearStorage(() => {
             var settings = {};
@@ -120,7 +180,7 @@ describe("SDK Behavior test", () => {
             cy.wait(waitT).then(() => {
                 cy.fetch_local_request_queue().then((rq) => {
                     cy.log("Request Queue: " + JSON.stringify(rq));
-                    sentReqList(8, ["server_config", "[healthCheck]", "enrollUserToAb", "fetch_remote_config_explicit", "get_available_feedback_widgets,"]);
+                    sentReqList(10, ["server_config", "[healthCheck]", "enrollUserToAb", "fetch_remote_config_explicit", "get_available_feedback_widgets,"]);
                     queues(0,0);
                 });
             });
@@ -139,7 +199,7 @@ describe("SDK Behavior test", () => {
             cy.wait(waitT).then(() => {
                 cy.fetch_local_request_queue().then((rq) => {
                     cy.log("Request Queue: " + JSON.stringify(rq));
-                    sentReqList(1, ["server_config"]);
+                    sentReqList(3, ["server_config"]);
                     queues(0,0);
                 });
             });
@@ -157,7 +217,7 @@ describe("SDK Behavior test", () => {
             cy.wait(waitT).then(() => {
                 cy.fetch_local_request_queue().then((rq) => {
                     cy.log("Request Queue: " + JSON.stringify(rq));
-                    sentReqList(3, ["server_config", "[healthCheck]", "send_request_queue"], ["enrollUserToAb"]); // device id change sent; enrol needs remote-config consent
+                    sentReqList(5, ["server_config", "[healthCheck]", "enrollUserToAb", "send_request_queue"]); // device id change sent
                     queues(0, 2, ["old_device_id", "consent"]);
                 });
             });
@@ -303,7 +363,7 @@ describe("SDK Behavior Sync Disable tests", () => {
                     cy.log("Request Queue: " + JSON.stringify(rq));
                     // Should have integration methods but no server_config
                     sentReqList(8, ["[healthCheck]", "enrollUserToAb", "fetch_remote_config_explicit", "send_request_queue", "get_available_feedback_widgets,"], ["server_config"]);
-                    queues(0, 14); // modern batches the buffered orientation+view events into one events envelope where legacy flushed them across two — same event content, one fewer request (fold cadence)
+                    queues(0, 15);
                 });
             });
         });
@@ -328,7 +388,7 @@ describe("SDK Behavior Sync Disable tests", () => {
                     cy.log("Request Queue: " + JSON.stringify(rq));
                     // Should have no server_config even with behavior_settings
                     sentReqList(0, [], ["server_config"]);
-                    queues(0, 14); // modern batches the buffered orientation+view events into one events envelope where legacy flushed them across two — same event content, one fewer request (fold cadence)
+                    queues(0, 15);
                 });
             });
         });
@@ -377,7 +437,7 @@ describe("SDK Behavior Sync Disable tests", () => {
                 cy.fetch_local_request_queue().then((rq) => {
                     cy.log("Request Queue: " + JSON.stringify(rq));
                     // Should have consent-related requests but no server_config
-                    sentReqList(2, ["[healthCheck]", "send_request_queue"], ["server_config", "enrollUserToAb"]);
+                    sentReqList(3, ["[healthCheck]", "enrollUserToAb", "send_request_queue"], ["server_config"]);
                     queues(0, 2, ["old_device_id", "consent"]);
                 });
             });

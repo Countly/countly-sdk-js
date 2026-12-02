@@ -2,7 +2,7 @@
 /* eslint-disable require-jsdoc */
 var Countly = require("../../../dist/legacy/index.cjs");
 var Utils = require("../../modules/Utils.js");
-// import * as Countly from "../../dist/countly_umd.js";
+// import * as Countly from "../../../dist/legacy/index.umd.js";
 var hp = require("../support/helper.js");
 
 function initMain(salt) {
