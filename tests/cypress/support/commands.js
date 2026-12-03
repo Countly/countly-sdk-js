@@ -416,6 +416,13 @@ Cypress.Commands.add("fetch_local_event_queue", (appKey) => {
 Cypress.Commands.add("fetch_from_storage", (appKey, key) => {
     cy.wait(hp.sWait).then(() => {
         appKey = appKey || hp.appKey;
+        // the behavior settings answer is stored as countly:<app_key>:sbs, inside a record
+        if (key === "cly_config") {
+            return cy.getLocalStorage(`countly:${appKey}:sbs`).then((e) => {
+                var record = JSON.parse(e);
+                return record && record.rawResponse !== undefined ? record.rawResponse : record;
+            });
+        }
         cy.getLocalStorage(`countly:${appKey}:${key}`).then((e) => {
             return JSON.parse(e);
         });
