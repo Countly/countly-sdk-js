@@ -113,6 +113,11 @@ export function createRequestQueue(args) {
   let pauseTimer = null;
   let sendingUpTo = null;
   let started = false;
+  let loadedAtStart = false;
+  /** @type {Promise<void>|null} */
+  let drainPromise = null;
+  /** @type {() => Promise<void>} */
+  let drain = () => Promise.resolve();
   /** @type {any} */
   let api = null;
 
@@ -127,15 +132,35 @@ export function createRequestQueue(args) {
     && !backoff.isPaused()
     && Date.now() >= failTimeout;
 
-  const readList = async (from) => {
-    let raw;
-    try { raw = await from.get(queueStorageKey); } catch { return []; }
+  // a browser storage the legacy build reads at once: hand-over, take-over and saving then happen synchronously, as in countly-sdk-js
+  const syncCapable = typeof storage.getSync === 'function' && typeof storage.setSync === 'function' && typeof storage.removeSync === 'function'
+    && (!tabStorage || (typeof tabStorage.getSync === 'function' && typeof tabStorage.setSync === 'function' && typeof tabStorage.removeSync === 'function'));
+
+  const parseList = (raw) => {
     if (!raw) return [];
     try {
       const parsed = JSON.parse(raw);
       return Array.isArray(parsed) ? parsed : [];
     } catch { return []; }
   };
+
+  const readList = async (from) => {
+    let raw;
+    try { raw = syncCapable ? from.getSync(queueStorageKey) : await from.get(queueStorageKey); } catch { return []; }
+    return parseList(raw);
+  };
+
+  const readListNow = (from) => {
+    try { return parseList(from.getSync(queueStorageKey)); } catch { return []; }
+  };
+
+  /**
+   * Store this tab's own requests in its storage.
+   * @returns {Promise<void>|void}
+   */
+  const writeOwn = () => (syncCapable
+    ? tabStorage.setSync(queueStorageKey, JSON.stringify(envelopes))
+    : tabStorage.set(queueStorageKey, JSON.stringify(envelopes)));
 
   const isTempEnvelope = (env) => !!(env && env.payload && env.payload.device_id === TEMPORARY_ID_VALUE);
 
@@ -171,25 +196,35 @@ export function createRequestQueue(args) {
    *   the profile and sends them, so this tab does not wait to take them back
    * @returns {Promise<void>}
    */
-  const handOver = async (opts = {}) => {
-    const moving = envelopes.filter((env) => opts.includeInFlight || env.id !== inFlight);
-    if (moving.length) {
-      const shared = await readList(storage);
+  const handOver = (opts = {}) => {
+    const leave = (shared) => {
+      const moving = envelopes.filter((env) => opts.includeInFlight || env.id !== inFlight);
+      if (!moving.length) return writeOwn();
       const sharedIds = new Set(shared.map((env) => env && env.id));
       let list = shared.concat(moving.filter((env) => !sharedIds.has(env.id)));
       const cap = queueCap();
       if (list.length > cap) list = list.slice(-cap);
-      try {
-        await storage.set(queueStorageKey, JSON.stringify(list));
+      const moved = () => {
         const movedIds = new Set(moving.map((env) => env.id));
         envelopes = envelopes.filter((env) => !movedIds.has(env.id));
         for (const id of movedIds) runtime.delete(id);
         if (!opts.forChangingTab) waitingToRetry = true;
-      } catch (e) {
+        return writeOwn();
+      };
+      const kept = (e) => {
         logger.warn(`leaveUnsentRequests, could not leave the unsent requests for other tabs:[${e}]`);
+        return writeOwn();
+      };
+      if (syncCapable) {
+        try { storage.setSync(queueStorageKey, JSON.stringify(list)); } catch (e) { return kept(e); }
+        return moved();
       }
+      return Promise.resolve(storage.set(queueStorageKey, JSON.stringify(list))).then(moved, kept);
+    };
+    if (syncCapable) {
+      try { return Promise.resolve(leave(readListNow(storage))); } catch (e) { return Promise.reject(e); }
     }
-    await tabStorage.set(queueStorageKey, JSON.stringify(envelopes));
+    return readList(storage).then(leave);
   };
 
   /**
@@ -212,12 +247,30 @@ export function createRequestQueue(args) {
    * @param {{ newId?: string, newTypeNumeric?: number }} [exit] - this tab just left offline mode
    * @returns {Promise<void>}
    */
-  const takeHandedOver = async (sendNow, exit) => {
-    if (!tabStorage || halted) return;
+  const takeHandedOver = (sendNow, exit) => {
+    if (!tabStorage || halted) return Promise.resolve();
     waitingToRetry = false;
-    const shared = (await readList(storage)).filter((env) => env && typeof env === 'object');
-    if (!shared.length) return;
-    await storage.remove(queueStorageKey);
+    if (syncCapable) {
+      const stored = readListNow(storage).filter((env) => env && typeof env === 'object');
+      if (!stored.length) return Promise.resolve();
+      try { storage.removeSync(queueStorageKey); } catch { return Promise.resolve(); }
+      adopt(stored, sendNow, exit);
+      return Promise.resolve();
+    }
+    return readList(storage).then((list) => {
+      const stored = list.filter((env) => env && typeof env === 'object');
+      if (!stored.length) return undefined;
+      return Promise.resolve(storage.remove(queueStorageKey)).then(() => adopt(stored, sendNow, exit));
+    });
+  };
+
+  /**
+   * Put the taken requests ahead of this tab's own.
+   * @param {Array<any>} shared - the requests taken from the shared list
+   * @param {boolean} sendNow
+   * @param {{ newId?: string, newTypeNumeric?: number }} [exit]
+   */
+  const adopt = (shared, sendNow, exit) => {
     const temporary = typeof isDeviceTemporary === 'function' && isDeviceTemporary();
     const id = exit && exit.newId ? exit.newId : (temporary ? null : currentDeviceId());
     const t = exit && exit.newId ? exit.newTypeNumeric : (typeof deviceIdTypeNumeric === 'function' ? deviceIdTypeNumeric() : undefined);
@@ -280,13 +333,29 @@ export function createRequestQueue(args) {
    * @returns {Promise<void>}
    */
   const writeQueue = () => {
-    if (!tabStorage) return Promise.resolve(storage.set(queueStorageKey, JSON.stringify(envelopes)));
-    if (canSendNow() && !waitingToRetry) return Promise.resolve(tabStorage.set(queueStorageKey, JSON.stringify(envelopes)));
-    return handOver();
+    try {
+      if (!tabStorage) {
+        return Promise.resolve(syncCapable
+          ? storage.setSync(queueStorageKey, JSON.stringify(envelopes))
+          : storage.set(queueStorageKey, JSON.stringify(envelopes)));
+      }
+      if (canSendNow() && !waitingToRetry) return Promise.resolve(writeOwn());
+      return handOver();
+    } catch (e) {
+      return Promise.reject(e);
+    }
   };
 
   const schedulePersist = () => {
     if (halted) return;
+    if (persistDelay === 0 && syncCapable) {
+      if (persistTimer) { sdkClearTimeout(persistTimer); persistTimer = null; }
+      writeQueue().catch((e) => {
+        logger.error('queue persist failed', e);
+        logger.code?.('e501');
+      });
+      return;
+    }
     if (persistTimer) return;
     persistTimer = sdkSetTimeout(() => {
       persistTimer = null;
@@ -300,6 +369,29 @@ export function createRequestQueue(args) {
   const flushPersist = async () => {
     if (persistTimer) { sdkClearTimeout(persistTimer); persistTimer = null; }
     await writeQueue();
+  };
+
+  /**
+   * With a storage read at once, load the stored requests while the client is
+   * created, as countly-sdk-js does at init: this tab's own, then, in front,
+   * what the other tabs left. A corrupt stored list is dropped.
+   */
+  const loadAtStart = () => {
+    if (!syncCapable) return;
+    const from = tabStorage || storage;
+    let raw = null;
+    try { raw = from.getSync(queueStorageKey); } catch { raw = null; }
+    if (raw) {
+      let parsed = null;
+      try { parsed = JSON.parse(raw); } catch {
+        logger.error('queue rehydrate parse failed; clearing corrupt entry');
+        logger.code?.('e503');
+        try { from.removeSync(queueStorageKey); } catch { /* nothing to remove */ }
+      }
+      if (Array.isArray(parsed)) envelopes = parsed.filter((env) => env && typeof env === 'object').concat(envelopes);
+    }
+    loadedAtStart = true;
+    if (tabStorage && !hidden()) takeHandedOver(false).catch(() => { /* kept in the shared list */ });
   };
 
   const ageEvictHead = () => {
@@ -358,8 +450,6 @@ export function createRequestQueue(args) {
           schedulePersist();
           logger.debug(`sendRequest, request completed status:[${result.status}], duration:[${((result.durationMs ?? 0) / 1000)}s]`);
           bus.emit(BusEvent.REQUEST_SENT, { envelope, result });
-          // a microtask, not a timer: browsers slow the timers of a tab in the background down
-          Promise.resolve().then(sendNextRightAway);
           return true;
         }
         if (statusOk) {
@@ -435,6 +525,7 @@ export function createRequestQueue(args) {
      * older-on-disk first, then newer-in-memory).
      */
     async rehydrate() {
+      if (loadedAtStart) return;
       if (tabStorage) {
         const own = await readList(tabStorage);
         const ownIds = new Set(envelopes.map((env) => env.id));
@@ -542,9 +633,34 @@ export function createRequestQueue(args) {
       if (touched > 0) schedulePersist();
     },
 
-    async drainOnce() {
+    drainOnce() {
+      // one drain at a time: a second caller waits for it instead of sending the same request again
+      if (drainPromise) return drainPromise;
+      drainPromise = drain().then((sent) => {
+        drainPromise = null;
+        // a request queued while this one was on its way goes out next, up to the order-sensitive one
+        if (sent === true) sendNextRightAway();
+      }, (e) => {
+        drainPromise = null;
+        throw e;
+      });
+      return drainPromise;
+    },
+
+    /**
+     * Send the request at the head of the queue, when nothing holds it back.
+     * A tab with its own storage first takes back what it left in the shared
+     * list, once it is in front and may send, and while it cannot send it
+     * leaves its requests there, where they outlast the tab.
+     * @returns {Promise<boolean|void>} true when a request was sent
+     */
+    async drainBody() {
       if (halted) return;
       if (isBlocked()) return;
+      if (tabStorage) {
+        if (waitingToRetry && canSendNow() && !hidden()) await takeHandedOver(true);
+        if ((!canSendNow() || waitingToRetry) && envelopes.some((env) => env.id !== inFlight)) await handOver();
+      }
       if (cfg.offlineMode || cfg.testMode) return;
       if (typeof isDeviceTemporary === 'function' && isDeviceTemporary()) return;
       if (backoff.isPaused()) return;
@@ -555,16 +671,12 @@ export function createRequestQueue(args) {
         return;
       }
       if (holding()) return;
-      if (tabStorage) {
-        // what this tab left while it could not send comes back once it is in front and may send
-        if (waitingToRetry && canSendNow() && !hidden()) await takeHandedOver(false);
-        if (waitingToRetry) return;
-      }
+      if (tabStorage && waitingToRetry) return;
       if (halted || inFlight !== null) return;
       const evicted = ageEvictHead();
       if (evicted) return;
       if (!envelopes.length) return;
-      await sendHead('send_request_queue');
+      return sendHead('send_request_queue');
     },
 
     /**
@@ -590,6 +702,7 @@ export function createRequestQueue(args) {
       if (!envelopes.length) return true;
       const initialQueueLength = envelopes.length;
       for (let i = 0; i < initialQueueLength; i++) {
+        if (drainPromise) await drainPromise;
         let waitAttempts = 0;
         while ((inFlight !== null || backoff.isPaused() || Date.now() < failTimeout) && waitAttempts < 5) {
           waitAttempts++;
@@ -843,5 +956,7 @@ export function createRequestQueue(args) {
       } catch (e) { logger.warn('final persist on destroy failed', e); }
     },
   };
+  drain = () => api.drainBody();
+  loadAtStart();
   return api;
 }

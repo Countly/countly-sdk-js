@@ -221,5 +221,23 @@ export function browserStorage(backend = resolveStorageBackend()) {
       const all = backend.keys();
       return prefix ? all.filter((k) => k.indexOf(prefix) === 0) : all;
     },
+    /**
+     * Read a value at once, for callers that must not wait, such as a page
+     * that is being left.
+     * @param {string} key
+     * @returns {string | null}
+     */
+    getSync(key) { const v = backend.getItem(key); return v === undefined ? null : v; },
+    /**
+     * Store a value at once.
+     * @param {string} key
+     * @param {string} value
+     */
+    setSync(key, value) { backend.setItem(key, value); },
+    /**
+     * Remove a value at once.
+     * @param {string} key
+     */
+    removeSync(key) { backend.removeItem(key); },
   };
 }

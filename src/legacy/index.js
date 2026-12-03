@@ -101,9 +101,8 @@ const fakeableTransport = (inner, box) => ({
       response = undefined;
     }
     if (response === undefined) response = { status: 200, responseText: '{"result":"Success"}' };
-    if (response === false) {
-      return Promise.resolve({ ok: false, status: 0, body: '', durationMs: 0 });
-    }
+    // countly-sdk-js: the request neither succeeds nor fails, so it stays on its way
+    if (response === false) return new Promise(() => {});
     const status = Number(response.status) || 0;
     return Promise.resolve({
       ok: status >= 200 && status < 300,

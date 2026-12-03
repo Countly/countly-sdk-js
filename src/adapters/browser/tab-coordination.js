@@ -46,6 +46,12 @@ export function coordinateTabs(client, storageKey, opts = {}) {
   const onPageShow = (event) => tabs.pageShow(!!(event && event.persisted));
   const onStorage = (event) => {
     if (!event || typeof event.key !== 'string') return;
+    // each tab keeps its queues in its own sessionStorage, which other frames of that tab can change too
+    try {
+      if (event.storageArea && event.storageArea !== window.localStorage) return;
+    } catch {
+      return;
+    }
     if (event.key === queueKey) {
       // another tab left its unsent requests: the tab in front sends them, as only one window has the focus
       if (event.newValue && !document.hidden && (typeof document.hasFocus !== 'function' || document.hasFocus())) tabs.sharedChanged();
