@@ -68,6 +68,11 @@ export function browserTransport(opts = {}) {
      */
     addHeaders(headers) { Object.assign(baseHeaders, headers); },
     /**
+     * The custom headers the following requests carry.
+     * @returns {Record<string, string>} a copy
+     */
+    headers() { return { ...baseHeaders }; },
+    /**
      * Attempt to drain `envelope.payload` via navigator.sendBeacon (unload path).
      */
     beacon(url, payload) {

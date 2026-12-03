@@ -65,5 +65,10 @@ export function edgeTransport(opts = {}) {
      * @param {Record<string, string>} headers
      */
     addHeaders(headers) { Object.assign(baseHeaders, headers); },
+    /**
+     * The custom headers the following requests carry.
+     * @returns {Record<string, string>} a copy
+     */
+    headers() { return { ...baseHeaders }; },
   };
 }

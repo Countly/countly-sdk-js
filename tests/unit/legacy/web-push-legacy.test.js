@@ -81,6 +81,6 @@ describe('legacy web push methods and options', () => {
     expect([heard, others]).toEqual([['received'], ['closed']]);
 
     expect(await Countly.disable_push_notifications()).toEqual({ unsubscribed: true });
-    expect(queued().filter((r) => r.web_token === '')).toHaveLength(1);
+    expect(queued().filter((r) => r.web_token === 'BLACKLISTED')).toHaveLength(1);
   });
 });
