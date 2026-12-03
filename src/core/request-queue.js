@@ -71,6 +71,7 @@ export function createRequestQueue(args) {
   const tabStorage = args.tabStorage && typeof args.tabStorage.set === 'function' ? args.tabStorage : null;
   const gradualCleaner = cfg.disableGradualRequestCleaner !== true;
   const queueStorageKey = storageKey(cfg.appKey);
+  const persistDelay = typeof cfg.persistDebounceMs === 'number' && cfg.persistDebounceMs >= 0 ? cfg.persistDebounceMs : PERSIST_DEBOUNCE_MS;
 
   /**
    * True for a request whose timestamp is older than the drop age. A request
@@ -186,7 +187,7 @@ export function createRequestQueue(args) {
         logger.error('deferred queue persist failed', e);
         logger.code?.('e501');
       });
-    }, PERSIST_DEBOUNCE_MS);
+    }, persistDelay);
   };
 
   const flushPersist = async () => {

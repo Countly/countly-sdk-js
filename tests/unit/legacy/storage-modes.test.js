@@ -47,7 +47,7 @@ describe('storage modes (guide § Platform Specifics, Storage Modes)', () => {
     await inst.ready;
     await sleep(250);
     expect(keysOf('COOKIE_KEY')).toEqual([]);
-    expect(decodeURIComponent(document.cookie)).toContain('countly:COOKIE_KEY:deviceId');
+    expect(document.cookie).toContain('COOKIE_KEY/cly_id=');
   });
 
   it('a storage object with getItem, setItem and removeItem receives the data, and init does not throw', async () => {
@@ -62,7 +62,7 @@ describe('storage modes (guide § Platform Specifics, Storage Modes)', () => {
     await inst.ready;
     Countly.add_event({ key: 'into-object' });
     await sleep(250);
-    expect(Object.keys(store)).toEqual(expect.arrayContaining(['countly:OBJ_KEY:deviceId', 'countly:OBJ_KEY:eventQueue']));
+    expect(Object.keys(store)).toEqual(expect.arrayContaining(['OBJ_KEY/cly_id', 'OBJ_KEY/cly_event']));
     expect(keysOf('OBJ_KEY')).toEqual([]);
   });
 
@@ -71,7 +71,7 @@ describe('storage modes (guide § Platform Specifics, Storage Modes)', () => {
     const inst = init({ app_key: 'FALLBACK_KEY' });
     await inst.ready;
     await sleep(250);
-    expect(decodeURIComponent(document.cookie)).toContain('countly:FALLBACK_KEY:deviceId');
+    expect(document.cookie).toContain('FALLBACK_KEY/cly_id=');
   });
 
   it('a stored device id survives a re-init in cookie mode', async () => {

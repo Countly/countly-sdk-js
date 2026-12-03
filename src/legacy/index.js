@@ -2,8 +2,6 @@ import { createClient } from '../core/client.js';
 import {
   browserTransport,
   browserStorage,
-  resolveStorageBackend,
-  resolveTabStorageBackend,
   currentUserAgentString,
   userAgentDeviceDetection,
   userAgentSearchBotDetection,
@@ -35,26 +33,19 @@ import { clicks }       from '../plugins/browser/clicks/index.js';
 import { scrolls }      from '../plugins/browser/scrolls/index.js';
 import { testUtils }    from '../plugins/test-utils/index.js';
 import { wireLegacyShim, toWireParams } from './shim.js';
-import { isCustomCodec, createCodecStorage, defaultGetViewName, defaultGetViewUrl } from './legacy-config.js';
+import { isCustomCodec, defaultGetViewName, defaultGetViewUrl } from './legacy-config.js';
+import { createJsStorageLayout } from './js-storage.js';
 import { DeviceIdType } from '../core/constants.js';
 import { getGlobal } from '../core/global.js';
 import { callsWaitForInit } from './pre-init.js';
 import { isUsableDeviceId } from '../core/device-id.js';
 import {
-  seedModernDeviceIdFromLegacy,
-  seedModernRemoteConfigFromLegacy,
-  seedModernRequestQueueFromLegacy,
-  seedModernEventBufferFromLegacy,
   readModernDeviceIdSync,
   readPersistedEventBufferSync,
-  clearLegacyDeviceIdKeys,
   readUrlDeviceIdSync,
   writeModernDeviceIdSync,
-  seedCampaignDataFromLegacy,
   captureCampaignUrlParamsSync,
-  seedModernOptOutFromLegacy,
   readOptOutSync,
-  decodeStored,
 } from './legacy-migration.js';
 
 // Legacy `_internals.testingGetRequests()` parity: the old SDK logs every
@@ -129,36 +120,35 @@ const fakeableTransport = (inner, box) => ({
 const createCountly = () => wireLegacyShim({
   buildClient: (init, hooks) => {
     const ns = init.namespace;
-    // A caller-supplied storage codec (legacy `serialize` / `deserialize`, e.g.
-    // encryption) applies to everything the SDK persists, including the
-    // synchronous reads below and the legacy keys written by the old SDK.
+    // The storage keeps the countly-sdk-js layout and applies a caller-supplied
+    // codec (legacy `serialize` / `deserialize`) the way countly-sdk-js does, so
+    // the reads below get decoded values.
     const codec = isCustomCodec(init.serialize, init.deserialize)
       ? { serialize: init.serialize, deserialize: init.deserialize }
       : null;
     const startupWarnings = Array.isArray(init.startupWarnings) ? init.startupWarnings.slice() : [];
-    const kv = resolveStorageBackend(init.storage, ns, { warn: (message, code) => startupWarnings.push(code ? { message, code } : message) });
+    const layout = createJsStorageLayout({
+      mode: init.storage,
+      namespace: ns,
+      appKey: init.appKey,
+      codec,
+      warn: (message, code) => startupWarnings.push(code ? { message, code } : message),
+    });
     init.startupWarnings = startupWarnings;
-    const tabKv = resolveTabStorageBackend(init.storage, ns);
+    const kv = layout.kv;
+    const tabKv = layout.tabKv;
     init.storageMode = typeof init.storage === 'string' ? init.storage : (init.storage ? 'custom' : 'default');
     delete init.storage;
-    seedModernDeviceIdFromLegacy(init.appKey, ns, codec, kv);
-    seedModernRemoteConfigFromLegacy(init.appKey, ns, codec, kv);
-    seedModernRequestQueueFromLegacy(init.appKey, ns, codec, kv);
-    seedModernEventBufferFromLegacy(init.appKey, ns, codec, kv);
-    seedCampaignDataFromLegacy(init.appKey, ns, codec, kv);
-    seedModernOptOutFromLegacy(init.appKey, ns, codec, kv);
-    if (readOptOutSync(init.appKey, codec, kv)) init.initialOptOut = true;
-    captureCampaignUrlParamsSync(init.appKey, init.getSearchQuery, codec, kv);
-    if (init.clearStoredID) {
-      clearLegacyDeviceIdKeys(init.appKey, ns, kv);
-    }
+    layout.migrate();
+    if (readOptOutSync(init.appKey, null, kv)) init.initialOptOut = true;
+    captureCampaignUrlParamsSync(init.appKey, init.getSearchQuery, null, kv);
     if (!init.clearStoredID) {
-      const storedId = readModernDeviceIdSync(init.appKey, codec, kv);
+      const storedId = readModernDeviceIdSync(init.appKey, null, kv);
       if (storedId) init.initialDeviceState = storedId;
-      const persistedEvents = readPersistedEventBufferSync(init.appKey, codec, kv);
+      const persistedEvents = readPersistedEventBufferSync(init.appKey, null, kv);
       if (persistedEvents) init.initialEventBuffer = persistedEvents;
       try {
-        const raw = decodeStored(kv.getItem(`countly:${init.appKey}:cly_session`), codec);
+        const raw = kv.getItem(`countly:${init.appKey}:cly_session`);
         const expiry = raw === null || raw === undefined ? NaN : parseInt(raw, 10);
         if (Number.isFinite(expiry)) init.initialSessionExpiry = expiry;
       } catch { /* storage unavailable — begin() starts a fresh session */ }
@@ -180,7 +170,7 @@ const createCountly = () => wireLegacyShim({
           init.freshDeviceState = urlState;
         } else {
           init.initialDeviceState = urlState;
-          if (stored) writeModernDeviceIdSync(init.appKey, urlState, codec, kv);
+          if (stored) writeModernDeviceIdSync(init.appKey, urlState, null, kv);
         }
       }
     }
@@ -203,12 +193,14 @@ const createCountly = () => wireLegacyShim({
           fakeHandlerBox,
         )
       ),
-      storage:   codec ? createCodecStorage(browserStorage(kv), codec) : browserStorage(kv),
-      ...(tabKv ? { tabStorage: codec ? createCodecStorage(browserStorage(tabKv), codec) : browserStorage(tabKv) } : {}),
+      storage:   browserStorage(kv),
+      ...(tabKv ? { tabStorage: browserStorage(tabKv) } : {}),
       ua: currentUserAgentString(),
       fakeRequestHandlerBox: fakeHandlerBox,
       healthCheckPerVisit: true,
       manualSessionControl: true,
+      // countly-sdk-js stores its queues at every change; a page closed right after an event keeps it
+      persistDebounceMs: 0,
       ...init,
     })
       .use(metrics()).use(sessions({ sessionCookie: init.useSessionCookie !== false, sessionCookieTimeout: init.sessionCookieTimeout, inactivityMin: init.inactivityTime })).use(events()).use(orientation()).use(views()).use(users())
@@ -232,7 +224,7 @@ const createCountly = () => wireLegacyShim({
       .use(content()).use(connectionTest()).use(webPush()).use(testUtils());
 
     if (!init.clearStoredID) {
-      writeModernDeviceIdSync(init.appKey, { id: client.deviceId, type: client.deviceIdType }, codec, kv);
+      writeModernDeviceIdSync(init.appKey, { id: client.deviceId, type: client.deviceIdType }, null, kv);
     }
 
     client.remoteConfig?.registerDownloadCallback((requestResult, error) => {

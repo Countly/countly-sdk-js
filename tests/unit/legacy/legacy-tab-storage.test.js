@@ -1,7 +1,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import Countly from '../../../src/legacy/index.js';
 
-const KEY = 'countly:TAB_KEY:queue';
+const KEY = 'TAB_KEY/cly_queue';
 
 describe('legacy entry request storage across tabs (guide § Request Queue Storage Format, browser SDKs)', () => {
   beforeEach(() => {
@@ -30,10 +30,9 @@ describe('legacy entry request storage across tabs (guide § Request Queue Stora
   });
 
   it('a page load adopts the requests other tabs handed over', async () => {
-    localStorage.setItem(KEY, JSON.stringify([{
-      id: 'handed-over', url: '/i', method: 'POST', enqueuedAt: 1716800000000, validator: 'strict',
-      payload: { app_key: 'TAB_KEY', device_id: 'other-tab', timestamp: 1716800000000, probe: 'handed' },
-    }]));
+    localStorage.setItem(KEY, JSON.stringify([
+      { app_key: 'TAB_KEY', device_id: 'other-tab', timestamp: 1716800000000, probe: 'handed' },
+    ]));
     const inst = Countly.init({ app_key: 'TAB_KEY', url: 'https://test.count.ly', test_mode: true, disable_sdk_behavior_settings_updates: true });
     await inst.ready;
     await vi.advanceTimersByTimeAsync(200);

@@ -33,7 +33,7 @@ describe('legacy session and domain options', () => {
     await instance.ready;
     Countly.track_sessions();
     await vi.advanceTimersByTimeAsync(10);
-    expect(Number(localStorage.getItem(`countly:${APP}:cly_session`))).toBe(Math.floor(NOW / 1000) + 60);
+    expect(Number(localStorage.getItem(`${APP}/cly_session`))).toBe(Math.floor(NOW / 1000) + 60);
   });
 
   it('inactivity_time sets after how many minutes without input the session time pauses', async () => {
@@ -73,7 +73,7 @@ describe('legacy session and domain options', () => {
     await instance.ready;
     Countly.track_sessions();
     await vi.advanceTimersByTimeAsync(10);
-    expect(Number(localStorage.getItem(`countly:${APP}:cly_session`))).toBe(Math.floor(NOW / 1000) + 30 * 60);
+    expect(Number(localStorage.getItem(`${APP}/cly_session`))).toBe(Math.floor(NOW / 1000) + 30 * 60);
     expect(logs.filter(([level, msg]) => level === 'warn' && /sessionCookieTimeout|inactivity/.test(msg))).toHaveLength(2);
   });
 });
