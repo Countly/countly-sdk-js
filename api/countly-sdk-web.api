@@ -78,6 +78,7 @@ test_mode_rq
 track_clicks
 track_errors
 track_forms
+track_friction
 track_links
 track_pageview
 track_scrolls
@@ -139,6 +140,7 @@ user_details
 "countly-sdk-web".Countly.InitConfig.fail_timeout: fail_timeout?: number;
 "countly-sdk-web".Countly.InitConfig.fake_request_handler: fake_request_handler?: ((request: { functionName: string; url: string; params: Record<string, unknown>; }) => { status: number; responseText: string; } | false | undefined) | null;
 "countly-sdk-web".Countly.InitConfig.force_post: force_post?: boolean;
+"countly-sdk-web".Countly.InitConfig.friction: friction?: { rage_clicks?: number; rage_ms?: number; rage_px?: number; dead_ms?: number; error_ms?: number; max_per_view?: number; element_text?: boolean; };
 "countly-sdk-web".Countly.InitConfig.getSearchQuery: getSearchQuery?: () => string;
 "countly-sdk-web".Countly.InitConfig.getViewName: getViewName?: () => string;
 "countly-sdk-web".Countly.InitConfig.getViewUrl: getViewUrl?: () => string;
@@ -260,6 +262,7 @@ user_details
 "countly-sdk-web".Countly.track_clicks: function track_clicks(parent?: Object): void;
 "countly-sdk-web".Countly.track_errors: function track_errors(segments?: Object): void;
 "countly-sdk-web".Countly.track_forms: function track_forms(parent?: Object, trackHidden?: boolean): void;
+"countly-sdk-web".Countly.track_friction: function track_friction(): void;
 "countly-sdk-web".Countly.track_links: function track_links(parent?: Object): void;
 "countly-sdk-web".Countly.track_pageview: function track_pageview(page?: string, ignoreList?: string[], viewSegments?: object): void;
 "countly-sdk-web".Countly.track_scrolls: function track_scrolls(parent?: Object): void;

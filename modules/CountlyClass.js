@@ -92,6 +92,13 @@ class CountlyClass {
     #lastView;
     #lastViewTime;
     #lastViewStoredDuration;
+    #frictionTracking;
+    #frictionLimits;
+    #frictionBurst;
+    #frictionChecks;
+    #frictionObserver;
+    #frictionLastClick;
+    #frictionCounts;
     #failTimeout;
     #failTimeoutAmount;
     #inactivityTime;
@@ -154,6 +161,7 @@ class CountlyClass {
     #SCTrackingSession;
     #SCTrackingViews; 
     #SCTrackingCrashes;
+    #SCTrackingFriction;
     #SCTrackingEvents;
     #SCTrackingLocation;
     #SCEnableContent;
@@ -287,6 +295,12 @@ class CountlyClass {
         this.#lastViewUrl = null;
         this.#lastViewTime = 0;
         this.#lastViewStoredDuration = 0;
+        this.#frictionTracking = false;
+        this.#frictionBurst = null;
+        this.#frictionChecks = [];
+        this.#frictionObserver = null;
+        this.#frictionLastClick = null;
+        this.#frictionCounts = { view: null, counts: {} };
         this.#failTimeout = 0;
         this.#inactivityCounter = 0;
         this.#readyToProcess = true;
@@ -328,6 +342,7 @@ class CountlyClass {
         this.#SCTrackingAll = true;
         this.#SCTrackingSession = true;
         this.#SCTrackingCrashes = true;
+        this.#SCTrackingFriction = true;
         this.#SCTrackingViews = true;
         this.#SCTrackingEvents = true;
         this.#SCTrackingLocation = true;
@@ -849,6 +864,9 @@ class CountlyClass {
         if (cache.hasOwnProperty("crt")) {
             this.#SCTrackingCrashes = cache.crt;
         }
+        if (Object.prototype.hasOwnProperty.call(cache, "fst")) {
+            this.#SCTrackingFriction = cache.fst !== false;
+        }
         if (cache.hasOwnProperty("vt")) {
             this.#SCTrackingViews = cache.vt;
         }
@@ -1026,6 +1044,7 @@ class CountlyClass {
             this.#autoViewMode = "auto";
         }
         this.heatmapWhitelist = getConfig("heatmap_whitelist", ob, []);
+        this.#frictionLimits = this.#readFrictionOptions(getConfig("friction", ob, undefined));
         this.contentWhitelist = getConfig("content_whitelist", ob, []);
         var globalContentSegmentation = getConfig("global_content_segmentation", ob, null);
         if (globalContentSegmentation !== null) {
@@ -2121,6 +2140,7 @@ class CountlyClass {
         this.#log(logLevelEnums.WARNING, "halt, Resetting Countly");
         this.#halted = true;
         this.#stopAutomaticViewTracking();
+        this.#resetFriction();
         Countly.i = undefined;
         if (Array.isArray(Countly.q)) {
             Countly.q.length = 0;
@@ -4776,6 +4796,14 @@ class CountlyClass {
     add_log = (record) => {
         this.#log(logLevelEnums.INFO, "add_log, Adding a new log of breadcrumbs: [ " + record + " ]");
         this.#HealthCheck.recordUsage("crashes", "log");
+        this.#addBreadcrumb(record);
+    };
+
+    /**
+    * Keeps a breadcrumb for the next crash report, with the crashes consent and within the breadcrumb limits
+    * @param {string} record - text describing what the user did
+    * */
+    #addBreadcrumb = (record) => {
         if (this.check_consent(featureEnums.CRASHES)) {
             // truncate description wrt internal limits
             record = truncateSingleValue(record, this.#SCLimitValueSize , "add_log", this.#log, "w202");
@@ -5340,6 +5368,402 @@ class CountlyClass {
         }
         // add any events you want
         add_event_listener(parent, "click", processClick);
+    };
+
+    /**
+    * Track friction signals on the whole page: rage clicks, dead clicks and error clicks, each recorded as a "[CLY]_action"
+    * event with the "clicks" consent. Clicks inside an element with the "cly_friction_ignore" class are left out
+    * */
+    track_friction = () => {
+        if (!isBrowser) {
+            this.#log(logLevelEnums.WARNING, "track_friction, window object is not available. Not tracking friction signals.");
+            return;
+        }
+        if (this.#frictionTracking) {
+            this.#log(logLevelEnums.WARNING, "track_friction, Friction signals are already tracked");
+            return;
+        }
+        this.#log(logLevelEnums.INFO, "track_friction, Starting to track rage, dead and error clicks with the limits:[" + JSON.stringify(this.#frictionLimits) + "]");
+        this.#frictionTracking = true;
+        add_event_listener(document, "click", this.#onFrictionClick, true);
+        add_event_listener(document, "scroll", this.#endDeadChecks, true);
+        add_event_listener(window, "popstate", this.#endDeadChecks);
+        add_event_listener(window, "hashchange", this.#endDeadChecks);
+        add_event_listener(window, "blur", this.#endDeadChecks);
+        add_event_listener(window, "pagehide", () => {
+            this.#endDeadChecks();
+            this.#endRageBurst();
+        });
+        add_event_listener(window, "error", (event) => {
+            this.#onFrictionError(event && event.error && typeof event.error.name === "string" && event.error.name ? event.error.name : "Error");
+        });
+        add_event_listener(window, "unhandledrejection", () => {
+            this.#onFrictionError("unhandledrejection");
+        });
+    };
+
+    /**
+     * Reads the "friction" init option. A missing limit keeps its default, and an invalid one keeps it with a warning
+     * @param {Object=} options - the "friction" init option
+     * @returns {Object} the limits in use: rage_clicks, rage_ms, rage_px, dead_ms, error_ms, max_per_view, element_text
+     */
+    #readFrictionOptions = (options) => {
+        var limits = {
+            rage_clicks: configurationDefaultValues.FRICTION_RAGE_CLICKS,
+            rage_ms: configurationDefaultValues.FRICTION_RAGE_MS,
+            rage_px: configurationDefaultValues.FRICTION_RAGE_PX,
+            dead_ms: configurationDefaultValues.FRICTION_DEAD_MS,
+            error_ms: configurationDefaultValues.FRICTION_ERROR_MS,
+            max_per_view: configurationDefaultValues.FRICTION_MAX_PER_VIEW,
+            element_text: false
+        };
+        if (typeof options === "undefined" || options === null) {
+            return limits;
+        }
+        if (typeof options !== "object" || Array.isArray(options)) {
+            this.#log(logLevelEnums.WARNING, "initialize, friction is an object of limits, not [" + options + "], so the defaults are used");
+            return limits;
+        }
+        Object.keys(limits).forEach((key) => {
+            if (!Object.prototype.hasOwnProperty.call(options, key)) {
+                return;
+            }
+            var value = options[key];
+            // a timer longer than 2^31 - 1 ms fires at once, so larger whole numbers are invalid too
+            var valid = key === "element_text" ? typeof value === "boolean" : Number.isInteger(value) && value >= (key === "rage_clicks" ? 3 : 1) && value <= 2147483647;
+            if (valid) {
+                limits[key] = value;
+            }
+            else {
+                this.#log(logLevelEnums.WARNING, "initialize, friction." + key + " [" + value + "] is not valid, so the default [" + limits[key] + "] is used");
+            }
+        });
+        return limits;
+    };
+
+    /**
+     * Notes a click for the friction signals. It runs in the capture phase, before the page's own handlers can stop the
+     * click or change the page
+     * @param {MouseEvent} event - the click
+     */
+    #onFrictionClick = (event) => {
+        try {
+            var target = get_event_target(event);
+            var element = target && target.nodeType === 1 ? target : target && target.parentElement;
+            if (this.#halted || !element || this.#isFrictionIgnored(element)) {
+                return;
+            }
+            get_page_coord(event);
+            var control = this.#frictionControlOf(element);
+            var subject = control || element;
+            var click = {
+                time: Date.now(),
+                x: Math.round(event.pageX),
+                y: Math.round(event.pageY),
+                view: this.getViewUrl(),
+                tag: subject.tagName.toLowerCase(),
+                el: this.#frictionDescriptor(subject),
+                text: this.#frictionLimits.element_text ? this.#frictionText(subject) : ""
+            };
+            this.#frictionLastClick = click;
+            this.#noteRageClick(click);
+            if (control && !event.button && !event.ctrlKey && !event.metaKey && !event.shiftKey && !event.altKey) {
+                this.#startDeadCheck(click, control);
+            }
+        }
+        catch (ex) {
+            this.#log(logLevelEnums.ERROR, "track_friction, Could not process a click:[" + ex + "]");
+        }
+    };
+
+    /**
+     * Adds a click to the burst it continues, or starts a new burst with it. A click continues a burst when it comes
+     * within rage_ms of the previous click and within rage_px of the first one. A burst becomes a rage click once
+     * rage_clicks of its clicks in a row fall within rage_ms
+     * @param {Object} click - the click
+     */
+    #noteRageClick = (click) => {
+        var limits = this.#frictionLimits;
+        var burst = this.#frictionBurst;
+        var dx = burst ? click.x - burst.first.x : 0;
+        var dy = burst ? click.y - burst.first.y : 0;
+        if (burst && click.time - burst.last <= limits.rage_ms && dx * dx + dy * dy <= limits.rage_px * limits.rage_px) {
+            sdkClearTimeout(burst.timer);
+            burst.count++;
+            burst.last = click.time;
+            burst.times.push(click.time);
+            if (burst.times.length > limits.rage_clicks) {
+                burst.times.shift();
+            }
+            if (burst.times.length === limits.rage_clicks && click.time - burst.times[0] <= limits.rage_ms) {
+                burst.rage = true;
+            }
+        }
+        else {
+            this.#endRageBurst();
+            burst = { first: click, count: 1, last: click.time, times: [click.time], rage: false, timer: null };
+            this.#frictionBurst = burst;
+        }
+        burst.timer = sdkSetTimeout(this.#endRageBurst, limits.rage_ms);
+    };
+
+    /**
+     * Ends the current burst of clicks, and records it as a rage click when it became one
+     */
+    #endRageBurst = () => {
+        var burst = this.#frictionBurst;
+        if (!burst) {
+            return;
+        }
+        this.#frictionBurst = null;
+        sdkClearTimeout(burst.timer);
+        if (burst.rage) {
+            this.#recordFriction("rage_click", burst.first, { clicks: burst.count });
+        }
+    };
+
+    /**
+     * Waits dead_ms for the page to respond to a click on a control. A DOM change, an address change, a scroll, leaving
+     * the page or the window losing focus is a response; without one, the click is recorded as a dead click
+     * @param {Object} click - the click
+     * @param {Element} control - the control the click landed on
+     */
+    #startDeadCheck = (click, control) => {
+        if (typeof MutationObserver !== "function" || this.#opensElsewhere(control)) {
+            return;
+        }
+        for (var i = 0; i < this.#frictionChecks.length; i++) {
+            if (this.#frictionChecks[i].control === control) {
+                return;
+            }
+        }
+        if (!this.#frictionObserver) {
+            this.#frictionObserver = new MutationObserver(this.#endDeadChecks);
+            this.#frictionObserver.observe(document, { childList: true, subtree: true, attributes: true, characterData: true });
+        }
+        var check = { control: control, address: window.location.href, timer: null };
+        check.timer = sdkSetTimeout(() => {
+            this.#frictionChecks = this.#frictionChecks.filter((item) => item !== check);
+            if (!this.#frictionChecks.length) {
+                this.#stopFrictionObserver();
+            }
+            if (window.location.href === check.address) {
+                this.#recordFriction("dead_click", click);
+            }
+        }, this.#frictionLimits.dead_ms);
+        this.#frictionChecks.push(check);
+    };
+
+    /**
+     * Ends every wait for a response to a click on a control: the page responded, or it is being left
+     */
+    #endDeadChecks = () => {
+        if (!this.#frictionChecks.length) {
+            return;
+        }
+        this.#frictionChecks.forEach((check) => sdkClearTimeout(check.timer));
+        this.#frictionChecks = [];
+        this.#stopFrictionObserver();
+    };
+
+    /**
+     * Stops watching the DOM for a response to a click on a control
+     */
+    #stopFrictionObserver = () => {
+        if (this.#frictionObserver) {
+            this.#frictionObserver.disconnect();
+            this.#frictionObserver = null;
+        }
+    };
+
+    /**
+     * Records an error click when an uncaught error comes within error_ms after the last click, once for each click
+     * @param {String} name - the error's name, such as "TypeError", or "unhandledrejection"
+     */
+    #onFrictionError = (name) => {
+        try {
+            var click = this.#frictionLastClick;
+            if (this.#halted || !click || click.errorRecorded || Date.now() - click.time > this.#frictionLimits.error_ms) {
+                return;
+            }
+            click.errorRecorded = true;
+            this.#recordFriction("error_click", click, { error: name });
+        }
+        catch (ex) {
+            this.#log(logLevelEnums.ERROR, "track_friction, Could not process an error:[" + ex + "]");
+        }
+    };
+
+    /**
+     * Adds "error click: <element> on <view>" to the breadcrumbs of the crash report the SDK makes of an uncaught error
+     * that comes within error_ms after a click, once for each click
+     */
+    #addErrorClickBreadcrumb = () => {
+        var click = this.#frictionLastClick;
+        if (!click || click.breadcrumbAdded || Date.now() - click.time > this.#frictionLimits.error_ms || !this.#isFrictionAllowed()) {
+            return;
+        }
+        click.breadcrumbAdded = true;
+        this.#addBreadcrumb("error click: " + click.el + " on " + click.view);
+    };
+
+    /**
+     * Tells whether a friction signal may be recorded now: track_friction was called, the SDK is not halted, the
+     * behavior settings do not turn "fst" off, and the "clicks" consent is given
+     * @returns {Boolean} true when it may be recorded
+     */
+    #isFrictionAllowed = () => {
+        return this.#frictionTracking && !this.#halted && this.#SCTrackingFriction && this.check_consent(featureEnums.CLICKS);
+    };
+
+    /**
+     * Records a friction signal as a "[CLY]_action" event, at most max_per_view of each type while the page path stays
+     * the same
+     * @param {String} type - "rage_click", "dead_click" or "error_click"
+     * @param {Object} click - the click the signal is about
+     * @param {Object=} extra - more segments: "clicks" for a rage click, "error" for an error click
+     */
+    #recordFriction = (type, click, extra) => {
+        if (!this.#isFrictionAllowed()) {
+            this.#log(logLevelEnums.DEBUG, "track_friction, Not recording a [" + type + "]: halted, turned off by the behavior settings, or no clicks consent");
+            return;
+        }
+        if (this.#frictionCounts.view !== click.view) {
+            this.#frictionCounts = { view: click.view, counts: {} };
+        }
+        var recorded = this.#frictionCounts.counts[type] || 0;
+        if (recorded >= this.#frictionLimits.max_per_view) {
+            this.#log(logLevelEnums.DEBUG, "track_friction, Not recording a [" + type + "]: [" + recorded + "] were recorded for this page already");
+            return;
+        }
+        this.#frictionCounts.counts[type] = recorded + 1;
+        var segments = {
+            type: type,
+            x: click.x,
+            y: click.y,
+            width: getDocWidth(),
+            height: getDocHeight(),
+            view: click.view,
+            tag: click.tag,
+            el: click.el
+        };
+        if (click.text) {
+            segments.text = click.text;
+        }
+        if (extra) {
+            Object.keys(extra).forEach((key) => {
+                segments[key] = extra[key];
+            });
+        }
+        if (this.track_domains) {
+            segments.domain = window.location.hostname;
+        }
+        this.#log(logLevelEnums.INFO, "track_friction, Recording a [" + type + "] on [" + click.el + "]");
+        this.#add_cly_events({
+            key: internalEventKeyEnums.ACTION,
+            segmentation: segments
+        });
+    };
+
+    /**
+     * Clears what the friction signals hold: the open burst, the waits for a response and the counts of the page
+     */
+    #resetFriction = () => {
+        if (this.#frictionBurst) {
+            sdkClearTimeout(this.#frictionBurst.timer);
+            this.#frictionBurst = null;
+        }
+        this.#endDeadChecks();
+        this.#frictionLastClick = null;
+        this.#frictionCounts = { view: null, counts: {} };
+    };
+
+    /**
+     * Tells whether friction signals leave an element out: it, or one of its parents, has the "cly_friction_ignore" class
+     * @param {Element} element - the clicked element
+     * @returns {Boolean} true when it is left out
+     */
+    #isFrictionIgnored = (element) => {
+        for (var current = element; current && current.nodeType === 1; current = current.parentNode) {
+            if (/(^|\s)cly_friction_ignore(\s|$)/.test(current.getAttribute("class") || "")) {
+                return true;
+            }
+        }
+        return false;
+    };
+
+    /**
+     * The control a click landed on: the element, or its nearest parent, that is a link with an address, a button, a
+     * button-type input, or an element with the button or link role
+     * @param {Element} element - the clicked element
+     * @returns {Element|null} the control, or null when the click was not on one
+     */
+    #frictionControlOf = (element) => {
+        for (var current = element; current && current.nodeType === 1; current = current.parentNode) {
+            var tag = (current.tagName || "").toUpperCase();
+            var role = (current.getAttribute("role") || "").toLowerCase();
+            var inputType = (current.getAttribute("type") || "").toLowerCase();
+            if (tag === "BUTTON" || (tag === "A" && current.hasAttribute("href")) || role === "button" || role === "link" || (tag === "INPUT" && ["submit", "button", "image", "reset"].indexOf(inputType) !== -1)) {
+                return current;
+            }
+        }
+        return null;
+    };
+
+    /**
+     * Tells whether a click on a link opens the page somewhere else: in another tab or window, or as a download
+     * @param {Element} control - the control a click landed on
+     * @returns {Boolean} true for a download link, or a link whose target is not this page
+     */
+    #opensElsewhere = (control) => {
+        if ((control.tagName || "").toUpperCase() !== "A") {
+            return false;
+        }
+        var target = (control.getAttribute("target") || "").toLowerCase();
+        return control.hasAttribute("download") || (target !== "" && target !== "_self" && target !== "_parent" && target !== "_top");
+    };
+
+    /**
+     * Describes an element without its text: tag name, id and up to two classes, such as "button#pay.btn.primary"
+     * @param {Element} element - the element
+     * @returns {String} the description
+     */
+    #frictionDescriptor = (element) => {
+        var description = element.tagName.toLowerCase();
+        var id = element.getAttribute("id");
+        if (id) {
+            description += "#" + id;
+        }
+        var classes = (element.getAttribute("class") || "").split(/\s+/).filter((name) => name);
+        for (var i = 0; i < classes.length && i < 2; i++) {
+            description += "." + classes[i];
+        }
+        return description;
+    };
+
+    /**
+     * The visible text of an element, spaces collapsed and cut to FRICTION_TEXT_LENGTH characters. Of an input it is
+     * only the label of a button-type input; text areas, selects and editable elements give none, and so does text
+     * that holds an email address or a card number, or is shaped like a social security or phone number
+     * @param {Element} element - the element
+     * @returns {String} the text, or "" when there is none to send
+     */
+    #frictionText = (element) => {
+        var tag = element.tagName.toUpperCase();
+        var raw = "";
+        if (tag === "INPUT") {
+            if (["submit", "button", "reset"].indexOf((element.getAttribute("type") || "").toLowerCase()) !== -1) {
+                raw = element.value;
+            }
+        }
+        else if (tag !== "TEXTAREA" && tag !== "SELECT" && !element.isContentEditable) {
+            raw = typeof element.innerText === "string" ? element.innerText : element.textContent;
+        }
+        var text = (raw || "").replace(/\s+/g, " ").trim();
+        if (!text || /[^\s@]+@[^\s@]+\.[^\s@]+/.test(text) || isWholeEmail(text) || looksLikeCardNumber(text) || looksLikeSsn(text) || isPhoneShaped(text)) {
+            return "";
+        }
+        return Array.from(text).slice(0, configurationDefaultValues.FRICTION_TEXT_LENGTH).join("").trim();
     };
 
     /**
@@ -6950,6 +7374,9 @@ class CountlyClass {
      */
     recordError = (err, nonfatal, segments, bySdk) => {
         this.#HealthCheck.recordUsage("crashes", bySdk ? "record:a" : "record");
+        if (bySdk) {
+            this.#addErrorClickBreadcrumb();
+        }
         this.#recordError(err, nonfatal, segments);
     };
 

@@ -1,0 +1,63 @@
+<!-- Used in friction signal tests: the query string sets the init options, and the page's controls give each response kind -->
+<html>
+<head>
+  <style>
+    body { margin: 0; min-height: 3000px; font: 16px sans-serif; }
+    .area, button, a, input { display: block; margin: 40px 10px; }
+    .area { height: 60px; background: #eee; }
+  </style>
+  <script type='module'>
+    import Countly from '../../Countly.js';
+
+    window.localStorage.clear();
+    window.sessionStorage.clear();
+    var params = new URLSearchParams(window.location.search);
+    var config = {
+      app_key: "YOUR_APP_KEY",
+      url: "https://your.domain.count.ly",
+      test_mode: true
+    };
+    if (params.get("friction")) {
+      config.friction = JSON.parse(params.get("friction"));
+    }
+    if (params.get("consent")) {
+      config.require_consent = true;
+    }
+    if (params.get("fst")) {
+      config.behavior_settings = { c: { fst: params.get("fst") === "true" } };
+    }
+    Countly.init(config);
+    if (params.get("errors")) {
+      Countly.track_errors();
+    }
+    Countly.track_friction();
+    if (params.get("twice")) {
+      Countly.track_friction();
+    }
+    window.addEventListener("scroll", function () {
+      window.scrolledAt = Date.now();
+    });
+  </script>
+</head>
+<body>
+  <div id="plain" class="area">Plain area</div>
+  <div id="other" class="area">Other area</div>
+  <div id="third" class="area">Third area</div>
+  <button id="pay">Pay now</button>
+  <button id="works" onclick="document.getElementById('out').textContent = 'done'">Works</button>
+  <button id="moves" onclick="history.pushState({}, '', '?moved=1')">Moves</button>
+  <button id="scrolls" onclick="window.scrollTo(0, 600)">Scrolls</button>
+  <button id="breaks" onclick="document.getElementById('out').textContent = 'broke'; throw new TypeError('broken button')">Breaks</button>
+  <button id="rejects" onclick="document.getElementById('out').textContent = 'rejected'; Promise.reject(new Error('rejected button'))">Rejects</button>
+  <button id="twice" onclick="document.getElementById('out').textContent = 'twice'; setTimeout(function () { throw new Error('first'); }, 0); setTimeout(function () { throw new RangeError('second'); }, 20)">Twice</button>
+  <button id="late" onclick="document.getElementById('out').textContent = 'late'; setTimeout(function () { window.lateThrown = true; throw new Error('late'); }, 2300)">Late</button>
+  <a id="newtab" href="https://example.com/" target="_blank" onclick="event.preventDefault()">New tab</a>
+  <a id="download" href="/file.txt" download onclick="event.preventDefault()">Download</a>
+  <div class="cly_friction_ignore"><button id="stepper">+</button></div>
+  <button id="long" class="cta big">  Complete   your order and
+    pay securely today  </button>
+  <button id="email">ada@example.com</button>
+  <input type="text" id="field" value="typed secret">
+  <p id="out"></p>
+</body>
+</html>
