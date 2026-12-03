@@ -191,7 +191,7 @@ export function createBehaviorSettings(opts) {
   const readContentTriggers = (value) => {
     if (disableContentTriggers === true || value === undefined) return null;
     if (!value || typeof value !== 'object' || Array.isArray(value)) {
-      logger?.warn?.(`SDKBehaviorSettings, the content triggers (jt) must be an object; they are ignored:[${JSON.stringify(value)}]`);
+      logger?.warn?.(`SDKBehaviorSettings, Content triggers (jt) must be an object, ignoring them: [${JSON.stringify(value)}]`);
       logger?.code?.('w121');
       return null;
     }
@@ -199,7 +199,7 @@ export function createBehaviorSettings(opts) {
     for (const list of ['e', 'v', 'p']) {
       if (value[list] === undefined) continue;
       if (!Array.isArray(value[list])) {
-        logger?.warn?.(`SDKBehaviorSettings, the content triggers (jt) list [${list}] must be an array; it is ignored`);
+        logger?.warn?.(`SDKBehaviorSettings, Content triggers (jt) list [${list}] must be an array, ignoring it`);
         logger?.code?.('w121');
         continue;
       }
