@@ -124,7 +124,7 @@ export const logLevelAllows = (configured, requested) =>
   LEVEL_RANK[requested] <= LEVEL_RANK[configured];
 
 export const DEFAULT_CONFIG = Object.freeze({
-  sdkName:            'countly-sdk-javascript',
+  sdkName:            'javascript_native_web',
   sdkVersion:         '__SDK_VERSION__',           // replaced at build time
   // Legacy parity (countly-sdk-js): `app_version` defaults to "0.0" when the
   // caller omits it, and rides on every request as `av` (request-builder.js

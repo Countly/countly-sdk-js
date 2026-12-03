@@ -2,7 +2,7 @@ import { describe, it, expect } from 'vitest';
 import { createRequestBuilder } from '../../../src/core/request-builder.js';
 
 const baseCfg = {
-  appKey: 'K', url: 'https://t', sdkName: 'countly-sdk-javascript', sdkVersion: '26.6.0',
+  appKey: 'K', url: 'https://t', sdkName: 'javascript_native_web', sdkVersion: '26.6.0',
   appVersion: '4.5.6', forcePost: true, salt: undefined,
 };
 

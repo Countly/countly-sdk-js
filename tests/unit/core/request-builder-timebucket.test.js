@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import { createRequestBuilder } from '../../../src/core/request-builder.js';
 
-const cfg = { appKey: 'K', url: 'https://t', sdkName: 'countly-sdk-javascript', sdkVersion: '26.6.0', forcePost: true };
+const cfg = { appKey: 'K', url: 'https://t', sdkName: 'javascript_native_web', sdkVersion: '26.6.0', forcePost: true };
 const ctx = { deviceId: () => 'd', queueSize: () => 0, serverLimits: () => ({ maxKeyLength: 128, maxValueSize: 200, maxSegmentationValues: 100 }) };
 
 // A fixed historical instant: 2021-01-02 (Saturday) 03:00:00 local.

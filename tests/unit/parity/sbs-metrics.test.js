@@ -15,7 +15,7 @@ const sbsSetup = (overrides = {}) => {
   const transport = overrides.transport ?? fakeTransport({ responses: [{ status: 200, body: { v: 2, t: 1, c: {} } }] });
   const bus = overrides.bus ?? createBus();
   const sbs = createBehaviorSettings({
-    appKey: 'K', url: 'https://t', sdkName: 'countly-sdk-javascript', sdkVersion: '26.6.0',
+    appKey: 'K', url: 'https://t', sdkName: 'javascript_native_web', sdkVersion: '26.6.0',
     deviceId: () => 'dev-1', storage, transport, bus,
     bootstrap: undefined, disabled: false,
     ...overrides,

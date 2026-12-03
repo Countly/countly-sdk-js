@@ -154,10 +154,9 @@ you switch packages, and what you should expect to behave differently.
 
 Visible on the wire:
 
-- **`sdk_name` is `countly-sdk-javascript`** on every request (was
-  `javascript_native_web`) and `sdk_version` starts at `26.6.0`. Server-side
-  filters or dashboards keyed on the old SDK name will show the new one.
-  Requests migrated from the old queue keep their original `sdk_name`.
+- **`sdk_version` starts at `26.6.0`.** `sdk_name` stays
+  `javascript_native_web`, so server-side filters and dashboards keyed on the
+  SDK name keep working.
 - **Every request is POST.** `force_post` used to default to `false` (GET
   unless the query string exceeded 2000 characters). Requests now always carry
   their data in the body, never in the URL, so it stays out of server and

@@ -8,11 +8,7 @@
 // `src/core/constants.js`, and the build-injected SDK version === the
 // package.json version). `sdk_info.cy.js` asserts the SDK's default
 // `sdk_name()`/`sdk_version()` equal these, so a drift here fails that spec.
-//
-// Per project decision: the legacy build keeps the NEW unified
-// identity `countly-sdk-javascript` (it is NOT overridden to the old
-// `javascript_native_web`).
-export const SDK_NAME = 'countly-sdk-javascript';
+export const SDK_NAME = 'javascript_native_web';
 export const SDK_VERSION = '26.6.0';
 
 // The web push values the push specs check, as the web-push plugin and worker/countly_sw.js use them.
