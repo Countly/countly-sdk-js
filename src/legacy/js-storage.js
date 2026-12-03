@@ -282,6 +282,8 @@ export function createJsStorageLayout({ mode, namespace, appKey, codec, warn }) 
     sharedQueue = local ? valueStore(local, rules) : valueStore(memoryBackend(), rules);
   }
   const eventStore = tab || main;
+  // the tab handover signal is plain JSON in localStorage, whatever the storage mode, as countly-sdk-js writes it
+  const signalBackend = (!objectMode && inBrowser && mode !== 'none' ? localBackend() : null) || memoryBackend();
 
   /**
    * The core name of a core key of this instance, or null for another key.
@@ -414,6 +416,9 @@ export function createJsStorageLayout({ mode, namespace, appKey, codec, warn }) 
     }
     if (name === 'deviceId') return readDeviceId();
     if (name === 'eventQueue') return readEvents();
+    if (name === 'handover') {
+      try { return signalBackend.getItem(jsKey('cly_handover')); } catch { return null; }
+    }
     if (name === 'optout') {
       const value = main.get(jsKey('cly_ignore'));
       return value === true || value === 'true' ? 'true' : null;
@@ -446,6 +451,10 @@ export function createJsStorageLayout({ mode, namespace, appKey, codec, warn }) 
     }
     if (name === 'deviceId') { writeDeviceId(text); return; }
     if (name === 'eventQueue') { writeJson(eventStore, JSON_NAMES.eventQueue, text); return; }
+    if (name === 'handover') {
+      try { signalBackend.setItem(jsKey('cly_handover'), text); } catch { /* the other tabs are not told */ }
+      return;
+    }
     if (name === 'optout') { main.set(jsKey('cly_ignore'), text === 'true'); return; }
     if (name === 'remote-config') { writeRemoteConfig(text); return; }
     if (name === 'sbs') { writeSettings(text); return; }
@@ -469,6 +478,10 @@ export function createJsStorageLayout({ mode, namespace, appKey, codec, warn }) 
   const remove = (name, inTab) => {
     if (name === 'queue') { (inTab ? tab : sharedQueue)?.remove(jsKey('cly_queue')); return; }
     if (name === 'deviceId') { main.remove(jsKey('cly_id')); main.remove(jsKey('cly_id_type')); return; }
+    if (name === 'handover') {
+      try { signalBackend.removeItem(jsKey('cly_handover')); } catch { /* nothing to remove */ }
+      return;
+    }
     if (name === 'eventQueue') { eventStore.remove(jsKey(JSON_NAMES.eventQueue)); return; }
     if (name === 'optout') { main.remove(jsKey('cly_ignore')); return; }
     if (name === 'remote-config') { main.remove(jsKey('cly_remote_configs')); main.remove(jsKey('cly_remote_configs_cached')); return; }
@@ -489,6 +502,7 @@ export function createJsStorageLayout({ mode, namespace, appKey, codec, warn }) 
   const nameOf = (js) => {
     if (js === 'cly_id' || js === 'cly_id_type') return 'deviceId';
     if (js === 'cly_queue') return 'queue';
+    if (js === 'cly_handover') return 'handover';
     if (js === 'cly_ignore') return 'optout';
     if (js === 'cly_remote_configs' || js === 'cly_remote_configs_cached') return 'remote-config';
     if (js === 'cly_config' || js === 'cly_config_fetched_at') return 'sbs';
@@ -555,5 +569,16 @@ export function createJsStorageLayout({ mode, namespace, appKey, codec, warn }) 
     }
   };
 
-  return { kv: backendFor(false), tabKv: tab ? backendFor(true) : null, migrate };
+  /**
+   * Drop the queues this tab's storage holds as a copy of the page that opened
+   * it: a tab opened by script starts with a copy of its opener's
+   * sessionStorage, while the opener keeps and sends its own unsent data.
+   */
+  const dropTabCopy = () => {
+    if (!tab) return;
+    tab.remove(jsKey('cly_queue'));
+    tab.remove(jsKey('cly_event'));
+  };
+
+  return { kv: backendFor(false), tabKv: tab ? backendFor(true) : null, migrate, dropTabCopy, jsKey };
 }

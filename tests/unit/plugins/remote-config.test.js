@@ -289,14 +289,20 @@ describe('remote-config — device-id-change sequencing', () => {
     await client.remoteConfig.fetch();
     expect(client.remoteConfig.getAll()).toEqual({ foo: 'bar' });
     transportSend.mockClear();
-    transportSend.mockImplementation(async (r) => ({ ok: true, status: 200, body: r.functionName === 'fetch_remote_config_explicit' ? '{"foo":"bar"}' : '{"result":"Success"}', durationMs: 0 }));
+    let releaseMerge = null;
+    transportSend.mockImplementation((r) => {
+      const answer = { ok: true, status: 200, body: r.functionName === 'fetch_remote_config_explicit' ? '{"foo":"bar"}' : '{"result":"Success"}', durationMs: 0 };
+      if (r.payload && r.payload.old_device_id) return new Promise((resolve) => { releaseMerge = () => resolve(answer); });
+      return Promise.resolve(answer);
+    });
 
     client.changeDeviceID('new-id', { merge: true });
     expect(client.remoteConfig.getAll()).toEqual({});
     await settleMicrotasks();
-    expect(transportSend).not.toHaveBeenCalled();
+    // the merge request goes out right away, as in countly-sdk-js; the download waits until it was sent
+    expect(sendOrder(transportSend)).toEqual(['merge']);
 
-    await client.flush();
+    releaseMerge();
     await settleMicrotasks();
     expect(sendOrder(transportSend)).toEqual(['merge', 'fetch_remote_config_explicit']);
     expect(transportSend.mock.calls[1][0].payload.device_id).toBe('new-id');
@@ -338,7 +344,7 @@ describe('remote-config — device-id-change sequencing', () => {
     await client.destroy();                                  // onDestroy clears the pending timer
 
     await vi.advanceTimersByTimeAsync(1500);
-    expect(transportSend).not.toHaveBeenCalled();            // no stray fetch fires post-destroy
+    expect(transportSend.mock.calls.filter(([r]) => r.functionName === 'fetch_remote_config_explicit')).toHaveLength(0); // no stray fetch fires post-destroy
   });
 
   it('autoFetchGate:false suppresses the change-driven fetch, the values are still cleared', async () => {
@@ -355,7 +361,7 @@ describe('remote-config — device-id-change sequencing', () => {
     expect(client.remoteConfig.getValues()).toEqual({});
 
     await vi.advanceTimersByTimeAsync(1500);
-    expect(transportSend).not.toHaveBeenCalled();
+    expect(transportSend.mock.calls.filter(([r]) => r.functionName === 'fetch_remote_config_explicit')).toHaveLength(0);
   });
 
   it('fetch is omitted while offline (temp id); subscribers are notified (guide RC §downloadAllKeys)', async () => {

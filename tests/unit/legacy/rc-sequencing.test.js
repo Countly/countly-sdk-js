@@ -69,6 +69,8 @@ describe('legacy remote_config refetch sequencing', () => {
 
     expect(seen.some(isRcFetch)).toBe(false);
 
+    // the merge waits for what the other tabs leave (countly-sdk-js collect window, 500 ms), then goes out first
+    await vi.advanceTimersByTimeAsync(600);
     await inst.flush();
     await vi.advanceTimersByTimeAsync(10);
 

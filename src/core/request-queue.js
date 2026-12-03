@@ -4,6 +4,10 @@ import { sdkSetTimeout, sdkClearTimeout } from './zone-free.js';
 
 const storageKey = (appKey) => `countly:${appKey}:queue`;
 const PERSIST_DEBOUNCE_MS = 100;
+/** A tab that changes the device ID or the profile waits this long for what the other tabs leave. */
+const TAB_COLLECT_MS = 500;
+/** After another tab changes the device ID, a tab sends nothing of its own for this long. */
+const TAB_PAUSE_MS = 2000;
 const HOUR_MS = 3600 * 1000;
 
 /**
@@ -59,6 +63,10 @@ const removalsForNewRequest = (length, cap, gradual) => {
  *   offline placeholder ID are adopted only by a tab that leaves offline
  *   mode, with its new ID.
  * @param {() => boolean} [args.networkingOff] - true while the server turned networking off
+ * @param {() => boolean} [args.isHidden] - true while the page is in the background
+ * @param {() => void} [args.flushEvents] - packs the pending events into a
+ *   request, before the tab leaves its requests to the other tabs
+ * @param {() => string} [args.currentDeviceId] - the device ID in use
  */
 export function createRequestQueue(args) {
   const { cfg, storage, transport, bus, logger, backoff, stamp, validator, isDeviceTemporary, deviceIdTypeNumeric } = args;
@@ -72,6 +80,10 @@ export function createRequestQueue(args) {
   const gradualCleaner = cfg.disableGradualRequestCleaner !== true;
   const queueStorageKey = storageKey(cfg.appKey);
   const persistDelay = typeof cfg.persistDebounceMs === 'number' && cfg.persistDebounceMs >= 0 ? cfg.persistDebounceMs : PERSIST_DEBOUNCE_MS;
+  const hidden = typeof args.isHidden === 'function' ? args.isHidden : () => false;
+  const flushEvents = typeof args.flushEvents === 'function' ? args.flushEvents : () => {};
+  const currentDeviceId = typeof args.currentDeviceId === 'function' ? args.currentDeviceId : () => null;
+  const signalKey = `countly:${cfg.appKey}:handover`;
 
   /**
    * True for a request whose timestamp is older than the drop age. A request
@@ -94,6 +106,15 @@ export function createRequestQueue(args) {
   let currentDrain = null;
   let failTimeout = 0;
   let holdUntil = 0;
+  let waitingToRetry = false;
+  let collectUntil = 0;
+  let collectTimer = null;
+  let pausedUntil = 0;
+  let pauseTimer = null;
+  let sendingUpTo = null;
+  let started = false;
+  /** @type {any} */
+  let api = null;
 
   /**
    * Whether this tab can send its requests now; while it can't, a tab with
@@ -119,53 +140,139 @@ export function createRequestQueue(args) {
   const isTempEnvelope = (env) => !!(env && env.payload && env.payload.device_id === TEMPORARY_ID_VALUE);
 
   /**
-   * Move this tab's requests to the shared list (merged, without duplicates)
-   * and keep the rest in the tab's storage.
-   * @param {boolean} includeInFlight - the page is left: the request being sent moves too
+   * Whether a request changes how the server treats the requests after it: a
+   * profile update, a device ID merge or a consent change. The queue is sent
+   * right away up to such a request.
+   * @param {any} env
+   * @returns {boolean}
+   */
+  const isOrderSensitive = (env) => !!(env && env.payload
+    && (env.payload.user_details || env.payload.old_device_id || env.payload.consent));
+
+  /**
+   * Whether this tab holds back its own sending around a device ID or profile
+   * change: while it collects what the other tabs leave, or while another tab
+   * changes the device ID.
+   * @returns {boolean}
+   */
+  const holding = () => {
+    const now = Date.now();
+    return now < collectUntil || now < pausedUntil;
+  };
+
+  /**
+   * Move this tab's unsent requests to the shared list, where they outlast the
+   * tab, for the tab in front or the next page to send; the list keeps at most
+   * the queue size, the newest first kept. The request on its way stays, as it
+   * has almost always reached the server already. Until this tab takes the
+   * requests back it sends nothing of its own, which would overtake them.
+   * @param {{ includeInFlight?: boolean, forChangingTab?: boolean }} [opts] -
+   *   `forChangingTab`: they are left for a tab that changes the device ID or
+   *   the profile and sends them, so this tab does not wait to take them back
    * @returns {Promise<void>}
    */
-  const handOver = async (includeInFlight) => {
-    const moving = envelopes.filter((env) => includeInFlight || env.id !== inFlight);
+  const handOver = async (opts = {}) => {
+    const moving = envelopes.filter((env) => opts.includeInFlight || env.id !== inFlight);
     if (moving.length) {
       const shared = await readList(storage);
       const sharedIds = new Set(shared.map((env) => env && env.id));
-      await storage.set(queueStorageKey, JSON.stringify(shared.concat(moving.filter((env) => !sharedIds.has(env.id)))));
-      const movedIds = new Set(moving.map((env) => env.id));
-      envelopes = envelopes.filter((env) => !movedIds.has(env.id));
-      for (const id of movedIds) runtime.delete(id);
+      let list = shared.concat(moving.filter((env) => !sharedIds.has(env.id)));
+      const cap = queueCap();
+      if (list.length > cap) list = list.slice(-cap);
+      try {
+        await storage.set(queueStorageKey, JSON.stringify(list));
+        const movedIds = new Set(moving.map((env) => env.id));
+        envelopes = envelopes.filter((env) => !movedIds.has(env.id));
+        for (const id of movedIds) runtime.delete(id);
+        if (!opts.forChangingTab) waitingToRetry = true;
+      } catch (e) {
+        logger.warn(`leaveUnsentRequests, could not leave the unsent requests for other tabs:[${e}]`);
+      }
     }
     await tabStorage.set(queueStorageKey, JSON.stringify(envelopes));
   };
 
   /**
-   * Take requests over from the shared list, ahead of this tab's own ones.
-   * Requests with the offline placeholder ID stay there, unless this tab
-   * has just left offline mode with `newId`.
-   * @param {{ newId?: string, newTypeNumeric?: number }} [exit]
+   * Hand over what this tab has not sent, its pending events packed into a
+   * request first.
+   * @param {{ includeInFlight?: boolean, forChangingTab?: boolean }} [opts]
    * @returns {Promise<void>}
    */
-  const adoptShared = async (exit) => {
-    const shared = await readList(storage);
+  const handOverAll = (opts) => {
+    if (!tabStorage || halted) return Promise.resolve();
+    try { flushEvents(); } catch (e) { logger.debug?.(`handOver, the pending events could not be packed:[${e}]`); }
+    return handOver(opts);
+  };
+
+  /**
+   * Take over the requests the other tabs left in the shared list, ahead of
+   * this tab's own. Requests left under the offline placeholder ID get the ID
+   * that ends offline mode, or this tab's ID when it has a real one.
+   * @param {boolean} sendNow - false when the caller or the heartbeat sends
+   * @param {{ newId?: string, newTypeNumeric?: number }} [exit] - this tab just left offline mode
+   * @returns {Promise<void>}
+   */
+  const takeHandedOver = async (sendNow, exit) => {
+    if (!tabStorage || halted) return;
+    waitingToRetry = false;
+    const shared = (await readList(storage)).filter((env) => env && typeof env === 'object');
     if (!shared.length) return;
-    const take = [];
-    const keep = [];
-    for (const env of shared) {
-      if (!env || typeof env !== 'object') continue;
-      if (isTempEnvelope(env) && !(exit && exit.newId)) keep.push(env);
-      else take.push(env);
-    }
-    if (!take.length) return;
-    if (keep.length) await storage.set(queueStorageKey, JSON.stringify(keep));
-    else await storage.remove(queueStorageKey);
-    for (const env of take) {
-      if (exit && exit.newId && isTempEnvelope(env)) {
-        env.payload.device_id = exit.newId;
-        if (exit.newTypeNumeric !== undefined) env.payload.t = exit.newTypeNumeric;
+    await storage.remove(queueStorageKey);
+    const temporary = typeof isDeviceTemporary === 'function' && isDeviceTemporary();
+    const id = exit && exit.newId ? exit.newId : (temporary ? null : currentDeviceId());
+    const t = exit && exit.newId ? exit.newTypeNumeric : (typeof deviceIdTypeNumeric === 'function' ? deviceIdTypeNumeric() : undefined);
+    if (typeof id === 'string' && id && id !== TEMPORARY_ID_VALUE) {
+      for (const env of shared) {
+        if (!isTempEnvelope(env)) continue;
+        env.payload.device_id = id;
+        if (t !== undefined) env.payload.t = t;
       }
     }
     const ownIds = new Set(envelopes.map((env) => env.id));
-    envelopes = take.filter((env) => !ownIds.has(env.id)).concat(envelopes);
+    envelopes = shared.filter((env) => !ownIds.has(env.id)).concat(envelopes);
+    const cap = queueCap();
+    if (envelopes.length > cap) envelopes = envelopes.filter((env, i) => env.id === inFlight || i >= envelopes.length - cap);
     schedulePersist();
+    noteOrderSensitive(shared, sendNow);
+  };
+
+  /**
+   * Note the newest order-sensitive request among the given ones and send the
+   * queue up to it.
+   * @param {Array<any>} list - requests that just entered the queue
+   * @param {boolean} sendNow - false to leave the sending to the heartbeat
+   */
+  const noteOrderSensitive = (list, sendNow) => {
+    for (let i = list.length - 1; i >= 0; i--) {
+      if (isOrderSensitive(list[i])) {
+        sendUpTo(list[i], sendNow);
+        return;
+      }
+    }
+  };
+
+  /**
+   * Send the queue right away, without waiting for the heartbeat, until the
+   * given request is out; the one further back in the queue counts.
+   * @param {any} env
+   * @param {boolean} sendNow
+   */
+  const sendUpTo = (env, sendNow) => {
+    if (envelopes.indexOf(env) > envelopes.indexOf(sendingUpTo)) sendingUpTo = env;
+    if (sendNow) sendNextRightAway();
+  };
+
+  /**
+   * Send the next request while the queue still holds the request noted to
+   * send up to.
+   */
+  const sendNextRightAway = () => {
+    if (!started || halted || cfg.testMode || isBlocked() || !api) return;
+    if (envelopes.indexOf(sendingUpTo) === -1) {
+      sendingUpTo = null;
+      return;
+    }
+    Promise.resolve(api.drainOnce()).catch(() => { /* logged via bus */ });
   };
 
   /**
@@ -174,8 +281,8 @@ export function createRequestQueue(args) {
    */
   const writeQueue = () => {
     if (!tabStorage) return Promise.resolve(storage.set(queueStorageKey, JSON.stringify(envelopes)));
-    if (canSendNow()) return Promise.resolve(tabStorage.set(queueStorageKey, JSON.stringify(envelopes)));
-    return handOver(false);
+    if (canSendNow() && !waitingToRetry) return Promise.resolve(tabStorage.set(queueStorageKey, JSON.stringify(envelopes)));
+    return handOver();
   };
 
   const schedulePersist = () => {
@@ -251,6 +358,8 @@ export function createRequestQueue(args) {
           schedulePersist();
           logger.debug(`sendRequest, request completed status:[${result.status}], duration:[${((result.durationMs ?? 0) / 1000)}s]`);
           bus.emit(BusEvent.REQUEST_SENT, { envelope, result });
+          // a microtask, not a timer: browsers slow the timers of a tab in the background down
+          Promise.resolve().then(sendNextRightAway);
           return true;
         }
         if (statusOk) {
@@ -269,6 +378,8 @@ export function createRequestQueue(args) {
         const cooldown = typeof cfg.failTimeoutMs === 'number' ? cfg.failTimeoutMs : 60_000;
         if (cooldown > 0) failTimeout = Date.now() + cooldown;
         bus.emit(BusEvent.REQUEST_FAILED, { envelope, error: result.error ?? result, result, attempts: r.attempts, retryable: true });
+        // a tab in the background can be closed without any further event; the shared list keeps what it could not send
+        if (tabStorage && hidden()) handOverAll().catch(() => { /* kept in the tab */ });
         return false;
       } finally {
         inFlight = null;
@@ -279,7 +390,16 @@ export function createRequestQueue(args) {
     return currentDrain;
   };
 
-  return {
+  api = {
+    /**
+     * The client is ready, with the stored requests loaded: from now on the
+     * queue is sent right away up to an order-sensitive request, starting
+     * with one queued before.
+     */
+    start() {
+      started = true;
+      if (sendingUpTo) sendNextRightAway();
+    },
     length() { return envelopes.length; },
     peek()   { return envelopes[0]; },
     /**
@@ -319,7 +439,7 @@ export function createRequestQueue(args) {
         const own = await readList(tabStorage);
         const ownIds = new Set(envelopes.map((env) => env.id));
         envelopes = own.filter((env) => env && !ownIds.has(env.id)).concat(envelopes);
-        if (canSendNow()) await adoptShared();
+        if (!hidden()) await takeHandedOver(false);
         return;
       }
       let persisted;
@@ -381,6 +501,9 @@ export function createRequestQueue(args) {
       envelopes.push(envelope);
       schedulePersist();
       bus.emit(BusEvent.REQUEST_ENQUEUED, { envelope });
+      // the other tabs leave their requests first; a merge was announced with its new device ID
+      if (isOrderSensitive(envelope) && !envelope.payload.old_device_id) api.announceChange();
+      noteOrderSensitive([envelope], true);
     },
 
     halt()   { halted = true; },
@@ -431,7 +554,12 @@ export function createRequestQueue(args) {
         if (currentDrain) await currentDrain;
         return;
       }
-      if (tabStorage && canSendNow()) await adoptShared();
+      if (holding()) return;
+      if (tabStorage) {
+        // what this tab left while it could not send comes back once it is in front and may send
+        if (waitingToRetry && canSendNow() && !hidden()) await takeHandedOver(false);
+        if (waitingToRetry) return;
+      }
       if (halted || inFlight !== null) return;
       const evicted = ageEvictHead();
       if (evicted) return;
@@ -510,7 +638,7 @@ export function createRequestQueue(args) {
       }
       if (touched > 0) schedulePersist();
       if (tabStorage) {
-        adoptShared({ newId, newTypeNumeric }).catch((e) => logger.debug?.(`rewriteDeviceId, the shared requests could not be taken over:[${e}]`));
+        takeHandedOver(false, { newId, newTypeNumeric }).catch((e) => logger.debug?.(`rewriteDeviceId, the shared requests could not be taken over:[${e}]`));
       }
     },
 
@@ -578,7 +706,114 @@ export function createRequestQueue(args) {
         await storage.set(queueStorageKey, JSON.stringify(envelopes));
         return;
       }
-      await handOver(true);
+      await handOverAll();
+    },
+
+    /**
+     * Tell the site's other tabs that this tab is about to change the device
+     * ID or the profile, so they leave what they have not sent; collect that
+     * for a moment, then send it before the change. A tab in the background
+     * takes nothing and leaves its own requests behind those of the others.
+     * @param {string} [newId] - the device ID after a device ID change
+     * @param {number} [newTypeNumeric] - the numeric type of that device ID
+     */
+    announceChange(newId, newTypeNumeric) {
+      if (!tabStorage || halted) return;
+      const signal = { at: Date.now() };
+      if (typeof newId === 'string') {
+        signal.id = newId;
+        signal.t = newTypeNumeric;
+      }
+      Promise.resolve(storage.set(signalKey, JSON.stringify(signal)))
+        .catch((e) => logger.warn(`announceChange, could not tell the other tabs:[${e}]`));
+      collectUntil = signal.at + TAB_COLLECT_MS;
+      if (collectTimer) sdkClearTimeout(collectTimer);
+      collectTimer = sdkSetTimeout(() => {
+        collectTimer = null;
+        collectUntil = 0;
+        if (halted) return;
+        if (hidden()) {
+          handOver().catch(() => { /* kept in the tab */ });
+          return;
+        }
+        takeHandedOver(true).then(sendNextRightAway, () => { /* kept in the shared list */ });
+      }, TAB_COLLECT_MS);
+    },
+
+    /**
+     * Another tab is about to change the device ID or the profile: leave what
+     * this tab has not sent, its pending events packed under the current
+     * device ID, for that tab to send before its change.
+     * @returns {Promise<void>}
+     */
+    leaveForChangingTab() {
+      return handOverAll({ forChangingTab: true });
+    },
+
+    /**
+     * Send nothing of this tab's own for a moment after another tab changed
+     * the device ID, so that tab's change reaches the server first; then send
+     * everything held back at once.
+     */
+    pauseForOtherTab() {
+      if (!tabStorage || halted) return;
+      pausedUntil = Date.now() + TAB_PAUSE_MS;
+      if (pauseTimer) sdkClearTimeout(pauseTimer);
+      pauseTimer = sdkSetTimeout(() => {
+        pauseTimer = null;
+        pausedUntil = 0;
+        if (halted) return;
+        if (envelopes.length) sendUpTo(envelopes[envelopes.length - 1], true);
+      }, TAB_PAUSE_MS);
+    },
+
+    /**
+     * Whether a request outside the queue has to wait: while another tab
+     * changes the device ID, or while a merge into its device ID is unsent,
+     * here or in the shared list, as a request for a device ID the server
+     * has not seen creates that user.
+     * @param {string} [deviceId] - the device ID of that request
+     * @returns {boolean}
+     */
+    mustWait(deviceId) {
+      if (cfg.testMode) return false;
+      if (Date.now() < pausedUntil) return true;
+      return envelopes.some((env) => env && env.payload && env.payload.old_device_id && env.payload.device_id === deviceId);
+    },
+
+    /**
+     * The page went to the background: send everything now, as the browser
+     * slows a tab in the background down and a phone can close it without a
+     * further event; while sending is not possible, hand it over instead.
+     */
+    tabHidden() {
+      if (halted) return;
+      try { flushEvents(); } catch (e) { logger.debug?.(`sendWhenLeft, the pending events could not be packed:[${e}]`); }
+      if (!envelopes.length) return;
+      if (!canSendNow() || waitingToRetry) {
+        handOverAll().catch(() => { /* kept in the tab */ });
+        return;
+      }
+      sendUpTo(envelopes[envelopes.length - 1], true);
+    },
+
+    /** The page came to the front: take over what the other tabs left. */
+    tabVisible() {
+      takeHandedOver(true).catch(() => { /* kept in the shared list */ });
+    },
+
+    /**
+     * The page is shown again; after the back/forward cache, take back what
+     * was handed over while it was cached.
+     * @param {boolean} persisted - the page comes from the back/forward cache
+     */
+    pageShow(persisted) {
+      if (persisted && !hidden()) takeHandedOver(true).catch(() => { /* kept in the shared list */ });
+    },
+
+    /** Another tab left its requests in the shared list, and this tab is in front. */
+    sharedChanged() {
+      takeHandedOver(true).catch(() => { /* kept in the shared list */ });
     },
 
     /**
@@ -600,10 +835,13 @@ export function createRequestQueue(args) {
      */
     async destroy() {
       if (persistTimer) { sdkClearTimeout(persistTimer); persistTimer = null; }
+      if (collectTimer) { sdkClearTimeout(collectTimer); collectTimer = null; }
+      if (pauseTimer) { sdkClearTimeout(pauseTimer); pauseTimer = null; }
       try {
-        if (tabStorage) await handOver(true);
+        if (tabStorage) await handOver({ includeInFlight: true });
         else await storage.set(queueStorageKey, JSON.stringify(envelopes));
       } catch (e) { logger.warn('final persist on destroy failed', e); }
     },
   };
+  return api;
 }

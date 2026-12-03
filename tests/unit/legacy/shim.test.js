@@ -507,12 +507,15 @@ describe('legacy shim', () => {
       await client.ready;
       client.giveConsent(['users', 'sessions']);
 
-      // The adopted custom block must still ship on the next flush point.
+      // The adopted custom block must still ship; a profile update is sent right away, as in countly-sdk-js.
       Countly.userData.save();
-      const snap = client.snapshotQueues();
-      const udEnv = snap.rq.find(e => e.payload.user_details !== undefined);
-      expect(udEnv).toBeDefined();
-      expect(udEnv.payload.user_details.custom.name).toBe('Pre');
+      await vi.advanceTimersByTimeAsync(0);
+      const sent = client.config.transport.sent.map((r) => r.payload);
+      const queued = client.snapshotQueues().rq.map((e) => e.payload);
+      const ud = [...sent, ...queued].find((p) => p && p.user_details !== undefined);
+      expect(ud).toBeDefined();
+      const details = typeof ud.user_details === 'string' ? JSON.parse(ud.user_details) : ud.user_details;
+      expect(details.custom.name).toBe('Pre');
     });
   });
 
@@ -1235,17 +1238,18 @@ describe('cross-tab storage change (storage_change spec,)', () => {
     Countly.halt();
   });
 
-  it('a device ID another tab stored under the modern key is adopted with its type, without change events (countly-sdk-web 26.8.0 parity)', async () => {
+  it('a device ID and type another tab stored are adopted, without change events (countly-sdk-web parity)', async () => {
     const Countly = wireLegacyShim({ buildClient });
     const client = Countly.init({ app_key: 'K', url: 'https://t', test_mode: true });
     await client.ready;
     const idChanged = vi.fn();
     client.onDeviceIdChanged?.(idChanged);
-    fire('countly:K:deviceId', JSON.stringify({ id: 'tab-b-user', type: 'developer-supplied' }));
+    fire('K/cly_id', 'tab-b-user');
+    fire('K/cly_id_type', '0');
     expect(Countly.get_device_id()).toBe('tab-b-user');
     expect(Countly.get_device_id_type()).toBe(0);
-    fire('countly:OTHER/deviceId', JSON.stringify({ id: 'someone-else', type: 'developer-supplied' }));
-    fire('countly:K:deviceId', 'not json');
+    fire('OTHER/cly_id', 'someone-else');
+    fire('ns/K/cly_id', 'another namespace');
     expect(Countly.get_device_id()).toBe('tab-b-user');
     expect(idChanged).not.toHaveBeenCalled();
     Countly.halt();

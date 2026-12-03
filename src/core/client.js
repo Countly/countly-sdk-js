@@ -159,8 +159,9 @@ export function createClient(userConfig) {
 
     initialDeviceState: cfg.initialDeviceState,
     freshDeviceState: cfg.freshDeviceState,
-    onBeforeNonMergeChange: () => {
+    onBeforeNonMergeChange: (newId) => {
       try {
+        if (typeof newId === 'string') requestQueue.announceChange(newId, DEVICE_ID_TYPE_TO_NUMERIC['developer-supplied']);
         flushConsentState();
         bus.emit(BusEvent.DEVICE_ID_WILL_CHANGE);
         eventQueue?.flush();
@@ -169,8 +170,9 @@ export function createClient(userConfig) {
       }
       catch (e) { logger.error('non-merge change-id event-fold error', e); }
     },
-    onBeforeMergeChange: () => {
+    onBeforeMergeChange: (newId) => {
       try {
+        if (typeof newId === 'string') requestQueue.announceChange(newId, DEVICE_ID_TYPE_TO_NUMERIC['developer-supplied']);
         eventQueue?.flush();
         flushPendingUserData();
       }
@@ -358,6 +360,9 @@ export function createClient(userConfig) {
     trackingOff: () => behaviorSettings.get('tracking') === false,
     networkingOff: () => behaviorSettings.get('networking') === false,
     tabStorage: cfg.tabStorage,
+    isHidden: () => typeof document !== 'undefined' && !!document && document.hidden === true,
+    flushEvents: () => { eventQueue?.flush(); },
+    currentDeviceId: () => deviceIdMgr.current().id,
     isBlocked: blockedCall,
     beforePush: (env) => {
       const p = env && env.payload;
@@ -450,6 +455,7 @@ export function createClient(userConfig) {
 
   bus.on(BusEvent.DEVICE_ID_CHANGED, ({ before, after, merge }) => {
     if (before === TEMPORARY_ID_VALUE && typeof after === 'string' && after) {
+      requestQueue.announceChange(after, DEVICE_ID_TYPE_TO_NUMERIC[deviceIdMgr.current().type]);
       requestQueue.rewriteDeviceId(after, DEVICE_ID_TYPE_TO_NUMERIC[deviceIdMgr.current().type]);
       cfg.offlineMode = false;
       if (hcDeferred) {
@@ -618,6 +624,7 @@ export function createClient(userConfig) {
     bus.emit(BusEvent.READY);
     if (tracking.blocked()) bootstrapDeferred = true;
     else runBootstrapSends();
+    requestQueue.start();
     if (!destroyed && cfg.disableHeartbeat !== true) {
       startHeartbeat();
       startUpdateTimer();
@@ -782,6 +789,54 @@ export function createClient(userConfig) {
   client.setID = (id)         => deviceIdMgr.setID(id);
   client.changeDeviceID = (id, opts) => deviceIdMgr.changeDeviceID(id, opts);
   client._overrideDeviceId = (raw, type) => deviceIdMgr.overrideId(raw, type);
+  const typeOfNumeric = (n) => Object.keys(DEVICE_ID_TYPE_TO_NUMERIC).find((type) => DEVICE_ID_TYPE_TO_NUMERIC[type] === n);
+  /**
+   * What this tab does when the page or another tab of the site changes
+   * (countly-sdk-js tab handover), for the browser entries to call.
+   */
+  client._tabs = {
+    hidden: () => requestQueue.tabHidden(),
+    visible: () => requestQueue.tabVisible(),
+    pageShow: (persisted) => requestQueue.pageShow(persisted),
+    sharedChanged: () => requestQueue.sharedChanged(),
+    /**
+     * Another tab is about to change the device ID or the profile: leave
+     * what this tab has not sent, and on a device ID change take the new ID
+     * and hold back for a moment, so that change reaches the server first.
+     * @param {{ id?: string, t?: number }} signal
+     */
+    otherTabChange: (signal) => {
+      if (destroyed || halted) return;
+      requestQueue.leaveForChangingTab().catch(() => { /* kept in the tab */ });
+      if (signal && typeof signal.id === 'string' && signal.id && signal.id !== deviceIdMgr.current().id) {
+        deviceIdMgr.overrideId(signal.id, typeOfNumeric(signal.t));
+        requestQueue.pauseForOtherTab();
+      }
+    },
+    /**
+     * Another tab stored another device ID, as an older SDK version does
+     * without a signal: what this tab has not sent goes out first, under the
+     * previous device ID.
+     * @param {string} id
+     */
+    deviceIdStored: (id) => {
+      if (destroyed || halted) return;
+      if (id !== deviceIdMgr.current().id) {
+        requestQueue.leaveForChangingTab().catch(() => { /* kept in the tab */ });
+        requestQueue.pauseForOtherTab();
+      }
+      deviceIdMgr.overrideId(id);
+    },
+    /**
+     * Another tab stored the type of its device ID.
+     * @param {number} numeric - the numeric device ID type
+     */
+    deviceIdTypeStored: (numeric) => {
+      const type = typeOfNumeric(numeric);
+      if (destroyed || halted || !type || type === deviceIdMgr.current().type) return;
+      deviceIdMgr.overrideId(deviceIdMgr.current().id, type);
+    },
+  };
   client.onFlushPendingUserData = registerPendingUserDataFlusher;
   client._persistQueuesNow = () => {
     Promise.resolve(requestQueue.leave()).catch(() => { /* best-effort */ });

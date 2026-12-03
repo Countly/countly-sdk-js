@@ -171,8 +171,9 @@ describe('content triggers (guide § Content Zone, Content Triggers)', () => {
     const jt = { e: ['[CLY]_session', '[CLY]_crash', '[CLY]_consent'], p: ['custom.plan', 'email'] };
     const { client, transport, baseline } = await start({ sbs: answer(jt) }, { requireConsent: true, consent: ['sessions', 'events', 'users', 'crashes', 'content'] });
     let expected = baseline;
-    const expectRound = async () => {
-      await settle();
+    // a profile update goes out right away; its round asks for content once it was sent, as in countly-sdk-js
+    const expectRound = async (wait = 50) => {
+      await vi.advanceTimersByTimeAsync(wait);
       expected += 1;
       expect(contentRequests(transport).length).toBe(expected);
       await vi.advanceTimersByTimeAsync(3000);
@@ -182,18 +183,19 @@ describe('content triggers (guide § Content Zone, Content Triggers)', () => {
     await expectRound();
     client.users.setProperty('plan', 'pro');
     client.users.save();
-    await expectRound();
+    await expectRound(600);
     client.users.setProperty('other', 'x');
     client.users.save();
     await settle();
     expect(contentRequests(transport).length).toBe(expected);
     client.users.set({ email: 'a@example.com' });
     client.users.save();
-    await expectRound();
+    await expectRound(600);
     client.crashes.report(new Error('handled'), undefined, { nonfatal: true });
     await expectRound();
     client.giveConsent(['views']);
-    await vi.advanceTimersByTimeAsync(1100);
+    // the consent request goes out after its 1 s batching, right away, and the round asks once it was sent
+    await vi.advanceTimersByTimeAsync(1600);
     expected += 1;
     expect(contentRequests(transport).length).toBe(expected);
   });
@@ -202,7 +204,8 @@ describe('content triggers (guide § Content Zone, Content Triggers)', () => {
     const { client, transport, baseline } = await start({ sbs: answer({ e: ['[CLY]_property_update'] }) });
     client.users.setProperty('anything', 1);
     client.users.save();
-    await settle();
+    // the profile update goes out first, and the round asks for content once it was sent
+    await vi.advanceTimersByTimeAsync(600);
     expect(contentRequests(transport).length).toBe(baseline + 1);
   });
 

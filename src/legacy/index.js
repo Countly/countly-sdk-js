@@ -35,6 +35,7 @@ import { testUtils }    from '../plugins/test-utils/index.js';
 import { wireLegacyShim, toWireParams } from './shim.js';
 import { isCustomCodec, defaultGetViewName, defaultGetViewUrl } from './legacy-config.js';
 import { createJsStorageLayout } from './js-storage.js';
+import { isOpenersCopy } from '../adapters/browser/tab-coordination.js';
 import { DeviceIdType } from '../core/constants.js';
 import { getGlobal } from '../core/global.js';
 import { callsWaitForInit } from './pre-init.js';
@@ -140,6 +141,7 @@ const createCountly = () => wireLegacyShim({
     init.storageMode = typeof init.storage === 'string' ? init.storage : (init.storage ? 'custom' : 'default');
     delete init.storage;
     layout.migrate();
+    if (isOpenersCopy()) layout.dropTabCopy();
     if (readOptOutSync(init.appKey, null, kv)) init.initialOptOut = true;
     captureCampaignUrlParamsSync(init.appKey, init.getSearchQuery, null, kv);
     if (!init.clearStoredID) {

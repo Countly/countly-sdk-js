@@ -162,7 +162,8 @@ describe('connection test (guide § Connection Test)', () => {
     let release;
     const gate = new Promise((r) => { release = r; });
     globalThis.fetch = vi.fn(async () => { await gate; return { type: 'basic', status: 400 }; });
-    const merged = await start();
+    // the settings fetched for the merged user right after the merge do not arm a new test
+    const merged = await start([ARMED, { v: 1, t: 1, c: {} }]);
     await vi.advanceTimersByTimeAsync(10);
     merged.client.changeDeviceID('account 1', { merge: true });
 

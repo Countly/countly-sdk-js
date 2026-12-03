@@ -99,8 +99,8 @@ describe('legacy storage in the countly-sdk-js layout', () => {
     expect(JSON.parse(localStorage.getItem(`${APP}/cly_push_merged_ids`))).toEqual(['a', 'b']);
     expect(localStorage.getItem(`${APP}/cly_session`)).toBe('1716800060');
     localStorage.setItem(`${APP}/cly_handover`, '{"at":1}');
-    expect(kv.keys().sort()).toEqual([core('cly_session'), core('js:cly_handover'), core('push:mergedIds')].sort());
-    kv.removeItem(core('js:cly_handover'));
+    expect(kv.keys().sort()).toEqual([core('cly_session'), core('handover'), core('push:mergedIds')].sort());
+    kv.removeItem(core('handover'));
     expect(localStorage.getItem(`${APP}/cly_handover`)).toBeNull();
   });
 
