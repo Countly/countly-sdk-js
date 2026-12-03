@@ -118,6 +118,8 @@ export function createRequestQueue(args) {
   let drainPromise = null;
   /** @type {() => Promise<void>} */
   let drain = () => Promise.resolve();
+  /** @type {Array<{ id: any, resolve: () => void }>} direct requests that wait for the queue */
+  const waiters = [];
   /** @type {any} */
   let api = null;
 
@@ -199,7 +201,14 @@ export function createRequestQueue(args) {
   const handOver = (opts = {}) => {
     const leave = (shared) => {
       const moving = envelopes.filter((env) => opts.includeInFlight || env.id !== inFlight);
-      if (!moving.length) return writeOwn();
+      // the request on its way leaves this tab's list too: it has almost always reached the server already
+      const dropOnItsWay = () => {
+        if (!opts.includeInFlight && inFlight !== null) envelopes = envelopes.filter((env) => env.id !== inFlight);
+      };
+      if (!moving.length) {
+        dropOnItsWay();
+        return writeOwn();
+      }
       const sharedIds = new Set(shared.map((env) => env && env.id));
       let list = shared.concat(moving.filter((env) => !sharedIds.has(env.id)));
       const cap = queueCap();
@@ -208,11 +217,13 @@ export function createRequestQueue(args) {
         const movedIds = new Set(moving.map((env) => env.id));
         envelopes = envelopes.filter((env) => !movedIds.has(env.id));
         for (const id of movedIds) runtime.delete(id);
+        dropOnItsWay();
         if (!opts.forChangingTab) waitingToRetry = true;
         return writeOwn();
       };
       const kept = (e) => {
         logger.warn(`leaveUnsentRequests, could not leave the unsent requests for other tabs:[${e}]`);
+        dropOnItsWay();
         return writeOwn();
       };
       if (syncCapable) {
@@ -287,6 +298,7 @@ export function createRequestQueue(args) {
     if (envelopes.length > cap) envelopes = envelopes.filter((env, i) => env.id === inFlight || i >= envelopes.length - cap);
     schedulePersist();
     noteOrderSensitive(shared, sendNow);
+    releaseWaiters();
   };
 
   /**
@@ -394,6 +406,17 @@ export function createRequestQueue(args) {
     if (tabStorage && !hidden()) takeHandedOver(false).catch(() => { /* kept in the shared list */ });
   };
 
+  /**
+   * Let the direct requests go that no longer have to wait: after a request
+   * was sent, when the pause after another tab's change ends, when the queue
+   * changes, and at halt.
+   */
+  const releaseWaiters = () => {
+    for (let i = waiters.length - 1; i >= 0; i--) {
+      if (halted || !api.mustWait(waiters[i].id)) waiters.splice(i, 1)[0].resolve();
+    }
+  };
+
   const ageEvictHead = () => {
     let evicted = 0;
     while (envelopes.length && isTooOld(envelopes[0])) {
@@ -450,6 +473,7 @@ export function createRequestQueue(args) {
           schedulePersist();
           logger.debug(`sendRequest, request completed status:[${result.status}], duration:[${((result.durationMs ?? 0) / 1000)}s]`);
           bus.emit(BusEvent.REQUEST_SENT, { envelope, result });
+          releaseWaiters();
           return true;
         }
         if (statusOk) {
@@ -469,7 +493,11 @@ export function createRequestQueue(args) {
         if (cooldown > 0) failTimeout = Date.now() + cooldown;
         bus.emit(BusEvent.REQUEST_FAILED, { envelope, error: result.error ?? result, result, attempts: r.attempts, retryable: true });
         // a tab in the background can be closed without any further event; the shared list keeps what it could not send
-        if (tabStorage && hidden()) handOverAll().catch(() => { /* kept in the tab */ });
+        if (tabStorage && hidden()) {
+          inFlight = null;
+          inFlightEnvelope = null;
+          handOverAll().catch(() => { /* kept in the tab */ });
+        }
         return false;
       } finally {
         inFlight = null;
@@ -597,7 +625,7 @@ export function createRequestQueue(args) {
       noteOrderSensitive([envelope], true);
     },
 
-    halt()   { halted = true; },
+    halt()   { halted = true; releaseWaiters(); },
     resume() { halted = false; },
 
     /**
@@ -803,6 +831,7 @@ export function createRequestQueue(args) {
       envelopes = [];
       runtime.clear();
       schedulePersist();
+      releaseWaiters();
     },
 
     flushPersist,
@@ -875,6 +904,7 @@ export function createRequestQueue(args) {
       pauseTimer = sdkSetTimeout(() => {
         pauseTimer = null;
         pausedUntil = 0;
+        releaseWaiters();
         if (halted) return;
         if (envelopes.length) sendUpTo(envelopes[envelopes.length - 1], true);
       }, TAB_PAUSE_MS);
@@ -888,10 +918,23 @@ export function createRequestQueue(args) {
      * @param {string} [deviceId] - the device ID of that request
      * @returns {boolean}
      */
+    /**
+     * Resolves once a request outside the queue for the given device ID may
+     * be sent (see mustWait).
+     * @param {string} [deviceId]
+     * @returns {Promise<void>}
+     */
+    whenMayProceed(deviceId) {
+      if (halted || !api.mustWait(deviceId)) return Promise.resolve();
+      return new Promise((resolve) => { waiters.push({ id: deviceId, resolve }); });
+    },
+
     mustWait(deviceId) {
       if (cfg.testMode) return false;
       if (Date.now() < pausedUntil) return true;
-      return envelopes.some((env) => env && env.payload && env.payload.old_device_id && env.payload.device_id === deviceId);
+      const merging = (env) => !!(env && env.payload && env.payload.old_device_id && env.payload.device_id === deviceId);
+      if (envelopes.some(merging)) return true;
+      return !!(tabStorage && waitingToRetry && syncCapable && readListNow(storage).some(merging));
     },
 
     /**

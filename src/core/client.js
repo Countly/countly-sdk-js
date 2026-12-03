@@ -327,6 +327,7 @@ export function createClient(userConfig) {
     queueLength: () => requestQueue.length(),
     isHalted: () => halted,
     logger: logger.child('ModuleRequestQueue'),
+    whenMayProceed: (id) => requestQueue.whenMayProceed(id),
   });
 
   const stamper = async (envelope, queueLength) => builder.stamp(envelope, {

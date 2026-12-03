@@ -25,7 +25,7 @@ import { TEMPORARY_ID_VALUE } from './constants.js';
  * @param {() => boolean} [deps.isHalted] - true while the SDK is halted; nothing is sent
  * @param {{ debug?: Function }} [deps.logger]
  */
-export function createDirectSender({ cfg, transport, tracking, consent, behaviorSettings, deviceId, deviceIdTypeNumeric, queueLength, isHalted, logger }) {
+export function createDirectSender({ cfg, transport, tracking, consent, behaviorSettings, deviceId, deviceIdTypeNumeric, queueLength, isHalted, logger, whenMayProceed }) {
   /**
    * The base request parameters of an immediate request (guide § Making
    * Requests): app_key, device_id, t, the time of the call, the SDK name and
@@ -81,6 +81,10 @@ export function createDirectSender({ cfg, transport, tracking, consent, behavior
     if (reason) {
       logger?.debug?.(`${functionName || 'directSend'}, blocked by ${reason} gate`);
       return { blocked: reason };
+    }
+    // a request for a device ID the server has not seen creates that user: it waits for the merge into it, and for another tab's change
+    if (typeof whenMayProceed === 'function') {
+      await whenMayProceed(payload && payload.device_id !== undefined ? payload.device_id : deviceId());
     }
     const withRr = (typeof queueLength === 'function' && payload.rr === undefined) ? { ...payload, rr: queueLength() } : payload;
     const { payload: salted, wire } = await applySalt(withRr, cfg);
