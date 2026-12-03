@@ -185,7 +185,15 @@ export function createClient(userConfig) {
     appKey: () => cfg.appKey, url: () => cfg.url, sdkName: cfg.sdkName, sdkVersion: cfg.sdkVersion,
     deviceId: () => deviceIdMgr.current().id,
     deviceIdTypeNumeric: () => DEVICE_ID_TYPE_TO_NUMERIC[deviceIdMgr.current().type],
-    storage: cfg.storage, transport: cfg.transport, bus, logger: logger.child('ModuleServerConfig'),
+    storage: cfg.storage,
+    // the settings for a device ID wait, like the other requests outside the queue, for a merge into it
+    transport: {
+      send: (req) => {
+        const wait = requestQueue.whenMayProceed(req && req.payload ? req.payload.device_id : undefined);
+        return wait ? wait.then(() => cfg.transport.send(req)) : cfg.transport.send(req);
+      },
+    },
+    bus, logger: logger.child('ModuleServerConfig'),
     bootstrap: cfg.behaviorSettings, disabled: cfg.disableSBSUpdates,
     developer: developerSettings(cfg),
     requestTimeoutMs: cfg.requestTimeoutMs,
@@ -1045,6 +1053,8 @@ export function createClient(userConfig) {
       const isAbsolute = typeof envUrl === 'string' && /^https?:\/\//i.test(envUrl);
       const fullUrl = (!isAbsolute && cfg.url) ? `${cfg.url}${envUrl}` : envUrl;
       const wire = stamped[WIRE_KEY];
+      const wait = requestQueue.whenMayProceed(stamped.device_id);
+      if (wait) await wait;
       result = await cfg.transport.send({ url: fullUrl, method: envelope.method, payload: stamped, functionName: '[healthCheck]', timeoutMs: cfg.requestTimeoutMs, ...(wire !== undefined ? { wire } : {}) });
     } catch (e) {
       logger.debug(`sendHealthCheck, the health check could not be sent; the counters are kept:[${e && e.message ? e.message : e}]`);

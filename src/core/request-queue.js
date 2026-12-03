@@ -919,13 +919,13 @@ export function createRequestQueue(args) {
      * @returns {boolean}
      */
     /**
-     * Resolves once a request outside the queue for the given device ID may
-     * be sent (see mustWait).
+     * A promise that resolves once a request outside the queue for the given
+     * device ID may be sent (see mustWait), or null when it may go now.
      * @param {string} [deviceId]
-     * @returns {Promise<void>}
+     * @returns {Promise<void>|null}
      */
     whenMayProceed(deviceId) {
-      if (halted || !api.mustWait(deviceId)) return Promise.resolve();
+      if (halted || !api.mustWait(deviceId)) return null;
       return new Promise((resolve) => { waiters.push({ id: deviceId, resolve }); });
     },
 

@@ -83,9 +83,10 @@ export function createDirectSender({ cfg, transport, tracking, consent, behavior
       return { blocked: reason };
     }
     // a request for a device ID the server has not seen creates that user: it waits for the merge into it, and for another tab's change
-    if (typeof whenMayProceed === 'function') {
-      await whenMayProceed(payload && payload.device_id !== undefined ? payload.device_id : deviceId());
-    }
+    const wait = typeof whenMayProceed === 'function'
+      ? whenMayProceed(payload && payload.device_id !== undefined ? payload.device_id : deviceId())
+      : null;
+    if (wait) await wait;
     const withRr = (typeof queueLength === 'function' && payload.rr === undefined) ? { ...payload, rr: queueLength() } : payload;
     const { payload: salted, wire } = await applySalt(withRr, cfg);
     return transport().send({
