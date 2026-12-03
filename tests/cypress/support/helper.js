@@ -45,20 +45,8 @@ function waitForContentZone(entered, what) {
  */
 function waitingQueues(key) {
     var queues = Countly._internals.getLocalQueues();
-    var left = JSON.parse(window.localStorage.getItem("countly:" + (key || appKey) + ":queue") || "[]");
-    var wire = (Array.isArray(left) ? left : []).map(function(env) {
-        var params = Object.assign({}, env && env.payload ? env.payload : env);
-        ["events", "user_details", "crash", "metrics", "consent"].forEach(function(k) {
-            if (params[k] !== undefined && typeof params[k] !== "string") {
-                params[k] = JSON.stringify(params[k]);
-            }
-        });
-        if (params.app_key === undefined) {
-            params.app_key = key || appKey;
-        }
-        return params;
-    });
-    return { eventQ: queues.eventQ, requestQ: wire.concat(queues.requestQ) };
+    var left = JSON.parse(window.localStorage.getItem((key || appKey) + "/cly_queue") || "[]");
+    return { eventQ: queues.eventQ, requestQ: (Array.isArray(left) ? left : []).concat(queues.requestQ) };
 }
 
 /**
