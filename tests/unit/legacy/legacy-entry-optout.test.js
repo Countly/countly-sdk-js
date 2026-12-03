@@ -51,7 +51,7 @@ describe('legacy entry — opt-out and content consent', () => {
     await inst.ready;
   });
 
-  it('enterContentZone without the content consent is ignored under require_consent (guide § Conventions, Consent)', async () => {
+  it('enterContentZone without the content consent fetches nothing until the consent is given under require_consent, as countly-sdk-js does', async () => {
     const inst = init({ require_consent: true });
     await inst.ready;
     vi.useFakeTimers();
@@ -60,9 +60,6 @@ describe('legacy entry — opt-out and content consent', () => {
     const names = () => Countly._internals.testingGetRequests().map(r => r.functionName);
     expect(names()).not.toContain('sendContentRequest,');
     Countly.add_consent('content');
-    await vi.advanceTimersByTimeAsync(10);
-    expect(names()).not.toContain('sendContentRequest,');
-    Countly.content.enterContentZone();
     await vi.advanceTimersByTimeAsync(10);
     expect(names()).toContain('sendContentRequest,');
     Countly.content.exitContentZone();

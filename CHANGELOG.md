@@ -509,10 +509,11 @@ Methods:
   `app_key`, failed storage writes and exceptions are errors.
 - **Server settings are fetched again** when the page becomes visible after
   their refresh interval (`scui`) has passed.
-- **Content needs the `content` consent** while `require_consent` is on. An
-  `enterContentZone()` made without the consent is ignored with a log line;
-  call it again after the consent is given. A content zone the server turns on
-  (`ecz`) is entered once the consent is given.
+- **Content needs the `content` consent** while `require_consent` is on.
+  Nothing is fetched without it: an `enterContentZone()` made before the
+  consent and a content zone the server turns on (`ecz`) are entered once the
+  consent is given, as in `countly-sdk-web` 26.8. Removing the consent leaves
+  the zone, and giving it again enters the zone again.
 - **`ecz` only decides whether the SDK enters the content zone at init:** with
   the settings stored or given at init, with the first behavior settings
   answer on a first start, or when offline mode ends. A later answer that
@@ -609,8 +610,8 @@ Available only through `createClient()` and the plugin imports:
   `save()` (or the next automatic save) and go out together;
   `users.clear()` drops pending changes; config `userProperties` is saved at
   the end of init.
-- Content: `enterContentZone()` without the `content` consent is ignored with
-  a log line.
+- Content: `enterContentZone()` without the `content` consent enters the zone
+  once the consent is given.
 - Feedback widgets: `presentWidget(widget, segmentation, { onFinished,
   onClosed })` and `showNPS/showSurvey/showRating(nameIDorTag, callbacks)`;
   `onFinished` gets an error when nothing is shown. The widget list carries

@@ -834,12 +834,20 @@ export function content(opts = {}) {
           if (ctx.behaviorSettings.get('ecz')) enterBySdk();
           return;
         }
-        if (merge === false) exitInternal();
+        if (merge === false) {
+          enterWanted = false;
+          exitInternal();
+        }
       });
 
       if (consentGated) {
         ctx.onConsentChanged(() => {
-          if (!ctx.consent.has('content')) { exitInternal(); return; }
+          if (!ctx.consent.has('content')) {
+            // as in countly-sdk-js, the zone is left but entered again when the consent is given again
+            if (zoneWanted) enterWanted = true;
+            exitInternal();
+            return;
+          }
           if (enterWanted) { enterWanted = false; enterInternal(); }
         });
       }
@@ -847,7 +855,8 @@ export function content(opts = {}) {
       return {
         /**
          * Enter the content zone: one immediate content fetch plus the
-         * periodic refresh timer.
+         * periodic refresh timer. Without the content consent the zone is
+         * entered once the consent is given.
          * @param {function} [filter_callback] - receives the content URL's
          *   query params as a plain object; returning `false` suppresses
          *   that content's display.
@@ -859,8 +868,7 @@ export function content(opts = {}) {
             return;
           }
           if (consentGated && !ctx.consent.has('content')) {
-            ctx.logger.verbose('enterContentZone, consent not given for content; the call is ignored');
-            return;
+            ctx.logger.debug('enterContentZone, Content consent is not given, the zone is entered once it is');
           }
           leftByApp = false;
           enterInternal(filter_callback);

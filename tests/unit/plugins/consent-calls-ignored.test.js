@@ -46,16 +46,18 @@ describe('app calls without their feature\'s consent are ignored (guide § Conve
     expect(client.sessions.isActive()).toBe(true);
   });
 
-  it('enterContentZone without the "content" consent is ignored with a log and not run later', async () => {
+  it('enterContentZone without the "content" consent fetches nothing and enters the zone once the consent is given, as countly-sdk-js does', async () => {
     const { lines, ...log } = verboseLines();
     const transport = routed();
     const client = createTestClient({ requireConsent: true, transport, ...log }).use(events()).use(content());
     await client.ready;
     client.content.enterContentZone();
-    expect(lines.some(([level, message]) => level === 'verbose' && /enterContentZone, consent not given/.test(message))).toBe(true);
-    client.giveConsent('content');
+    expect(lines.some(([level, message]) => level === 'debug' && /enterContentZone, Content consent is not given, the zone is entered once it is/.test(message))).toBe(true);
     await vi.advanceTimersByTimeAsync(10_000);
     expect(transport.sent.filter(isContent)).toEqual([]);
+    client.giveConsent('content');
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(transport.sent.filter(isContent).length).toBe(1);
   });
 
   it('the content zone the server asks for (ecz) is still entered once the consent is given', async () => {
