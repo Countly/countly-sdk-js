@@ -22,7 +22,7 @@ describe('sessions plugin', () => {
         app_key:       'TEST_KEY',
         device_id:     expect.any(String),
         timestamp:     1716800000000,
-        sdk_name:      'countly-sdk-javascript',
+        sdk_name:      'javascript_native_web',
         begin_session: 1,
         metrics:       { _os: 'linux', _app_version: '1.0.0' },
       }),

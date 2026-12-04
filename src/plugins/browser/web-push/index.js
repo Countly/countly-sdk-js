@@ -7,6 +7,7 @@ const SUBSCRIBE_TIMEOUT_MS = 30000;
 const VAPID_KEY_LENGTH = 65;
 const VAPID_KEY_PREFIX = 4;
 const TOKEN_PROVIDER = 'WEB';
+const BLACKLISTED_TOKEN = 'BLACKLISTED';
 const DEFAULT_SCOPE_FOLDER = 'countly-push/';
 const DEFAULT_WORKER_PATH = '/countly_sw.js';
 const WORKER_VERSION = '__SDK_VERSION__';
@@ -57,7 +58,7 @@ function base64UrlToBytes(value) {
  * already granted, the subscription is registered silently
  * (`pushAutoRegister`, default true), once per session with automatic
  * sessions, once per page otherwise. `disable()` unsubscribes, clears the
- * token with an empty value and remembers the opt-out until `enable()`.
+ * token with `BLACKLISTED` and remembers the opt-out until `enable()`.
  * Withdrawing the "push" consent does the same without the opt-out, and
  * opting out unsubscribes too.
  *
@@ -299,11 +300,12 @@ export function webPush(opts = {}) {
       };
 
       /**
-       * Queue the token request: the subscription as `web_token`, or an
-       * empty value to take the token away from the user.
+       * Queue the token request: the subscription as `web_token`, or
+       * `BLACKLISTED` to take the token away from the user (the server
+       * reads it as an empty token).
        */
       const sendToken = (subscription, key, scope, who) => {
-        let token = '';
+        let token = BLACKLISTED_TOKEN;
         if (subscription) {
           try {
             token = JSON.stringify(subscription.toJSON());

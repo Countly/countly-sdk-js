@@ -66,12 +66,11 @@ you switch packages, and what you should expect to behave differently.
   `set_push_notification_listener()`, `record_push_action()`, the `push_*`
   init options and the `push` consent. The service worker ships in the package
   as `countly-sdk-javascript/countly_sw.js`; serve it from your site, by
-  default at `/countly_sw.js`. A token is taken away with an empty value
-  instead of `BLACKLISTED`. Modern API: the `webPush()` plugin.
+  default at `/countly_sw.js`. Modern API: the `webPush()` plugin.
 - **Connection test:** runs once when the server arms it for the user and
-  reports which Countly paths the browser can reach. API paths are probed with
-  POST and failures carry short reasons such as `timeout` or `HTTP 403`.
-  Modern API: the `connectionTest()` plugin.
+  reports which Countly paths the browser can reach. The probes to the SDK's
+  own routes carry the custom `headers`, as its requests do. Modern API: the
+  `connectionTest()` plugin.
 - **SDK log gathering:** sends the SDK's log lines when the server asks for
   this user's logs, whatever the logging settings are.
 - **Content and feedback widgets in the site's theme:** they get the page's
@@ -155,10 +154,9 @@ you switch packages, and what you should expect to behave differently.
 
 Visible on the wire:
 
-- **`sdk_name` is `countly-sdk-javascript`** on every request (was
-  `javascript_native_web`) and `sdk_version` starts at `26.6.0`. Server-side
-  filters or dashboards keyed on the old SDK name will show the new one.
-  Requests migrated from the old queue keep their original `sdk_name`.
+- **`sdk_version` starts at `26.6.0`.** `sdk_name` stays
+  `javascript_native_web`, so server-side filters and dashboards keyed on the
+  SDK name keep working.
 - **Every request is POST.** `force_post` used to default to `false` (GET
   unless the query string exceeded 2000 characters). Requests now always carry
   their data in the body, never in the URL, so it stays out of server and

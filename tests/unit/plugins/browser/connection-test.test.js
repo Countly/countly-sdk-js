@@ -1,6 +1,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { createTestClient } from '../../../../src/testing/index.js';
-import { connectionTest, gradeProbe, capReport } from '../../../../src/plugins/browser/connection-test/index.js';
+import { connectionTest, gradeProbe, capReport, CT_DETAIL } from '../../../../src/plugins/browser/connection-test/index.js';
+import { browserTransport } from '../../../../src/adapters/browser/transport.js';
 
 const SERVER = 'https://test.count.ly';
 
@@ -23,6 +24,7 @@ const settingsServer = (answers) => {
 
 const ARMED = { v: 1, t: 1, c: {}, ct: 1 };
 
+// answer(path, init, url): path is the probe path without the query, url the whole probe URL
 const probeServer = (answer = () => ({ status: 400 })) => vi.fn((url, init) => {
   const path = url.slice(SERVER.length).split('?')[0];
   const out = answer(path, init, url);
@@ -73,48 +75,49 @@ describe('connection test (guide § Connection Test)', () => {
     expect(parsed.results.find((r) => r.f === 'feedback-widget').n).toBe(3);
   });
 
-  it('API rows are POST requests carrying only ct=1 and the method they name; page and file rows are GET requests', async () => {
+  it('probes are bare GET requests marked ct=1 with a cache-buster, and only the SDK routes carry the custom headers', async () => {
     const fetch = probeServer(() => ({ status: 400 }));
     globalThis.fetch = fetch;
-    await start();
+    const transport = Object.assign(settingsServer([ARMED]), { headers: () => ({ 'X-Gateway-Key': 'k1' }) });
+    const client = createTestClient({ transport, disableSBSUpdates: false, deviceId: 'armed user' }).use(connectionTest());
+    await client.ready;
     await vi.advanceTimersByTimeAsync(100);
-    const calls = fetch.mock.calls.map(([url, init]) => ({ path: url.slice(SERVER.length).split('?')[0], method: init.method, body: init.body, init }));
-    const rc = calls.find((c) => c.path === '/o/sdk' && /method=rc/.test(c.body));
-    expect(rc.method).toBe('POST');
-    expect(rc.body).toBe('ct=1&method=rc');
-    expect(calls.find((c) => c.path === '/o/ping')).toMatchObject({ method: 'POST', body: 'ct=1' });
-    const page = calls.find((c) => c.path === '/feedback/nps');
-    expect(page.method).toBe('GET');
-    expect(page.init).toMatchObject({ cache: 'no-store', credentials: 'omit', redirect: 'manual' });
+    const calls = fetch.mock.calls.map(([url, init]) => ({ url, init }));
+    expect(calls.every((c) => c.init.method === 'GET' && c.init.body === undefined)).toBe(true);
+    expect(calls.find((c) => c.url.indexOf(`${SERVER}/o/sdk?method=rc&ct=1&_=`) === 0)).toBeDefined();
+    const ping = calls.find((c) => c.url.indexOf(`${SERVER}/o/ping?ct=1&_=`) === 0);
+    expect(ping.init).toMatchObject({ mode: 'cors', redirect: 'manual', cache: 'no-store', credentials: 'omit', headers: { 'X-Gateway-Key': 'k1' } });
+    const page = calls.find((c) => c.url.indexOf(`${SERVER}/feedback/nps?ct=1`) === 0);
+    expect(page.init.headers).toBeUndefined();
   });
 
-  it('grades answers: 403 and 5xx fail with an HTTP reason, other 4xx count as reached except on strict rows, and redirects, failures and opaque answers are named', async () => {
-    globalThis.fetch = probeServer((path, init) => {
+  it('grades answers: 403 and 5xx fail with their reason, other 4xx count as reached except on strict rows, and redirects, failures and opaque answers are explained', async () => {
+    globalThis.fetch = probeServer((path, init, url) => {
       if (path === '/o/ping') return { status: 404 };
       if (path === '/i') return { status: 403 };
-      if (path === '/o/sdk' && /rc/.test(init.body)) return { status: 503 };
-      if (path === '/o/sdk' && /ab_fetch/.test(init.body)) return { type: 'opaqueredirect', status: 0 };
-      if (path === '/o/sdk' && /feedback/.test(init.body)) return new TypeError('Failed to fetch');
+      if (/method=rc/.test(url)) return { status: 503 };
+      if (/method=ab_fetch/.test(url)) return { type: 'opaqueredirect', status: 0 };
+      if (/method=feedback/.test(url)) return new TypeError('Failed to fetch');
       if (path === '/feedback/nps') return init.mode === 'no-cors' ? { type: 'opaque', status: 0 } : new TypeError('CORS');
       return { status: 200 };
     });
     const { client } = await start();
     await vi.advanceTimersByTimeAsync(100);
     const rows = Object.fromEntries(JSON.parse(reports(client)[0].payload.ct_results).results.map((r) => [r.f, r]));
-    expect(rows.core).toMatchObject({ ok: false, st: 404, e: 'HTTP 404' });
-    expect(rows['core-write']).toMatchObject({ ok: false, st: 403, e: 'HTTP 403' });
-    expect(rows.rc).toMatchObject({ ok: false, st: 503, e: 'HTTP 503' });
-    expect(rows.ab).toMatchObject({ ok: false, e: 'redirected' });
-    expect(rows.feedback).toMatchObject({ ok: false, st: 0, e: 'transport error' });
-    expect(rows['feedback-page']).toMatchObject({ ok: true, e: 'opaque', n: 3 });
+    expect(rows.core).toMatchObject({ ok: false, st: 404, e: 'Expected a 2xx from this route, which has no legitimate 4xx, but got HTTP 404.' });
+    expect(rows['core-write']).toMatchObject({ ok: false, st: 403, e: 'Expected the Countly application to answer, but a proxy rejected the request with HTTP 403 before it got there.' });
+    expect(rows.rc).toMatchObject({ ok: false, st: 503, e: 'Expected the Countly application to answer, but the gateway or an upstream service failed with HTTP 503.' });
+    expect(rows.ab).toMatchObject({ ok: false, st: 0, e: CT_DETAIL.REDIRECTED_HIDDEN });
+    expect(rows.feedback).toMatchObject({ ok: false, st: 0, e: CT_DETAIL.TRANSPORT });
+    expect(rows['feedback-page']).toMatchObject({ ok: true, e: CT_DETAIL.OPAQUE, n: 3 });
   });
 
-  it('a probe without an answer in 10 seconds is reported as timeout', async () => {
+  it('a probe without an answer in 10 seconds is reported as timed out', async () => {
     globalThis.fetch = probeServer((path) => (path === '/o/ping' ? 'hang' : { status: 400 }));
     const { client } = await start();
     await vi.advanceTimersByTimeAsync(10_500);
     const core = JSON.parse(reports(client)[0].payload.ct_results).results[0];
-    expect(core).toMatchObject({ f: 'core', ok: false, st: 0, e: 'timeout' });
+    expect(core).toMatchObject({ f: 'core', ok: false, st: 0, e: CT_DETAIL.TIMEOUT });
   });
 
   it('does not run without ct, while networking or tracking is off, or in offline mode', async () => {
@@ -191,20 +194,31 @@ describe('connection test report rules', () => {
   it('grades a status on its own', () => {
     expect(gradeProbe({ status: 204 })).toEqual({ ok: true, st: 204 });
     expect(gradeProbe({ status: 400 })).toEqual({ ok: true, st: 400 });
-    expect(gradeProbe({ status: 400 }, true)).toEqual({ ok: false, st: 400, e: 'HTTP 400' });
-    expect(gradeProbe({ status: 302 })).toEqual({ ok: false, st: 302, e: 'redirected' });
+    expect(gradeProbe({ status: 400 }, { strict2xx: true })).toEqual({ ok: false, st: 400, e: 'Expected a 2xx from this route, which has no legitimate 4xx, but got HTTP 400.' });
+    expect(gradeProbe({ status: 302 })).toEqual({ ok: false, st: 302, e: 'Expected a direct answer from Countly, but the request was redirected away with HTTP 302.' });
   });
 
-  it('cuts reasons to 256 characters, drops reasons except opaque when the report passes 8 KB, then rows from the end', () => {
+  it('cuts reasons to 256 characters, drops reasons except the opaque one when the report passes 8 KB, then rows from the end', () => {
     const long = 'x'.repeat(400);
     const capped = capReport({ ts: 1, sdk: { name: 'n', version: 'v' }, results: [{ f: 'a', ok: false, st: 0, e: long }] });
     expect(capped.results[0].e).toHaveLength(256);
 
-    const many = Array.from({ length: 40 }, (_, i) => ({ f: `row-${i}-${'y'.repeat(150)}`, ok: true, st: 0, e: i === 0 ? 'opaque' : 'z'.repeat(200) }));
+    const many = Array.from({ length: 40 }, (_, i) => ({ f: `row-${i}-${'y'.repeat(150)}`, ok: true, st: 0, e: i === 0 ? CT_DETAIL.OPAQUE : 'z'.repeat(200) }));
     const big = capReport({ ts: 1, sdk: { name: 'n', version: 'v' }, results: many });
     expect(big.results.length).toBeLessThanOrEqual(32);
     expect(JSON.stringify(big).length).toBeLessThanOrEqual(8192);
-    expect(big.results[0].e).toBe('opaque');
+    expect(big.results[0].e).toBe(CT_DETAIL.OPAQUE);
     expect(big.results.slice(1).every((r) => r.e === undefined)).toBe(true);
+  });
+});
+
+describe('browser transport headers', () => {
+  it('gives a copy of the custom headers, with the ones added later', () => {
+    const transport = browserTransport({ headers: { 'X-Init': 'a' } });
+    transport.addHeaders({ 'X-Later': 'b' });
+    const headers = transport.headers();
+    expect(headers).toEqual({ 'X-Init': 'a', 'X-Later': 'b' });
+    headers['X-Init'] = 'changed';
+    expect(transport.headers()['X-Init']).toBe('a');
   });
 });

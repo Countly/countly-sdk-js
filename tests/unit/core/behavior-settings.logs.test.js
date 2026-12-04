@@ -9,7 +9,7 @@ const setup = (overrides = {}) => {
   const sink = vi.fn();
   const logger = createLogger({ appKey: 'K', logLevel: 'debug', logger: sink }).child('ModuleServerConfig');
   const sbs = createBehaviorSettings({
-    appKey: 'K', url: 'https://t', sdkName: 'countly-sdk-javascript', sdkVersion: '26.6.0',
+    appKey: 'K', url: 'https://t', sdkName: 'javascript_native_web', sdkVersion: '26.6.0',
     deviceId: () => 'dev-1', storage: memoryStorage(), bus: createBus(),
     bootstrap: undefined, disabled: false, logger,
     ...overrides,

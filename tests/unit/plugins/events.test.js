@@ -27,7 +27,7 @@ describe('events plugin', () => {
         // shape, not timestamp precision — accept any number; strict monotonicity
         // is locked by tests/unit/parity/builder-numeric-trunc-ms-ts.test.js.
         timestamp: expect.any(Number),
-        sdk_name: 'countly-sdk-javascript',
+        sdk_name: 'javascript_native_web',
         sdk_version: '__SDK_VERSION__',
         rr: 0,
         events: [

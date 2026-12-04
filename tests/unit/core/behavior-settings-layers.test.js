@@ -13,7 +13,7 @@ const setup = (overrides = {}) => {
   const bus = createBus();
   const warnings = [];
   const sbs = createBehaviorSettings({
-    appKey: 'K', url: 'https://t', sdkName: 'countly-sdk-javascript', sdkVersion: '26.6.0',
+    appKey: 'K', url: 'https://t', sdkName: 'javascript_native_web', sdkVersion: '26.6.0',
     deviceId: () => 'dev-1', storage, transport, bus, disabled: false,
     logger: { warn: (m) => warnings.push(m), debug: () => {}, error: () => {}, info: () => {} },
     ...overrides,

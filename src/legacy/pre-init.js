@@ -44,7 +44,7 @@ export const PRE_INIT_VALUES = Object.freeze({
   check_consent: false,
   check_any_consent: false,
   cancel_event: false,
-  sdk_name: 'countly-sdk-javascript',
+  sdk_name: 'javascript_native_web',
   sdk_version: '__SDK_VERSION__',
 });
 

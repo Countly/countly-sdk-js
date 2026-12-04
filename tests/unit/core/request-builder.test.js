@@ -3,7 +3,7 @@ import { createRequestBuilder, isResponseValidStrict, isResponseValidBroad } fro
 import { createEventMetadataTracker } from '../../../src/core/event-metadata.js';
 
 const baseCfg = {
-  appKey: 'K', url: 'https://t', sdkName: 'countly-sdk-javascript', sdkVersion: '26.6.0',
+  appKey: 'K', url: 'https://t', sdkName: 'javascript_native_web', sdkVersion: '26.6.0',
   appVersion: '4.5.6', forcePost: true, salt: undefined,
 };
 
@@ -24,7 +24,7 @@ describe('RequestBuilder.build — base params', () => {
     const env = b.build({ events: [{ key: 'e', count: 1 }] }, buildCtx());
     expect(env.payload).toMatchObject({
       device_id: 'dev-1',
-      sdk_name: 'countly-sdk-javascript',
+      sdk_name: 'javascript_native_web',
       sdk_version: '26.6.0',
       av: '4.5.6',
     });

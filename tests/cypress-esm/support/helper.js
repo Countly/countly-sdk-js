@@ -101,7 +101,7 @@ var waitFunction = function(startTime, waitTime, waitIncrement, continueCallback
  * Copied VERBATIM from tests/cypress/support/helper.js (check_commons) — it
  * operates on a params object produced by turnSearchStringToObject and is
  * agnostic to how the request was captured. The modern wire matches the legacy:
- * sdk_name defaults to "countly-sdk-javascript" (constants.js DEFAULT_CONFIG),
+ * sdk_name defaults to "javascript_native_web" (constants.js DEFAULT_CONFIG),
  * av rides from cfg.appVersion (request-builder.js) and parses to 0 for "0.0".
  * @param {Object} paramsObject - object from search string
  */
@@ -112,7 +112,7 @@ function check_commons(paramsObject) {
     expect(paramsObject.dow).to.be.within(0, 7);
     expect(paramsObject.app_key).to.equal(appKey);
     expect(paramsObject.device_id).to.be.ok;
-    expect(paramsObject.sdk_name).to.equal("countly-sdk-javascript");
+    expect(paramsObject.sdk_name).to.equal("javascript_native_web");
     expect(paramsObject.sdk_version).to.be.ok;
     expect(paramsObject.t).to.be.within(0, 3);
     expect(paramsObject.av).to.equal(0); // av is 0 as we parsed parsable things

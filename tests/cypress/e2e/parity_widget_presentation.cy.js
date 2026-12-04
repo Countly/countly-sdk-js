@@ -59,7 +59,7 @@ describe("feedback widget presentation iframe URL (legacy UMD parity)", () => {
             expect(p.get("widget_id")).to.equal("W1");
             expect(p.get("app_key")).to.equal(APP_KEY);
             expect(p.get("device_id")).to.not.be.null;
-            expect(p.get("sdk_name")).to.equal("countly-sdk-javascript");
+            expect(p.get("sdk_name")).to.equal("javascript_native_web");
             expect(p.get("sdk_version")).to.not.be.null;
             expect(p.get("platform")).to.equal("web");
             expect(p.get("app_version")).to.equal("9.9");

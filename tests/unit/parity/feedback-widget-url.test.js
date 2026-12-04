@@ -50,7 +50,7 @@ describe('feedback widget iframe URL parity', () => {
     expect(p.get('widget_id')).toBe('W1');
     expect(p.get('app_key')).toBe('TEST_KEY');
     expect(p.get('device_id')).not.toBeNull();          // sdk-generated id present
-    expect(p.get('sdk_name')).toBe('countly-sdk-javascript');
+    expect(p.get('sdk_name')).toBe('javascript_native_web');
     expect(p.get('sdk_version')).toBe('__SDK_VERSION__'); // build-time placeholder in unit tests
     expect(p.get('platform')).toBe('web');               // cfg.platform unset → 'web' default
     expect(p.get('app_version')).toBe('3.1');            // LONG key on the iframe URL

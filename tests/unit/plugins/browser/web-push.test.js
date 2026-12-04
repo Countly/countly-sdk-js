@@ -111,7 +111,7 @@ describe('web push (guide § Push Notifications, Browser SDKs)', () => {
     expect(tokenRequests(client)).toHaveLength(1);
   });
 
-  it('disable unsubscribes, clears the token with an empty value and keeps the opt-out until enable is called', async () => {
+  it('disable unsubscribes, clears the token with BLACKLISTED and keeps the opt-out until enable is called', async () => {
     const env = pushEnv();
     const storage = memoryStorage();
     const client = build({ pushAutoRegister: true, storage });
@@ -119,7 +119,7 @@ describe('web push (guide § Push Notifications, Browser SDKs)', () => {
     await client.webPush.enable();
     expect(await client.webPush.disable()).toEqual({ unsubscribed: true });
     expect(env.subscription()).toBeNull();
-    expect(tokenRequests(client).map((t) => t.token)[1]).toBe('');
+    expect(tokenRequests(client).map((t) => t.token)[1]).toBe('BLACKLISTED');
 
     const nextPage = build({ pushAutoRegister: true, storage });
     await nextPage.ready;
@@ -156,7 +156,7 @@ describe('web push (guide § Push Notifications, Browser SDKs)', () => {
     client.removeConsent(['push']);
     await vi.advanceTimersByTimeAsync(10);
     expect(env.subscription()).toBeNull();
-    expect(tokenRequests(client)[1].token).toBe('');
+    expect(tokenRequests(client)[1].token).toBe('BLACKLISTED');
     client.giveConsent(['push']);
     await vi.advanceTimersByTimeAsync(10);
     expect(env.pushManager.subscribe).toHaveBeenCalledTimes(2);
@@ -198,7 +198,7 @@ describe('web push (guide § Push Notifications, Browser SDKs)', () => {
     client.changeDeviceID('next user', { merge: false });
     await vi.advanceTimersByTimeAsync(10);
     const tokens = tokenRequests(client);
-    expect(tokens.map((t) => [t.deviceId, t.token === '' ? 'cleared' : 'token'])).toEqual([['visitor', 'token'], ['visitor', 'cleared'], ['next user', 'token']]);
+    expect(tokens.map((t) => [t.deviceId, t.token === 'BLACKLISTED' ? 'cleared' : 'token'])).toEqual([['visitor', 'token'], ['visitor', 'cleared'], ['next user', 'token']]);
     expect(env.pushManager.subscribe).toHaveBeenCalledTimes(1);
   });
 
@@ -210,7 +210,7 @@ describe('web push (guide § Push Notifications, Browser SDKs)', () => {
     await vi.advanceTimersByTimeAsync(10);
     client.changeDeviceID('next user', { merge: false });
     await vi.advanceTimersByTimeAsync(10);
-    expect(tokenRequests(client).map((t) => [t.deviceId, t.token === '' ? 'cleared' : 'token'])).toEqual([['visitor', 'token'], ['visitor', 'cleared']]);
+    expect(tokenRequests(client).map((t) => [t.deviceId, t.token === 'BLACKLISTED' ? 'cleared' : 'token'])).toEqual([['visitor', 'token'], ['visitor', 'cleared']]);
     expect(env.subscription()).not.toBeNull();
     client.giveConsent(['push']);
     await vi.advanceTimersByTimeAsync(10);
@@ -227,7 +227,7 @@ describe('web push (guide § Push Notifications, Browser SDKs)', () => {
     const next = build({ storage, deviceId: 'new user', clearStoredID: true });
     await next.ready;
     await vi.advanceTimersByTimeAsync(10);
-    expect(tokenRequests(next).filter((t) => t.token === '').map((t) => t.deviceId)).toEqual(['old user']);
+    expect(tokenRequests(next).filter((t) => t.token === 'BLACKLISTED').map((t) => t.deviceId)).toEqual(['old user']);
   });
 
   it('opting out unsubscribes and keeps the browser unsubscribed after opting in again', async () => {
@@ -271,7 +271,7 @@ describe('web push (guide § Push Notifications, Browser SDKs)', () => {
 });
 
 describe('web push token lifecycle (guide § Push Notifications, Token Lifecycle)', () => {
-  const summary = (client) => tokenRequests(client).map((t) => [t.deviceId, t.token === '' ? 'cleared' : 'token']);
+  const summary = (client) => tokenRequests(client).map((t) => [t.deviceId, t.token === 'BLACKLISTED' ? 'cleared' : 'token']);
 
   it('sends the token again for the current user after the server URL changes', async () => {
     pushEnv();
