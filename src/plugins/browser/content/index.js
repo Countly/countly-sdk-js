@@ -417,11 +417,11 @@ export function content(opts = {}) {
         if (stopped) return;
         const currentChain = typeof chain === 'number' ? chain : ++journeyChain;
         if (currentChain !== journeyChain) {
-          ctx.logger.debug('journeyTrigger, a newer round asks for the content; this one stops');
+          ctx.logger.debug('journeyTrigger, A newer round asks for the content, so this one stops');
           return;
         }
         if (typeof document !== 'undefined' && document.getElementById(IFRAME_ID)) {
-          ctx.logger.debug('journeyTrigger, content is displayed; no content is asked for');
+          ctx.logger.debug('journeyTrigger, Content is already being displayed, skipping content request');
           return;
         }
         if (journeyPendingEventIds.size > 0) {
@@ -429,7 +429,7 @@ export function content(opts = {}) {
             journeyTimeout(() => triggerJourneyContentWithRetries(currentAttempt, currentWaits + 1, currentChain), 300);
             return;
           }
-          ctx.logger.debug('journeyTrigger, the events of the round are still not confirmed sent; the content is asked for anyway');
+          ctx.logger.debug('journeyTrigger, Journey events are still not confirmed sent, requesting the content anyway');
           journeyPendingEventIds.clear();
         }
         sendContentRequest((success) => {
@@ -567,14 +567,14 @@ export function content(opts = {}) {
           return;
         }
         if (leftByApp || webViewsOff() || (consentGated && !ctx.consent.has('content'))) {
-          ctx.logger.debug(`journeyTrigger, matched:[${key}], but content can not be shown now; it is not asked for`);
+          ctx.logger.debug(`journeyTrigger, Matched [${key}], but content can not be shown now, so it is not asked for`);
           return;
         }
         if (!claimTriggerGap(match)) {
-          ctx.logger.debug(`journeyTrigger, matched:[${key}], but it asked for content less than ${match.gapMs / 1000} seconds ago`);
+          ctx.logger.debug(`journeyTrigger, Matched [${key}], but it asked for content less than ${match.gapMs / 1000} seconds ago`);
           return;
         }
-        ctx.logger.debug(`journeyTrigger, matched the content trigger:[${key}]`);
+        ctx.logger.debug(`journeyTrigger, Matched journey trigger event: [${key}]`);
         if (eventId) journeyPendingEventIds.add(eventId);
         if (journeyInProgress) { journeyPending = true; return; }
         client.events?.flush();
@@ -834,12 +834,20 @@ export function content(opts = {}) {
           if (ctx.behaviorSettings.get('ecz')) enterBySdk();
           return;
         }
-        if (merge === false) exitInternal();
+        if (merge === false) {
+          enterWanted = false;
+          exitInternal();
+        }
       });
 
       if (consentGated) {
         ctx.onConsentChanged(() => {
-          if (!ctx.consent.has('content')) { exitInternal(); return; }
+          if (!ctx.consent.has('content')) {
+            // as in countly-sdk-js, the zone is left but entered again when the consent is given again
+            if (zoneWanted) enterWanted = true;
+            exitInternal();
+            return;
+          }
           if (enterWanted) { enterWanted = false; enterInternal(); }
         });
       }
@@ -847,7 +855,8 @@ export function content(opts = {}) {
       return {
         /**
          * Enter the content zone: one immediate content fetch plus the
-         * periodic refresh timer.
+         * periodic refresh timer. Without the content consent the zone is
+         * entered once the consent is given.
          * @param {function} [filter_callback] - receives the content URL's
          *   query params as a plain object; returning `false` suppresses
          *   that content's display.
@@ -859,8 +868,7 @@ export function content(opts = {}) {
             return;
           }
           if (consentGated && !ctx.consent.has('content')) {
-            ctx.logger.verbose('enterContentZone, consent not given for content; the call is ignored');
-            return;
+            ctx.logger.debug('enterContentZone, Content consent is not given, the zone is entered once it is');
           }
           leftByApp = false;
           enterInternal(filter_callback);
