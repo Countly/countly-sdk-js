@@ -624,7 +624,7 @@ export function createClient(userConfig) {
       : undefined);
   })().then(() => {
     if (destroyed || halted) return;
-    giveInitialConsent(true);
+    giveInitialConsent();
     if (consentMgr.isRequired()) scheduleConsentState();
     if (!deviceIdMgr.isTemporary()) {
       requestQueue.rewriteDeviceId(deviceIdMgr.current().id, DEVICE_ID_TYPE_TO_NUMERIC[deviceIdMgr.current().type]);
@@ -1297,6 +1297,8 @@ export function createClient(userConfig) {
   cfgLog.info(`initialize, salt given:[${!!cfg.salt}]`);
   cfgLog.info(`initialize, offline_mode:[${cfg.offlineMode}], user info won't be sent to the servers`);
   if (cfg.testMode) cfgLog.warn(`initialize, test_mode:[${cfg.testMode}], request queue won't be processed`);
+  // as in countly-sdk-js, the consent of the init config is in force when init returns, so the calls made right after init are not ignored
+  giveInitialConsent(true);
   cfgLog.info(`initialize, Countly initialized: app_key:[${cfg.appKey}], url:[${cfg.url}]`);
 
   return client;
