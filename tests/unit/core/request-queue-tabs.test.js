@@ -107,21 +107,27 @@ describe('requests of a browser tab (guide § SDK Storage and Requests, Request 
     expect(custom(await list(shared))).toEqual(['offline-1']);
     expect(custom(await list(tab))).toEqual([]);
     await client.disableOfflineMode('new-user');
-    await vi.advanceTimersByTimeAsync(10);
+    // leaving offline mode first collects what the other tabs leave (countly-sdk-js, 500 ms)
+    await vi.advanceTimersByTimeAsync(600);
     await client.flush();
     const sent = transport.sent.find((r) => r.payload.custom_key === 'offline-1');
     expect(sent.payload.device_id).toBe('new-user');
   });
 
-  it('a running tab leaves requests with the offline placeholder ID that another tab handed over in the shared storage', async () => {
+  it('a running tab takes over what another tab left, requests under the offline placeholder ID with its own device ID', async () => {
     const shared = memoryStorage();
     const transport = scripted();
     const client = tabClient({ shared, tab: memoryStorage(), transport });
     await client.ready;
     await shared.set(KEY, JSON.stringify([envelope('temp-1', '[CLY]_temp_id'), envelope('real-1')]));
+    client._tabs.sharedChanged();
+    await vi.advanceTimersByTimeAsync(10);
     await client._drainQueueOnce();
-    expect(transport.sent.map((r) => r.payload.custom_key).filter(Boolean)).toEqual(['real-1']);
-    expect(custom(await list(shared))).toEqual(['temp-1']);
+    await client._drainQueueOnce();
+    const sent = transport.sent.filter((r) => r.payload.custom_key);
+    expect(sent.map((r) => r.payload.custom_key)).toEqual(['temp-1', 'real-1']);
+    expect(sent[0].payload.device_id).toBe(client.deviceId);
+    expect(await list(shared)).toBeNull();
   });
 
   it('a tab that starts with a real ID takes placeholder-ID requests over with that ID, as a single tab does', async () => {

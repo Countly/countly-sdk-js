@@ -207,12 +207,18 @@ Visible on the wire:
   `hour`/`dow`/`tz` fields and `metrics._ua`. The server settings fetch, and a
   remote config fetch without the `metrics` consent, carry `metrics._ua` too.
 - **Custom `headers` also go with profile picture uploads.**
-- **Requests are kept per tab** (localStorage modes): each tab keeps its own
-  requests in `sessionStorage`; they move to `localStorage` when the page is
-  left and while they can't be sent for now (offline mode, networking turned
-  off by the server, a failure cool-down or backoff), and the next tab that can
-  send takes them over. The old SDK shared one stored queue between tabs, so
-  open tabs could overwrite each other's requests.
+- **Requests are kept per tab**, as in `countly-sdk-web` 26.8 (every storage
+  mode except `'none'` and a storage object): each tab keeps its own requests
+  in `sessionStorage`. A tab that goes to the background sends them, or leaves
+  what it can't send for now (offline mode, networking turned off by the
+  server, a failure cool-down or backoff) in `localStorage`; a closed tab
+  leaves them there too, and the tab in front takes them over. A profile
+  update, a device ID merge and a consent change are sent right away, after
+  the requests queued before them. Before one of these or a device ID change,
+  the other tabs leave the changing tab their unsent requests, which it sends
+  first; after a device ID change they wait 2 s before they send again.
+  `countly-sdk-web` before 26.8 shared one stored queue between tabs, so open
+  tabs could overwrite each other's requests.
 - **`begin_session` carries device metrics only with the `metrics` consent**
   while `require_consent` is on.
 - **The health check also reports how the SDK is used**: how often the session,

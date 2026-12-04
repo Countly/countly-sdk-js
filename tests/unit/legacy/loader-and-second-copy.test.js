@@ -124,8 +124,9 @@ describe('a second copy of the SDK on the page', () => {
     expect(second.i[APP]).toBe(instance);
 
     let handled = 0;
-    const override = instance._overrideDeviceId;
-    instance._overrideDeviceId = (...args) => { handled++; return override.apply(instance, args); };
+    const tabs = instance._tabs;
+    const stored = tabs.deviceIdStored;
+    tabs.deviceIdStored = (...args) => { handled++; return stored.apply(tabs, args); };
     window.dispatchEvent(new StorageEvent('storage', { key: `${APP}/cly_id`, newValue: 'other_tab_device_id' }));
     expect(handled).toBe(1);
     expect(first.get_device_id()).toBe('other_tab_device_id');

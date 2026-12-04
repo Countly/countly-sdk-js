@@ -66,7 +66,8 @@ describe('behavior settings and remote config after a device ID change (guide §
     await settle();
     client.changeDeviceID('merged-user', { merge: true });
     await vi.advanceTimersByTimeAsync(5_000);
-    expect(order(transport)).toEqual(['sbs', 'rc']);
+    // the merge request goes out right away, as in countly-sdk-js, and the fetches for the merged user follow it
+    expect(order(transport)).toEqual(['sbs', 'rc', 'merge', 'sbs', 'rc']);
     await client.flush();
     await settle();
     expect(order(transport)).toEqual(['sbs', 'rc', 'merge', 'sbs', 'rc']);

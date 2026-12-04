@@ -264,8 +264,8 @@ export function createDeviceIdManager(cfg) {
       }
       const merge = state.type === DeviceIdType.SDK_GENERATED;
       const before = state.id;
-      if (merge) onBeforeMergeChange?.();
-      else onBeforeNonMergeChange?.();
+      if (merge) onBeforeMergeChange?.(newId);
+      else onBeforeNonMergeChange?.(newId);
       state = { id: newId, type: DeviceIdType.DEVELOPER_SUPPLIED };
       persist(storageKey(appKey), JSON.stringify(state));
       emit(before, state.id, merge);
@@ -292,8 +292,8 @@ export function createDeviceIdManager(cfg) {
         return;
       }
       const before = state.id;
-      if (merge) onBeforeMergeChange?.();
-      else onBeforeNonMergeChange?.();
+      if (merge) onBeforeMergeChange?.(newId);
+      else onBeforeNonMergeChange?.(newId);
       state = { id: newId, type: DeviceIdType.DEVELOPER_SUPPLIED };
       persist(storageKey(appKey), JSON.stringify(state));
       emit(before, state.id, merge);

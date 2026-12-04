@@ -9,11 +9,12 @@ import {
   LEGACY_INSTANCE_METHOD_NAMES,
   USER_DATA_OPERATIONS,
 } from './instance.js';
-import { LEGACY_HOOK_NAMES, LEGACY_HOOK_DEFAULTS, readGlobalConfig } from './legacy-config.js';
+import { LEGACY_HOOK_NAMES, LEGACY_HOOK_DEFAULTS, readGlobalConfig, isCustomCodec } from './legacy-config.js';
+import { stripTrailingSlash } from '../adapters/shared/url-parts.js';
+import { coordinateTabs } from '../adapters/browser/tab-coordination.js';
 import { getGlobal } from '../core/global.js';
 import { formatLogLine } from '../core/logger.js';
-import { deviceIdStorageKey, parseStoredDeviceId } from '../adapters/browser/cross-tab.js';
-import { sdkSetInterval, sdkClearInterval, sdkAddListener } from '../core/zone-free.js';
+import { sdkSetInterval, sdkClearInterval } from '../core/zone-free.js';
 
 const instancesByAppKey = (instances) => {
   const out = {};
@@ -154,26 +155,6 @@ export function wireLegacyShim({ buildClient, userAgent, keepsCalls }) {
   /** @type {Map<string, { fn: Function | null }>} the log_listener of each instance, emptied at halt */
   const logListenerBoxes = new Map();
   let defaultInstance = null;
-
-  if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
-    sdkAddListener(window, 'storage', (e) => {
-      const rawKey = e.key + '';
-      const modern = /(?:^|:)countly:(.+):deviceId$/.exec(rawKey);
-      if (modern) {
-        const inst = instances.get(modern[1]);
-        if (!inst || rawKey !== deviceIdStorageKey(modern[1], inst.config?.namespace)) return;
-        const stored = parseStoredDeviceId(e.newValue);
-        if (stored && stored.id !== inst.deviceId) inst._overrideDeviceId?.(stored.id, stored.type);
-        return;
-      }
-      const parts = rawKey.split('/');
-      const key = parts.pop();
-      const appKey = parts.pop();
-      const inst = instances.get(appKey);
-      if (!inst) return;
-      if (key === 'cly_id') inst._overrideDeviceId?.(e.newValue);
-    });
-  }
 
   const legacyStorage = createLegacyStorage();
 
@@ -368,6 +349,12 @@ export function wireLegacyShim({ buildClient, userAgent, keepsCalls }) {
         remoteConfigCallback: () => (typeof remoteConfigSlot.value === 'function' ? remoteConfigSlot.value : null),
       };
       const client = buildClient(init, hooks);
+      const keyPrefix = `${typeof source.namespace === 'string' && source.namespace ? `${stripTrailingSlash(source.namespace)}/` : ''}${init.appKey}/`;
+      coordinateTabs(client, (name) => keyPrefix + name, isCustomCodec(hookFns.serialize, hookFns.deserialize) ? {
+        decode: (value) => {
+          try { return hookFns.deserialize(value); } catch { return value; }
+        },
+      } : {});
       legacyStorage.configure({
         appKey: init.appKey,
         namespace: source.namespace,

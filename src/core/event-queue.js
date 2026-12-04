@@ -56,6 +56,11 @@ export function createEventQueue({ maxEventBatchSize, bus, pushRequest, buildReq
 
   const schedulePersist = () => {
     if (!persistent) return;
+    if (persistDelay === 0) {
+      if (persistTimer) { sdkClearTimeout(persistTimer); persistTimer = null; }
+      Promise.resolve(storage.set(storageKey(appKey), JSON.stringify(buffer))).catch(() => { /* best-effort */ });
+      return;
+    }
     if (persistTimer) return;
     persistTimer = sdkSetTimeout(() => {
       persistTimer = null;

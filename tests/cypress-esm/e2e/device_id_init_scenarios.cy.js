@@ -130,7 +130,7 @@ function changeIDTests(afterInitDeviceId, afterInitDeviceIdType, afterOffline) {
     expect(changedID).to.eq("id_1");
     validateInternalDeviceIdType(DID.DEVELOPER_SUPPLIED);
     generateSomeEvents();
-    cy.wait(550).then(() => {
+    cy.wait(1200).then(() => {
         checkEachDirectReqForIDandT(afterInitDeviceId, afterInitDeviceIdType);
         checkStoredReqQueueAfterIDChange(changedID, changedIDType, afterOffline);
         client.enableOfflineMode();
@@ -141,7 +141,7 @@ function changeIDTests(afterInitDeviceId, afterInitDeviceIdType, afterOffline) {
         expect(changedID2).to.eq("id_2");
         validateInternalDeviceIdType(DID.DEVELOPER_SUPPLIED);
         generateSomeEvents();
-        cy.wait(550).then(() => {
+        cy.wait(1200).then(() => {
             checkEachDirectReqForIDandT(afterInitDeviceId, afterInitDeviceIdType, false, true);
             checkStoredReqQueueAfterIDChange(changedID2, changedIDType2, afterOffline ? 3 : 2);
         });
@@ -253,7 +253,7 @@ function changeFlowTest(o) {
             expect(changedID).to.eq(o.changeTo);
             validateInternalDeviceIdType(DID.DEVELOPER_SUPPLIED);
             generateSomeEvents();
-            cy.wait(550).then(() => {
+            cy.wait(1200).then(() => {
                 const dId = o.postDirect === 'changed' ? changedID : initId;
                 const dType = o.postDirect === 'changed' ? changedType : o.initType;
                 checkEachDirectReqForIDandT(dId, dType, false, o.postAfterOffline);
@@ -372,7 +372,7 @@ describe("Device Id tests during first init", () => {
                 expect(changedID).to.eq("storedID");
                 validateInternalDeviceIdType(DID.DEVELOPER_SUPPLIED);
                 generateSomeEvents();
-                cy.wait(550).then(() => {
+                cy.wait(1200).then(() => {
                     checkEachDirectReqForIDandT(afterInitDeviceId, afterInitDeviceIdType);
                     checkStoredReqQueueAfterIDChange(changedID, changedIDType);
                 });
@@ -398,7 +398,7 @@ describe("Device Id tests during first init", () => {
                 expect(changedID).to.eq("newID");
                 validateInternalDeviceIdType(DID.DEVELOPER_SUPPLIED);
                 generateSomeEvents();
-                cy.wait(550).then(() => {
+                cy.wait(1200).then(() => {
                     checkEachDirectReqForIDandT(afterInitDeviceId, afterInitDeviceIdType, false, true);
                     checkStoredReqQueueAfterIDChange(changedID, changedIDType, true);
                 });
@@ -423,7 +423,7 @@ describe("Device Id tests during first init", () => {
                 expect(client.deviceIdType).to.equal(DeviceIdType.DEVELOPER_SUPPLIED);
                 expect(changedID).to.eq("storedID");
                 generateSomeEvents();
-                cy.wait(550).then(() => {
+                cy.wait(1200).then(() => {
                     checkEachDirectReqForIDandT(afterInitDeviceId, afterInitDeviceIdType);
                     checkStoredReqQueueAfterIDChange(changedID, changedIDType);
                 });
@@ -447,7 +447,7 @@ describe("Device Id tests during first init", () => {
                 const changedIDType = NUM[client.deviceIdType];
                 expect(changedID).to.eq("storedID");
                 generateSomeEvents();
-                cy.wait(550).then(() => {
+                cy.wait(1200).then(() => {
                     checkEachDirectReqForIDandT(afterInitDeviceId, afterInitDeviceIdType, false, true);
                     checkStoredReqQueueAfterIDChange(changedID, changedIDType, true);
                 });
@@ -472,7 +472,7 @@ describe("Device Id tests during first init", () => {
                 expect(changedID).to.eq("storedID");
                 validateInternalDeviceIdType(DID.DEVELOPER_SUPPLIED);
                 generateSomeEvents();
-                cy.wait(550).then(() => {
+                cy.wait(1200).then(() => {
                     checkEachDirectReqForIDandT(changedID, changedIDType);
                     checkStoredReqQueueAfterIDChange(changedID, changedIDType, true);
                 });
@@ -496,7 +496,7 @@ describe("Device Id tests during first init", () => {
                 const changedIDType = NUM[client.deviceIdType];
                 expect(changedID).to.eq("storedID");
                 generateSomeEvents();
-                cy.wait(550).then(() => {
+                cy.wait(1200).then(() => {
                     checkEachDirectReqForIDandT(changedID, changedIDType);
                     checkStoredReqQueueAfterIDChange(changedID, changedIDType, true);
                 });
@@ -519,7 +519,7 @@ describe("Device Id tests during first init", () => {
                 const changedIDType = NUM[client.deviceIdType];
                 expect(changedID).to.eq("storedID");
                 generateSomeEvents();
-                cy.wait(550).then(() => {
+                cy.wait(1200).then(() => {
                     checkEachDirectReqForIDandT(afterInitDeviceId, DID.URL_PROVIDED);
                     checkStoredReqQueueAfterIDChange(changedID, changedIDType);
                 });
@@ -542,7 +542,7 @@ describe("Device Id tests during first init", () => {
                 const changedIDType = NUM[client.deviceIdType];
                 expect(changedID).to.eq("storedID");
                 generateSomeEvents();
-                cy.wait(550).then(() => {
+                cy.wait(1200).then(() => {
                     checkEachDirectReqForIDandT(afterInitDeviceId, DID.URL_PROVIDED, false, true);
                     checkStoredReqQueueAfterIDChange(changedID, changedIDType, true);
                 });
