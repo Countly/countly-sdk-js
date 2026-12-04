@@ -13,12 +13,14 @@ describe('legacy entry — custom serialize/deserialize reach the SDK storage', 
     originalFetch = globalThis.fetch;
     globalThis.fetch = vi.fn().mockResolvedValue({ ok: true, status: 200, text: async () => '{"result":"Success"}' });
     localStorage.clear();
+    sessionStorage.clear();
   });
 
   afterEach(async () => {
     try { await Countly.halt?.(); } catch { /* ignore */ }
     globalThis.fetch = originalFetch;
     localStorage.clear();
+    sessionStorage.clear();
   });
 
   const init = (extra = {}) => Countly.init({
@@ -26,17 +28,17 @@ describe('legacy entry — custom serialize/deserialize reach the SDK storage', 
     disable_sdk_behavior_settings_updates: true, serialize, deserialize, ...extra,
   });
 
-  it('persists the event buffer and the device id through the codec', async () => {
+  it('persists the event buffer and the device id through the codec, under the countly-sdk-js keys', async () => {
     const inst = init();
     await inst.ready;
     Countly.add_event({ key: 'encoded' });
     await sleep(250);
-    const rawEvents = localStorage.getItem(`countly:${APP}:eventQueue`);
+    const rawEvents = sessionStorage.getItem(`${APP}/cly_event`);
     expect(rawEvents.startsWith('enc:')).toBe(true);
-    expect(JSON.parse(deserialize(rawEvents))).toEqual(expect.arrayContaining([expect.objectContaining({ key: 'encoded' })]));
-    const rawId = localStorage.getItem(`countly:${APP}:deviceId`);
+    expect(deserialize(rawEvents)).toEqual(expect.arrayContaining([expect.objectContaining({ key: 'encoded' })]));
+    const rawId = localStorage.getItem(`${APP}/cly_id`);
     expect(rawId.startsWith('enc:')).toBe(true);
-    expect(JSON.parse(deserialize(rawId)).id).toBe(Countly.get_device_id());
+    expect(deserialize(rawId)).toBe(Countly.get_device_id());
   });
 
   it('a later init with the same codec reads the encoded identity and buffer back synchronously', async () => {
@@ -46,15 +48,17 @@ describe('legacy entry — custom serialize/deserialize reach the SDK storage', 
     Countly.add_event({ key: 'kept' });
     await sleep(250);
     const stored = Object.keys(localStorage).map((k) => [k, localStorage.getItem(k)]);
+    const storedInTab = Object.keys(sessionStorage).map((k) => [k, sessionStorage.getItem(k)]);
     Countly.halt();
     await sleep(20);
     for (const [k, v] of stored) localStorage.setItem(k, v);
+    for (const [k, v] of storedInTab) sessionStorage.setItem(k, v);
     init();
     expect(Countly.get_device_id()).toBe(id);
     expect(Countly._internals.getLocalQueues().eventQ.map(e => e.key)).toEqual(['kept']);
   });
 
-  it('migrates a legacy identity that the old SDK stored through the same codec', () => {
+  it('reads a device ID that countly-sdk-js stored through the same codec', () => {
     localStorage.setItem(`${APP}/cly_id`, serialize('legacy-user'));
     localStorage.setItem(`${APP}/cly_id_type`, serialize(0));
     init();
@@ -67,6 +71,6 @@ describe('legacy entry — custom serialize/deserialize reach the SDK storage', 
     await inst.ready;
     Countly.add_event({ key: 'plain' });
     await sleep(250);
-    expect(JSON.parse(localStorage.getItem(`countly:${APP}:eventQueue`))[0].key).toBe('plain');
+    expect(JSON.parse(sessionStorage.getItem(`${APP}/cly_event`))[0].key).toBe('plain');
   });
 });

@@ -31,7 +31,7 @@ describe('legacy entry — opt-out and content consent', () => {
     await first.ready;
     Countly.opt_out();
     await Promise.resolve();
-    expect(localStorage.getItem(`countly:${APP}:optout`)).toBe('true');
+    expect(localStorage.getItem(`${APP}/cly_ignore`)).toBe('true');
     Countly.halt();
     const second = init();
     expect(Countly.ignore_visitor).toBe(true);

@@ -38,9 +38,12 @@ const IMMEDIATE_FLUSH_KEYS = new Set(['[CLY]_nps', '[CLY]_survey', '[CLY]_star_r
  *   disk merge (the seed IS the disk state; merging would double the events).
  * @param {() => boolean} [args.isBlocked] - visitor-level tracking gate (bot /
  *   opt-out): while true, pushed events are dropped before any hook runs.
+ * @param {number} [args.persistDebounceMs] - how long the buffer waits before
+ *   it is stored after a change (100 ms by default)
  */
-export function createEventQueue({ maxEventBatchSize, bus, pushRequest, buildRequest, buildClearRequest, storage, appKey, initialBuffer, clearStoredID, filterEvent, onBeforeEvent, onEventDropped, isBlocked }) {
+export function createEventQueue({ maxEventBatchSize, bus, pushRequest, buildRequest, buildClearRequest, storage, appKey, initialBuffer, clearStoredID, filterEvent, onBeforeEvent, onEventDropped, isBlocked, persistDebounceMs }) {
   const blocked = typeof isBlocked === 'function' ? isBlocked : () => false;
+  const persistDelay = typeof persistDebounceMs === 'number' && persistDebounceMs >= 0 ? persistDebounceMs : PERSIST_DEBOUNCE_MS;
   const buffer = [];
   const resolveMaxBatch = () =>
     (typeof maxEventBatchSize === 'function' ? maxEventBatchSize() : maxEventBatchSize);
@@ -57,7 +60,7 @@ export function createEventQueue({ maxEventBatchSize, bus, pushRequest, buildReq
     persistTimer = sdkSetTimeout(() => {
       persistTimer = null;
       Promise.resolve(storage.set(storageKey(appKey), JSON.stringify(buffer))).catch(() => { /* best-effort */ });
-    }, PERSIST_DEBOUNCE_MS);
+    }, persistDelay);
   };
 
   const flush = (maxBatch) => {

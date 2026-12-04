@@ -382,6 +382,7 @@ export function createClient(userConfig) {
     isBlocked: blockedCall,
     maxEventBatchSize: () => behaviorSettings.get('eqs'), bus,
     storage: cfg.storage, appKey: cfg.appKey, logger: logger.child('ModuleEvents'),
+    persistDebounceMs: cfg.persistDebounceMs,
     filterEvent: (event) => {
       if (event && isInternalEventKey(event.key)) return event;
       const eb = behaviorSettings.get('eb');

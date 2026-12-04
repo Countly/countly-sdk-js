@@ -335,95 +335,44 @@ Cypress.Commands.add("check_custom_properties_limit", (propertiesObject, customP
     expect(queue[customProperties.pull[0].substring(0, limits.key)].$pull[0]).to.equal(customProperties.pull[1]);
 });
 
-// The SDK keeps its queues under other storage keys than countly-sdk-js (`countly:<app_key>:queue`, as records)
-// and writes them a moment later, so the queues are read through `Countly._internals.getLocalQueues()` and the
-// shared records are given as request parameters. Only how the queues are read differs from countly-sdk-js.
-const requiredCountly = require("../../../dist/legacy/index.cjs");
-const WIRE_STRING_FIELDS = ["events", "user_details", "crash", "metrics", "consent"];
-
 /**
- * the SDK instance the page drives: the visited page's, then the spec's
- * @param {Window} win - the page window
- * @returns {Object} the Countly instance
- */
-function liveCountlyOf(win) {
-    if (win && win.Countly) {
-        return win.Countly;
-    }
-    return (typeof window !== "undefined" && window.Countly) ? window.Countly : requiredCountly;
-}
-
-/**
- * the requests tabs left in the shared storage, as request parameters
- * @param {Window} win - the page window
- * @param {String} appKey - app key of the queue
- * @returns {Array} the requests, in the order they would be sent
- */
-function sharedRequests(win, appKey) {
-    try {
-        var left = JSON.parse(win.localStorage.getItem("countly:" + appKey + ":queue") || "[]");
-        return (Array.isArray(left) ? left : []).map(function(env) {
-            var params = Object.assign({}, env && env.payload && typeof env.payload === "object" ? env.payload : {});
-            WIRE_STRING_FIELDS.forEach(function(k) {
-                if (params[k] !== undefined && typeof params[k] !== "string") {
-                    params[k] = JSON.stringify(params[k]);
-                }
-            });
-            if (params.app_key === undefined) {
-                params.app_key = appKey;
-            }
-            return params;
-        });
-    }
-    catch (e) {
-        return [];
-    }
-}
-
-/**
- * fetches the request queue the page keeps: what tabs left in the shared storage, then what this tab keeps
+ * fetches the request queue the page keeps: in its tab's sessionStorage, or in localStorage where it has none
  */
 Cypress.Commands.add("fetch_local_request_queue", (appKey) => {
     cy.wait(hp.sWait).then(() => {
         appKey = appKey || hp.appKey;
-        return cy.window({ log: false }).then((win) => {
-            var left = sharedRequests(win, appKey);
-            if (win && win.Countly) {
-                return left.concat(win.Countly._internals.getLocalQueues(appKey).requestQ);
-            }
-            // a visited page without the SDK: its tab handed what it kept to the shared storage when it was left
-            if (win && win.location && String(win.location.href).indexOf("http") === 0) {
-                return left;
-            }
-            return left.concat(liveCountlyOf(win)._internals.getLocalQueues(appKey).requestQ);
-        });
+        return storedQueue(`${appKey}/cly_queue`);
     });
 });
 
 /**
- * fetches the event queue the page keeps
+ * fetches the event queue the page keeps: in its tab's sessionStorage, or in localStorage where it has none
  */
 Cypress.Commands.add("fetch_local_event_queue", (appKey) => {
     cy.wait(hp.sWait).then(() => {
         appKey = appKey || hp.appKey;
-        return cy.window({ log: false }).then((win) => liveCountlyOf(win)._internals.getLocalQueues(appKey).eventQ);
+        return storedQueue(`${appKey}/cly_event`);
     });
 });
 
 /**
- * fetches values from local storage
+ * what is waiting to be sent: what tabs left in localStorage when their page was left, then what this tab keeps
+ * @param {String} key - storage key of the queue
+ * @returns {Array} the stored items, in the order they would be sent
+ */
+function storedQueue(key) {
+    var left = JSON.parse(window.localStorage.getItem(key) || "[]");
+    var own = JSON.parse(window.sessionStorage.getItem(key) || "[]");
+    return (Array.isArray(left) ? left : []).concat(Array.isArray(own) ? own : []);
+}
+
+/**
+ * fetches values from local storage 
  */
 Cypress.Commands.add("fetch_from_storage", (appKey, key) => {
     cy.wait(hp.sWait).then(() => {
         appKey = appKey || hp.appKey;
-        // the behavior settings answer is stored as countly:<app_key>:sbs, inside a record
-        if (key === "cly_config") {
-            return cy.getLocalStorage(`countly:${appKey}:sbs`).then((e) => {
-                var record = JSON.parse(e);
-                return record && record.rawResponse !== undefined ? record.rawResponse : record;
-            });
-        }
-        cy.getLocalStorage(`countly:${appKey}:${key}`).then((e) => {
+        cy.getLocalStorage(`${appKey}/${key}`).then((e) => {
             return JSON.parse(e);
         });
     });

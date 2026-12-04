@@ -46,19 +46,22 @@ you switch packages, and what you should expect to behave differently.
   .use(sessions()).use(events())` with camelCase options and per-feature,
   tree-shakable plugins. Moving to it is optional; the legacy entry is a
   supported entry point, not a temporary bridge. See the README.
-- **Existing data is migrated on first init.** The stored device id and its
-  type (`<app_key>/cly_id`, `cly_id_type`), queued but unsent requests
-  (`cly_queue`), buffered events (`cly_event`), the cached remote config
-  (`cly_remote_configs`) and campaign data are adopted into the new storage
-  keys `countly:<app_key>:*`. Migration is keyed by `app_key`, runs once, and
-  leaves the legacy keys in place, so downgrading is possible. With
-  `storage: 'cookie'`, the old cookies are read as the old SDK wrote them: a
-  value stays as it is (a device id such as `user%40example.com` keeps its
-  `%40`), and a value it wrote with the `~cly~` prefix is decoded. A stored
-  temporary id (`[CLY]_temp_id`) resumes offline mode. A visitor who called
-  `opt_out()` under the old SDK (`cly_ignore`) stays opted out. The live
-  session cookie is not carried over: a session in progress at upgrade time is
-  ended by the server timeout and a new one begins.
+- **The stored data keeps the `countly-sdk-web` layout.** The legacy entry
+  keeps its data where and as `countly-sdk-web` does: under
+  `[<namespace>/]<app_key>/cly_*`, in localStorage, in cookies or in the app's
+  storage object, with the same `serialize` / `deserialize` rules. Each tab
+  keeps its unsent requests and events in sessionStorage, and the requests a
+  tab leaves for the others wait in localStorage. So the stored device id and
+  its type (`cly_id`, `cly_id_type`), queued requests (`cly_queue`), buffered
+  events (`cly_event`), remote config (`cly_remote_configs`), campaign data,
+  opt-out (`cly_ignore`) and the running session (`cly_session`) are used as
+  they are after an upgrade, without a copy step, and going back to
+  `countly-sdk-web` finds them in place too. Cookie values are read as the old
+  SDK wrote them: a value stays as it is (a device id such as
+  `user%40example.com` keeps its `%40`), and a value written with the `~cly~`
+  prefix is decoded. A stored temporary id (`[CLY]_temp_id`) resumes offline
+  mode. Values of versions that kept no app key in the key are moved, as
+  `countly-sdk-web` does.
 
 ### Features of `countly-sdk-web` 26.8
 
@@ -379,7 +382,7 @@ Methods:
   (events, sessions, crashes) but still sent remote-config, A/B, feedback
   widget and content-zone requests for an opted-out visitor. Now nothing
   carrying the device id leaves the page until `opt_in()`. The choice is
-  persisted (`countly:<app_key>:optout`) and survives reloads;
+  persisted (`<app_key>/cly_ignore`) and survives reloads;
   `Countly.ignore_visitor` reflects it, and `init({ ignore_visitor: true })`
   starts opted out. Bot-detected visitors are blocked the same way; `opt_in()`
   does not lift a bot block.

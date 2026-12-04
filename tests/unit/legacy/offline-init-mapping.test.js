@@ -51,7 +51,7 @@ describe('legacy init offline mapping', () => {
   it('a stored TEMP identity re-enters offline mode at init even without offline_mode (legacy :954, guide "Stays in Temp mode")', async () => {
     // Seed the modern device-id key with a TEMP identity, then init WITHOUT
     // offline_mode — the stored temp identity must re-enter offline (:954).
-    localStorage.setItem('countly:K:deviceId', JSON.stringify({ id: '[CLY]_temp_id', type: 'temporary-id' }));
+    localStorage.setItem('K/cly_id', '[CLY]_temp_id'); localStorage.setItem('K/cly_id_type', '2');
     const client = Countly.init({ app_key: 'K', url: 'https://x.invalid', test_mode: true });
     await client.ready;
     expect(Countly.get_device_id()).toBe('[CLY]_temp_id');
@@ -61,7 +61,7 @@ describe('legacy init offline mapping', () => {
   it('a stored NON-temp identity forces offline OFF even with offline_mode (legacy branch 1, :917)', async () => {
     // Seed a developer-supplied stored identity, init WITH offline_mode — the
     // stored real identity wins and offline is forced OFF.
-    localStorage.setItem('countly:K:deviceId', JSON.stringify({ id: 'stored-real', type: 'developer-supplied' }));
+    localStorage.setItem('K/cly_id', 'stored-real'); localStorage.setItem('K/cly_id_type', '0');
     const client = Countly.init({ app_key: 'K', url: 'https://x.invalid', offline_mode: true, test_mode: true });
     await client.ready;
     expect(Countly.get_device_id()).toBe('stored-real');
@@ -122,7 +122,7 @@ describe('legacy URL-provided device id resolution', () => {
   });
 
   it('URL id LOSES to a stored NON-temp modern identity (precedes)', async () => {
-    localStorage.setItem('countly:K:deviceId', JSON.stringify({ id: 'stored-real', type: 'developer-supplied' }));
+    localStorage.setItem('K/cly_id', 'stored-real'); localStorage.setItem('K/cly_id_type', '0');
     const client = Countly.init({
       app_key: 'K', url: 'https://x.invalid', test_mode: true,
       getSearchQuery: () => '?cly_device_id=someID',
@@ -133,7 +133,7 @@ describe('legacy URL-provided device id resolution', () => {
   });
 
   it('URL id BEATS a stored TEMP identity (guard skips stored-temp), exits temp, offline OFF', async () => {
-    localStorage.setItem('countly:K:deviceId', JSON.stringify({ id: '[CLY]_temp_id', type: 'temporary-id' }));
+    localStorage.setItem('K/cly_id', '[CLY]_temp_id'); localStorage.setItem('K/cly_id_type', '2');
     const client = Countly.init({
       app_key: 'K', url: 'https://x.invalid', test_mode: true,
       getSearchQuery: () => '?cly_device_id=someID',
@@ -145,7 +145,7 @@ describe('legacy URL-provided device id resolution', () => {
   });
 
   it('clear flag + URL + stored real id → URL wins (internal url-provided); old id flushed not adopted', async () => {
-    localStorage.setItem('countly:K:deviceId', JSON.stringify({ id: 'stored-real', type: 'developer-supplied' }));
+    localStorage.setItem('K/cly_id', 'stored-real'); localStorage.setItem('K/cly_id_type', '0');
     const client = Countly.init({
       app_key: 'K', url: 'https://x.invalid', test_mode: true,
       clear_stored_id: true,
