@@ -192,6 +192,13 @@ describe("Friction signals", () => {
         });
     });
 
+    it("records only an error click, no dead click, for a control that throws and changes nothing", () => {
+        open();
+        click("throws", 1);
+        click("pay", 1);
+        waitForBrief(["error_click button#throws", "dead_click button#pay"]);
+    });
+
     it("records no error click for an error that comes more than 2 s after the click", () => {
         open();
         click("late", 1);

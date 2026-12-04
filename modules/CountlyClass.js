@@ -5524,7 +5524,8 @@ class CountlyClass {
 
     /**
      * Waits dead_ms for the page to respond to a click on a control. A DOM change, an address change, a scroll, leaving
-     * the page or the window losing focus is a response; without one, the click is recorded as a dead click
+     * the page or the window losing focus is a response; without one, the click is recorded as a dead click, unless an
+     * uncaught error made it an error click during the wait
      * @param {Object} click - the click
      * @param {Element} control - the control the click landed on
      */
@@ -5547,7 +5548,7 @@ class CountlyClass {
             if (!this.#frictionChecks.length) {
                 this.#stopFrictionObserver();
             }
-            if (window.location.href === check.address) {
+            if (window.location.href === check.address && !click.errorSeen) {
                 this.#recordFriction("dead_click", click);
             }
         }, this.#frictionLimits.dead_ms);
@@ -5577,16 +5578,17 @@ class CountlyClass {
     };
 
     /**
-     * Records an error click when an uncaught error comes within error_ms after the last click, once for each click
+     * Records an error click when an uncaught error comes within error_ms after the last click, once for each click. That
+     * click is then not recorded as a dead click too
      * @param {String} name - the error's name, such as "TypeError", or "unhandledrejection"
      */
     #onFrictionError = (name) => {
         try {
             var click = this.#frictionLastClick;
-            if (this.#halted || !click || click.errorRecorded || Date.now() - click.time > this.#frictionLimits.error_ms) {
+            if (this.#halted || !click || click.errorSeen || Date.now() - click.time > this.#frictionLimits.error_ms) {
                 return;
             }
-            click.errorRecorded = true;
+            click.errorSeen = true;
             this.#recordFriction("error_click", click, { error: name });
         }
         catch (ex) {
