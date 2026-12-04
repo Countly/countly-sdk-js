@@ -133,8 +133,9 @@ you switch packages, and what you should expect to behave differently.
   `spaViews({ mode, exclusions, nameExtractor, urlExtractor })` plugin.
 - **`consents` and `give_all_consents`** give consent for the listed
   features, or for all of them, at init while `require_consent` is on, or once
-  the server's behavior settings start requiring consent. Modern API:
-  `consent` and `giveAllConsents`.
+  the server's behavior settings start requiring consent. The consent is in
+  force when `init()` returns, so the calls made right after `init()` are
+  kept. Modern API: `consent` and `giveAllConsents`.
 - **`countly-sdk-javascript/loader`:** a small module that has all of the
   legacy `Countly.*` functions and loads the SDK itself only when `init` is
   called, so that a page can leave the SDK out of its first download. The
@@ -527,7 +528,9 @@ Methods:
   ID and app key unchanged whatever characters they hold, and loads from the
   current server URL.
 - **`halt()`** logs a warning and deletes everything the instance stored, also
-  the data it has not sent.
+  the data it has not sent, before it returns: an `init()` right after it
+  finds no stored device ID, queue or settings. A test that imitates a page
+  reload with `halt()` and `init()` puts the stored values back in between.
 - Everything else on the public surface (`add_event`, timed events,
   `track_pageview`/`track_view`, `track_sessions`, `begin_session(noHeartBeat,
   force)`, `track_errors`, `recordError(err, nonfatal, segments)` /

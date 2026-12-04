@@ -152,6 +152,24 @@ describe('calls made before init and consent', () => {
     await instance.ready;
     for (const feature of Countly.features) expect(Countly.check_consent(feature)).toBe(true);
   });
+
+  it('the consents init option is in force when init returns, so a call made right after init is kept', () => {
+    const Countly = fresh();
+    const instance = Countly.init({ ...CONFIG, require_consent: true, consents: ['events'] });
+    expect(Countly.check_consent('events')).toBe(true);
+    Countly.add_event({ key: 'right_after_init' });
+    expect(keys(instance)).toEqual(['right_after_init']);
+  });
+
+  it('the consent state with the consents of the init option is queued once after init', async () => {
+    const Countly = fresh();
+    const instance = Countly.init({ ...CONFIG, require_consent: true, consents: ['events'] });
+    await instance.ready;
+    await vi.advanceTimersByTimeAsync(1500);
+    const states = instance.client.snapshotQueues().rq.filter((r) => r.payload.consent !== undefined);
+    expect(states).toHaveLength(1);
+    expect(JSON.parse(states[0].payload.consent)).toMatchObject({ events: true, users: false });
+  });
 });
 
 describe('consent of the init config in the core (guide § User Consent)', () => {
@@ -183,5 +201,11 @@ describe('consent of the init config in the core (guide § User Consent)', () =>
     await client.ready;
     expect(client.hasConsent('events')).toBe(true);
     expect(client.hasConsent('crashes')).toBe(true);
+  });
+
+  it('is in force when the client is created, before the stored data is read', () => {
+    const client = createTestClient({ requireConsent: true, consent: ['events'] }).use(events());
+    expect(client.hasConsent('events')).toBe(true);
+    expect(client.hasConsent('users')).toBe(false);
   });
 });

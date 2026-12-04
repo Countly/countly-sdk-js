@@ -624,7 +624,7 @@ export function createClient(userConfig) {
       : undefined);
   })().then(() => {
     if (destroyed || halted) return;
-    giveInitialConsent(true);
+    giveInitialConsent();
     if (consentMgr.isRequired()) scheduleConsentState();
     if (!deviceIdMgr.isTemporary()) {
       requestQueue.rewriteDeviceId(deviceIdMgr.current().id, DEVICE_ID_TYPE_TO_NUMERIC[deviceIdMgr.current().type]);
@@ -1108,6 +1108,23 @@ export function createClient(userConfig) {
   };
 
   /**
+   * Delete every stored value of this instance at once, with a storage that
+   * lists and removes its keys synchronously.
+   * @returns {boolean} false when the storage can't do it at once
+   */
+  const deleteInstanceStorageNow = () => {
+    const store = cfg.storage;
+    if (typeof store.keysSync !== 'function' || typeof store.removeSync !== 'function') return false;
+    requestQueue.removeTabCopy().catch(() => { /* best-effort */ });
+    try {
+      for (const key of store.keysSync(`countly:${storageAppKey}:`) || []) store.removeSync(key);
+    } catch (e) {
+      logger.debug(`halt, the stored data could not be deleted:[${e && e.message ? e.message : e}]`);
+    }
+    return true;
+  };
+
+  /**
    * Test-only reset (guide § Halt): stops every timer, sends nothing, drops
    * the unsent events and requests and deletes everything this instance
    * stored. Other instances keep their storage.
@@ -1128,6 +1145,8 @@ export function createClient(userConfig) {
     healthCheck.reset();
     backoff.reset();
     presentation.setGlobalSegmentation(null, 'halt');
+    // deleted before halt returns where the storage allows it, so the deletion can't remove what an instance started right after stores
+    if (deleteInstanceStorageNow()) return;
     Promise.resolve(requestQueue.flushPersist())
       .then(deleteInstanceStorage)
       .catch(() => { /* best-effort */ });
@@ -1297,6 +1316,8 @@ export function createClient(userConfig) {
   cfgLog.info(`initialize, salt given:[${!!cfg.salt}]`);
   cfgLog.info(`initialize, offline_mode:[${cfg.offlineMode}], user info won't be sent to the servers`);
   if (cfg.testMode) cfgLog.warn(`initialize, test_mode:[${cfg.testMode}], request queue won't be processed`);
+  // as in countly-sdk-js, the consent of the init config is in force when init returns, so the calls made right after init are not ignored
+  giveInitialConsent(true);
   cfgLog.info(`initialize, Countly initialized: app_key:[${cfg.appKey}], url:[${cfg.url}]`);
 
   return client;

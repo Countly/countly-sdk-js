@@ -239,5 +239,15 @@ export function browserStorage(backend = resolveStorageBackend()) {
      * @param {string} key
      */
     removeSync(key) { backend.removeItem(key); },
+    /**
+     * List the keys at once, only those that start with the prefix when one
+     * is given.
+     * @param {string} [prefix]
+     * @returns {string[]}
+     */
+    keysSync(prefix) {
+      const all = backend.keys();
+      return prefix ? all.filter((k) => k.indexOf(prefix) === 0) : all;
+    },
   };
 }

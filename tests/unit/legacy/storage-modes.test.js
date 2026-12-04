@@ -74,12 +74,15 @@ describe('storage modes (guide § Platform Specifics, Storage Modes)', () => {
     expect(document.cookie).toContain('FALLBACK_KEY/cly_id=');
   });
 
-  it('a stored device id survives a re-init in cookie mode', async () => {
+  it('a stored device id survives a page reload in cookie mode', async () => {
     const first = init({ app_key: 'COOKIE_ID', storage: 'cookie' });
     await first.ready;
     await sleep(150);
     const id = Countly.get_device_id();
+    // halt() deletes the stored data, and a page reload keeps it, so the cookies are put back
+    const cookies = document.cookie.split('; ').filter(Boolean);
     Countly.halt();
+    for (const cookie of cookies) document.cookie = `${cookie}; path=/`;
     const second = init({ app_key: 'COOKIE_ID', storage: 'cookie' });
     await second.ready;
     expect(Countly.get_device_id()).toBe(id);

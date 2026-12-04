@@ -216,7 +216,10 @@ function storedUUIDTest(opts) {
         // (otherwise config/url/offline leak through — legacy persisted sync).
         const oldUUID = client.deviceId;
         cy.wait(400).then(() => {
+            // halt() deletes the stored data and a page reload keeps it, so the stored device ID is put back
+            const storedId = window.localStorage.getItem(`countly:${hp.appKey}:deviceId`);
             client.halt();
+            if (storedId !== null) window.localStorage.setItem(`countly:${hp.appKey}:deviceId`, storedId);
             initMain(opts.deviceId, opts.offline, opts.utm, opts.clear);
             expect(client.deviceIdType).to.equal(TYPE_STR[opts.type]);
             if (opts.type === 1) validateSdkGeneratedId(client.deviceId);
