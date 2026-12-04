@@ -53,7 +53,7 @@ function initMain(deviceId, offline, searchQuery, clear) {
 
 // ---- SYNC inspection (read live state so sync change_id calls keep legacy order) ----
 function sentReqs() { return window.__clyTransport.sent; }
-function storedRq() { return window.__cly.snapshotQueues().rq; }
+function storedRq() { return hp.waitingRequests(); }
 function storedEq() { return window.__cly.snapshotQueues().eq; }
 
 function validateSdkGeneratedId(id) {

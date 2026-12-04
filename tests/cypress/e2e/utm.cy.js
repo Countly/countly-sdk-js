@@ -45,7 +45,7 @@ describe("UTM tests ", () => {
                 const custom = JSON.parse(rq[0].user_details).custom;
                 hp.validateDefaultUtmTags(custom, undefined, undefined, undefined, undefined, undefined);
                 expect(custom.utm_aa).to.eq("hehe");
-                expect(custom.utm_bb).to.eq(null);
+                expect(custom.utm_bb).to.eq("");
             });
         });
     });
@@ -199,6 +199,15 @@ describe("UTM tests ", () => {
                 hp.validateDefaultUtmTags(custom, undefined, undefined, undefined, undefined, undefined);
                 expect(custom.utm_sauce).to.eq("hehe");
                 expect(custom.utm_pan).to.eq("hehe2");
+            });
+        });
+    });
+    it("Records encoded utm values as the visitor sees them", () => {
+        hp.haltAndClearStorage(() => {
+            initMulti("TEST_APP_KEY", "?utm_source=news%20letter&utm_campaign=Black%20Friday%20%2B%2050%25&utm_content=a=b&utm_term=100%", undefined);
+            cy.fetch_local_request_queue().then((rq) => {
+                const custom = JSON.parse(rq[0].user_details).custom;
+                hp.validateDefaultUtmTags(custom, "news letter", "", "Black Friday + 50%", "100%", "a=b");
             });
         });
     });

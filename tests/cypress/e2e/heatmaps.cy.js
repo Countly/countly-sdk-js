@@ -25,12 +25,13 @@ describe("Browser heatmap tests, scrolls", () => {
         hp.waitFunction(hp.getTimestampMs(), 1000, 100, () => {
             cy.fetch_local_request_queue(hp.appKey).then((rq) => {
                 cy.log(rq);
-                // There should be 4 requests: session -> event batch 1 -> session_duration -> event batch 2
-                expect(rq.length).to.equal(4);
+                // There should be 5 requests: session -> event batch 1 -> session_duration -> event batch 2, which the first page
+                // flushed when it was left -> event batch 3 of the second page
+                expect(rq.length).to.equal(5);
                 const beginSessionReq = rq[0];
                 const eventBatch1 = JSON.parse(rq[1].events);
                 const sessionDurationReq = rq[2];
-                const eventBatch2 = JSON.parse(rq[3].events);
+                const eventBatch2 = JSON.parse(rq[3].events).concat(JSON.parse(rq[4].events));
 
                 // 1st req
                 cy.check_session(beginSessionReq, undefined, undefined, hp.appKey);
@@ -46,15 +47,8 @@ describe("Browser heatmap tests, scrolls", () => {
 
                 // 4th object of the queue should be events in the queue, there must be 4 of them
                 expect(eventBatch2.length).to.equal(4);
-                // Intentional modern-SDK divergence from legacy ordering: the session
-                // now ends on `pagehide` (bfcache-safe, persisted===false), which fires
-                // AFTER the scrolls plugin's `beforeunload` terminal flush. So the
-                // outgoing page's scroll [CLY]_action is buffered before the
-                // session-end view-close [CLY]_view — the reverse of legacy, which
-                // ended the session on beforeunload (ahead of the scroll flush). All
-                // four events remain present and correct; only the [0]/[1] order swaps.
-                cy.check_scroll_event(eventBatch2[0]);
-                cy.check_view_event(eventBatch2[1], "/tests/cypress/fixtures/scroll_test.html", 0, false); // end view
+                cy.check_view_event(eventBatch2[0], "/tests/cypress/fixtures/scroll_test.html", 0, false); // end view
+                cy.check_scroll_event(eventBatch2[1]);
                 expect(eventBatch2[2].key).to.equal("[CLY]_orientation");
                 expect(eventBatch2[2].segmentation.mode).to.be.ok;
                 cy.check_view_event(eventBatch2[3], "/tests/cypress/fixtures/scroll_test_2.html", undefined, false); // new page

@@ -1,24 +1,158 @@
-name: CI
+name: Next CI
 
 on:
-  push: { branches: [main] }
-  pull_request: { branches: [main] }
+  push:
+    branches: [next]
+  pull_request:
+    branches: [next]
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
 
 jobs:
-  test:
-    runs-on: ubuntu-latest
+  lint:
+    name: Lint
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Node
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install
+        run: npm ci --no-audit --no-fund
+
+      - name: Lint
+        run: npm run lint
+
+  unit:
+    name: Unit tests (Node ${{ matrix.node }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
     strategy:
+      fail-fast: false
       matrix:
         node: [20, 22, 24]
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Node
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: ${{ matrix.node }}
           cache: npm
-      - run: npm ci --no-audit --no-fund
-      - run: npm run lint
-      - run: npm run type-check
-      - run: npm run test:cov
-      - run: npm run build
-      - run: npm run size
+
+      - name: Install
+        run: npm ci --no-audit --no-fund
+
+      - name: Type check
+        run: npm run type-check
+
+      # also compares the requests of the request scenarios with api/requests
+      - name: Unit tests with coverage
+        run: npm run test:cov
+
+      - name: Coverage summary
+        if: ${{ !cancelled() && matrix.node == 22 && hashFiles('coverage/coverage-summary.json') != '' }}
+        run: node .github/scripts/coverage-summary.mjs coverage/coverage-summary.json >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Build, with the ES5 check of the legacy bundles
+        run: npm run build
+
+  size:
+    name: Bundle size (report only)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Node
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install
+        run: npm ci --no-audit --no-fund
+
+      - name: Build
+        run: npm run build
+
+      # size-limit exits with 1 for a bundle over its limit; the job only reports the sizes
+      - name: Report the bundle sizes
+        run: |
+          npx size-limit --json > "$RUNNER_TEMP/size.json" || true
+          node .github/scripts/size-summary.mjs "$RUNNER_TEMP/size.json" >> "$GITHUB_STEP_SUMMARY"
+
+  e2e:
+    name: Cypress ${{ matrix.suite }} (${{ matrix.browser }})
+    runs-on: ubuntu-24.04
+    # a failed test runs 3 times, so a run with many failures takes well over an hour
+    timeout-minutes: 120
+    permissions:
+      contents: read
+      checks: write
+    strategy:
+      fail-fast: false
+      matrix:
+        suite: [legacy, esm]
+        browser: [chrome, firefox, electron]
+    env:
+      CONFIG_FILE: ${{ matrix.suite == 'esm' && 'cypress.esm.config.js' || 'cypress.config.js' }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Node
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 22
+          cache: npm
+
+      # the specs load the built bundles from dist
+      - name: Run Cypress
+        uses: cypress-io/github-action@18016a55674bd02cabf197de5762a1710cb5577c # v7.4.9
+        with:
+          build: npm run build
+          # the action splits this itself, so quotes would reach cypress literally
+          command: npx cypress run --config-file ${{ env.CONFIG_FILE }} --browser ${{ matrix.browser }} --env coverage=false --reporter junit --reporter-options mochaFile=results/${{ matrix.suite }}-${{ matrix.browser }}-[hash].xml
+
+      - name: Test report
+        if: ${{ !cancelled() }}
+        uses: EnricoMi/publish-unit-test-result-action@da5b7be67623cd59bbbd1a0ce4f022050a55605f # v2.26.0
+        with:
+          check_name: Cypress results (${{ matrix.suite }}, ${{ matrix.browser }})
+          files: results/*.xml
+          comment_mode: off
+          report_individual_runs: true
+          action_fail: false
+          action_fail_on_inconclusive: false
+
+      - name: Upload screenshots
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: cypress-screenshots-${{ matrix.suite }}-${{ matrix.browser }}
+          path: cypress/screenshots
+          if-no-files-found: ignore
+          retention-days: 7

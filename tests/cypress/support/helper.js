@@ -12,15 +12,53 @@ const lWait = 10000;
 function haltAndClearStorage(callback) {
     if (Countly.halt !== undefined) {
         Countly.halt();
-        Countly._internals.closeContent();   // remove a lingering content iframe (legacy harness parity)
+        Countly._internals.closeContent();
     }
     cy.wait(sWait).then(() => {
         cy.clearAllLocalStorage();
+        cy.clearAllSessionStorage();
         cy.clearAllCookies();
         cy.wait(sWait).then(() => {
             callback();
         });
     });
+}
+
+/**
+ * Waits for what the SDK does once it enters a content zone that enterContentZone asked for within 4 s of init. The SDK
+ * enters it about 4 s after init, or 4 s later when its millisecond timestamp ran a few ms ahead of the clock at init,
+ * so a fixed wait in between passes or fails by chance
+ * @param {Function} entered - returns true once the zone was entered, such as once the content is on the page
+ * @param {String} what - what entered() checks, named when the wait times out
+ * @returns {Cypress.Chainable} a chain that goes on once entered() returns true
+ */
+function waitForContentZone(entered, what) {
+    return cy.window({ timeout: lWait }).should(() => {
+        expect(entered(), what).to.equal(true);
+    });
+}
+
+/**
+ * what waits to be sent: the requests left in the shared storage, as while sending fails, then what the tab keeps
+ * @param {String} key - app key, the default test app key if not given
+ * @returns {Object} the tab's event queue and the waiting requests, in the order they would be sent
+ */
+function waitingQueues(key) {
+    var queues = Countly._internals.getLocalQueues();
+    var left = JSON.parse(window.localStorage.getItem("countly:" + (key || appKey) + ":queue") || "[]");
+    var wire = (Array.isArray(left) ? left : []).map(function(env) {
+        var params = Object.assign({}, env && env.payload ? env.payload : env);
+        ["events", "user_details", "crash", "metrics", "consent"].forEach(function(k) {
+            if (params[k] !== undefined && typeof params[k] !== "string") {
+                params[k] = JSON.stringify(params[k]);
+            }
+        });
+        if (params.app_key === undefined) {
+            params.app_key = key || appKey;
+        }
+        return params;
+    });
+    return { eventQ: queues.eventQ, requestQ: wire.concat(queues.requestQ) };
 }
 
 /**
@@ -251,8 +289,8 @@ function testNormalFlowInt(rq, viewName, countlyAppKey) {
     // 9 - Session duration check
     expect(rq[8].session_duration).to.equal(30);
     
-    // 10 - End session duration check
-    expect(rq[9].session_duration).to.equal(0);
+    // 10 - End session duration check, begin and end can fall on either side of a clock second
+    expect(rq[9].session_duration).to.be.within(0, 1);
     
     // 11 - View event end
     const eleventhRequest = JSON.parse(rq[10].events);
@@ -371,33 +409,32 @@ function testNormalFlow(rq, viewName, countlyAppKey) {
  * @param {*} content - utm_content
  */
 function validateDefaultUtmTags(aq, source, medium, campaign, term, content) {
-    const cleared = (value) => (value === "" ? null : value);
     if (typeof source === "string") {
-        expect(aq.utm_source).to.eq(cleared(source));
+        expect(aq.utm_source).to.eq(source);
     }
     else {
         expect(aq.utm_source).to.not.exist;
     }
     if (typeof medium === "string") {
-        expect(aq.utm_medium).to.eq(cleared(medium));
+        expect(aq.utm_medium).to.eq(medium);
     }
     else {
         expect(aq.utm_medium).to.not.exist;
     }
     if (typeof campaign === "string") {
-        expect(aq.utm_campaign).to.eq(cleared(campaign));
+        expect(aq.utm_campaign).to.eq(campaign);
     }
     else {
         expect(aq.utm_campaign).to.not.exist;
     }
     if (typeof term === "string") {
-        expect(aq.utm_term).to.eq(cleared(term));
+        expect(aq.utm_term).to.eq(term);
     }
     else {
         expect(aq.utm_term).to.not.exist;
     }
     if (typeof content === "string") {
-        expect(aq.utm_content).to.eq(cleared(content));
+        expect(aq.utm_content).to.eq(content);
     }
     else {
         expect(aq.utm_content).to.not.exist;
@@ -415,7 +452,7 @@ function check_commons(paramsObject) {
     expect(paramsObject.dow).to.be.within(0, 7);
     expect(paramsObject.app_key).to.equal(appKey);
     expect(paramsObject.device_id).to.be.ok;
-    expect(paramsObject.sdk_name).to.equal("countly-sdk-javascript");
+    expect(paramsObject.sdk_name).to.equal("javascript_native_web");
     expect(paramsObject.sdk_version).to.be.ok;
     expect(paramsObject.t).to.be.within(0, 3);
     expect(paramsObject.av).to.equal(0); // av is 0 as we parsed parsable things
@@ -545,6 +582,8 @@ function createFakeRequestHandler(options = {}) {
 
 module.exports = {
     haltAndClearStorage,
+    waitForContentZone,
+    waitingQueues,
     sWait,
     sWait2,
     mWait,

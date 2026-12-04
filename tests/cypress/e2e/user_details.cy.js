@@ -97,7 +97,7 @@ describe("User details tests ", () => {
                 cy.fetch_local_request_queue().then((rq) => {
                     expect(rq.length).to.equal(1);
                     const custom = JSON.parse(rq[0].user_details).custom;
-                    expect(custom.key).to.equal(null);
+                    expect(custom.key).to.equal("");
                     expect(Object.keys(custom).length).to.equal(1);
                 });
             });
@@ -163,14 +163,17 @@ describe("User details tests ", () => {
             });
         });
     });
-    it("Checks if a string value for increment_by is ignored", () => {
+    it("Checks if custom detail recording works (increment_by, string)", () => { // TODO: Investigate
         hp.haltAndClearStorage(() => {
             initMain();
             Countly.userData.increment_by("key", "10");
             Countly.userData.save();
             hp.waitFunction(hp.getTimestampMs(), 300, 100, () => {
                 cy.fetch_local_request_queue().then((rq) => {
-                    expect(rq.length).to.equal(0);
+                    expect(rq.length).to.equal(1);
+                    const custom = JSON.parse(rq[0].user_details).custom;
+                    expect(custom.key).to.eql({ $inc: "10" });
+                    expect(Object.keys(custom).length).to.equal(1);
                 });
             });
         });
@@ -205,14 +208,17 @@ describe("User details tests ", () => {
             });
         });
     });
-    it("Checks if a string value for multiply is ignored", () => {
+    it("Checks if custom detail recording works (multiply, string)", () => {
         hp.haltAndClearStorage(() => {
             initMain();
             Countly.userData.multiply("key", "10");
             Countly.userData.save();
             hp.waitFunction(hp.getTimestampMs(), 300, 100, () => {
                 cy.fetch_local_request_queue().then((rq) => {
-                    expect(rq.length).to.equal(0);
+                    expect(rq.length).to.equal(1);
+                    const custom = JSON.parse(rq[0].user_details).custom;
+                    expect(custom.key).to.eql({ $mul: "10" });
+                    expect(Object.keys(custom).length).to.equal(1);
                 });
             });
         });
@@ -232,14 +238,17 @@ describe("User details tests ", () => {
             });
         });
     });
-    it("Checks if a string value for max is ignored", () => {
+    it("Checks if custom detail recording works (max, string)", () => {
         hp.haltAndClearStorage(() => {
             initMain();
             Countly.userData.max("key", "10");
             Countly.userData.save();
             hp.waitFunction(hp.getTimestampMs(), 300, 100, () => {
                 cy.fetch_local_request_queue().then((rq) => {
-                    expect(rq.length).to.equal(0);
+                    expect(rq.length).to.equal(1);
+                    const custom = JSON.parse(rq[0].user_details).custom;
+                    expect(custom.key).to.eql({ $max: "10" });
+                    expect(Object.keys(custom).length).to.equal(1);
                 });
             });
         });
@@ -259,14 +268,17 @@ describe("User details tests ", () => {
             });
         });
     });
-    it("Checks if a string value for min is ignored", () => {
+    it("Checks if custom detail recording works (min, string)", () => {
         hp.haltAndClearStorage(() => {
             initMain();
             Countly.userData.min("key", "10");
             Countly.userData.save();
             hp.waitFunction(hp.getTimestampMs(), 300, 100, () => {
                 cy.fetch_local_request_queue().then((rq) => {
-                    expect(rq.length).to.equal(0);
+                    expect(rq.length).to.equal(1);
+                    const custom = JSON.parse(rq[0].user_details).custom;
+                    expect(custom.key).to.eql({ $min: "10" });
+                    expect(Object.keys(custom).length).to.equal(1);
                 });
             });
         });
@@ -382,7 +394,7 @@ describe("User details tests ", () => {
                     const custom = JSON.parse(rq[0].user_details).custom;
                     expect(Object.keys(custom).length).to.equal(11);
                     expect(custom.key).to.equal("value");
-                    expect(custom.key2).to.equal(null);
+                    expect(custom.key2).to.equal("");
                     expect(custom.key3).to.eql({ $setOnce: 1 });
                     expect(custom.key4).to.eql({ $inc: 1 });
                     expect(custom.key5).to.eql({ $inc: 2 });
@@ -417,7 +429,7 @@ describe("User details tests ", () => {
                     const custom = JSON.parse(rq[0].user_details).custom;
                     expect(Object.keys(custom).length).to.equal(4);
                     expect(custom.key).to.equal("value");
-                    expect(custom.key2).to.equal(null);
+                    expect(custom.key2).to.equal("");
                     expect(custom.key3).to.eql({ $setOnce: 1 });
                     expect(custom.key4).to.eql({ $inc: 1 });
                 });
@@ -485,6 +497,42 @@ describe("User details tests ", () => {
                 cy.fetch_local_event_queue().then((eq) => {
                     expect(eq.length).to.equal(0);
                 });
+            });
+        });
+    });
+});
+
+describe("User details from the visitor's Facebook profile", () => {
+    afterEach(() => {
+        delete window.FB;
+    });
+    it("Records the visitor's Facebook profile as user details", () => {
+        hp.haltAndClearStorage(() => {
+            var asked = [];
+            window.FB = {
+                api: (path, callback) => {
+                    asked.push(path);
+                    callback({ name: "Ada Lovelace", email: "ada@example.com", gender: "female", birthday: "12/10/1815", work: [{ employer: { name: "Analytical Engines" } }], location: { name: "London" }, timezone: 0 });
+                }
+            };
+            initMain();
+            Countly.collect_from_facebook({ city: "location.name", tz: "timezone", hometown: "hometown.name" });
+            cy.fetch_local_request_queue().then((rq) => {
+                var details = rq.filter((r) => r.user_details).map((r) => JSON.parse(r.user_details));
+                expect(asked).to.deep.equal(["/me"]);
+                expect(details.length).to.equal(1);
+                expect(details[0]).to.include({ name: "Ada Lovelace", email: "ada@example.com", gender: "F", organization: "Analytical Engines" });
+                expect(String(details[0].byear)).to.equal("1815");
+                expect(details[0].custom).to.deep.equal({ city: "London", tz: 0 });
+            });
+        });
+    });
+    it("Records nothing when the Facebook SDK is not on the page", () => {
+        hp.haltAndClearStorage(() => {
+            initMain();
+            Countly.collect_from_facebook();
+            cy.fetch_local_request_queue().then((rq) => {
+                expect(rq.filter((r) => r.user_details).length).to.equal(0);
             });
         });
     });

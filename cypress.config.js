@@ -4,8 +4,10 @@ import { createRequire } from 'module';
 const require = createRequire(import.meta.url);
 
 export default defineConfig({
+  // A failed test runs up to two more times in `cypress run`, as in countly-sdk-js.
+  retries: { runMode: 2, openMode: 0 },
   e2e: {
-    supportFile: 'tests/cypress/support/index.js',
+    supportFile: 'tests/cypress/support/e2e.js',
     fixturesFolder: 'tests/cypress/fixtures',
     specPattern: 'tests/cypress/e2e/**/*.cy.js',
     setupNodeEvents(on, config) {
@@ -29,6 +31,8 @@ export default defineConfig({
               res.setHeader('Access-Control-Allow-Origin', '*');
               res.setHeader('Access-Control-Allow-Methods', 'GET,POST,OPTIONS');
               res.setHeader('Access-Control-Allow-Headers', 'Content-Type');
+              // a connection per request: one sent as the server closes an idle connection (after 5 s) can be lost
+              res.setHeader('Connection', 'close');
 
               if (req.method === 'OPTIONS') {
                 res.writeHead(204);

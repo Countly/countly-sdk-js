@@ -12,7 +12,7 @@ export default defineConfig({
     include: ['tests/unit/**/*.test.js'],
     coverage: {
       provider: 'v8',
-      reporter: ['text', 'html', 'lcov'],
+      reporter: ['text', 'html', 'lcov', 'json-summary'],
       include: ['src/**/*.js'],
       exclude: ['src/legacy/**', 'src/testing/**', 'src/entries/**'],
       thresholds: {

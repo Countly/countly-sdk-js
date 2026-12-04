@@ -2,7 +2,7 @@
 /* eslint-disable require-jsdoc */
 var Countly = require("../../../dist/legacy/index.cjs");
 import { SDK_NAME, SDK_VERSION } from "../../modules/Constants.js";
-// import * as Countly from "../../dist/countly_umd.js";
+// import * as Countly from "../../../dist/legacy/index.umd.js";
 var hp = require("../support/helper.js");
 
 function initMain(name, version) {
@@ -24,7 +24,7 @@ describe("Bridged SDK Utilities Tests", () => {
             initMain('javascript_gtm_web', '24.0.0');
             hp.events();
             cy.fetch_local_request_queue().then((eq) => {
-                expect(eq.length).to.be.at.least(1);
+                expect(eq).to.have.length(1);
                 expect(eq[0].sdk_name).to.equal("javascript_gtm_web");
                 expect(eq[0].sdk_version).to.equal("24.0.0");
             });
@@ -35,7 +35,7 @@ describe("Bridged SDK Utilities Tests", () => {
             initMain(undefined, undefined); 
             hp.events();
             cy.fetch_local_request_queue().then((eq) => {
-                expect(eq.length).to.be.at.least(1);
+                expect(eq).to.have.length(1);
                 expect(eq[0].sdk_name).to.equal(SDK_NAME);
                 expect(eq[0].sdk_version).to.equal(SDK_VERSION);
             });

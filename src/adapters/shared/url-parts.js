@@ -5,6 +5,7 @@
 
 // Mirrors src/legacy/utm-referrer.js urlParseRE. Capture groups:
 //   [4]="protocol:"  [10]="host[:port]"  [13]=path  [16]="?query"  [17]="#hash"
+// eslint-disable-next-line no-useless-escape
 export const urlParseRE = /^(((([^:\/#\?]+:)?(?:(\/\/)((?:(([^:@\/#\?]+)(?:\:([^:@\/#\?]+))?)@)?(([^:\/#\?\]\[]+|\[[^\/\]@#?]+\])(?:\:([0-9]+))?))?)?)?((\/?(?:[^\/\?#]+\/+)*)([^\?#]*)))?(\?[^#]+)?)(#.*)?/;
 
 /**
