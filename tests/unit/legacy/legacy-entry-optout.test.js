@@ -26,14 +26,26 @@ describe('legacy entry — opt-out and content consent', () => {
     disable_sdk_behavior_settings_updates: true, ...extra,
   });
 
-  it('opt_out persists across halt + re-init on the same storage and keeps blocking events', async () => {
+  /**
+   * Start the SDK again as a page reload does: halt() deletes the stored data,
+   * so what the page stored in localStorage is put back before init.
+   * @returns {any} the new instance
+   */
+  const reload = () => {
+    const kept = [];
+    for (let i = 0; i < localStorage.length; i++) kept.push([localStorage.key(i), localStorage.getItem(localStorage.key(i))]);
+    Countly.halt();
+    for (const [key, value] of kept) localStorage.setItem(key, value);
+    return init();
+  };
+
+  it('opt_out persists across a page reload on the same storage and keeps blocking events', async () => {
     const first = init();
     await first.ready;
     Countly.opt_out();
     await Promise.resolve();
     expect(localStorage.getItem(`${APP}/cly_ignore`)).toBe('true');
-    Countly.halt();
-    const second = init();
+    const second = reload();
     expect(Countly.ignore_visitor).toBe(true);
     Countly.add_event({ key: 'buy' });
     expect(Countly._internals.getLocalQueues().eventQ).toHaveLength(0);

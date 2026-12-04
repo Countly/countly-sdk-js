@@ -1,6 +1,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { createTestClient, memoryStorage } from '../../../src/testing/index.js';
 import { events } from '../../../src/plugins/events/index.js';
+import { browserStorage } from '../../../src/adapters/browser/storage.js';
 
 beforeEach(() => { vi.useFakeTimers(); vi.setSystemTime(new Date(1716800000000)); });
 afterEach(() => vi.useRealTimers());
@@ -36,5 +37,28 @@ describe('halt (guide § General SDK Structure, Halt)', () => {
     await settle();
     expect(await storage.keys('countly:FIRST:')).toEqual([]);
     expect((await storage.keys('countly:SECOND:')).length).toBeGreaterThan(0);
+  });
+
+  it('with a storage that works at once, deletes before it returns, so a client started right after keeps what it stores', async () => {
+    localStorage.clear();
+    const storage = browserStorage();
+    const first = createTestClient({ storage, testMode: true }).use(events());
+    await first.ready;
+    first.events.track({ key: 'unsent' });
+    first.events.flush();
+    await settle();
+    const firstId = first.deviceId;
+    expect(storage.keysSync('countly:TEST_KEY:').length).toBeGreaterThan(0);
+
+    first.halt();
+    expect(storage.keysSync('countly:TEST_KEY:')).toEqual([]);
+    const second = createTestClient({ storage, testMode: true }).use(events());
+    await second.ready;
+    await settle();
+    expect(second.deviceId).not.toBe(firstId);
+    expect(second.snapshotQueues().rq).toEqual([]);
+    expect(JSON.parse(storage.getSync('countly:TEST_KEY:deviceId')).id).toBe(second.deviceId);
+    second.halt();
+    localStorage.clear();
   });
 });

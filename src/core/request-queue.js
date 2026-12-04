@@ -625,7 +625,11 @@ export function createRequestQueue(args) {
       noteOrderSensitive([envelope], true);
     },
 
-    halt()   { halted = true; releaseWaiters(); },
+    halt() {
+      halted = true;
+      if (persistTimer) { sdkClearTimeout(persistTimer); persistTimer = null; }
+      releaseWaiters();
+    },
     resume() { halted = false; },
 
     /**
@@ -973,11 +977,17 @@ export function createRequestQueue(args) {
     },
 
     /**
-     * Remove this tab's stored queue (halt deletes the stored data).
+     * Remove this tab's stored queue (halt deletes the stored data); at once
+     * with a storage that is read and written synchronously.
      * @returns {Promise<void>}
      */
     async removeTabCopy() {
-      if (tabStorage) await tabStorage.remove(queueStorageKey);
+      if (!tabStorage) return;
+      if (syncCapable) {
+        tabStorage.removeSync(queueStorageKey);
+        return;
+      }
+      await tabStorage.remove(queueStorageKey);
     },
 
     /**

@@ -29,6 +29,10 @@
  * @property {(key: string) => Promise<void>} remove
  * @property {(prefix?: string) => Promise<string[]>} keys
  * @property {() => Promise<void>} [destroy]
+ * @property {(key: string) => string | null} [getSync] read a value at once, for a storage that reads synchronously
+ * @property {(key: string, value: string) => void} [setSync] store a value at once
+ * @property {(key: string) => void} [removeSync] remove a value at once
+ * @property {(prefix?: string) => string[]} [keysSync] list the keys at once
  */
 
 /**
