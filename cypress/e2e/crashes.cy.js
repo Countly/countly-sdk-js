@@ -4,7 +4,7 @@ var hp = require("../support/helper");
 
 function initMain() {
     Countly.init({
-        app_key: "YOUR_APP_KEY",
+        app_key: "TEST_APP_KEY",
         url: "https://your.domain.count.ly",
         test_mode: true
     });
@@ -37,7 +37,7 @@ describe("Crashes tests ", () => {
     it("Keeps no breadcrumbs when the breadcrumb limit is 0", () => {
         hp.haltAndClearStorage(() => {
             Countly.init({
-                app_key: "YOUR_APP_KEY",
+                app_key: "TEST_APP_KEY",
                 url: "https://your.domain.count.ly",
                 test_mode: true,
                 max_breadcrumb_count: 0
@@ -177,7 +177,7 @@ describe("Crashes from errors given to the SDK", () => {
     it("Sends a crash as the crash filter changes it, and drops it when the filter returns nothing", () => {
         hp.haltAndClearStorage(() => {
             Countly.init({
-                app_key: "YOUR_APP_KEY",
+                app_key: "TEST_APP_KEY",
                 url: "https://your.domain.count.ly",
                 test_mode: true,
                 crash_filter_callback: (crash) => {

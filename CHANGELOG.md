@@ -6,6 +6,8 @@
 * ! Minor Breaking Change ! In a page or a web worker, the SDK now sets the global `Countly` also when it is imported from npm, as its script-tag build does, so that `countly-sdk-web/loader` and a direct import of the SDK share one Countly whichever loads first. Two copies of the SDK on one page, for example in two bundles, then share one Countly too, as the script tag and a bundle did.
 * ! Minor Breaking Change ! On pages with zone.js, as in Angular apps, the SDK's own timers and event listeners now run outside Angular's zone, so they no longer run change detection or keep the app from becoming stable. Callbacks the SDK calls from them, such as `log_listener` and the content zone filter, run outside the zone too: to change what Angular shows from them, use a signal or `NgZone.run`. Angular unit tests that run the real SDK inside `fakeAsync` no longer control its timers with `tick()`.
 * ! Minor Breaking Change ! The TypeScript definitions now type every init option in `Countly.InitConfig`, with its meaning and default, so editors list them as you type. A misspelled option or a value of the wrong type in `init` no longer compiles, where it was accepted before.
+* ! Minor Breaking Change ! `rc_automatic_optin_for_ab` now defaults to `false`: remote config downloads no longer enroll the visitor in A/B tests unless the option is set to `true` or `enrollUserToAb` is called. The legacy remote config API (`use_explicit_rc_api: false`) still enrolls on every download.
+* ! Minor Breaking Change ! With a missing app key, or the placeholder `YOUR_APP_KEY` from the integration snippet, the SDK now logs an error and does not start, instead of recording data that the server refuses.
 
 * Added `enable_automatic_view_tracking` init option (default `false`). The SDK records a view for the page at init and a new one each time a single-page app moves to another page: `history.pushState` and `history.replaceState` calls, the back and forward buttons and hash changes. `automatic_view_tracking_mode` says how pages are told apart and named: `"history"` by the page path, `"hash"` by the route after `#`, and `"auto"` (default) by that route when it starts with `/`, as a hash router's does, and by the page path otherwise, so a new query string or a link to an anchor records no view. `getViewUrl` and `getViewName`, when the app gives them, win over it. `automatic_view_tracking_exclusions` leaves out the pages that match any of its strings or regular expressions. The server's behavior settings (`avt`) turn it on or off over the init option, so an app whose behavior settings already turn `avt` on gets automatic view tracking with this version, and its `track_pageview` calls are then ignored; a page whose view is open when they turn it on is not recorded again. While the option is on, `track_pageview` and `track_view` calls are ignored with a warning, and a device ID change without merge starts a view for the page shown under the new ID.
 * Added `consents` and `give_all_consents` init options, which give consent for the listed features, or for all of them, at init while `require_consent` is on, or once the server's behavior settings start requiring consent. The calls made before init then get that consent.
@@ -23,12 +25,24 @@
 * Added `disable_auto_content_triggers` init option, which stops the SDK from asking for the content triggers (`jt`) and ignores them (default `false`). The journey trigger events (`jte`) then apply.
 * Improved internal logging.
 * Improved health check send count. It is now sent once per visit, when a new session begins, and once per page load only on pages that track no session.
+* Added the ID of the previous custom event (`peid`) to every custom event, so that the server can follow the order of a visitor's custom events.
 
 * Mitigated an issue where the TypeScript definitions required the `merge` argument of `change_id`, which is optional.
 * Mitigated an issue where health check counters restarted even when it was not delivered, and what was counted while it was on its way was lost when it was.
 * Mitigated an issue where a journey trigger event (`jte`) recorded while another request was on its way did not ask for content until the content zone timer, when the regular sending delivered the event first.
 * Mitigated an issue where, after `halt`, recording an event listed in the journey trigger events (`jte`) threw an error until the SDK was initialized again.
 * Mitigated an issue where two copies of the SDK on one page that share one Countly, as the script tag and a bundle do, handled each storage change from another tab twice.
+* Mitigated an issue where the heatmap overlay did not open when the dashboard passed its data in the page address (`#cly:`).
+* Mitigated an issue where the scroll depth of a page could be lost on phones, whose browsers often leave a page without `beforeunload`.
+* Mitigated an issue where a request the server answered with an empty `result` was sent again.
+* Mitigated an issue where the request queue kept one request more than `queue_size`, and a queue far over a lowered limit shrank by only one request at a time.
+* Mitigated an issue where the remaining request count (`rr`) sent with a request was one too high.
+* Mitigated an issue where a rating or NPS score that was not a whole number in its range was rounded or moved into the range and recorded, instead of being ignored with a warning.
+* Mitigated an issue where an event recorded with a negative count kept it, instead of counting once, and a negative duration was sent as given.
+* Mitigated an issue where only one trailing `/` was removed from the server URL given at init.
+* Mitigated an issue where an SDK behavior setting with an invalid value, for example a request queue size of 0, was used as given, instead of being ignored with a warning in favor of the init option or the default.
+* Mitigated an issue where a server config update interval (`scui`) below 4 hours was raised to 4 hours.
+* Mitigated an issue where a `content_zone_timer_interval` below 15 was raised to 15 instead of being ignored with a warning.
 
 ## 26.8.1
 

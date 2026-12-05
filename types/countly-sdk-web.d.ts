@@ -139,14 +139,14 @@ declare module "countly-sdk-web" {
 
       /** Fetches remote config at init; a function is called with the values when they arrive. (default: false) */
       remote_config?: boolean | ((error: unknown, configs: Record<string, unknown>) => void);
-      /** Enrolls the visitor in the A/B tests of the values remote config fetches. (default: true) */
+      /** Enrolls the visitor in the A/B tests of the values remote config fetches. The legacy API (`use_explicit_rc_api: false`) always enrolls. (default: false) */
       rc_automatic_optin_for_ab?: boolean;
       /** Uses the current remote config API; false keeps the legacy one. (default: true) */
       use_explicit_rc_api?: boolean;
 
       /** Other origins the content the SDK shows may come from; the server's is always allowed. (default: []) */
       content_whitelist?: string[];
-      /** Seconds between a content zone's checks for new content, at least 15. (default: 30) */
+      /** Seconds between a content zone's checks for new content, a whole number of at least 15; other values are ignored with a warning. (default: 30) */
       content_zone_timer_interval?: number;
       /** Theme of the content the SDK shows. (default: the page's theme) */
       content_theme?: "light" | "dark" | null;

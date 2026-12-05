@@ -22,7 +22,7 @@ describe("View with utm and referrer tests ", () => {
     // we check with no utm object if a default utm tag is recorded in the view event if it is in the query
     it("Checks if a single default utm tag is at view segmentation", () => {
         hp.haltAndClearStorage(() => {
-            init("YOUR_APP_KEY", "?utm_source=hehe", undefined);
+            init("TEST_APP_KEY", "?utm_source=hehe", undefined);
             Countly.track_view(pageNameOne); // first view
             // View event should have the utm tag
             cy.fetch_local_event_queue().then((eq) => {
@@ -42,7 +42,7 @@ describe("View with utm and referrer tests ", () => {
     // we record 2 views and check if both have the same utm tag
     it("Checks if a single default utm tag is at view segmentation of both views", () => {
         hp.haltAndClearStorage(() => {
-            init("YOUR_APP_KEY", "utm_source=hehe", undefined);
+            init("TEST_APP_KEY", "utm_source=hehe", undefined);
             Countly.track_view(pageNameOne); // first view
             Countly.track_view(pageNameTwo); // second view
             // View event should have the utm tag
@@ -72,7 +72,7 @@ describe("View with utm and referrer tests ", () => {
     // and no utm object is provided
     it("Checks if default utm tags appear in view", () => {
         hp.haltAndClearStorage(() => {
-            init("YOUR_APP_KEY", "?utm_source=hehe&utm_medium=hehe1&utm_campaign=hehe2&utm_term=hehe3&utm_content=hehe4", undefined);
+            init("TEST_APP_KEY", "?utm_source=hehe&utm_medium=hehe1&utm_campaign=hehe2&utm_term=hehe3&utm_content=hehe4", undefined);
             Countly.track_view(pageNameOne);
             cy.fetch_local_event_queue().then((eq) => {
                 cy.check_view_event(eq[0], pageNameOne, undefined, false);
@@ -91,7 +91,7 @@ describe("View with utm and referrer tests ", () => {
     // and utm object includes more than one utm tags
     it("Checks if a single custom utm tag appears in view", () => {
         hp.haltAndClearStorage(() => {
-            init("YOUR_APP_KEY", "?utm_aa=hehe", { aa: true, bb: true });
+            init("TEST_APP_KEY", "?utm_aa=hehe", { aa: true, bb: true });
             Countly.track_view(pageNameOne);
             cy.fetch_local_event_queue().then((eq) => {
                 cy.check_view_event(eq[0], pageNameOne, undefined, false);
@@ -113,7 +113,7 @@ describe("View with utm and referrer tests ", () => {
     // we check if multiple custom utm tags are recorded in the view event if they are in the utm object
     it("Checks if multiple custom utm tags appears in view", () => {
         hp.haltAndClearStorage(() => {
-            init("YOUR_APP_KEY", "utm_aa=hehe&utm_bb=hoho", { aa: true, bb: true });
+            init("TEST_APP_KEY", "utm_aa=hehe&utm_bb=hoho", { aa: true, bb: true });
             Countly.track_view(pageNameOne);
             cy.fetch_local_event_queue().then((eq) => {
                 cy.check_view_event(eq[0], pageNameOne, undefined, false);
@@ -136,7 +136,7 @@ describe("View with utm and referrer tests ", () => {
     // it is not recorded in the view event
     it("Checks if extra custom utm tags are ignored in view", () => {
         hp.haltAndClearStorage(() => {
-            init("YOUR_APP_KEY", "?utm_aa=hehe&utm_bb=hoho&utm_cc=ignore", { aa: true, bb: true });
+            init("TEST_APP_KEY", "?utm_aa=hehe&utm_bb=hoho&utm_cc=ignore", { aa: true, bb: true });
             Countly.track_view(pageNameOne);
             cy.fetch_local_event_queue().then((eq) => {
                 cy.check_view_event(eq[0], pageNameOne, undefined, false);
@@ -165,7 +165,7 @@ describe("View with utm and referrer tests ", () => {
         hp.haltAndClearStorage(() => {
             // default (original) init with no custom tags and default query
             var C1 = Countly.init({
-                app_key: "YOUR_APP_KEY",
+                app_key: "TEST_APP_KEY",
                 url: "https://your.domain.count.ly",
                 test_mode: true,
                 test_mode_eq: true,
@@ -281,7 +281,7 @@ describe("isReferrerUsable tests", () => {
     it("should return false if the referrer is in the ignore list", () => {
         hp.haltAndClearStorage(() => {
             Countly.init({
-                app_key: "YOUR_APP_KEY",
+                app_key: "TEST_APP_KEY",
                 url: "https://your.domain.count.ly",
                 ignore_referrers: ["http://example.com"]
             });

@@ -5,7 +5,7 @@ var hp = require("../support/helper");
 
 function initMain() {
     Countly.init({
-        app_key: "YOUR_APP_KEY",
+        app_key: "TEST_APP_KEY",
         url: "https://your.domain.count.ly",
         session_update: 3,
         test_mode: true,
@@ -213,7 +213,7 @@ describe("Events tests ", () => {
         hp.haltAndClearStorage(() => {
             var sent = [];
             Countly.init({
-                app_key: "YOUR_APP_KEY",
+                app_key: "TEST_APP_KEY",
                 url: "https://your.domain.count.ly",
                 fake_request_handler: (req) => {
                     sent.push(req.params);
@@ -237,7 +237,7 @@ describe("Events tests ", () => {
         hp.haltAndClearStorage(() => {
             var sent = [];
             Countly.init({
-                app_key: "YOUR_APP_KEY",
+                app_key: "TEST_APP_KEY",
                 url: "https://your.domain.count.ly",
                 fake_request_handler: (req) => {
                     sent.push(req.params);
@@ -256,6 +256,45 @@ describe("Events tests ", () => {
                 expect(events.map((e) => e.key)).to.deep.equal(["after_profile_change"]);
                 var details = sent.filter((p) => p.user_details).map((p) => JSON.parse(p.user_details));
                 expect(details).to.deep.equal([{ custom: { account_id: "12345678901234567890", order_ids: { $push: ["98765432109876543210"] }, first_plan: { $setOnce: "pro" } } }]);
+            });
+        });
+    });
+});
+
+describe("Event values and the custom event chain", () => {
+    it("Records a count below 1 as 1", () => {
+        hp.haltAndClearStorage(() => {
+            initMain();
+            Countly.add_event({ key: "negative_count", count: -3 });
+            Countly.add_event({ key: "zero_count", count: 0 });
+            cy.fetch_local_event_queue().then((eq) => {
+                expect(eq.map((e) => [e.key, e.count])).to.deep.include.members([["negative_count", 1], ["zero_count", 1]]);
+            });
+        });
+    });
+    it("Ignores a negative duration", () => {
+        hp.haltAndClearStorage(() => {
+            initMain();
+            Countly.add_event({ key: "negative_dur", count: 1, dur: -5 });
+            cy.fetch_local_event_queue().then((eq) => {
+                var event = eq.find((e) => e.key === "negative_dur");
+                expect(event).to.not.have.property("dur");
+            });
+        });
+    });
+    it("Gives each custom event the ID of the previous custom event, and internal events none", () => {
+        hp.haltAndClearStorage(() => {
+            initMain();
+            Countly.add_event({ key: "first", count: 1 });
+            Countly.track_view("chain_view");
+            Countly.add_event({ key: "second", count: 1 });
+            cy.fetch_local_event_queue().then((eq) => {
+                var first = eq.find((e) => e.key === "first");
+                var second = eq.find((e) => e.key === "second");
+                var view = eq.find((e) => e.key === "[CLY]_view");
+                expect(first.peid, "the first custom event").to.equal("");
+                expect(second.peid, "the view in between does not move the chain").to.equal(first.id);
+                expect(view).to.not.have.property("peid");
             });
         });
     });

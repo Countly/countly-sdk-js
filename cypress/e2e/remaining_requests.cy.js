@@ -4,7 +4,7 @@ var hp = require("../support/helper");
 
 function initMain(shouldStopRequests) {
     Countly.init({
-        app_key: "YOUR_APP_KEY",
+        app_key: "TEST_APP_KEY",
         url: "https://your.domain.count.ly",
         app_version: "1.0",
         // would prevent requests from being sent to the server if true
@@ -31,7 +31,7 @@ describe("Remaining requests tests ", () => {
                 expect(requests.length).to.equal(3);
                 expect(requests[0].params["rr"]).to.equal(undefined);
                 expect(requests[1].params["rr"]).to.equal(undefined);
-                expect(requests[2].params["rr"]).to.equal(3);
+                expect(requests[2].params["rr"]).to.equal(2);
                 expect(requests[2].params["av"]).to.equal(av);
             });
         });
