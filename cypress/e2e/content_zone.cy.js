@@ -9,7 +9,7 @@ var contentAnswer = JSON.stringify({ html: "https://your.domain.count.ly/_extern
 function initWithContent(hasContent) {
     var counts = { content: 0 };
     Countly.init({
-        app_key: "YOUR_APP_KEY",
+        app_key: "TEST_APP_KEY",
         url: "https://your.domain.count.ly",
         debug: true,
         test_mode_eq: true,
@@ -192,7 +192,7 @@ describe("Journey content", () => {
         var counts = { content: 0 };
         hp.haltAndClearStorage(() => {
             Countly.init({
-                app_key: "YOUR_APP_KEY",
+                app_key: "TEST_APP_KEY",
                 url: "https://your.domain.count.ly",
                 debug: true,
                 behavior_settings: { c: { jte: ["journey_start"] } },
@@ -225,7 +225,7 @@ describe("Journey content", () => {
         var counts = { content: 0 };
         hp.haltAndClearStorage(() => {
             Countly.init({
-                app_key: "YOUR_APP_KEY",
+                app_key: "TEST_APP_KEY",
                 url: "https://your.domain.count.ly",
                 debug: true,
                 behavior_settings: { c: { jte: ["journey_start"] } },
@@ -253,7 +253,7 @@ describe("Journey content", () => {
         var sentKeys = [];
         hp.haltAndClearStorage(() => {
             Countly.init({
-                app_key: "YOUR_APP_KEY",
+                app_key: "TEST_APP_KEY",
                 url: "https://your.domain.count.ly",
                 debug: true,
                 interval: 10000,
@@ -298,7 +298,7 @@ describe("Journey content", () => {
         var failedOnce = false;
         hp.haltAndClearStorage(() => {
             Countly.init({
-                app_key: "YOUR_APP_KEY",
+                app_key: "TEST_APP_KEY",
                 url: "https://your.domain.count.ly",
                 debug: true,
                 fail_timeout: 1,

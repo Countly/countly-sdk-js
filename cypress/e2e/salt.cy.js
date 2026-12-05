@@ -7,7 +7,7 @@ var hp = require("../support/helper.js");
 
 function initMain(salt) {
     Countly.init({
-        app_key: "YOUR_APP_KEY",
+        app_key: "TEST_APP_KEY",
         url: "https://your.domain.count.ly",
         debug: true,
         salt: salt

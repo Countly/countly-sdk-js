@@ -19,7 +19,7 @@ var hp = require("../support/helper");
 
 function initMain(beat, time, test_mode, backoff, sc) {
     Countly.init({
-        app_key: "YOUR_APP_KEY",
+        app_key: "TEST_APP_KEY",
         url: "http://localhost:9000",
         debug: true,
         queue_size: 10,

@@ -139,7 +139,7 @@ declare module "countly-sdk-web" {
 
       /** Fetches remote config at init; a function is called with the values when they arrive. (default: false) */
       remote_config?: boolean | ((error: unknown, configs: Record<string, unknown>) => void);
-      /** Enrolls the visitor in the A/B tests of the values remote config fetches. (default: true) */
+      /** Enrolls the visitor in the A/B tests of the values remote config fetches. The legacy API (`use_explicit_rc_api: false`) always enrolls. (default: false) */
       rc_automatic_optin_for_ab?: boolean;
       /** Uses the current remote config API; false keeps the legacy one. (default: true) */
       use_explicit_rc_api?: boolean;

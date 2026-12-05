@@ -37,7 +37,7 @@ function kindOf(req) {
 function initWith(settings, extra, hasContent) {
     var run = { sent: [], logs: [] };
     var options = Object.assign({
-        app_key: "YOUR_APP_KEY",
+        app_key: "TEST_APP_KEY",
         url: "https://your.domain.count.ly",
         debug: true,
         behavior_settings: settings,
@@ -92,7 +92,7 @@ describe("Content triggers", () => {
         // starts the SDK with behavior settings updates on and keeps the jt parameter of its settings requests
         function start(extra) {
             Countly.init(Object.assign({
-                app_key: "YOUR_APP_KEY",
+                app_key: "TEST_APP_KEY",
                 url: "https://your.domain.count.ly",
                 fake_request_handler: (req) => {
                     if (req.params && req.params.method === "sc") {
@@ -532,7 +532,7 @@ describe("Content triggers", () => {
             req.reply({ statusCode: 200, body: { result: "Success" } });
         });
         hp.haltAndClearStorage(() => {
-            Countly.init({ app_key: "YOUR_APP_KEY", url: "https://jt.count.ly", debug: true });
+            Countly.init({ app_key: "TEST_APP_KEY", url: "https://jt.count.ly", debug: true });
             Countly.content.enterContentZone();
             Countly.begin_session();
             expect(content, "content requests before the settings arrived").to.equal(0);
@@ -548,7 +548,7 @@ describe("Content triggers", () => {
     function initWithEczAnswer(storedSettings) {
         var run = { sent: [], logs: [] };
         var options = {
-            app_key: "YOUR_APP_KEY",
+            app_key: "TEST_APP_KEY",
             url: "https://your.domain.count.ly",
             debug: true,
             log_listener: (message) => {
@@ -597,7 +597,7 @@ describe("Content triggers", () => {
         hp.haltAndClearStorage(() => {
             var run = { sent: [], logs: [] };
             Countly.init({
-                app_key: "YOUR_APP_KEY",
+                app_key: "TEST_APP_KEY",
                 url: "https://your.domain.count.ly",
                 debug: true,
                 behavior_settings: { c: {}, jt: { e: ["purchase"] } },
