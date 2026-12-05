@@ -110,6 +110,7 @@ class CountlyClass {
     #isScrollRegistryOpen;
     #scrollRegistryTopPosition;
     #trackingScrolls;
+    #previousCustomEventId;
     #currentViewId;
     #previousViewId;
     #freshUTMTags;
@@ -304,6 +305,7 @@ class CountlyClass {
         this.#isScrollRegistryOpen = false;
         this.#scrollRegistryTopPosition = 0;
         this.#trackingScrolls = false;
+        this.#previousCustomEventId = "";
         this.#currentViewId = null; // this is the global variable for tracking the current view's ID. Used in view tracking. Becomes previous view ID at the end.
         this.#previousViewId = null; // this is the global variable for tracking the previous view's ID. Used in view tracking. First view has no previous view ID.
         this.#freshUTMTags = null;
@@ -2180,6 +2182,7 @@ class CountlyClass {
         this.#isScrollRegistryOpen = false;
         this.#scrollRegistryTopPosition = 0;
         this.#trackingScrolls = false;
+        this.#previousCustomEventId = "";
         this.#currentViewId = null;
         this.#previousViewId = null;
         this.#freshUTMTags = null;
@@ -3679,10 +3682,20 @@ class CountlyClass {
             this.userData.save(true); // ensure cached user data is saved before adding event
         }
 
-        if (!event.count) {
+        if (typeof event.count === "number" && event.count < 1) {
+            this.#log(logLevelEnums.WARNING, "add_cly_event, The count must be at least 1, using 1 instead of: [" + event.count + "]");
+            this.#HealthCheck.recordLogCode("w750");
             event.count = 1;
         }
-        
+        else if (!event.count) {
+            event.count = 1;
+        }
+        if (typeof event.dur === "number" && event.dur < 0) {
+            this.#log(logLevelEnums.WARNING, "add_cly_event, The duration can not be negative, ignoring: [" + event.dur + "]");
+            this.#HealthCheck.recordLogCode("w750");
+            delete event.dur;
+        }
+
         // the dashboard's event and segmentation filters are for the app's own events, as on Android and iOS; every "[CLY]_" event, also the ones content sends, is Countly's
         var isInternalEvent = typeof event.key === "string" && event.key.indexOf("[CLY]_") === 0;
         if (!isInternalEvent && !this.#isEventAllowedByBehaviorSettings(event.key)) {
@@ -3715,12 +3728,18 @@ class CountlyClass {
         else {
             e.cvid = outsideViews ? "" : (this.#currentViewId || "");
         }
+        if (!isInternalEvent) {
+            e.peid = this.#previousCustomEventId || "";
+        }
         try {
             JSON.stringify(e);
         }
         catch (ex) {
             this.#log(logLevelEnums.ERROR, "add_cly_event, The event [" + e.key + "] cannot be turned into JSON and was not recorded: " + ex);
             return;
+        }
+        if (!isInternalEvent) {
+            this.#previousCustomEventId = e.id;
         }
         if (owner) {
             this.#asDeviceId(owner, () => this.#toRequestQueue({ events: JSON.stringify([e]) }));

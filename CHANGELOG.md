@@ -24,6 +24,7 @@
 * Added `disable_auto_content_triggers` init option, which stops the SDK from asking for the content triggers (`jt`) and ignores them (default `false`). The journey trigger events (`jte`) then apply.
 * Improved internal logging.
 * Improved health check send count. It is now sent once per visit, when a new session begins, and once per page load only on pages that track no session.
+* Added the ID of the previous custom event (`peid`) to every custom event, so that the server can follow the order of a visitor's custom events.
 
 * Mitigated an issue where the TypeScript definitions required the `merge` argument of `change_id`, which is optional.
 * Mitigated an issue where health check counters restarted even when it was not delivered, and what was counted while it was on its way was lost when it was.
@@ -36,6 +37,7 @@
 * Mitigated an issue where the request queue kept one request more than `queue_size`, and a queue far over a lowered limit shrank by only one request at a time.
 * Mitigated an issue where the remaining request count (`rr`) sent with a request was one too high.
 * Mitigated an issue where a rating or NPS score that was not a whole number in its range was rounded or moved into the range and recorded, instead of being ignored with a warning.
+* Mitigated an issue where an event recorded with a negative count kept it, instead of counting once, and a negative duration was sent as given.
 
 ## 26.8.1
 
