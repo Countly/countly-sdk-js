@@ -3,7 +3,7 @@ import { afterEach, describe, it, expect } from 'vitest';
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
-import { compare, decodeEntities, parseJunit, readResults, run, toList, validateList, TO_ANALYZE } from '../../../.github/scripts/known-failures.mjs';
+import { compare, decodeEntities, formatSummary, parseJunit, readResults, run, toList, validateList, TO_ANALYZE } from '../../../.github/scripts/known-failures.mjs';
 
 const SPEC_A = 'tests/cypress/e2e/a.cy.js';
 const SPEC_B = 'tests/cypress/e2e/b.cy.js';
@@ -194,6 +194,22 @@ describe('validateList', () => {
       ],
     });
     expect(problems).toEqual([`${SPEC_A} > Suite one is listed twice`, `${SPEC_A} > Suite two has the unknown cause "unknown"`]);
+  });
+});
+
+describe('formatSummary', () => {
+  it('escapes backslashes before pipes, so a title or a cause cannot break the Markdown of the summary', () => {
+    const report = {
+      total: 2,
+      knownFailures: [{ spec: SPEC_A, name: 'Suite known', status: 'failed', message: '', cause: 'decided' }],
+      newFailures: [{ spec: SPEC_A, name: 'Suite reads a \\| b', status: 'failed', message: 'x' }],
+      passedKnown: [],
+      notRun: [],
+      missingSpecs: [],
+    };
+    const summary = formatSummary(report, { causes: { decided: 'one \\| two' } }, 'legacy (chrome)');
+    expect(summary).toContain(`- ${SPEC_A} > Suite reads a \\\\\\| b: x`);
+    expect(summary).toContain('| `decided` | 1 | one \\\\\\| two |');
   });
 });
 

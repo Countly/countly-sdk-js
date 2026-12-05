@@ -283,7 +283,7 @@ export function formatAnnotations(report, label, listPath) {
  * @returns {string} the escaped text
  */
 function cell(text) {
-  return String(text).replace(/\|/g, '\\|').replace(/\n/g, ' ');
+  return String(text).replace(/\\/g, '\\\\').replace(/\|/g, '\\|').replace(/\n/g, ' ');
 }
 
 /**
