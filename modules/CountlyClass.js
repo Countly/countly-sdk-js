@@ -201,6 +201,7 @@ class CountlyClass {
     #requestCompressionEnabled;
     #gzipAcceptingUrl;
     #requestCompressionBlocked;
+    #rcAutoOptinTurnedOff;
     #connectionTestRunning = false;
     #standingInForAnotherUser = false;
     #lastRequestDuration;
@@ -660,9 +661,7 @@ class CountlyClass {
             if (request.begin_session) {
                 request.metrics = JSON.stringify(this.#getMetrics());
             }
-            if (this.#requestQueue.length > this.#SCSizeReqQueue) {
-                this.#requestQueue.shift();
-            }
+            this.#makeRoomForRequest();
             this.#requestQueue.push(request);
         }
         this.#saveRequestQueue();
@@ -992,7 +991,9 @@ class CountlyClass {
         this.onload = getConfig("onload", ob, []);
         this.utm = getConfig("utm", ob, { source: true, medium: true, campaign: true, term: true, content: true });
         this.ignore_prefetch = getConfig("ignore_prefetch", ob, true);
-        this.rcAutoOptinAb = getConfig("rc_automatic_optin_for_ab", ob, true);
+        var rcAutoOptinGiven = getConfig("rc_automatic_optin_for_ab", ob, undefined);
+        this.rcAutoOptinAb = !!rcAutoOptinGiven;
+        this.#rcAutoOptinTurnedOff = typeof rcAutoOptinGiven !== "undefined" && !rcAutoOptinGiven;
         this.useExplicitRcApi = getConfig("use_explicit_rc_api", ob, true);
         this.debug = getConfig("debug", ob, false);
         var logListener = getConfig("log_listener", ob, null);
@@ -1058,7 +1059,8 @@ class CountlyClass {
         // the settings in use at init decide the entry, also when an answer arrives before init ends
         this.#contentZoneEnabledAtInit = this.#SCEnableContent;
 
-        if (!this.rcAutoOptinAb && !this.useExplicitRcApi) {
+        // only an app that turned the opt-in off leaves the legacy API, on which the server always enrolls the user
+        if (this.#rcAutoOptinTurnedOff && !this.useExplicitRcApi) {
             this.#log(logLevelEnums.WARNING, "initialize, Auto opting is disabled, switching to explicit RC API");
             this.useExplicitRcApi = true;
         }
@@ -1086,9 +1088,14 @@ class CountlyClass {
                     this.#log(logLevelEnums.ERROR, "initialize, Could not parse name: " + window.name + ", error: " + ex);
                 }
             }
-            else if (location.hash && location.hash.indexOf("this.#cly:") === 0) {
+            else if (location.hash && location.hash.indexOf("#cly:") === 0) {
                 try {
-                    this.passed_data = JSON.parse(location.hash.replace("this.#cly:", ""));
+                    var hashData = location.hash.slice(5);
+                    // browsers percent-encode the quotes of the JSON in the hash; a hash without escapes is parsed as it is
+                    if (/%[0-9A-Fa-f]{2}/.test(hashData)) {
+                        hashData = decodeURIComponent(hashData);
+                    }
+                    this.passed_data = JSON.parse(hashData);
                 }
                 catch (ex) {
                     this.#log(logLevelEnums.ERROR, "initialize, Could not parse hash: " + location.hash + ", error: " + ex);
@@ -2248,6 +2255,7 @@ class CountlyClass {
         this.#gzipAcceptingUrl = null;
         this.#requestCompressionBlocked = false;
         this.rcAutoOptinAb = undefined;
+        this.#rcAutoOptinTurnedOff = false;
         this.useExplicitRcApi = undefined;
         this.remote_config = undefined;
         this.ignore_visitor = undefined;
@@ -5360,7 +5368,8 @@ class CountlyClass {
         this.#trackingScrolls = true;
 
         add_event_listener(parent, "scroll", this.#processScroll);
-        add_event_listener(parent, "beforeunload", this.#processScrollView);
+        add_event_listener(window, "beforeunload", this.#processScrollView);
+        add_event_listener(window, "pagehide", this.#processScrollView);
     };
 
     /**
@@ -5939,8 +5948,9 @@ class CountlyClass {
             this.#HealthCheck.recordLogCode("w700");
             return;
         }
-        if (!ratingWidget.rating) {
-            this.#log(logLevelEnums.WARNING, "recordRatingWidgetWithID, Rating Widget must contain rating property");
+        var rating = this.#wholeRatingInRange(ratingWidget.rating, 1, 5);
+        if (rating === null) {
+            this.#log(logLevelEnums.WARNING, "recordRatingWidgetWithID, The rating must be a whole number from 1 to 5, ignoring the call: [" + ratingWidget.rating + "]");
             this.#HealthCheck.recordLogCode("w700");
             return;
         }
@@ -5954,19 +5964,24 @@ class CountlyClass {
         if (!event.segmentation.app_version) {
             event.segmentation.app_version = this.metrics._app_version || this.app_version;
         }
-        if (event.segmentation.rating > 5) {
-            this.#log(logLevelEnums.WARNING, "recordRatingWidgetWithID, You have entered a rating higher than 5. Changing it back to 5 now.");
-            this.#HealthCheck.recordLogCode("w700");
-            event.segmentation.rating = 5;
-        }
-        else if (event.segmentation.rating < 1) {
-            this.#log(logLevelEnums.WARNING, "recordRatingWidgetWithID, You have entered a rating lower than 1. Changing it back to 1 now.");
-            this.#HealthCheck.recordLogCode("w700");
-            event.segmentation.rating = 1;
-        }
+        event.segmentation.rating = rating;
         event.segmentation = this.#withGlobalContentSegmentation(event.segmentation);
         this.#log(logLevelEnums.INFO, "recordRatingWidgetWithID, Reporting Rating Widget: ", event);
         this.#add_cly_events(event);
+    };
+    /**
+     *  Reads a rating that must be a whole number in a range, given as a number or as numeric text
+     *  @param {*} value - the rating the app passed
+     *  @param {Number} min - the lowest valid rating
+     *  @param {Number} max - the highest valid rating
+     *  @returns {Number|null} the rating, or null when it is missing, not a whole number or out of range
+     */
+    #wholeRatingInRange = (value, min, max) => {
+        var rating = typeof value === "string" && value.trim() !== "" ? Number(value) : value;
+        if (typeof rating !== "number" || !isFinite(rating) || Math.floor(rating) !== rating || rating < min || rating > max) {
+            return null;
+        }
+        return rating;
     };
     /**
     * Report information about survey, nps or rating widget answers/results
@@ -6022,23 +6037,13 @@ class CountlyClass {
         var eventKey;
         if (type === "nps") {
             if (widgetResult) {
-                var npsScore = parseFloat(widgetResult.rating);
-                if (isNaN(npsScore)) {
-                    this.#log(logLevelEnums.WARNING, "reportFeedbackWidgetManually, Widget must contain rating property");
+                var npsScore = this.#wholeRatingInRange(widgetResult.rating, 0, 10);
+                if (npsScore === null) {
+                    this.#log(logLevelEnums.WARNING, "reportFeedbackWidgetManually, The NPS rating must be a whole number from 0 to 10, ignoring the result: [" + widgetResult.rating + "]");
                     this.#HealthCheck.recordLogCode("w700");
                     return;
                 }
-                widgetResult.rating = Math.round(npsScore);
-                if (widgetResult.rating > 10) {
-                    this.#log(logLevelEnums.WARNING, "reportFeedbackWidgetManually, You have entered a rating higher than 10. Changing it back to 10 now.");
-                    this.#HealthCheck.recordLogCode("w700");
-                    widgetResult.rating = 10;
-                }
-                else if (widgetResult.rating < 0) {
-                    this.#log(logLevelEnums.WARNING, "reportFeedbackWidgetManually, You have entered a rating lower than 0. Changing it back to 0 now.");
-                    this.#HealthCheck.recordLogCode("w700");
-                    widgetResult.rating = 0;
-                }
+                widgetResult.rating = npsScore;
                 props = ["rating", "comment"];
             }
             eventKey = internalEventKeyEnums.NPS;
@@ -6056,22 +6061,13 @@ class CountlyClass {
         }
         else if (type === "rating") {
             if (widgetResult) {
-                if (!widgetResult.rating) {
-                    this.#log(logLevelEnums.WARNING, "reportFeedbackWidgetManually, Widget must contain rating property");
+                var widgetRating = this.#wholeRatingInRange(widgetResult.rating, 1, 5);
+                if (widgetRating === null) {
+                    this.#log(logLevelEnums.WARNING, "reportFeedbackWidgetManually, The rating must be a whole number from 1 to 5, ignoring the result: [" + widgetResult.rating + "]");
                     this.#HealthCheck.recordLogCode("w700");
                     return;
                 }
-                widgetResult.rating = Math.round(widgetResult.rating);
-                if (widgetResult.rating > 5) {
-                    this.#log(logLevelEnums.WARNING, "reportFeedbackWidgetManually, You have entered a rating higher than 5. Changing it back to 5 now.");
-                    this.#HealthCheck.recordLogCode("w700");
-                    widgetResult.rating = 5;
-                }
-                else if (widgetResult.rating < 1) {
-                    this.#log(logLevelEnums.WARNING, "reportFeedbackWidgetManually, You have entered a rating lower than 1. Changing it back to 1 now.");
-                    this.#HealthCheck.recordLogCode("w700");
-                    widgetResult.rating = 1;
-                }
+                widgetResult.rating = widgetRating;
                 props = ["rating", "comment", "email", "contactMe"];
             }
             eventKey = internalEventKeyEnums.STAR_RATING;
@@ -8243,10 +8239,7 @@ class CountlyClass {
             return true;
         }
 
-        if (this.#requestQueue.length > this.#SCSizeReqQueue) {
-            this.#requestQueue.shift();
-        }
-
+        this.#makeRoomForRequest();
         this.#requestQueue.push(request);
         this.#saveRequestQueue();
         if (this.#isOrderSensitive(request) && !request.old_device_id) {
@@ -8519,6 +8512,25 @@ class CountlyClass {
         }
     };
 
+    /**
+     *  Makes room for one new request in a full request queue: requests older than the drop age go first, then the
+     *  oldest ones, at most 100 of the overflow plus one, so that a queue far over its limit shrinks step by step
+     */
+    #makeRoomForRequest = () => {
+        if (this.#requestQueue.length < this.#SCSizeReqQueue) {
+            return;
+        }
+        this.#dropOldRequests();
+        var overflow = this.#requestQueue.length - this.#SCSizeReqQueue;
+        if (overflow < 0) {
+            return;
+        }
+        var removals = Math.min(overflow, 100) + 1;
+        this.#requestQueue.splice(0, removals);
+        this.#log(logLevelEnums.WARNING, "makeRoomForRequest, The request queue is full, dropped the oldest [" + removals + "] request(s)");
+        this.#HealthCheck.recordLogCode("w310");
+    };
+
     #sendRequestFromQueue = (requestName, onSuccess) => {
         return new Promise((resolve) => {
             if (this.#offlineMode) {
@@ -8561,7 +8573,7 @@ class CountlyClass {
 
             this.#readyToProcess = false;
             var params = this.#requestQueue[0];
-            params.rr = this.#requestQueue.length;
+            params.rr = this.#requestQueue.length - 1;
             this.#requestOnItsWay = params;
             this.#saveRequestQueue();
             var queueEpoch = this.#queueEpoch;
@@ -9796,7 +9808,7 @@ class CountlyClass {
                 return false;
             }
 
-            return !!(parsedResponse.result);
+            return Object.prototype.hasOwnProperty.call(parsedResponse, "result");
         }
         catch (e) {
             this.#log(logLevelEnums.DEBUG, "Http response is not JSON: " + e);
@@ -10533,6 +10545,7 @@ class CountlyClass {
      */
     #listenForTabChanges = () => {
         add_event_listener(window, "onpagehide" in window ? "pagehide" : "unload", () => {
+            this.#processScrollView();
             this.#handOver();
         });
         add_event_listener(window, "pageshow", (event) => {
