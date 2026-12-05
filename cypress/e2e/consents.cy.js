@@ -6,7 +6,7 @@ var hp = require("../support/helper.js");
 
 function initMain(consent) {
     Countly.init({
-        app_key: "YOUR_APP_KEY",
+        app_key: "TEST_APP_KEY",
         url: "https://your.domain.count.ly",
         require_consent: consent,
         device_id: "György Ligeti",
@@ -198,7 +198,7 @@ describe("Consent tests", () => {
             var sent = [];
             restoreStorage = denyStorage(window);
             expect(() => Countly.init({
-                app_key: "YOUR_APP_KEY",
+                app_key: "TEST_APP_KEY",
                 url: "https://your.domain.count.ly",
                 require_consent: true,
                 fake_request_handler: (req) => {

@@ -57,7 +57,7 @@ function common_rating_check(param, num) {
 
 function initMain() {
     Countly.init({
-        app_key: "YOUR_APP_KEY",
+        app_key: "TEST_APP_KEY",
         url: "https://your.domain.count.ly",
         test_mode_eq: true,
         test_mode: true,
@@ -276,7 +276,7 @@ describe("Manual widget reporting that records nothing", () => {
     it("Records nothing without the feedback consent", () => {
         hp.haltAndClearStorage(() => {
             Countly.init({
-                app_key: "YOUR_APP_KEY",
+                app_key: "TEST_APP_KEY",
                 url: "https://your.domain.count.ly",
                 test_mode_eq: true,
                 test_mode: true,
@@ -301,7 +301,7 @@ describe("Feedback widget data", () => {
      */
     function initAnswering(sent, answer, options) {
         Countly.init(Object.assign({
-            app_key: "YOUR_APP_KEY",
+            app_key: "TEST_APP_KEY",
             url: "https://your.domain.count.ly",
             app_version: "2.1.0",
             fake_request_handler: (req) => {

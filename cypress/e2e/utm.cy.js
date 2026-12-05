@@ -18,7 +18,7 @@ function initMulti(appKey, searchQuery, utmStuff) {
 describe("UTM tests ", () => {
     it("Checks if a single default utm tag works", () => {
         hp.haltAndClearStorage(() => {
-            initMulti("YOUR_APP_KEY", "?utm_source=hehe", undefined);
+            initMulti("TEST_APP_KEY", "?utm_source=hehe", undefined);
             Countly.q.push(['track_errors']);  // adding this as calling it during init used to cause an error (at v23.12.5)
             cy.fetch_local_request_queue().then((rq) => {
                 cy.log(rq);
@@ -29,7 +29,7 @@ describe("UTM tests ", () => {
     });
     it("Checks if default utm tags works", () => {
         hp.haltAndClearStorage(() => {
-            initMulti("YOUR_APP_KEY", "utm_source=hehe&utm_medium=hehe1&utm_campaign=hehe2&utm_term=hehe3&utm_content=hehe4", undefined);
+            initMulti("TEST_APP_KEY", "utm_source=hehe&utm_medium=hehe1&utm_campaign=hehe2&utm_term=hehe3&utm_content=hehe4", undefined);
             cy.fetch_local_request_queue().then((rq) => {
                 cy.log(rq);
                 const custom = JSON.parse(rq[0].user_details).custom;
@@ -39,7 +39,7 @@ describe("UTM tests ", () => {
     });
     it("Checks if a single custom utm tag works", () => {
         hp.haltAndClearStorage(() => {
-            initMulti("YOUR_APP_KEY", "?utm_aa=hehe", { aa: true, bb: true });
+            initMulti("TEST_APP_KEY", "?utm_aa=hehe", { aa: true, bb: true });
             cy.fetch_local_request_queue().then((rq) => {
                 cy.log(rq);
                 const custom = JSON.parse(rq[0].user_details).custom;
@@ -51,7 +51,7 @@ describe("UTM tests ", () => {
     });
     it("Checks if custom utm tags works", () => {
         hp.haltAndClearStorage(() => {
-            initMulti("YOUR_APP_KEY", "utm_aa=hehe&utm_bb=hoho", { aa: true, bb: true });
+            initMulti("TEST_APP_KEY", "utm_aa=hehe&utm_bb=hoho", { aa: true, bb: true });
             cy.fetch_local_request_queue().then((rq) => {
                 cy.log(rq);
                 const custom = JSON.parse(rq[0].user_details).custom;
@@ -76,7 +76,7 @@ describe("UTM tests ", () => {
             initMulti("Countly_5", "?utm_ss=hehe5", undefined);
 
             // default (original) init with no custom tags and default query
-            initMulti("YOUR_APP_KEY", "utm_source=hehe", undefined);
+            initMulti("TEST_APP_KEY", "utm_source=hehe", undefined);
 
             // check original
             cy.fetch_local_request_queue().then((rq) => {
@@ -108,7 +108,7 @@ describe("UTM tests ", () => {
     it("Checks if multi instancing works plus", () => {
         hp.haltAndClearStorage(() => {
             // default (original) init with no custom tags and short default query for multi instance base
-            initMulti("YOUR_APP_KEY", "?utm_source=hehe", undefined);
+            initMulti("TEST_APP_KEY", "?utm_source=hehe", undefined);
 
             // utm object not provided with full +  weird query
             initMulti("Countly_multi_1", "utm_source=hehe&utm_medium=hehe1&utm_campaign=hehe2&utm_term=hehe3&utm_content=hehe4&fdsjhflkjhsdlkfjhsdlkjfhksdjhfkj+dsf;jsdlkjflk+=skdjflksjd=fksdfl;sd=sdkfmk&&&", undefined);
@@ -166,7 +166,7 @@ describe("UTM tests ", () => {
     it("Checks if multi instancing works plus plus", () => {
         hp.haltAndClearStorage(() => {
             // default (original) init with no custom tags and short default query for multi instance base
-            initMulti("YOUR_APP_KEY", "?utm_source=hehe", undefined);
+            initMulti("TEST_APP_KEY", "?utm_source=hehe", undefined);
 
             // utm object empty, custom query + gabledeboop
             initMulti("Countly_multi_next_1", "?utm_sourcer=hehe&utm_mediumr=hehe1&utm_campaignr=hehe2&utm_rterm=hehe3&utm_corntent=hehe4&fdsjhflkjhsdlkfjhsdlkjfhksdjhfkj+dsf;jsdlkjflk+=skdjflksjd=fksdfl;sd=sdkfmk&&&", undefined);
@@ -204,7 +204,7 @@ describe("UTM tests ", () => {
     });
     it("Records encoded utm values as the visitor sees them", () => {
         hp.haltAndClearStorage(() => {
-            initMulti("YOUR_APP_KEY", "?utm_source=news%20letter&utm_campaign=Black%20Friday%20%2B%2050%25&utm_content=a=b&utm_term=100%", undefined);
+            initMulti("TEST_APP_KEY", "?utm_source=news%20letter&utm_campaign=Black%20Friday%20%2B%2050%25&utm_content=a=b&utm_term=100%", undefined);
             cy.fetch_local_request_queue().then((rq) => {
                 const custom = JSON.parse(rq[0].user_details).custom;
                 hp.validateDefaultUtmTags(custom, "news letter", "", "Black Friday + 50%", "100%", "a=b");

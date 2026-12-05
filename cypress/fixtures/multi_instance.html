@@ -21,14 +21,14 @@
         // ==================================================
         //initializing first instance, which will be global Countly
         Countly.init({
-            app_key: "YOUR_APP_KEY1",
+            app_key: "TEST_APP_KEY1",
             url: "https://your.domain.count.ly",
             test_mode: true
         })
         Countly.remove_consent();
         Countly.disable_offline_mode();
-        triggerStorageChange("YOUR_APP_KEY1/cly_id", "id1");
-        triggerStorageChange("YOUR_APP_KEY3/cly_id", "id3");
+        triggerStorageChange("TEST_APP_KEY1/cly_id", "id1");
+        triggerStorageChange("TEST_APP_KEY3/cly_id", "id3");
         Countly.add_event({ key: "test", count: 1, sum: 1, dur: 1, segmentation: { test: "test" } });
         Countly.start_event("test");
         Countly.cancel_event("gobbledygook");
@@ -56,7 +56,7 @@
 
         //initialize second instance for another app synchronously
         var Countly2 = Countly.init({
-            app_key: "YOUR_APP_KEY2", //must have different APP key
+            app_key: "TEST_APP_KEY2", //must have different APP key
             url: "https://your.domain.count.ly",
             test_mode: true
 
@@ -93,75 +93,75 @@
         // ==================================================
         //initialize third instance for another app asynchronously
         Countly.q.push(["init", {
-            app_key: "YOUR_APP_KEY3", //must have different APP key
+            app_key: "TEST_APP_KEY3", //must have different APP key
             url: "https://your.domain.count.ly",
             test_mode: true
 
         }])
-        Countly.q.push(["YOUR_APP_KEY3", "remove_consent"]);
-        Countly.q.push(["YOUR_APP_KEY3", "disable_offline_mode"]);
-        Countly.q.push(["YOUR_APP_KEY3", "add_event", { key: "test", count: 1, sum: 1, dur: 1, segmentation: { test: "test" } }]);
-        Countly.q.push(["YOUR_APP_KEY3", "start_event", "test"]);
-        Countly.q.push(["YOUR_APP_KEY3", "cancel_event", "gobbledygook"]);
-        Countly.q.push(["YOUR_APP_KEY3", "end_event", "test"]);
-        Countly.q.push(["YOUR_APP_KEY3", "report_conversion", "camp_id", "camp_user_id"]);
-        Countly.q.push(["YOUR_APP_KEY3", "recordDirectAttribution", "camp_id", "camp_user_id"]);
-        Countly.q.push(["YOUR_APP_KEY3", "user_details", { name: "name" }]);
-        Countly.q.push(["YOUR_APP_KEY3", "userData.set", "set", "set"]);
-        Countly.q.push(["YOUR_APP_KEY3", "userData.save"]);
-        Countly.q.push(["YOUR_APP_KEY3", "report_trace", { name: "name", stz: 1, type: "type" }]);
-        Countly.q.push(["YOUR_APP_KEY3", "log_error", { error: "error", stack: "stack" }]);
-        Countly.q.push(["YOUR_APP_KEY3", "add_log", "error"]);
-        Countly.q.push(["YOUR_APP_KEY3", "fetch_remote_config"]);
-        Countly.q.push(["YOUR_APP_KEY3", "enrollUserToAb"]);
-        Countly.q.push(["YOUR_APP_KEY3", "track_sessions"]);
-        Countly.q.push(["YOUR_APP_KEY3", "track_pageview"]);
-        Countly.q.push(["YOUR_APP_KEY3", "track_errors"]);
-        Countly.q.push(["YOUR_APP_KEY3", "track_clicks"]);
-        Countly.q.push(["YOUR_APP_KEY3", "track_scrolls"]);
-        Countly.q.push(["YOUR_APP_KEY3", "track_links"]);
-        Countly.q.push(["YOUR_APP_KEY3", "track_forms"]);
-        Countly.q.push(["YOUR_APP_KEY3", "collect_from_forms"]);
-        Countly.q.push(["YOUR_APP_KEY3", "collect_from_facebook"]);
-        Countly.q.push(["YOUR_APP_KEY3", "opt_in"]);
-        Countly.q.push(["YOUR_APP_KEY3", "feedback.showNPS"]);
-        Countly.q.push(["YOUR_APP_KEY3", "content.enterContentZone"]);
+        Countly.q.push(["TEST_APP_KEY3", "remove_consent"]);
+        Countly.q.push(["TEST_APP_KEY3", "disable_offline_mode"]);
+        Countly.q.push(["TEST_APP_KEY3", "add_event", { key: "test", count: 1, sum: 1, dur: 1, segmentation: { test: "test" } }]);
+        Countly.q.push(["TEST_APP_KEY3", "start_event", "test"]);
+        Countly.q.push(["TEST_APP_KEY3", "cancel_event", "gobbledygook"]);
+        Countly.q.push(["TEST_APP_KEY3", "end_event", "test"]);
+        Countly.q.push(["TEST_APP_KEY3", "report_conversion", "camp_id", "camp_user_id"]);
+        Countly.q.push(["TEST_APP_KEY3", "recordDirectAttribution", "camp_id", "camp_user_id"]);
+        Countly.q.push(["TEST_APP_KEY3", "user_details", { name: "name" }]);
+        Countly.q.push(["TEST_APP_KEY3", "userData.set", "set", "set"]);
+        Countly.q.push(["TEST_APP_KEY3", "userData.save"]);
+        Countly.q.push(["TEST_APP_KEY3", "report_trace", { name: "name", stz: 1, type: "type" }]);
+        Countly.q.push(["TEST_APP_KEY3", "log_error", { error: "error", stack: "stack" }]);
+        Countly.q.push(["TEST_APP_KEY3", "add_log", "error"]);
+        Countly.q.push(["TEST_APP_KEY3", "fetch_remote_config"]);
+        Countly.q.push(["TEST_APP_KEY3", "enrollUserToAb"]);
+        Countly.q.push(["TEST_APP_KEY3", "track_sessions"]);
+        Countly.q.push(["TEST_APP_KEY3", "track_pageview"]);
+        Countly.q.push(["TEST_APP_KEY3", "track_errors"]);
+        Countly.q.push(["TEST_APP_KEY3", "track_clicks"]);
+        Countly.q.push(["TEST_APP_KEY3", "track_scrolls"]);
+        Countly.q.push(["TEST_APP_KEY3", "track_links"]);
+        Countly.q.push(["TEST_APP_KEY3", "track_forms"]);
+        Countly.q.push(["TEST_APP_KEY3", "collect_from_forms"]);
+        Countly.q.push(["TEST_APP_KEY3", "collect_from_facebook"]);
+        Countly.q.push(["TEST_APP_KEY3", "opt_in"]);
+        Countly.q.push(["TEST_APP_KEY3", "feedback.showNPS"]);
+        Countly.q.push(["TEST_APP_KEY3", "content.enterContentZone"]);
 
         //initialize fourth instance for another app asynchronously
         Countly.q.push(["init", {
-            app_key: "YOUR_APP_KEY4", //must have different APP key
+            app_key: "TEST_APP_KEY4", //must have different APP key
             url: "https://your.domain.count.ly",
             test_mode: true
 
         }])
-        Countly.q.push(["YOUR_APP_KEY4", "remove_consent"]);
-        Countly.q.push(["YOUR_APP_KEY4", "disable_offline_mode"]);
-        Countly.q.push(["YOUR_APP_KEY4", "add_event", { key: "test", count: 1, sum: 1, dur: 1, segmentation: { test: "test" } }]);
-        Countly.q.push(["YOUR_APP_KEY4", "start_event", "test"]);
-        Countly.q.push(["YOUR_APP_KEY4", "cancel_event", "gobbledygook"]);
-        Countly.q.push(["YOUR_APP_KEY4", "end_event", "test"]);
-        Countly.q.push(["YOUR_APP_KEY4", "report_conversion", "camp_id", "camp_user_id"]);
-        Countly.q.push(["YOUR_APP_KEY4", "recordDirectAttribution", "camp_id", "camp_user_id"]);
-        Countly.q.push(["YOUR_APP_KEY4", "user_details", { name: "name" }]);
-        Countly.q.push(["YOUR_APP_KEY4", "userData.set", "set", "set"]);
-        Countly.q.push(["YOUR_APP_KEY4", "userData.save"]);
-        Countly.q.push(["YOUR_APP_KEY4", "report_trace", { name: "name", stz: 1, type: "type" }]);
-        Countly.q.push(["YOUR_APP_KEY4", "log_error", { error: "error", stack: "stack" }]);
-        Countly.q.push(["YOUR_APP_KEY4", "add_log", "error"]);
-        Countly.q.push(["YOUR_APP_KEY4", "fetch_remote_config"]);
-        Countly.q.push(["YOUR_APP_KEY4", "enrollUserToAb"]);
-        Countly.q.push(["YOUR_APP_KEY4", "track_sessions"]);
-        Countly.q.push(["YOUR_APP_KEY4", "track_pageview"]);
-        Countly.q.push(["YOUR_APP_KEY4", "track_errors"]);
-        Countly.q.push(["YOUR_APP_KEY4", "track_clicks"]);
-        Countly.q.push(["YOUR_APP_KEY4", "track_scrolls"]);
-        Countly.q.push(["YOUR_APP_KEY4", "track_links"]);
-        Countly.q.push(["YOUR_APP_KEY4", "track_forms"]);
-        Countly.q.push(["YOUR_APP_KEY4", "collect_from_forms"]);
-        Countly.q.push(["YOUR_APP_KEY4", "collect_from_facebook"]);
-        Countly.q.push(["YOUR_APP_KEY4", "opt_in"]);
-        Countly.q.push(["YOUR_APP_KEY4", "feedback.showNPS"]);
-        Countly.q.push(["YOUR_APP_KEY4", "content.enterContentZone"]);
+        Countly.q.push(["TEST_APP_KEY4", "remove_consent"]);
+        Countly.q.push(["TEST_APP_KEY4", "disable_offline_mode"]);
+        Countly.q.push(["TEST_APP_KEY4", "add_event", { key: "test", count: 1, sum: 1, dur: 1, segmentation: { test: "test" } }]);
+        Countly.q.push(["TEST_APP_KEY4", "start_event", "test"]);
+        Countly.q.push(["TEST_APP_KEY4", "cancel_event", "gobbledygook"]);
+        Countly.q.push(["TEST_APP_KEY4", "end_event", "test"]);
+        Countly.q.push(["TEST_APP_KEY4", "report_conversion", "camp_id", "camp_user_id"]);
+        Countly.q.push(["TEST_APP_KEY4", "recordDirectAttribution", "camp_id", "camp_user_id"]);
+        Countly.q.push(["TEST_APP_KEY4", "user_details", { name: "name" }]);
+        Countly.q.push(["TEST_APP_KEY4", "userData.set", "set", "set"]);
+        Countly.q.push(["TEST_APP_KEY4", "userData.save"]);
+        Countly.q.push(["TEST_APP_KEY4", "report_trace", { name: "name", stz: 1, type: "type" }]);
+        Countly.q.push(["TEST_APP_KEY4", "log_error", { error: "error", stack: "stack" }]);
+        Countly.q.push(["TEST_APP_KEY4", "add_log", "error"]);
+        Countly.q.push(["TEST_APP_KEY4", "fetch_remote_config"]);
+        Countly.q.push(["TEST_APP_KEY4", "enrollUserToAb"]);
+        Countly.q.push(["TEST_APP_KEY4", "track_sessions"]);
+        Countly.q.push(["TEST_APP_KEY4", "track_pageview"]);
+        Countly.q.push(["TEST_APP_KEY4", "track_errors"]);
+        Countly.q.push(["TEST_APP_KEY4", "track_clicks"]);
+        Countly.q.push(["TEST_APP_KEY4", "track_scrolls"]);
+        Countly.q.push(["TEST_APP_KEY4", "track_links"]);
+        Countly.q.push(["TEST_APP_KEY4", "track_forms"]);
+        Countly.q.push(["TEST_APP_KEY4", "collect_from_forms"]);
+        Countly.q.push(["TEST_APP_KEY4", "collect_from_facebook"]);
+        Countly.q.push(["TEST_APP_KEY4", "opt_in"]);
+        Countly.q.push(["TEST_APP_KEY4", "feedback.showNPS"]);
+        Countly.q.push(["TEST_APP_KEY4", "content.enterContentZone"]);
     </script>
 </head>
 </html>

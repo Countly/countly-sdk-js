@@ -1,6 +1,6 @@
 var Countly = require("../../Countly.js");
 
-const appKey = "YOUR_APP_KEY";
+const appKey = "TEST_APP_KEY";
 const sWait = 100;
 const sWait2 = 550;
 const mWait = 4000;
