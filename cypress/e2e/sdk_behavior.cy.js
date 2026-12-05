@@ -242,7 +242,7 @@ describe("SDK Behavior test", () => {
                 cy.fetch_local_request_queue().then((rq) => {
                     cy.log("Request Queue: " + JSON.stringify(rq));
                     sentReqList(1, ["server_config"]);
-                    queues(0, 2, ["events"], ["test_1", "test_2", "test_3"]); // 1+1
+                    queues(0, 1, ["events"], ["test_1", "test_2", "test_3", "test_4"]);
                 });
             });
         });
