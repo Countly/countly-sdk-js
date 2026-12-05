@@ -117,6 +117,7 @@ jobs:
         browser: [chrome, firefox, electron]
     env:
       CONFIG_FILE: ${{ matrix.suite == 'esm' && 'cypress.esm.config.js' || 'cypress.config.js' }}
+      SPEC_DIR: ${{ matrix.suite == 'esm' && 'tests/cypress-esm/e2e' || 'tests/cypress/e2e' }}
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -130,7 +131,9 @@ jobs:
           cache: npm
 
       # the specs load the built bundles from dist
+      # the Known failures step decides the job, so a failed test does not end it here
       - name: Run Cypress
+        continue-on-error: true
         uses: cypress-io/github-action@18016a55674bd02cabf197de5762a1710cb5577c # v7.4.9
         with:
           build: npm run build
@@ -147,6 +150,24 @@ jobs:
           report_individual_runs: true
           action_fail: false
           action_fail_on_inconclusive: false
+          # the check reports the counts; the Known failures step decides whether a failure is new
+          fail_on: nothing
+
+      - name: Known failures
+        if: ${{ !cancelled() }}
+        env:
+          SUITE: ${{ matrix.suite }}
+          BROWSER: ${{ matrix.browser }}
+        run: node .github/scripts/known-failures.mjs --list ".github/known-failures/$SUITE.json" --specs "$SPEC_DIR" --results results --label "$SUITE ($BROWSER)"
+
+      - name: Upload junit results
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: junit-${{ matrix.suite }}-${{ matrix.browser }}
+          path: results/*.xml
+          if-no-files-found: ignore
+          retention-days: 7
 
       - name: Upload screenshots
         if: failure()
