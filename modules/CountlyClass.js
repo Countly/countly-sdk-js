@@ -201,6 +201,7 @@ class CountlyClass {
     #requestCompressionEnabled;
     #gzipAcceptingUrl;
     #requestCompressionBlocked;
+    #rcAutoOptinTurnedOff;
     #connectionTestRunning = false;
     #standingInForAnotherUser = false;
     #lastRequestDuration;
@@ -990,7 +991,9 @@ class CountlyClass {
         this.onload = getConfig("onload", ob, []);
         this.utm = getConfig("utm", ob, { source: true, medium: true, campaign: true, term: true, content: true });
         this.ignore_prefetch = getConfig("ignore_prefetch", ob, true);
-        this.rcAutoOptinAb = getConfig("rc_automatic_optin_for_ab", ob, true);
+        var rcAutoOptinGiven = getConfig("rc_automatic_optin_for_ab", ob, undefined);
+        this.rcAutoOptinAb = !!rcAutoOptinGiven;
+        this.#rcAutoOptinTurnedOff = typeof rcAutoOptinGiven !== "undefined" && !rcAutoOptinGiven;
         this.useExplicitRcApi = getConfig("use_explicit_rc_api", ob, true);
         this.debug = getConfig("debug", ob, false);
         var logListener = getConfig("log_listener", ob, null);
@@ -1056,7 +1059,8 @@ class CountlyClass {
         // the settings in use at init decide the entry, also when an answer arrives before init ends
         this.#contentZoneEnabledAtInit = this.#SCEnableContent;
 
-        if (!this.rcAutoOptinAb && !this.useExplicitRcApi) {
+        // only an app that turned the opt-in off leaves the legacy API, on which the server always enrolls the user
+        if (this.#rcAutoOptinTurnedOff && !this.useExplicitRcApi) {
             this.#log(logLevelEnums.WARNING, "initialize, Auto opting is disabled, switching to explicit RC API");
             this.useExplicitRcApi = true;
         }
@@ -2251,6 +2255,7 @@ class CountlyClass {
         this.#gzipAcceptingUrl = null;
         this.#requestCompressionBlocked = false;
         this.rcAutoOptinAb = undefined;
+        this.#rcAutoOptinTurnedOff = false;
         this.useExplicitRcApi = undefined;
         this.remote_config = undefined;
         this.ignore_visitor = undefined;
