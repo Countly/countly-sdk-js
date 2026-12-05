@@ -146,7 +146,7 @@ declare module "countly-sdk-web" {
 
       /** Other origins the content the SDK shows may come from; the server's is always allowed. (default: []) */
       content_whitelist?: string[];
-      /** Seconds between a content zone's checks for new content, at least 15. (default: 30) */
+      /** Seconds between a content zone's checks for new content, a whole number of at least 15; other values are ignored with a warning. (default: 30) */
       content_zone_timer_interval?: number;
       /** Theme of the content the SDK shows. (default: the page's theme) */
       content_theme?: "light" | "dark" | null;

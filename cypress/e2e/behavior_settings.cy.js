@@ -696,3 +696,43 @@ describe("Drop old request time (dort)", () => {
         });
     });
 });
+
+describe("Behavior settings values", () => {
+    function initLogging(lines, options) {
+        Countly.init(Object.assign({
+            app_key: hp.appKey,
+            url: "https://example.count.ly",
+            test_mode: true,
+            test_mode_eq: true,
+            log_listener: (message, level) => lines.push(level + " " + message)
+        }, options));
+    }
+
+    it("Ignores invalid numeric settings with a warning and keeps the developer's values", () => {
+        hp.haltAndClearStorage(() => {
+            var lines = [];
+            initLogging(lines, { queue_size: 3, behavior_settings: { c: { rqs: 0, lkl: 0, scui: 2 } } });
+            for (var step = 1; step <= 5; step++) {
+                Countly.user_details({ custom: { step: step } });
+            }
+            Countly.add_event({ key: "a_key_with_some_length", count: 1 });
+            cy.wait(1000).then(() => {
+                var queues = hp.waitingQueues();
+                expect(queues.requestQ.length, "the developer's queue size").to.equal(3);
+                expect(queues.eventQ.map((e) => e.key), "the default key length").to.include("a_key_with_some_length");
+                var warnings = lines.filter((line) => line.indexOf("warning [Countly] populateServerConfig, The behavior setting") === 0);
+                expect(warnings.some((line) => line.indexOf("[rqs]") !== -1), "rqs ignored").to.equal(true);
+                expect(warnings.some((line) => line.indexOf("[lkl]") !== -1), "lkl ignored").to.equal(true);
+                expect(warnings.some((line) => line.indexOf("[scui]") !== -1), "scui of 2 hours accepted").to.equal(false);
+            });
+        });
+    });
+
+    it("Ignores a content zone interval below 15 seconds with a warning", () => {
+        hp.haltAndClearStorage(() => {
+            var lines = [];
+            initLogging(lines, { content_zone_timer_interval: 5 });
+            expect(lines.some((line) => line.indexOf("warning [Countly] initialize, content_zone_timer_interval must be") === 0)).to.equal(true);
+        });
+    });
+});

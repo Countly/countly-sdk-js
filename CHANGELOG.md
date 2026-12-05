@@ -40,6 +40,9 @@
 * Mitigated an issue where a rating or NPS score that was not a whole number in its range was rounded or moved into the range and recorded, instead of being ignored with a warning.
 * Mitigated an issue where an event recorded with a negative count kept it, instead of counting once, and a negative duration was sent as given.
 * Mitigated an issue where only one trailing `/` was removed from the server URL given at init.
+* Mitigated an issue where an SDK behavior setting with an invalid value, for example a request queue size of 0, was used as given, instead of being ignored with a warning in favor of the init option or the default.
+* Mitigated an issue where a server config update interval (`scui`) below 4 hours was raised to 4 hours.
+* Mitigated an issue where a `content_zone_timer_interval` below 15 was raised to 15 instead of being ignored with a warning.
 
 ## 26.8.1
 

@@ -18,6 +18,7 @@ import {
     prepareParams,
     prepareFormFields,
     stripTrailingSlash,
+    isWholeNumberFrom,
     createNewObjectFromProperties,
     addNewProperties,
     makeJsonSafe,
@@ -203,6 +204,7 @@ class CountlyClass {
     #gzipAcceptingUrl;
     #requestCompressionBlocked;
     #rcAutoOptinTurnedOff;
+    #developerSC;
     #connectionTestRunning = false;
     #standingInForAnotherUser = false;
     #lastRequestDuration;
@@ -326,7 +328,8 @@ class CountlyClass {
         this.#SCSizeReqQueue = getConfig("queue_size", ob, configurationDefaultValues.QUEUE_SIZE);
         this.#SCSizeEventBatch = getConfig("max_events", ob, configurationDefaultValues.MAX_EVENT_BATCH);
         this.#SCIntervalSessionUpdate = getConfig("session_update", ob, configurationDefaultValues.SESSION_UPDATE);
-        this.#SCIntervalContent = Math.max(getConfig("content_zone_timer_interval", ob, 30), 15) * 1000; // min 15 seconds
+        var contentInterval = getConfig("content_zone_timer_interval", ob, 30);
+        this.#SCIntervalContent = (isWholeNumberFrom(contentInterval, 15) ? contentInterval : 30) * 1000;
         this.#SCInterval = 4; // 4 hours
         this.#SCTrackingAll = true;
         this.#SCTrackingSession = true;
@@ -353,6 +356,12 @@ class CountlyClass {
         this.#SCBackoffRequestAge = 24; // 24 hours
         this.#SCBackoffDuration = 60; // 60 seconds
         this.#SCDropOldRequestTime = 0; // hours, 0 keeps every request
+        this.#developerSC = {
+            rqs: this.#SCSizeReqQueue, eqs: this.#SCSizeEventBatch, sui: this.#SCIntervalSessionUpdate, czi: this.#SCIntervalContent / 1000,
+            lkl: this.#SCLimitKeyLength, lvs: this.#SCLimitValueSize, lsv: this.#SCLimitSegmentationValues, lbc: this.#SCLimitBreadcrumbCount,
+            ltlpt: this.#SCLimitStackTraceLinesPerThread, ltl: this.#SCLimitStackTraceLineLength, scui: this.#SCInterval, dort: this.#SCDropOldRequestTime,
+            bom_at: this.#SCBackoffAcceptedTimeout, bom_rqp: this.#SCBackoffRQPercentage, bom_ra: this.#SCBackoffRequestAge, bom_d: this.#SCBackoffDuration
+        };
         this.#SCEventBlacklist = [];
         this.#SCEventWhitelist = [];
         this.#SCUserPropertyBlacklist = [];
@@ -811,6 +820,37 @@ class CountlyClass {
      * @private
      * @param {Object} mainCache - Server configuration response object
      */
+    /**
+     *  Reads a whole-number SDK behavior setting: a valid value is used, an invalid one is ignored with a warning and the
+     *  developer's value or the default comes back, and a missing one leaves the value in use
+     *  @param {Object} cache - the settings of the answer
+     *  @param {String} key - the setting
+     *  @param {Number} min - the lowest valid value
+     *  @param {Number} inUse - the value in use
+     *  @returns {Number} the value to use
+     */
+    #wholeNumberSetting = (cache, key, min, inUse) => {
+        if (!Object.prototype.hasOwnProperty.call(cache, key)) {
+            return inUse;
+        }
+        if (isWholeNumberFrom(cache[key], min)) {
+            return cache[key];
+        }
+        return this.#ignoredSetting(key, cache[key]);
+    };
+
+    /**
+     *  Logs an invalid SDK behavior setting and gives back the developer's value or the default
+     *  @param {String} key - the setting
+     *  @param {Varies} value - the invalid value
+     *  @returns {Number} the developer's value or the default
+     */
+    #ignoredSetting = (key, value) => {
+        this.#log(logLevelEnums.WARNING, "populateServerConfig, The behavior setting [" + key + "] has an invalid value and is ignored: [" + value + "]");
+        this.#HealthCheck.recordLogCode("w121");
+        return this.#developerSC[key];
+    };
+
     #populateServerConfig = (mainCache) => {
         if (!mainCache || typeof mainCache !== "object") {
             return;
@@ -828,18 +868,10 @@ class CountlyClass {
         if (cache.hasOwnProperty("tracking")) {
             this.#SCTrackingAll = cache.tracking;
         }
-        if (cache.hasOwnProperty("rqs")) {
-            this.#SCSizeReqQueue = cache.rqs;
-        }
-        if (cache.hasOwnProperty("eqs")) {
-            this.#SCSizeEventBatch = cache.eqs;
-        }
-        if (cache.hasOwnProperty("sui")) {
-            this.#SCIntervalSessionUpdate = cache.sui;
-        }
-        if (cache.hasOwnProperty("czi") && cache.czi > 14) {
-            this.#SCIntervalContent = cache.czi * 1000;
-        }
+        this.#SCSizeReqQueue = this.#wholeNumberSetting(cache, "rqs", 1, this.#SCSizeReqQueue);
+        this.#SCSizeEventBatch = this.#wholeNumberSetting(cache, "eqs", 1, this.#SCSizeEventBatch);
+        this.#SCIntervalSessionUpdate = this.#wholeNumberSetting(cache, "sui", 1, this.#SCIntervalSessionUpdate);
+        this.#SCIntervalContent = this.#wholeNumberSetting(cache, "czi", 15, this.#SCIntervalContent / 1000) * 1000;
         // "ecz" decides only the content zone entry at init, on the first answer of a first start, or when offline mode ends
         if (cache.hasOwnProperty("ecz")) {
             this.#SCEnableContent = cache.ecz;
@@ -864,51 +896,29 @@ class CountlyClass {
         if (cache.hasOwnProperty("cet")) {
             this.#SCTrackingEvents = cache.cet;
         }
-        if (cache.hasOwnProperty("lkl")) {
-            this.#SCLimitKeyLength = cache.lkl;
-        }
-        if (cache.hasOwnProperty("lvs")) {
-            this.#SCLimitValueSize = cache.lvs;
-        }
-        if (cache.hasOwnProperty("lsv")) {
-            this.#SCLimitSegmentationValues = cache.lsv;
-        }
-        if (cache.hasOwnProperty("lbc")) {
-            this.#SCLimitBreadcrumbCount = cache.lbc;
-        }
-        if (cache.hasOwnProperty("ltlpt")) {
-            this.#SCLimitStackTraceLinesPerThread = cache.ltlpt;
-        }
-        if (cache.hasOwnProperty("ltl")) {
-            this.#SCLimitStackTraceLineLength = cache.ltl;
-        }
-        if (cache.hasOwnProperty("scui")) {
-            this.#SCInterval = Math.max(cache.scui,4);
-        }
+        this.#SCLimitKeyLength = this.#wholeNumberSetting(cache, "lkl", 1, this.#SCLimitKeyLength);
+        this.#SCLimitValueSize = this.#wholeNumberSetting(cache, "lvs", 1, this.#SCLimitValueSize);
+        this.#SCLimitSegmentationValues = this.#wholeNumberSetting(cache, "lsv", 1, this.#SCLimitSegmentationValues);
+        this.#SCLimitBreadcrumbCount = this.#wholeNumberSetting(cache, "lbc", 1, this.#SCLimitBreadcrumbCount);
+        this.#SCLimitStackTraceLinesPerThread = this.#wholeNumberSetting(cache, "ltlpt", 1, this.#SCLimitStackTraceLinesPerThread);
+        this.#SCLimitStackTraceLineLength = this.#wholeNumberSetting(cache, "ltl", 1, this.#SCLimitStackTraceLineLength);
+        this.#SCInterval = this.#wholeNumberSetting(cache, "scui", 1, this.#SCInterval);
         if (cache.hasOwnProperty("lt")) {
             this.#SCTrackingLocation = cache.lt;
         }
-        if (cache.hasOwnProperty("dort")) {
-            this.#SCDropOldRequestTime = cache.dort;
-        }
+        this.#SCDropOldRequestTime = this.#wholeNumberSetting(cache, "dort", 0, this.#SCDropOldRequestTime);
         if (cache.hasOwnProperty("rcz")) {
             this.#SCEnableRefreshContentZone = cache.rcz;
         }
         if (cache.hasOwnProperty("bom")) {
             this.#SCBackoffMechanismEnabled = cache.bom;
         }
-        if (cache.hasOwnProperty("bom_at")) {
-            this.#SCBackoffAcceptedTimeout = cache.bom_at;
-        }
+        this.#SCBackoffAcceptedTimeout = this.#wholeNumberSetting(cache, "bom_at", 1, this.#SCBackoffAcceptedTimeout);
         if (cache.hasOwnProperty("bom_rqp")) {
-            this.#SCBackoffRQPercentage = cache.bom_rqp;
+            this.#SCBackoffRQPercentage = typeof cache.bom_rqp === "number" && cache.bom_rqp > 0 && cache.bom_rqp <= 1 ? cache.bom_rqp : this.#ignoredSetting("bom_rqp", cache.bom_rqp);
         }
-        if (cache.hasOwnProperty("bom_ra")) {
-            this.#SCBackoffRequestAge = cache.bom_ra;
-        }
-        if (cache.hasOwnProperty("bom_d")) {
-            this.#SCBackoffDuration = cache.bom_d;
-        }
+        this.#SCBackoffRequestAge = this.#wholeNumberSetting(cache, "bom_ra", 1, this.#SCBackoffRequestAge);
+        this.#SCBackoffDuration = this.#wholeNumberSetting(cache, "bom_d", 1, this.#SCBackoffDuration);
         if (cache.hasOwnProperty("eb") && Array.isArray(cache.eb)) {
             this.#SCEventBlacklist = cache.eb;
         }
@@ -1086,6 +1096,11 @@ class CountlyClass {
         if (typeof this.app_key !== "string" || !this.app_key || this.app_key === "YOUR_APP_KEY") {
             this.#log(logLevelEnums.ERROR, "initialize, The app key must be a non-empty string other than YOUR_APP_KEY, the SDK does not start:[" + this.app_key + "]");
             this.ignore_visitor = true;
+        }
+        var configuredContentInterval = getConfig("content_zone_timer_interval", ob, 30);
+        if (!isWholeNumberFrom(configuredContentInterval, 15)) {
+            this.#log(logLevelEnums.WARNING, "initialize, content_zone_timer_interval must be a whole number of at least 15 seconds, using 30 instead of:[" + configuredContentInterval + "]");
+            this.#HealthCheck.recordLogCode("w121");
         }
         if (this.#getValueFromStorage("cly_ignore")) {
             // opted out user
