@@ -34,6 +34,7 @@
 * Mitigated an issue where a request the server answered with an empty `result` was sent again.
 * Mitigated an issue where the request queue kept one request more than `queue_size`, and a queue far over a lowered limit shrank by only one request at a time.
 * Mitigated an issue where the remaining request count (`rr`) sent with a request was one too high.
+* Mitigated an issue where a rating or NPS score that was not a whole number in its range was rounded or moved into the range and recorded, instead of being ignored with a warning.
 
 ## 26.8.1
 
