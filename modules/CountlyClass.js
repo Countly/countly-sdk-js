@@ -660,9 +660,7 @@ class CountlyClass {
             if (request.begin_session) {
                 request.metrics = JSON.stringify(this.#getMetrics());
             }
-            if (this.#requestQueue.length > this.#SCSizeReqQueue) {
-                this.#requestQueue.shift();
-            }
+            this.#makeRoomForRequest();
             this.#requestQueue.push(request);
         }
         this.#saveRequestQueue();
@@ -1086,9 +1084,14 @@ class CountlyClass {
                     this.#log(logLevelEnums.ERROR, "initialize, Could not parse name: " + window.name + ", error: " + ex);
                 }
             }
-            else if (location.hash && location.hash.indexOf("this.#cly:") === 0) {
+            else if (location.hash && location.hash.indexOf("#cly:") === 0) {
                 try {
-                    this.passed_data = JSON.parse(location.hash.replace("this.#cly:", ""));
+                    var hashData = location.hash.slice(5);
+                    // browsers percent-encode the quotes of the JSON in the hash; a hash without escapes is parsed as it is
+                    if (/%[0-9A-Fa-f]{2}/.test(hashData)) {
+                        hashData = decodeURIComponent(hashData);
+                    }
+                    this.passed_data = JSON.parse(hashData);
                 }
                 catch (ex) {
                     this.#log(logLevelEnums.ERROR, "initialize, Could not parse hash: " + location.hash + ", error: " + ex);
@@ -5360,7 +5363,8 @@ class CountlyClass {
         this.#trackingScrolls = true;
 
         add_event_listener(parent, "scroll", this.#processScroll);
-        add_event_listener(parent, "beforeunload", this.#processScrollView);
+        add_event_listener(window, "beforeunload", this.#processScrollView);
+        add_event_listener(window, "pagehide", this.#processScrollView);
     };
 
     /**
@@ -8243,10 +8247,7 @@ class CountlyClass {
             return true;
         }
 
-        if (this.#requestQueue.length > this.#SCSizeReqQueue) {
-            this.#requestQueue.shift();
-        }
-
+        this.#makeRoomForRequest();
         this.#requestQueue.push(request);
         this.#saveRequestQueue();
         if (this.#isOrderSensitive(request) && !request.old_device_id) {
@@ -8519,6 +8520,25 @@ class CountlyClass {
         }
     };
 
+    /**
+     *  Makes room for one new request in a full request queue: requests older than the drop age go first, then the
+     *  oldest ones, at most 100 of the overflow plus one, so that a queue far over its limit shrinks step by step
+     */
+    #makeRoomForRequest = () => {
+        if (this.#requestQueue.length < this.#SCSizeReqQueue) {
+            return;
+        }
+        this.#dropOldRequests();
+        var overflow = this.#requestQueue.length - this.#SCSizeReqQueue;
+        if (overflow < 0) {
+            return;
+        }
+        var removals = Math.min(overflow, 100) + 1;
+        this.#requestQueue.splice(0, removals);
+        this.#log(logLevelEnums.WARNING, "makeRoomForRequest, The request queue is full, dropped the oldest [" + removals + "] request(s)");
+        this.#HealthCheck.recordLogCode("w310");
+    };
+
     #sendRequestFromQueue = (requestName, onSuccess) => {
         return new Promise((resolve) => {
             if (this.#offlineMode) {
@@ -8561,7 +8581,7 @@ class CountlyClass {
 
             this.#readyToProcess = false;
             var params = this.#requestQueue[0];
-            params.rr = this.#requestQueue.length;
+            params.rr = this.#requestQueue.length - 1;
             this.#requestOnItsWay = params;
             this.#saveRequestQueue();
             var queueEpoch = this.#queueEpoch;
@@ -9796,7 +9816,7 @@ class CountlyClass {
                 return false;
             }
 
-            return !!(parsedResponse.result);
+            return Object.prototype.hasOwnProperty.call(parsedResponse, "result");
         }
         catch (e) {
             this.#log(logLevelEnums.DEBUG, "Http response is not JSON: " + e);
@@ -10533,6 +10553,7 @@ class CountlyClass {
      */
     #listenForTabChanges = () => {
         add_event_listener(window, "onpagehide" in window ? "pagehide" : "unload", () => {
+            this.#processScrollView();
             this.#handOver();
         });
         add_event_listener(window, "pageshow", (event) => {
