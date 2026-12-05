@@ -1,6 +1,7 @@
 // TODO: click and scrolls tests but scrolls first, with html files
 
 /* eslint-disable require-jsdoc */
+var Countly = require("../../Countly.js");
 var hp = require("../support/helper");
 const clickX = 20;
 const clickY = 20;
@@ -170,6 +171,31 @@ describe("Browser heatmap tests, clicks", () => {
                 const seg = eventBatch2[0].segmentation;
                 click_check(seg, 80, 8);
             });
+        });
+    });
+});
+describe("Browser heatmap tests, page hide and overlay", () => {
+    it("Records the scroll depth when the page is hidden, as phone browsers often fire no beforeunload", () => {
+        cy.visit("./cypress/fixtures/scroll_test.html");
+        cy.scrollTo("bottom");
+        cy.window().then((win) => {
+            win.dispatchEvent(new win.PageTransitionEvent("pagehide", { persisted: false }));
+        });
+        cy.fetch_local_request_queue(hp.appKey).then((rq) => {
+            const events = rq.filter((req) => req.events).flatMap((req) => JSON.parse(req.events));
+            const scrolls = events.filter((event) => event.key === "[CLY]_action" && event.segmentation.type === "scroll");
+            expect(scrolls.length).to.equal(1);
+            cy.check_scroll_event(scrolls[0]);
+        });
+    });
+    it("Opens the heatmap overlay from the #cly: URL hash, where the browser percent-encodes the JSON", () => {
+        const overlay = { token: "token_from_hash", purpose: "heatmap", url: "https://your.domain.count.ly", app_key: hp.appKey };
+        hp.haltAndClearStorage(() => {
+            window.location.hash = "#cly:" + JSON.stringify(overlay);
+            Countly.init({ app_key: hp.appKey, url: "https://your.domain.count.ly", test_mode: true });
+            const storedToken = window.localStorage.getItem(hp.appKey + "/cly_old_token");
+            history.replaceState(null, "", window.location.pathname + window.location.search);
+            expect(storedToken).to.equal("token_from_hash");
         });
     });
 });
