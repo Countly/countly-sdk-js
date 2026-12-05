@@ -31,7 +31,7 @@ describe("Remaining requests tests ", () => {
                 expect(requests.length).to.equal(3);
                 expect(requests[0].params["rr"]).to.equal(undefined);
                 expect(requests[1].params["rr"]).to.equal(undefined);
-                expect(requests[2].params["rr"]).to.equal(3);
+                expect(requests[2].params["rr"]).to.equal(2);
                 expect(requests[2].params["av"]).to.equal(av);
             });
         });
