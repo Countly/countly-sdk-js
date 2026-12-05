@@ -136,6 +136,23 @@ declare module "countly-sdk-web" {
       utm?: { source?: boolean; medium?: boolean; campaign?: boolean; term?: boolean; content?: boolean };
       /** Other Countly addresses this site may show heatmaps from; the server's is always allowed. (default: []) */
       heatmap_whitelist?: string[];
+      /** Limits of the friction signals that track_friction records; a missing or invalid limit keeps its default. */
+      friction?: {
+        /** Clicks in a row within rage_ms that make a rage click, at least 3. (default: 4) */
+        rage_clicks?: number;
+        /** Milliseconds that rage_clicks clicks in a row must fall within, and the longest pause inside a burst. (default: 1000) */
+        rage_ms?: number;
+        /** Pixels a click may be from the first click of its burst. (default: 30) */
+        rage_px?: number;
+        /** Milliseconds a click on a control waits for the page to respond before it is a dead click. (default: 2000) */
+        dead_ms?: number;
+        /** Milliseconds after a click in which an uncaught error makes it an error click. (default: 2000) */
+        error_ms?: number;
+        /** Most events of each friction signal while the page path stays the same. (default: 10) */
+        max_per_view?: number;
+        /** Adds the first 32 characters of the clicked element's visible text as "text". (default: false) */
+        element_text?: boolean;
+      };
 
       /** Fetches remote config at init; a function is called with the values when they arrive. (default: false) */
       remote_config?: boolean | ((error: unknown, configs: Record<string, unknown>) => void);
@@ -744,6 +761,13 @@ declare module "countly-sdk-web" {
      * @param {Object} [parent] - DOM object whose children to track, by default it is document body
      */
     function track_clicks(parent?: Object): void;
+
+    /**
+     * Track friction signals on the whole page: rage clicks, dead clicks and error clicks, each recorded as a
+     * "[CLY]_action" event with the "clicks" consent. Clicks inside an element with the "cly_friction_ignore" class are
+     * left out. The "friction" init option sets the limits.
+     */
+    function track_friction(): void;
 
     /**
      * Track all scrolls on this page

@@ -478,8 +478,9 @@ function sdkClearInterval(id) {
  *  @param {HTMLElement} element - HTML element that should listen to event
  *  @param {String} type - event name or action
  *  @param {Function} listener - callback when event is fired
+ *  @param {Boolean=} capture - listen in the capture phase, before the page's own listeners
  */
-function add_event_listener(element, type, listener) {
+function add_event_listener(element, type, listener, capture) {
     if (!isBrowser) {
         return;
     }
@@ -491,7 +492,7 @@ function add_event_listener(element, type, listener) {
         return;
     }
     if (typeof element.addEventListener !== "undefined") {
-        getZoneJsOriginal(element, "addEventListener").call(element, type, listener, false);
+        getZoneJsOriginal(element, "addEventListener").call(element, type, listener, !!capture);
     }
     // for old browser use attachEvent instead
     else {
@@ -543,13 +544,14 @@ function watchHistory() {
  *  @param {HTMLElement} element - HTML element the listener was added to
  *  @param {String} type - event name or action
  *  @param {Function} listener - the listener that was added
+ *  @param {Boolean=} capture - true for a listener that was added in the capture phase
  */
-function remove_event_listener(element, type, listener) {
+function remove_event_listener(element, type, listener, capture) {
     if (!isBrowser || element === null || typeof element === "undefined") {
         return;
     }
     if (typeof element.removeEventListener !== "undefined") {
-        getZoneJsOriginal(element, "removeEventListener").call(element, type, listener, false);
+        getZoneJsOriginal(element, "removeEventListener").call(element, type, listener, !!capture);
     }
     else if (typeof element.detachEvent !== "undefined") {
         element.detachEvent("on" + type, listener);

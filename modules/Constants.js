@@ -137,6 +137,7 @@ var logLineConsent = Object.freeze({
     reportViewDuration: featureEnums.VIEWS,
     getLastView: featureEnums.VIEWS,
     track_clicks: featureEnums.CLICKS,
+    track_friction: featureEnums.CLICKS,
     track_links: featureEnums.CLICKS,
     track_scrolls: featureEnums.SCROLLS,
     processScroll: featureEnums.SCROLLS,
@@ -235,6 +236,13 @@ var configurationDefaultValues = {
     MAX_BREADCRUMB_COUNT: 100,
     MAX_STACKTRACE_LINES_PER_THREAD: 30,
     MAX_STACKTRACE_LINE_LENGTH: 200,
+    FRICTION_RAGE_CLICKS: 4,
+    FRICTION_RAGE_MS: 1000,
+    FRICTION_RAGE_PX: 30,
+    FRICTION_DEAD_MS: 2000,
+    FRICTION_ERROR_MS: 2000,
+    FRICTION_MAX_PER_VIEW: 10,
+    FRICTION_TEXT_LENGTH: 32,
 };
 
 /**
@@ -384,7 +392,7 @@ var urlParseRE = /^(((([^:\/#\?]+:)?(?:(\/\/)((?:(([^:@\/#\?]+)(?:\:([^:@\/#\?]+
  */
 var preInitQueuedFunctions = [
     "track_sessions", "track_pageview", "add_event", "user_details", "track_errors", "track_forms", "track_clicks",
-    "track_scrolls", "track_links", "recordError", "change_id", "set_id", "uploadUserProfilePicture", "add_consent",
+    "track_friction", "track_scrolls", "track_links", "recordError", "change_id", "set_id", "uploadUserProfilePicture", "add_consent",
     "remove_consent", "group_features", "opt_in", "opt_out", "begin_session", "end_session", "session_duration",
     "start_event", "end_event", "track_view", "add_log", "log_error", "report_trace", "enable_offline_mode",
     "disable_offline_mode", "attempt_to_send_stored_requests", "change_server_url", "change_app_key", "flush_queues",

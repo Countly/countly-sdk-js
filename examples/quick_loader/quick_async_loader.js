@@ -86,6 +86,7 @@
         "track_errors",
         "track_forms",
         "track_clicks",
+        "track_friction",
         "track_scrolls",
         "track_links",
         "recordError",
