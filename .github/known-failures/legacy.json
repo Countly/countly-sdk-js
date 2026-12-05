@@ -1,6 +1,1591 @@
 {
   "causes": {
-    "to-analyze": "Not analyzed yet; the note is the first line of the failure."
+    "to-analyze": "Not analyzed yet; the note is the first line of the failure.",
+    "guide-url-device-id-type": "A device ID from the page URL has the type URL_PROVIDED (3), as the SDK development guide says for browser SDKs (Device ID, getType); countly-sdk-js reports DEVELOPER_SUPPLIED (0).",
+    "guide-offline-mode-ends-session": "enableOfflineMode works like a change without merge to the placeholder ID: the session ends and consent is removed (guide, Device ID); countly-sdk-js keeps the session, so the request queue differs.",
+    "guide-halt-clears-storage": "halt deletes the stored data before it returns (guide); the countly-sdk-js tests expect a stored value to stay after it.",
+    "guide-immediate-flush": "NPS, survey and rating results ([CLY]_nps, [CLY]_survey, [CLY]_star_rating) are Immediate Flush Events and go into a request at once (guide, Events); the countly-sdk-js tests expect them in the event queue.",
+    "null-for-unset-values": "An unset UTM tag or user value reads as null; countly-sdk-js returns an empty string. The guide does not decide it.",
+    "js-log-texts": "The test expects the exact log texts of countly-sdk-js; this SDK words its log lines differently. The guide sets no message texts.",
+    "guide-remote-config": "Remote config sends oi=1 only when A/B enrollment on download is set, and never uses method=fetch_remote_config (guide, Remote Config); the countly-sdk-js tests expect both.",
+    "js-page-records": "The page footprint records in api/page are copied from countly-sdk-js; this SDK leaves a different footprint on the page.",
+    "js-internals": "The test reads countly-sdk-js internals that this SDK does not have: Countly.i[app key] fields, _internals or utils functions, or its XMLHttpRequest hook."
   },
-  "tests": []
+  "tests": [
+    {
+      "spec": "tests/cypress/e2e/automatic_view_tracking.cy.js",
+      "test": "Automatic view tracking Records no page changes when the server's behavior settings turn it off (avt) with the init option on, and takes manual views",
+      "cause": "to-analyze",
+      "note": "expected [ Array(2) ] to deeply equal [ 'manual page' ]"
+    },
+    {
+      "spec": "tests/cypress/e2e/automatic_view_tracking.cy.js",
+      "test": "Automatic view tracking Records the page once when the server's behavior settings turn it on (avt) after the page recorded its view with track_pageview",
+      "cause": "to-analyze",
+      "note": "expected [ '/app/a' ] to deeply equal [ Array(2) ]"
+    },
+    {
+      "spec": "tests/cypress/e2e/behavior_settings.cy.js",
+      "test": "Journey trigger behavior settings journey events repeated within the gap ask for content once and leave the rest to the regular sending",
+      "cause": "to-analyze",
+      "note": "the repeated events wait for the regular sending: expected 0 to equal 2"
+    },
+    {
+      "spec": "tests/cypress/e2e/bridged_utils.cy.js",
+      "test": "Bridged SDK Utilities Tests Check if SDK uses default values if SDK name and version was not overriden",
+      "cause": "to-analyze",
+      "note": "expected [ Array(4) ] to have a length of 1 but got 4"
+    },
+    {
+      "spec": "tests/cypress/e2e/bridged_utils.cy.js",
+      "test": "Bridged SDK Utilities Tests Check if we can override sdk name and version successful",
+      "cause": "to-analyze",
+      "note": "expected [ Array(4) ] to have a length of 1 but got 4"
+    },
+    {
+      "spec": "tests/cypress/e2e/change_app_key_server_url.cy.js",
+      "test": "Changing the server URL and the app key, and the queue operations a new init uses the URL and app key of its config again, and finds what was stored where it was",
+      "cause": "js-internals"
+    },
+    {
+      "spec": "tests/cypress/e2e/change_app_key_server_url.cy.js",
+      "test": "Changing the server URL and the app key, and the queue operations closes the previous app with its key, begins a session for the new app and keeps the instance on its init key",
+      "cause": "js-internals"
+    },
+    {
+      "spec": "tests/cypress/e2e/change_app_key_server_url.cy.js",
+      "test": "Changing the server URL and the app key, and the queue operations drops the remote config values of the previous app when remote config is not downloaded automatically",
+      "cause": "to-analyze",
+      "note": "expected {} to deeply equal { color: 'red' }"
+    },
+    {
+      "spec": "tests/cypress/e2e/change_app_key_server_url.cy.js",
+      "test": "Changing the server URL and the app key, and the queue operations ignores an invalid, placeholder or unchanged app key",
+      "cause": "js-internals"
+    },
+    {
+      "spec": "tests/cypress/e2e/change_app_key_server_url.cy.js",
+      "test": "Changing the server URL and the app key, and the queue operations ignores the behavior settings and remote config answers for the previous app key that arrive after the change",
+      "cause": "to-analyze",
+      "note": "expected null to equal '{}'"
+    },
+    {
+      "spec": "tests/cypress/e2e/change_app_key_server_url.cy.js",
+      "test": "Changing the server URL and the app key, and the queue operations in offline mode skips the fetches, and the queued requests wait until offline mode ends",
+      "cause": "to-analyze",
+      "note": "Timed out retrying after 5000ms: expected [ Array(2) ] to deeply equal [ Array(1) ]"
+    },
+    {
+      "spec": "tests/cypress/e2e/change_app_key_server_url.cy.js",
+      "test": "Changing the server URL and the app key, and the queue operations remove_different_app_keys_from_queue drops the queued requests of other app keys, also those left while sending failed",
+      "cause": "to-analyze",
+      "note": "expected [ Array(5) ] to deeply equal [ Array(2) ]"
+    },
+    {
+      "spec": "tests/cypress/e2e/change_app_key_server_url.cy.js",
+      "test": "Changing the server URL and the app key, and the queue operations runs the calls given to Countly.q before init in their order",
+      "cause": "to-analyze",
+      "note": "Timed out retrying after 5000ms: expected [ Array(3) ] to deeply equal [ Array(3) ]"
+    },
+    {
+      "spec": "tests/cypress/e2e/change_app_key_server_url.cy.js",
+      "test": "Changing the server URL and the app key, and the queue operations sends the queued and later requests to a new valid server URL, and ignores invalid ones",
+      "cause": "js-internals"
+    },
+    {
+      "spec": "tests/cypress/e2e/change_app_key_server_url.cy.js",
+      "test": "Changing the server URL and the app key, and the queue operations tells a new server and a new app the consent state and fetches their behavior settings and remote config",
+      "cause": "to-analyze",
+      "note": "expected [] to deeply equal [ Array(2) ]"
+    },
+    {
+      "spec": "tests/cypress/e2e/consents.cy.js",
+      "test": "Consent tests All but custom event should be sent to the queue",
+      "cause": "to-analyze",
+      "note": "expected 2 to equal 6"
+    },
+    {
+      "spec": "tests/cypress/e2e/consents.cy.js",
+      "test": "Consent tests All consents given and all events should be recorded",
+      "cause": "to-analyze",
+      "note": "expected 2 to equal 7"
+    },
+    {
+      "spec": "tests/cypress/e2e/consents.cy.js",
+      "test": "Consent tests Merge ID change should not reset consents",
+      "cause": "to-analyze",
+      "note": "expected 2 to equal 6"
+    },
+    {
+      "spec": "tests/cypress/e2e/consents.cy.js",
+      "test": "Consent tests No consent required and all events should be recorded",
+      "cause": "to-analyze",
+      "note": "expected 2 to equal 7"
+    },
+    {
+      "spec": "tests/cypress/e2e/content_proxy_path.cy.js",
+      "test": "Content link safety allows web links, contact links, app deep links and relative links",
+      "cause": "js-internals"
+    },
+    {
+      "spec": "tests/cypress/e2e/content_proxy_path.cy.js",
+      "test": "Content link safety refuses links that would run script, load a document or reach the machine",
+      "cause": "js-internals"
+    },
+    {
+      "spec": "tests/cypress/e2e/content_proxy_path.cy.js",
+      "test": "Content request size on an iPhone sends the visible area in CSS pixels and keeps the resolution metric in device pixels",
+      "cause": "js-internals"
+    },
+    {
+      "spec": "tests/cypress/e2e/content_proxy_path.cy.js",
+      "test": "parseUrlParts helper is safe for non-string input",
+      "cause": "js-internals"
+    },
+    {
+      "spec": "tests/cypress/e2e/content_proxy_path.cy.js",
+      "test": "parseUrlParts helper returns an empty path for an origin with no path",
+      "cause": "js-internals"
+    },
+    {
+      "spec": "tests/cypress/e2e/content_proxy_path.cy.js",
+      "test": "parseUrlParts helper splits an absolute URL into origin/path/query/hash",
+      "cause": "js-internals"
+    },
+    {
+      "spec": "tests/cypress/e2e/content_proxy_path.cy.js",
+      "test": "parseUrlParts helper treats a scheme-less (relative) URL as an empty origin and a full path",
+      "cause": "js-internals"
+    },
+    {
+      "spec": "tests/cypress/e2e/content_segmentation.cy.js",
+      "test": "Global content segmentation goes with every widget result the SDK records",
+      "cause": "guide-immediate-flush"
+    },
+    {
+      "spec": "tests/cypress/e2e/content_segmentation.cy.js",
+      "test": "Global content segmentation is held to the SDK's limits when it is set, and its keys come after the event's own when an event is over the limit",
+      "cause": "guide-immediate-flush"
+    },
+    {
+      "spec": "tests/cypress/e2e/content_segmentation.cy.js",
+      "test": "Global content segmentation is set and replaced with Countly.content.setGlobalContentSegmentation, and cleared with null or an empty object",
+      "cause": "guide-immediate-flush"
+    },
+    {
+      "spec": "tests/cypress/e2e/content_segmentation.cy.js",
+      "test": "Global content segmentation keeps strings, numbers, booleans and lists of those, and leaves out anything else",
+      "cause": "guide-immediate-flush"
+    },
+    {
+      "spec": "tests/cypress/e2e/content_segmentation.cy.js",
+      "test": "Global content segmentation leaves out keys the server and the widget pages use, so a dismissed widget gets no rating from it",
+      "cause": "guide-immediate-flush"
+    },
+    {
+      "spec": "tests/cypress/e2e/content_segmentation.cy.js",
+      "test": "Global content segmentation stays when the device ID changes and goes with halt",
+      "cause": "guide-immediate-flush"
+    },
+    {
+      "spec": "tests/cypress/e2e/content_theme.cy.js",
+      "test": "Theme for content and feedback widgets sends no theme at all once it is turned off with false, until it is set again",
+      "cause": "to-analyze",
+      "note": "Cannot read properties of null (reading 'getAttribute')"
+    },
+    {
+      "spec": "tests/cypress/e2e/content_theme.cy.js",
+      "test": "Theme for content and feedback widgets tells the widgets and the content the SDK opens the theme given at init",
+      "cause": "to-analyze",
+      "note": "Cannot read properties of null (reading 'getAttribute')"
+    },
+    {
+      "spec": "tests/cypress/e2e/content_triggers.cy.js",
+      "test": "Content triggers asks again for a view of any name only after 60 seconds, also on the next page",
+      "cause": "to-analyze",
+      "note": "no match on the next page inside the gap: expected 1 to equal 0"
+    },
+    {
+      "spec": "tests/cypress/e2e/content_triggers.cy.js",
+      "test": "Content triggers does not ask for content on a page that continues the session of the visit",
+      "cause": "to-analyze",
+      "note": "a new session: other | begin_session | events:[CLY]_orientation | content | content | content: expected 1 to equal -1"
+    },
+    {
+      "spec": "tests/cypress/e2e/crashes.cy.js",
+      "test": "Crashes from uncaught errors and unhandled rejections Reports an unhandled promise rejection as a non-fatal crash with the reason's stack",
+      "cause": "to-analyze",
+      "note": "expected false to equal true"
+    },
+    {
+      "spec": "tests/cypress/e2e/crashes.cy.js",
+      "test": "Crashes from uncaught errors and unhandled rejections Reports an unhandled promise rejection with a reason that is not an error as a non-fatal crash",
+      "cause": "to-analyze",
+      "note": "expected false to equal true"
+    },
+    {
+      "spec": "tests/cypress/e2e/crashes.cy.js",
+      "test": "Crashes tests  Keeps no breadcrumbs when the breadcrumb limit is 0",
+      "cause": "to-analyze",
+      "note": "expected 'first breadcrumb\\nsecond breadcrumb' to not include 'breadcrumb'"
+    },
+    {
+      "spec": "tests/cypress/e2e/device_id.cy.js",
+      "test": "Device ID init tests for event flushing Default behavior",
+      "cause": "to-analyze",
+      "note": "expected [ Array(1) ] to deeply equal []"
+    },
+    {
+      "spec": "tests/cypress/e2e/device_id.cy.js",
+      "test": "Device ID init tests for event flushing Default behavior, change_id, merge",
+      "cause": "to-analyze",
+      "note": "expected [ Array(1) ] to deeply equal []"
+    },
+    {
+      "spec": "tests/cypress/e2e/device_id.cy.js",
+      "test": "Device ID init tests for request state Clear storage behavior",
+      "cause": "to-analyze",
+      "note": "expected [] to not deeply equal []"
+    },
+    {
+      "spec": "tests/cypress/e2e/device_id.cy.js",
+      "test": "Device ID init tests for request state Default behavior, change_id, no merge",
+      "cause": "to-analyze",
+      "note": "expected 0 to equal 1"
+    },
+    {
+      "spec": "tests/cypress/e2e/device_id.cy.js",
+      "test": "Device ID init tests for session cookies Default behavior",
+      "cause": "to-analyze",
+      "note": "expected 1796449102 to equal null"
+    },
+    {
+      "spec": "tests/cypress/e2e/device_id.cy.js",
+      "test": "Device ID init tests for session cookies Default behavior, change_id, merge",
+      "cause": "to-analyze",
+      "note": "expected 1796449106 to equal null"
+    },
+    {
+      "spec": "tests/cypress/e2e/device_id_change.cy.js",
+      "test": "Device ID change details changes a device ID that came from the page link without merge, as it is reported as developer supplied",
+      "cause": "to-analyze",
+      "note": "expected 3 to equal 0"
+    },
+    {
+      "spec": "tests/cypress/e2e/device_id_change.cy.js",
+      "test": "Device ID change details fetches the SDK behavior settings again for the new ID right after a change without merge",
+      "cause": "to-analyze",
+      "note": "expected [ 'new ID', 'new ID' ] to deeply equal [ 'old ID', 'new ID' ]"
+    },
+    {
+      "spec": "tests/cypress/e2e/device_id_change.cy.js",
+      "test": "Device ID change details fetches the SDK behavior settings for a merged ID only once the merge request was sent",
+      "cause": "to-analyze",
+      "note": "expected [ Array(3) ] to deeply equal [ Array(3) ]"
+    },
+    {
+      "spec": "tests/cypress/e2e/device_id_change.cy.js",
+      "test": "Device ID change details waits also for a merge request still buffered for the client hints when another request is sent first",
+      "cause": "js-internals"
+    },
+    {
+      "spec": "tests/cypress/e2e/device_id_change.cy.js",
+      "test": "Device ID remote config sequencing refetches remote config at once after a change without merge",
+      "cause": "to-analyze",
+      "note": "expected [] to deeply equal [ 'remote config for new ID' ]"
+    },
+    {
+      "spec": "tests/cypress/e2e/device_id_init_scenarios.cy.js",
+      "test": "Device Id tests during first init 1-SDK is initialized without custom device id, without offline mode, without utm device id",
+      "cause": "guide-offline-mode-ends-session"
+    },
+    {
+      "spec": "tests/cypress/e2e/device_id_init_scenarios.cy.js",
+      "test": "Device Id tests during first init 10-SDK is initialized with no device id, not offline mode, not utm device id, but then offline",
+      "cause": "guide-offline-mode-ends-session"
+    },
+    {
+      "spec": "tests/cypress/e2e/device_id_init_scenarios.cy.js",
+      "test": "Device Id tests during first init 12-SDK is initialized with user defined device id, not offline mode, not utm device id, but then offline",
+      "cause": "guide-offline-mode-ends-session"
+    },
+    {
+      "spec": "tests/cypress/e2e/device_id_init_scenarios.cy.js",
+      "test": "Device Id tests during first init 15-SDK is initialized with no device id, no offline mode, utm device id",
+      "cause": "guide-url-device-id-type"
+    },
+    {
+      "spec": "tests/cypress/e2e/device_id_init_scenarios.cy.js",
+      "test": "Device Id tests during first init 16-SDK is initialized with no device id, no offline mode, utm device id, but then offline",
+      "cause": "guide-url-device-id-type"
+    },
+    {
+      "spec": "tests/cypress/e2e/device_id_init_scenarios.cy.js",
+      "test": "Device Id tests during first init 17-Stored ID precedence, SDK is initialized with no device id, not offline mode, no utm device id",
+      "cause": "guide-offline-mode-ends-session"
+    },
+    {
+      "spec": "tests/cypress/e2e/device_id_init_scenarios.cy.js",
+      "test": "Device Id tests during first init 18-Stored ID precedence, SDK is initialized with device id, not offline mode, no utm device id",
+      "cause": "guide-offline-mode-ends-session"
+    },
+    {
+      "spec": "tests/cypress/e2e/device_id_init_scenarios.cy.js",
+      "test": "Device Id tests during first init 19-Stored ID precedence, SDK is initialized with no device id, offline mode, no utm device id",
+      "cause": "guide-offline-mode-ends-session"
+    },
+    {
+      "spec": "tests/cypress/e2e/device_id_init_scenarios.cy.js",
+      "test": "Device Id tests during first init 2-SDK is initialized with custom device id, without offline mode, without utm device id",
+      "cause": "guide-offline-mode-ends-session"
+    },
+    {
+      "spec": "tests/cypress/e2e/device_id_init_scenarios.cy.js",
+      "test": "Device Id tests during first init 20-Stored ID precedence, SDK is initialized with no device id, no offline mode, utm device id",
+      "cause": "guide-offline-mode-ends-session"
+    },
+    {
+      "spec": "tests/cypress/e2e/device_id_init_scenarios.cy.js",
+      "test": "Device Id tests during first init 21-Stored ID precedence, SDK is initialized with device id, offline mode, no utm device id",
+      "cause": "guide-offline-mode-ends-session"
+    },
+    {
+      "spec": "tests/cypress/e2e/device_id_init_scenarios.cy.js",
+      "test": "Device Id tests during first init 22-Stored ID precedence, SDK is initialized with device id, no offline mode, utm device id",
+      "cause": "guide-offline-mode-ends-session"
+    },
+    {
+      "spec": "tests/cypress/e2e/device_id_init_scenarios.cy.js",
+      "test": "Device Id tests during first init 23-Stored ID precedence, SDK is initialized no device id, offline mode, utm device id",
+      "cause": "guide-offline-mode-ends-session"
+    },
+    {
+      "spec": "tests/cypress/e2e/device_id_init_scenarios.cy.js",
+      "test": "Device Id tests during first init 24-Stored ID precedence, SDK is initialized with device id, offline mode, utm device id",
+      "cause": "guide-offline-mode-ends-session"
+    },
+    {
+      "spec": "tests/cypress/e2e/device_id_init_scenarios.cy.js",
+      "test": "Device Id tests during first init 25-Stored temp ID precedence, SDK is initialized with no device id, not offline mode, no utm device id",
+      "cause": "guide-offline-mode-ends-session"
+    },
+    {
+      "spec": "tests/cypress/e2e/device_id_init_scenarios.cy.js",
+      "test": "Device Id tests during first init 26-Stored temp ID precedence, SDK is initialized with device id, not offline mode, no utm device id",
+      "cause": "guide-offline-mode-ends-session"
+    },
+    {
+      "spec": "tests/cypress/e2e/device_id_init_scenarios.cy.js",
+      "test": "Device Id tests during first init 27-Stored temp ID precedence, SDK is initialized with no device id, offline mode, no utm device id",
+      "cause": "guide-offline-mode-ends-session"
+    },
+    {
+      "spec": "tests/cypress/e2e/device_id_init_scenarios.cy.js",
+      "test": "Device Id tests during first init 28-Stored temp ID precedence, SDK is initialized with no device id, no offline mode, utm device id",
+      "cause": "guide-url-device-id-type"
+    },
+    {
+      "spec": "tests/cypress/e2e/device_id_init_scenarios.cy.js",
+      "test": "Device Id tests during first init 29-Stored temp ID precedence, SDK is initialized with device id, offline mode, no utm device id",
+      "cause": "guide-offline-mode-ends-session"
+    },
+    {
+      "spec": "tests/cypress/e2e/device_id_init_scenarios.cy.js",
+      "test": "Device Id tests during first init 3-SDK is initialized without custom device id, with offline mode, without utm device id",
+      "cause": "guide-offline-mode-ends-session"
+    },
+    {
+      "spec": "tests/cypress/e2e/device_id_init_scenarios.cy.js",
+      "test": "Device Id tests during first init 30-Stored temp ID precedence, SDK is initialized with device id, no offline mode, utm device id",
+      "cause": "guide-url-device-id-type"
+    },
+    {
+      "spec": "tests/cypress/e2e/device_id_init_scenarios.cy.js",
+      "test": "Device Id tests during first init 31-Stored temp ID precedence, SDK is initialized with no device id, offline mode, utm device id",
+      "cause": "guide-url-device-id-type"
+    },
+    {
+      "spec": "tests/cypress/e2e/device_id_init_scenarios.cy.js",
+      "test": "Device Id tests during first init 32-Stored temp ID precedence, SDK is initialized with device id, offline mode, utm device id",
+      "cause": "guide-url-device-id-type"
+    },
+    {
+      "spec": "tests/cypress/e2e/device_id_init_scenarios.cy.js",
+      "test": "Device Id tests during first init 33-Cleared ID precedence, SDK is initialized with no device id, not offline mode, no utm device id",
+      "cause": "guide-offline-mode-ends-session"
+    },
+    {
+      "spec": "tests/cypress/e2e/device_id_init_scenarios.cy.js",
+      "test": "Device Id tests during first init 34-Cleared ID precedence, SDK is initialized with device id, not offline mode, no utm device id",
+      "cause": "guide-offline-mode-ends-session"
+    },
+    {
+      "spec": "tests/cypress/e2e/device_id_init_scenarios.cy.js",
+      "test": "Device Id tests during first init 35-Cleared ID precedence, SDK is initialized with no device id, offline mode, no utm device id",
+      "cause": "guide-offline-mode-ends-session"
+    },
+    {
+      "spec": "tests/cypress/e2e/device_id_init_scenarios.cy.js",
+      "test": "Device Id tests during first init 36-Cleared ID precedence, SDK is initialized with no device id, no offline mode, utm device id",
+      "cause": "guide-url-device-id-type"
+    },
+    {
+      "spec": "tests/cypress/e2e/device_id_init_scenarios.cy.js",
+      "test": "Device Id tests during first init 37-Cleared ID precedence, SDK is initialized with device id, offline mode, no utm device id",
+      "cause": "guide-offline-mode-ends-session"
+    },
+    {
+      "spec": "tests/cypress/e2e/device_id_init_scenarios.cy.js",
+      "test": "Device Id tests during first init 38-Cleared ID precedence, SDK is initialized with device id, no offline mode, utm device id",
+      "cause": "guide-url-device-id-type"
+    },
+    {
+      "spec": "tests/cypress/e2e/device_id_init_scenarios.cy.js",
+      "test": "Device Id tests during first init 39-Cleared ID precedence, SDK is initialized with no device id, offline mode, utm device id",
+      "cause": "guide-url-device-id-type"
+    },
+    {
+      "spec": "tests/cypress/e2e/device_id_init_scenarios.cy.js",
+      "test": "Device Id tests during first init 4-SDK is initialized without custom device id, without offline mode, with utm device id",
+      "cause": "guide-url-device-id-type"
+    },
+    {
+      "spec": "tests/cypress/e2e/device_id_init_scenarios.cy.js",
+      "test": "Device Id tests during first init 40-Cleared ID precedence, SDK is initialized with device id, offline mode, utm device id",
+      "cause": "guide-url-device-id-type"
+    },
+    {
+      "spec": "tests/cypress/e2e/device_id_init_scenarios.cy.js",
+      "test": "Device Id tests during first init 41-Cleared temp ID precedence, SDK is initialized with no device id, not offline mode, no utm device id",
+      "cause": "guide-offline-mode-ends-session"
+    },
+    {
+      "spec": "tests/cypress/e2e/device_id_init_scenarios.cy.js",
+      "test": "Device Id tests during first init 42-Cleared temp ID precedence, SDK is initialized with device id, not offline mode, no utm device id",
+      "cause": "guide-offline-mode-ends-session"
+    },
+    {
+      "spec": "tests/cypress/e2e/device_id_init_scenarios.cy.js",
+      "test": "Device Id tests during first init 43-Cleared temp ID precedence, SDK is initialized with no device id, offline mode, no utm device id",
+      "cause": "guide-offline-mode-ends-session"
+    },
+    {
+      "spec": "tests/cypress/e2e/device_id_init_scenarios.cy.js",
+      "test": "Device Id tests during first init 44-Cleared temp ID precedence, SDK is initialized with no device id, no offline mode, utm device id",
+      "cause": "guide-url-device-id-type"
+    },
+    {
+      "spec": "tests/cypress/e2e/device_id_init_scenarios.cy.js",
+      "test": "Device Id tests during first init 45-Cleared temp ID precedence, SDK is initialized with device id, offline mode, no utm device id",
+      "cause": "guide-offline-mode-ends-session"
+    },
+    {
+      "spec": "tests/cypress/e2e/device_id_init_scenarios.cy.js",
+      "test": "Device Id tests during first init 46-Cleared temp ID precedence, SDK is initialized with device id, no offline mode, utm device id",
+      "cause": "guide-url-device-id-type"
+    },
+    {
+      "spec": "tests/cypress/e2e/device_id_init_scenarios.cy.js",
+      "test": "Device Id tests during first init 47-Cleared temp ID precedence, SDK is initialized with no device id, offline mode, utm device id",
+      "cause": "guide-url-device-id-type"
+    },
+    {
+      "spec": "tests/cypress/e2e/device_id_init_scenarios.cy.js",
+      "test": "Device Id tests during first init 48-Cleared temp ID precedence, SDK is initialized with device id, offline mode, utm device id",
+      "cause": "guide-url-device-id-type"
+    },
+    {
+      "spec": "tests/cypress/e2e/device_id_init_scenarios.cy.js",
+      "test": "Device Id tests during first init 49-Stored UUID precedence, SDK is initialized with no device id, not offline mode, no utm device id",
+      "cause": "guide-halt-clears-storage"
+    },
+    {
+      "spec": "tests/cypress/e2e/device_id_init_scenarios.cy.js",
+      "test": "Device Id tests during first init 4b-SDK is initialized with an encoded utm device id and uses it as it was before encoding",
+      "cause": "guide-url-device-id-type"
+    },
+    {
+      "spec": "tests/cypress/e2e/device_id_init_scenarios.cy.js",
+      "test": "Device Id tests during first init 4c-SDK is initialized with a utm device id that is not encoded and keeps it as it is",
+      "cause": "guide-url-device-id-type"
+    },
+    {
+      "spec": "tests/cypress/e2e/device_id_init_scenarios.cy.js",
+      "test": "Device Id tests during first init 5-SDK is initialized with custom device id, with offline mode, without utm device id",
+      "cause": "guide-offline-mode-ends-session"
+    },
+    {
+      "spec": "tests/cypress/e2e/device_id_init_scenarios.cy.js",
+      "test": "Device Id tests during first init 50-Stored UUID precedence, SDK is initialized with device id, not offline mode, no utm device id",
+      "cause": "guide-halt-clears-storage"
+    },
+    {
+      "spec": "tests/cypress/e2e/device_id_init_scenarios.cy.js",
+      "test": "Device Id tests during first init 51-Stored UUID precedence, SDK is initialized with no device id, offline mode, no utm device id",
+      "cause": "guide-halt-clears-storage"
+    },
+    {
+      "spec": "tests/cypress/e2e/device_id_init_scenarios.cy.js",
+      "test": "Device Id tests during first init 52-Stored UUID precedence, SDK is initialized with no device id, no offline mode, utm device id",
+      "cause": "guide-halt-clears-storage"
+    },
+    {
+      "spec": "tests/cypress/e2e/device_id_init_scenarios.cy.js",
+      "test": "Device Id tests during first init 53-Stored UUID precedence, SDK is initialized with device id, offline mode, no utm device id",
+      "cause": "guide-halt-clears-storage"
+    },
+    {
+      "spec": "tests/cypress/e2e/device_id_init_scenarios.cy.js",
+      "test": "Device Id tests during first init 54-Stored UUID precedence, SDK is initialized with device id, no offline mode, utm device id",
+      "cause": "guide-halt-clears-storage"
+    },
+    {
+      "spec": "tests/cypress/e2e/device_id_init_scenarios.cy.js",
+      "test": "Device Id tests during first init 55-Stored UUID precedence, SDK is initialized no device id, offline mode, utm device id",
+      "cause": "guide-halt-clears-storage"
+    },
+    {
+      "spec": "tests/cypress/e2e/device_id_init_scenarios.cy.js",
+      "test": "Device Id tests during first init 56-Stored UUID precedence, SDK is initialized with device id, offline mode, utm device id",
+      "cause": "guide-halt-clears-storage"
+    },
+    {
+      "spec": "tests/cypress/e2e/device_id_init_scenarios.cy.js",
+      "test": "Device Id tests during first init 6-SDK is initialized with custom device id, without offline mode, with utm device id",
+      "cause": "guide-url-device-id-type"
+    },
+    {
+      "spec": "tests/cypress/e2e/device_id_init_scenarios.cy.js",
+      "test": "Device Id tests during first init 60-Stored UUID precedence, SDK is initialized with no device id, no offline mode, utm device id",
+      "cause": "guide-url-device-id-type"
+    },
+    {
+      "spec": "tests/cypress/e2e/device_id_init_scenarios.cy.js",
+      "test": "Device Id tests during first init 62-Stored UUID precedence, SDK is initialized with device id, no offline mode, utm device id",
+      "cause": "guide-url-device-id-type"
+    },
+    {
+      "spec": "tests/cypress/e2e/device_id_init_scenarios.cy.js",
+      "test": "Device Id tests during first init 63-Stored UUID precedence, SDK is initialized no device id, offline mode, utm device id",
+      "cause": "guide-url-device-id-type"
+    },
+    {
+      "spec": "tests/cypress/e2e/device_id_init_scenarios.cy.js",
+      "test": "Device Id tests during first init 64-Stored UUID precedence, SDK is initialized with device id, offline mode, utm device id",
+      "cause": "guide-url-device-id-type"
+    },
+    {
+      "spec": "tests/cypress/e2e/device_id_init_scenarios.cy.js",
+      "test": "Device Id tests during first init 68-SDK is initialized without custom device id, without offline mode, with utm device id",
+      "cause": "guide-url-device-id-type"
+    },
+    {
+      "spec": "tests/cypress/e2e/device_id_init_scenarios.cy.js",
+      "test": "Device Id tests during first init 7-SDK is initialized without custom device id, with offline mode, with utm device id",
+      "cause": "guide-url-device-id-type"
+    },
+    {
+      "spec": "tests/cypress/e2e/device_id_init_scenarios.cy.js",
+      "test": "Device Id tests during first init 70-SDK is initialized with custom device id, without offline mode, with utm device id",
+      "cause": "guide-url-device-id-type"
+    },
+    {
+      "spec": "tests/cypress/e2e/device_id_init_scenarios.cy.js",
+      "test": "Device Id tests during first init 71-SDK is initialized without custom device id, with offline mode, with utm device id",
+      "cause": "guide-url-device-id-type"
+    },
+    {
+      "spec": "tests/cypress/e2e/device_id_init_scenarios.cy.js",
+      "test": "Device Id tests during first init 72-SDK is initialized with custom device id, with offline mode, with utm device id",
+      "cause": "guide-url-device-id-type"
+    },
+    {
+      "spec": "tests/cypress/e2e/device_id_init_scenarios.cy.js",
+      "test": "Device Id tests during first init 74-SDK is initialized with no device id, not offline mode, not utm device id, but then offline",
+      "cause": "guide-offline-mode-ends-session"
+    },
+    {
+      "spec": "tests/cypress/e2e/device_id_init_scenarios.cy.js",
+      "test": "Device Id tests during first init 76-SDK is initialized with user defined device id, not offline mode, not utm device id, but then offline",
+      "cause": "guide-offline-mode-ends-session"
+    },
+    {
+      "spec": "tests/cypress/e2e/device_id_init_scenarios.cy.js",
+      "test": "Device Id tests during first init 79-SDK is initialized with no device id, no offline mode, utm device id",
+      "cause": "guide-url-device-id-type"
+    },
+    {
+      "spec": "tests/cypress/e2e/device_id_init_scenarios.cy.js",
+      "test": "Device Id tests during first init 8-SDK is initialized with custom device id, with offline mode, with utm device id",
+      "cause": "guide-url-device-id-type"
+    },
+    {
+      "spec": "tests/cypress/e2e/device_id_init_scenarios.cy.js",
+      "test": "Device Id tests during first init 80-SDK is initialized with no device id, no offline mode, utm device id, but then offline",
+      "cause": "guide-url-device-id-type"
+    },
+    {
+      "spec": "tests/cypress/e2e/device_id_init_scenarios.cy.js",
+      "test": "Requests queued under a temporary device ID keep the temporary ID while the SDK stays in temporary ID mode",
+      "cause": "to-analyze",
+      "note": "expected 0 to equal 1"
+    },
+    {
+      "spec": "tests/cypress/e2e/events.cy.js",
+      "test": "Events tests  Keeps recording events after a user property with a value JSON cannot encode",
+      "cause": "to-analyze",
+      "note": "expected [ Array(1) ] to deeply equal [ Array(1) ]"
+    },
+    {
+      "spec": "tests/cypress/e2e/events.cy.js",
+      "test": "Events tests  Keeps sending events after an event with a value JSON cannot encode",
+      "cause": "to-analyze",
+      "note": "expected [ Array(4) ] to deeply equal [ 'before', 'order', 'after' ]"
+    },
+    {
+      "spec": "tests/cypress/e2e/feedback_widget_provided_url.cy.js",
+      "test": "Feedback widget platform is left out when the SDK does not know it, so the widget page uses its web default",
+      "cause": "to-analyze",
+      "note": "expected 'web' to equal null"
+    },
+    {
+      "spec": "tests/cypress/e2e/health_check.cy.js",
+      "test": "Health Check tests Counts the SDK's errors and warnings when debug printing is off",
+      "cause": "js-internals"
+    },
+    {
+      "spec": "tests/cypress/e2e/health_check.cy.js",
+      "test": "Health Check tests Does not record a failed request that got no HTTP answer",
+      "cause": "js-internals"
+    },
+    {
+      "spec": "tests/cypress/e2e/health_check.cy.js",
+      "test": "Health Check tests Does not record failed immediate requests in the health check",
+      "cause": "js-internals"
+    },
+    {
+      "spec": "tests/cypress/e2e/health_check.cy.js",
+      "test": "Health Check tests Keeps the counters for the next page while the behavior settings turn networking off",
+      "cause": "js-internals"
+    },
+    {
+      "spec": "tests/cypress/e2e/health_check.cy.js",
+      "test": "Health Check tests Keeps the counters when the health check fails",
+      "cause": "js-internals"
+    },
+    {
+      "spec": "tests/cypress/e2e/health_check.cy.js",
+      "test": "Health Check tests Keeps the warnings logged while the health check is on its way for the next health check",
+      "cause": "js-internals"
+    },
+    {
+      "spec": "tests/cypress/e2e/health_check.cy.js",
+      "test": "Health Check tests Records the status and the plain message of a failed queued request",
+      "cause": "js-internals"
+    },
+    {
+      "spec": "tests/cypress/e2e/health_check.cy.js",
+      "test": "Health Check tests Reports out of order manual session calls as w760",
+      "cause": "to-analyze",
+      "note": "expected { update: 1, end: 1, begin: 2 } to deeply equal { update: 1, end: 1, begin: 1 }"
+    },
+    {
+      "spec": "tests/cypress/e2e/health_check.cy.js",
+      "test": "Health Check tests Reports the method usage of the event, view and crash features",
+      "cause": "to-analyze",
+      "note": "expected { Object (events, views, ...) } to deeply equal { Object (events, views, ...) }"
+    },
+    {
+      "spec": "tests/cypress/e2e/health_check.cy.js",
+      "test": "Health Check tests Sends no health check with disable_health_check, and still counts",
+      "cause": "js-internals"
+    },
+    {
+      "spec": "tests/cypress/e2e/health_check.cy.js",
+      "test": "Health Check tests Sends the health check when a new session begins, once per page",
+      "cause": "to-analyze",
+      "note": "expected { 'begin:a': 2, end: 1, begin: 1 } to deeply equal { 'begin:a': 1 }"
+    },
+    {
+      "spec": "tests/cypress/e2e/health_check.cy.js",
+      "test": "Health Check tests Stores the counters when the page is hidden, for the next page",
+      "cause": "to-analyze",
+      "note": "expected '1' to equal '2'"
+    },
+    {
+      "spec": "tests/cypress/e2e/health_check.cy.js",
+      "test": "Health Check tests Takes away only what a delivered health check reported",
+      "cause": "to-analyze",
+      "note": "expected [ 2 ] to deeply equal [ 3 ]"
+    },
+    {
+      "spec": "tests/cypress/e2e/heatmaps.cy.js",
+      "test": "Browser heatmap tests, scrolls Check if scrolls are sent if page url changes, multi page",
+      "cause": "to-analyze",
+      "note": "\"undefined\" is not valid JSON"
+    },
+    {
+      "spec": "tests/cypress/e2e/integration.cy.js",
+      "test": "Integration test int, no consent, no offline_mode",
+      "cause": "to-analyze",
+      "note": "expected 15 to equal 14"
+    },
+    {
+      "spec": "tests/cypress/e2e/internal_limits.cy.js",
+      "test": "Internal limit tests  Checks if custom event limits works",
+      "cause": "to-analyze",
+      "note": "Cannot read properties of undefined (reading 'substring')"
+    },
+    {
+      "spec": "tests/cypress/e2e/internal_limits.cy.js",
+      "test": "Internal limit tests  Checks if custom property limits works",
+      "cause": "to-analyze",
+      "note": "expected 6 to equal 1"
+    },
+    {
+      "spec": "tests/cypress/e2e/internal_limits.cy.js",
+      "test": "Internal limit tests  Checks if view event limits works",
+      "cause": "to-analyze",
+      "note": "expected undefined to exist"
+    },
+    {
+      "spec": "tests/cypress/e2e/internal_limits.cy.js",
+      "test": "Internal limit tests with the limits from the SDK behavior settings Applies the breadcrumb and stack trace limits to crashes",
+      "cause": "to-analyze",
+      "note": "expected undefined to exist"
+    },
+    {
+      "spec": "tests/cypress/e2e/internal_limits.cy.js",
+      "test": "Internal limit tests with the limits from the SDK behavior settings Applies the key and value limits to custom user properties",
+      "cause": "to-analyze",
+      "note": "expected 6 to equal 1"
+    },
+    {
+      "spec": "tests/cypress/e2e/internal_limits.cy.js",
+      "test": "Internal limit tests with the limits from the SDK behavior settings Applies the key limit to view names",
+      "cause": "to-analyze",
+      "note": "expected 64 to be within 0..8"
+    },
+    {
+      "spec": "tests/cypress/e2e/internal_limits.cy.js",
+      "test": "Internal limit tests with the limits from the SDK behavior settings Applies the key, value and segmentation limits to custom events",
+      "cause": "to-analyze",
+      "note": "Cannot read properties of undefined (reading 'substring')"
+    },
+    {
+      "spec": "tests/cypress/e2e/loader.cy.js",
+      "test": "Loader Answers before the SDK file loads, loads it at init and runs the calls made before init, in order and with their time",
+      "cause": "to-analyze",
+      "note": "Timed out retrying after 4000ms: expected { Object (sdkLoaded, sameObject, ...) } to deeply equal { Object (sdkLoaded, sameObject, ...) }"
+    },
+    {
+      "spec": "tests/cypress/e2e/log_gathering.cy.js",
+      "test": "Log gathering consent drops the held lines when the server decides against gathering",
+      "cause": "to-analyze",
+      "note": "expected 23 to equal 0"
+    },
+    {
+      "spec": "tests/cypress/e2e/log_gathering.cy.js",
+      "test": "Log gathering consent gathers a method's lines under that method's consent only",
+      "cause": "to-analyze",
+      "note": "expected '[Countly] [ModuleEvents] recordEvent, recording event key:[consented_event], count:[1], sum:[], segmentation:[{}]' to include 'add_event,'"
+    },
+    {
+      "spec": "tests/cypress/e2e/log_gathering.cy.js",
+      "test": "Log gathering consent gathers nothing while consent is required and none is given",
+      "cause": "to-analyze",
+      "note": "expected false to equal true"
+    },
+    {
+      "spec": "tests/cypress/e2e/log_gathering.cy.js",
+      "test": "Log gathering delivery bounds the speculative buffer, counts the loss and reports it with the first batch",
+      "cause": "to-analyze",
+      "note": "expected { Object (enabled, decided, ...) } to have property 'enabled' of true, but got false"
+    },
+    {
+      "spec": "tests/cypress/e2e/log_gathering.cy.js",
+      "test": "Log gathering directive arms from a live directive and adopts the lines captured during init",
+      "cause": "to-analyze",
+      "note": "expected { Object (enabled, decided, ...) } to deeply equal { Object (enabled, decided, ...) }"
+    },
+    {
+      "spec": "tests/cypress/e2e/log_gathering.cy.js",
+      "test": "Log gathering directive decides against gathering when the live response carries no directive",
+      "cause": "to-analyze",
+      "note": "expected false to equal true"
+    },
+    {
+      "spec": "tests/cypress/e2e/log_gathering.cy.js",
+      "test": "Log gathering directive falls back to every level for an unusable level string and clamps a huge batch size down",
+      "cause": "to-analyze",
+      "note": "expected 100 to equal 500"
+    },
+    {
+      "spec": "tests/cypress/e2e/log_gathering.cy.js",
+      "test": "Log gathering directive gathers while debug is off",
+      "cause": "to-analyze",
+      "note": "expected false to equal true"
+    },
+    {
+      "spec": "tests/cypress/e2e/log_gathering.cy.js",
+      "test": "Log gathering directive keeps only the requested levels and clamps a tiny batch size up",
+      "cause": "to-analyze",
+      "note": "expected 'ewidv' to equal 'e'"
+    },
+    {
+      "spec": "tests/cypress/e2e/log_gathering.cy.js",
+      "test": "Log gathering directive treats an explicit off and an enable without a gather id the same way",
+      "cause": "to-analyze",
+      "note": "expected { Object (enabled, decided, ...) } to have property 'decided' of true, but got false"
+    },
+    {
+      "spec": "tests/cypress/e2e/log_gathering.cy.js",
+      "test": "Log gathering lifecycle drops everything on halt and does not capture afterwards",
+      "cause": "to-analyze",
+      "note": "Target cannot be null or undefined."
+    },
+    {
+      "spec": "tests/cypress/e2e/log_gathering.cy.js",
+      "test": "Log gathering lifecycle ignores a directive that only exists in the stored config",
+      "cause": "to-analyze",
+      "note": "expected { Object (enabled, decided, ...) } to have property 'decided' of true, but got false"
+    },
+    {
+      "spec": "tests/cypress/e2e/log_gathering.cy.js",
+      "test": "Log gathering lifecycle keeps gathering when the same id is repeated",
+      "cause": "to-analyze",
+      "note": "expected { Object (enabled, decided, ...) } to have property 'enabled' of true, but got false"
+    },
+    {
+      "spec": "tests/cypress/e2e/log_gathering.cy.js",
+      "test": "Log gathering lifecycle never mixes two gather ids: a new id drops what the old one gathered",
+      "cause": "to-analyze",
+      "note": "expected { Object (enabled, decided, ...) } to have property 'enabled' of true, but got false"
+    },
+    {
+      "spec": "tests/cypress/e2e/log_gathering.cy.js",
+      "test": "Log gathering lifecycle stops on a later live response, ships the tail with the old id and captures nothing more",
+      "cause": "to-analyze",
+      "note": "the id is kept so the tail can be attributed: expected null to equal '0123456789abcdef0123456789abcdef'"
+    },
+    {
+      "spec": "tests/cypress/e2e/log_listener.cy.js",
+      "test": "Log listener ignores a log listener that is not a function",
+      "cause": "js-log-texts"
+    },
+    {
+      "spec": "tests/cypress/e2e/log_listener.cy.js",
+      "test": "Log listener receives every log line with its level while debug is off",
+      "cause": "js-log-texts"
+    },
+    {
+      "spec": "tests/cypress/e2e/log_listener.cy.js",
+      "test": "Log listener receives the printed line without its level prefix while debug is on",
+      "cause": "js-log-texts"
+    },
+    {
+      "spec": "tests/cypress/e2e/log_listener.cy.js",
+      "test": "Log listener stops receiving log lines after halt",
+      "cause": "js-log-texts"
+    },
+    {
+      "spec": "tests/cypress/e2e/manual_widget_reporting.cy.js",
+      "test": "Feedback widget data Fetches the data of a nps widget from its widget endpoint, counting it as shown",
+      "cause": "to-analyze",
+      "note": "expected 0 to equal 1"
+    },
+    {
+      "spec": "tests/cypress/e2e/manual_widget_reporting.cy.js",
+      "test": "Feedback widget data Fetches the data of a rating widget from its widget endpoint, counting it as shown",
+      "cause": "to-analyze",
+      "note": "expected 0 to equal 1"
+    },
+    {
+      "spec": "tests/cypress/e2e/manual_widget_reporting.cy.js",
+      "test": "Feedback widget data Fetches the data of a survey widget from its widget endpoint, counting it as shown",
+      "cause": "to-analyze",
+      "note": "expected 0 to equal 1"
+    },
+    {
+      "spec": "tests/cypress/e2e/manual_widget_reporting.cy.js",
+      "test": "Feedback widget data Gives the callback an error when the widget data cannot be fetched",
+      "cause": "to-analyze",
+      "note": "expected 0 to equal 1"
+    },
+    {
+      "spec": "tests/cypress/e2e/manual_widget_reporting.cy.js",
+      "test": "Manual Rating Widget recording tests, old call  Check improper rating number in fixed",
+      "cause": "guide-immediate-flush"
+    },
+    {
+      "spec": "tests/cypress/e2e/manual_widget_reporting.cy.js",
+      "test": "Manual Rating Widget recording tests, old call  Checks if a rating object is send correctly",
+      "cause": "guide-immediate-flush"
+    },
+    {
+      "spec": "tests/cypress/e2e/manual_widget_reporting.cy.js",
+      "test": "Manual Rating Widget recording tests, old call  Checks if id and rating is enough",
+      "cause": "guide-immediate-flush"
+    },
+    {
+      "spec": "tests/cypress/e2e/manual_widget_reporting.cy.js",
+      "test": "Manual Rating widget recording tests, new call  Checks if a rating is send correctly",
+      "cause": "guide-immediate-flush"
+    },
+    {
+      "spec": "tests/cypress/e2e/manual_widget_reporting.cy.js",
+      "test": "Manual Rating widget recording tests, new call  Checks if null response would have closed flag",
+      "cause": "guide-immediate-flush"
+    },
+    {
+      "spec": "tests/cypress/e2e/manual_widget_reporting.cy.js",
+      "test": "Manual Rating widget recording tests, new call  Checks if rating would be curbed",
+      "cause": "guide-immediate-flush"
+    },
+    {
+      "spec": "tests/cypress/e2e/manual_widget_reporting.cy.js",
+      "test": "Manual nps recording tests  Checks if a nps is send correctly",
+      "cause": "guide-immediate-flush"
+    },
+    {
+      "spec": "tests/cypress/e2e/manual_widget_reporting.cy.js",
+      "test": "Manual nps recording tests  Checks if an nps score of 0 is sent",
+      "cause": "guide-immediate-flush"
+    },
+    {
+      "spec": "tests/cypress/e2e/manual_widget_reporting.cy.js",
+      "test": "Manual nps recording tests  Checks if rating would be curbed",
+      "cause": "guide-immediate-flush"
+    },
+    {
+      "spec": "tests/cypress/e2e/manual_widget_reporting.cy.js",
+      "test": "Manual survey recording tests  Checks if a survey is send correctly",
+      "cause": "guide-immediate-flush"
+    },
+    {
+      "spec": "tests/cypress/e2e/manual_widget_reporting.cy.js",
+      "test": "Manual survey recording tests  Checks if null response would have closed flag",
+      "cause": "guide-immediate-flush"
+    },
+    {
+      "spec": "tests/cypress/e2e/multi_instance.cy.js",
+      "test": "Multi instancing tests Check if request queue has the correct info",
+      "cause": "to-analyze",
+      "note": "expected undefined to deeply equal {}"
+    },
+    {
+      "spec": "tests/cypress/e2e/multi_tab.cy.js",
+      "test": "Requests that change how the server treats what follows sends a consent change right away",
+      "cause": "to-analyze",
+      "note": "expected [ 'consent', 'consent' ] to deeply equal [ 'consent' ]"
+    },
+    {
+      "spec": "tests/cypress/e2e/multi_tab.cy.js",
+      "test": "Several tabs of one site keeps its unsent requests when the same tab loads again without leaving cleanly",
+      "cause": "to-analyze",
+      "note": "expected 0 to equal 1"
+    },
+    {
+      "spec": "tests/cypress/e2e/page_footprint.cy.js",
+      "test": "Page footprint Leaves on the page what api/page/loaded.json records, in the loaded scenario",
+      "cause": "js-page-records"
+    },
+    {
+      "spec": "tests/cypress/e2e/page_footprint.cy.js",
+      "test": "Page footprint Leaves on the page what api/page/started.json records, in the started scenario",
+      "cause": "js-page-records"
+    },
+    {
+      "spec": "tests/cypress/e2e/page_footprint.cy.js",
+      "test": "Page footprint Leaves on the page what api/page/tracking.json records, in the tracking scenario",
+      "cause": "js-page-records"
+    },
+    {
+      "spec": "tests/cypress/e2e/page_footprint.cy.js",
+      "test": "Page footprint Leaves on the page what api/page/views.json records, in the views scenario",
+      "cause": "js-page-records"
+    },
+    {
+      "spec": "tests/cypress/e2e/parity_sessions_extras.cy.js",
+      "test": "Sessions extras parity cookie-branch end_session keeps the session resumable (extension, not a real end)",
+      "cause": "to-analyze",
+      "note": "expected 1 to equal 0"
+    },
+    {
+      "spec": "tests/cypress/e2e/remaining_requests.cy.js",
+      "test": "Remaining requests tests  Checks the requests for rr",
+      "cause": "to-analyze",
+      "note": "expected undefined to equal 1"
+    },
+    {
+      "spec": "tests/cypress/e2e/remote_config.cy.js",
+      "test": "Remote config request uses the current API and enrolls in A/B tests by default",
+      "cause": "guide-remote-config"
+    },
+    {
+      "spec": "tests/cypress/e2e/remote_config.cy.js",
+      "test": "Remote config request uses the current API without A/B test enrollment when automatic opt-in is off",
+      "cause": "guide-remote-config"
+    },
+    {
+      "spec": "tests/cypress/e2e/remote_config.cy.js",
+      "test": "Remote config request uses the legacy API and warns when use_explicit_rc_api is false",
+      "cause": "guide-remote-config"
+    },
+    {
+      "spec": "tests/cypress/e2e/request_backoff.cy.js",
+      "test": "Request Back-off Mechanism Tests 3_F_sc request queue percentage Delay",
+      "cause": "to-analyze",
+      "note": "expected 1 to equal 0"
+    },
+    {
+      "spec": "tests/cypress/e2e/request_backoff.cy.js",
+      "test": "Request Back-off Mechanism Tests 4_No backoff if queue is crowded Delay_FullQueue",
+      "cause": "to-analyze",
+      "note": "expected 5 to equal 4"
+    },
+    {
+      "spec": "tests/cypress/e2e/request_compression.cy.js",
+      "test": "Request compression compresses again once a new settings answer says gzip, after a refused request had stopped compression",
+      "cause": "js-internals"
+    },
+    {
+      "spec": "tests/cypress/e2e/request_compression.cy.js",
+      "test": "Request compression does not ask for gzip and sends plain bodies without enable_request_compression",
+      "cause": "js-internals"
+    },
+    {
+      "spec": "tests/cypress/e2e/request_compression.cy.js",
+      "test": "Request compression does not store the gzip answer with the behavior settings",
+      "cause": "js-internals"
+    },
+    {
+      "spec": "tests/cypress/e2e/request_compression.cy.js",
+      "test": "Request compression keeps a body plain when the request URL already has a query, where the marker could not be the only query",
+      "cause": "js-internals"
+    },
+    {
+      "spec": "tests/cypress/e2e/request_compression.cy.js",
+      "test": "Request compression keeps a body under 1 KB plain while compression is active",
+      "cause": "js-internals"
+    },
+    {
+      "spec": "tests/cypress/e2e/request_compression.cy.js",
+      "test": "Request compression sends a body of at least 1 KB gzip-compressed to the marked URL once the server says it reads gzip",
+      "cause": "js-internals"
+    },
+    {
+      "spec": "tests/cypress/e2e/request_compression.cy.js",
+      "test": "Request compression sends plain bodies after change_server_url until the new server says it reads gzip",
+      "cause": "js-internals"
+    },
+    {
+      "spec": "tests/cypress/e2e/request_compression.cy.js",
+      "test": "Request compression sends plain bodies when the settings answer has no gzip key",
+      "cause": "js-internals"
+    },
+    {
+      "spec": "tests/cypress/e2e/request_compression.cy.js",
+      "test": "Request compression sends the retry and later requests plain after a compressed request is refused",
+      "cause": "js-internals"
+    },
+    {
+      "spec": "tests/cypress/e2e/sdk_behavior.cy.js",
+      "test": "SDK Behavior Sync Disable tests disable_sdk_behavior_settings_updates with consent required - should still disable server config",
+      "cause": "to-analyze",
+      "note": "expected 2 to equal 3"
+    },
+    {
+      "spec": "tests/cypress/e2e/sdk_behavior.cy.js",
+      "test": "SDK Behavior Sync Disable tests disable_sdk_behavior_settings_updates with integration methods - no server config interference",
+      "cause": "to-analyze",
+      "note": "expected 7 to equal 8"
+    },
+    {
+      "spec": "tests/cypress/e2e/sdk_behavior.cy.js",
+      "test": "SDK Behavior Sync Disable tests disable_sdk_behavior_settings_updates with tracking disabled - should still disable server config",
+      "cause": "to-analyze",
+      "note": "expected 6 to equal 7"
+    },
+    {
+      "spec": "tests/cypress/e2e/sdk_behavior.cy.js",
+      "test": "SDK Behavior test Calls back once when a request times out",
+      "cause": "js-internals"
+    },
+    {
+      "spec": "tests/cypress/e2e/sdk_behavior.cy.js",
+      "test": "SDK Behavior test Config with both tracking and networking disabled",
+      "cause": "to-analyze",
+      "note": "expected 2 to equal 3"
+    },
+    {
+      "spec": "tests/cypress/e2e/sdk_behavior.cy.js",
+      "test": "SDK Behavior test Config with consent required true",
+      "cause": "to-analyze",
+      "note": "expected 4 to equal 5"
+    },
+    {
+      "spec": "tests/cypress/e2e/sdk_behavior.cy.js",
+      "test": "SDK Behavior test Config with tracking disabled",
+      "cause": "to-analyze",
+      "note": "expected 8 to equal 10"
+    },
+    {
+      "spec": "tests/cypress/e2e/sdk_behavior.cy.js",
+      "test": "SDK Behavior test Disabled tracking types configuration",
+      "cause": "to-analyze",
+      "note": "expected 3 to equal 2"
+    },
+    {
+      "spec": "tests/cypress/e2e/sdk_behavior.cy.js",
+      "test": "SDK Behavior test Initialization with default config and integration methods",
+      "cause": "to-analyze",
+      "note": "expected 9 to equal 10"
+    },
+    {
+      "spec": "tests/cypress/e2e/sdk_behavior.cy.js",
+      "test": "SDK Behavior test Limited queue sizes with networking disabled",
+      "cause": "to-analyze",
+      "note": "expected 1 to equal 2"
+    },
+    {
+      "spec": "tests/cypress/e2e/sdk_behavior.cy.js",
+      "test": "SDK Behavior test Reports a request it could not build instead of stalling silently",
+      "cause": "to-analyze",
+      "note": "Timed out retrying after 4000ms: expected false to equal true"
+    },
+    {
+      "spec": "tests/cypress/e2e/sdk_behavior.cy.js",
+      "test": "SDK Behavior test Sends the queued requests on the same page once networking is switched back on",
+      "cause": "to-analyze",
+      "note": "expected 0 to be above 0"
+    },
+    {
+      "spec": "tests/cypress/e2e/second_copy.cy.js",
+      "test": "A second copy of the SDK on the page Shares Countly, and a storage change from another tab is handled once",
+      "cause": "to-analyze",
+      "note": "times the storage change was handled: expected 0 to equal 1"
+    },
+    {
+      "spec": "tests/cypress/e2e/sessions.cy.js",
+      "test": "Browser session tests, manual 1 Single sessions test with manual sessions",
+      "cause": "to-analyze",
+      "note": "\"undefined\" is not valid JSON"
+    },
+    {
+      "spec": "tests/cypress/e2e/sessions.cy.js",
+      "test": "Browser session tests, manual 1, no cookie Single bounce test with manual sessions with no cookies",
+      "cause": "to-analyze",
+      "note": "\"undefined\" is not valid JSON"
+    },
+    {
+      "spec": "tests/cypress/e2e/sessions.cy.js",
+      "test": "Session tests  Records one orientation event for each resize after sessions started again on the page",
+      "cause": "to-analyze",
+      "note": "orientation events for one resize: expected 0 to equal 1"
+    },
+    {
+      "spec": "tests/cypress/e2e/storage.cy.js",
+      "test": "Cookie storage contents keeps unsent requests across a page load",
+      "cause": "to-analyze",
+      "note": "expected 0 to equal 1"
+    },
+    {
+      "spec": "tests/cypress/e2e/storage.cy.js",
+      "test": "Saved SDK behavior settings are read from cookies when storage is cookie",
+      "cause": "to-analyze",
+      "note": "events recorded while the saved settings turn tracking off: expected 1 to equal 0"
+    },
+    {
+      "spec": "tests/cypress/e2e/storage.cy.js",
+      "test": "Saved SDK behavior settings are read from the storage of the given namespace",
+      "cause": "to-analyze",
+      "note": "events recorded while the saved settings turn tracking off: expected 1 to equal 0"
+    },
+    {
+      "spec": "tests/cypress/e2e/up_order.cy.js",
+      "test": "User properties order test User data order test",
+      "cause": "to-analyze",
+      "note": "\"undefined\" is not valid JSON"
+    },
+    {
+      "spec": "tests/cypress/e2e/up_order.cy.js",
+      "test": "User properties order test User data order test, async",
+      "cause": "to-analyze",
+      "note": "\"undefined\" is not valid JSON"
+    },
+    {
+      "spec": "tests/cypress/e2e/user_details.cy.js",
+      "test": "User details tests  Checks if all custom detail recording works together",
+      "cause": "null-for-unset-values"
+    },
+    {
+      "spec": "tests/cypress/e2e/user_details.cy.js",
+      "test": "User details tests  Checks if all custom detail recording works together (early save)",
+      "cause": "to-analyze",
+      "note": "expected 2 to equal 1"
+    },
+    {
+      "spec": "tests/cypress/e2e/user_details.cy.js",
+      "test": "User details tests  Checks if custom detail recording works (increment_by, string)",
+      "cause": "to-analyze",
+      "note": "expected 0 to equal 1"
+    },
+    {
+      "spec": "tests/cypress/e2e/user_details.cy.js",
+      "test": "User details tests  Checks if custom detail recording works (max, string)",
+      "cause": "to-analyze",
+      "note": "expected 0 to equal 1"
+    },
+    {
+      "spec": "tests/cypress/e2e/user_details.cy.js",
+      "test": "User details tests  Checks if custom detail recording works (min, string)",
+      "cause": "to-analyze",
+      "note": "expected 0 to equal 1"
+    },
+    {
+      "spec": "tests/cypress/e2e/user_details.cy.js",
+      "test": "User details tests  Checks if custom detail recording works (multiply, string)",
+      "cause": "to-analyze",
+      "note": "expected 0 to equal 1"
+    },
+    {
+      "spec": "tests/cypress/e2e/user_details.cy.js",
+      "test": "User details tests  Checks if custom detail recording works (unset)",
+      "cause": "null-for-unset-values"
+    },
+    {
+      "spec": "tests/cypress/e2e/utm.cy.js",
+      "test": "UTM tests  Checks if a single custom utm tag works",
+      "cause": "null-for-unset-values"
+    },
+    {
+      "spec": "tests/cypress/e2e/utm.cy.js",
+      "test": "UTM tests  Checks if a single default utm tag works",
+      "cause": "null-for-unset-values"
+    },
+    {
+      "spec": "tests/cypress/e2e/utm.cy.js",
+      "test": "UTM tests  Checks if multi instancing works plus",
+      "cause": "null-for-unset-values"
+    },
+    {
+      "spec": "tests/cypress/e2e/utm.cy.js",
+      "test": "UTM tests  Checks if multi instancing works plus plus",
+      "cause": "null-for-unset-values"
+    },
+    {
+      "spec": "tests/cypress/e2e/utm.cy.js",
+      "test": "UTM tests  Checks if utm tag works in multi instancing",
+      "cause": "null-for-unset-values"
+    },
+    {
+      "spec": "tests/cypress/e2e/utm.cy.js",
+      "test": "UTM tests  Records encoded utm values as the visitor sees them",
+      "cause": "null-for-unset-values"
+    },
+    {
+      "spec": "tests/cypress/e2e/view_utm_referrer.cy.js",
+      "test": "View with utm and referrer tests  Checks if a single custom utm tag appears in view",
+      "cause": "null-for-unset-values"
+    },
+    {
+      "spec": "tests/cypress/e2e/view_utm_referrer.cy.js",
+      "test": "View with utm and referrer tests  Checks if a single default utm tag is at view segmentation",
+      "cause": "null-for-unset-values"
+    },
+    {
+      "spec": "tests/cypress/e2e/view_utm_referrer.cy.js",
+      "test": "View with utm and referrer tests  Checks if a single default utm tag is at view segmentation of both views",
+      "cause": "null-for-unset-values"
+    },
+    {
+      "spec": "tests/cypress/e2e/view_utm_referrer.cy.js",
+      "test": "View with utm and referrer tests  Checks if utm tag appears in segmentation in multi instancing",
+      "cause": "null-for-unset-values"
+    },
+    {
+      "spec": "tests/cypress/e2e/views.cy.js",
+      "test": "View ID tests  Checks a sequence of events and page views",
+      "cause": "to-analyze",
+      "note": "expected 3 to equal 26"
+    },
+    {
+      "spec": "tests/cypress/e2e/views.cy.js",
+      "test": "View ID tests  Checks a sequence of events and page views, with end_session, no session started",
+      "cause": "to-analyze",
+      "note": "expected 4 to equal 8"
+    },
+    {
+      "spec": "tests/cypress/e2e/views.cy.js",
+      "test": "View ID tests  Checks a sequence of events and page views, with end_session, with session started",
+      "cause": "to-analyze",
+      "note": "expected 3 to equal 9"
+    },
+    {
+      "spec": "tests/cypress/e2e/views.cy.js",
+      "test": "View ID tests  Checks a sequence of events and page views, with end_session, with session started and called after view",
+      "cause": "to-analyze",
+      "note": "expected 3 to equal 17"
+    },
+    {
+      "spec": "tests/cypress/e2e/views.cy.js",
+      "test": "View ID tests  Checks a sequence of events and page views, with events before first view",
+      "cause": "to-analyze",
+      "note": "expected 3 to equal 26"
+    },
+    {
+      "spec": "tests/cypress/e2e/web_push.cy.js",
+      "test": "Web push tests Confirms a click it already recorded again, even after push consent is withdrawn",
+      "cause": "to-analyze",
+      "note": "expected 0 to equal 1"
+    },
+    {
+      "spec": "tests/cypress/e2e/web_push.cy.js",
+      "test": "Web push tests Decodes and validates the VAPID public key",
+      "cause": "js-internals"
+    },
+    {
+      "spec": "tests/cypress/e2e/web_push.cy.js",
+      "test": "Web push tests Does not bring back merged device IDs another tab deleted when it remembers a new merge",
+      "cause": "js-internals"
+    },
+    {
+      "spec": "tests/cypress/e2e/web_push.cy.js",
+      "test": "Web push tests Does not follow merged device IDs another tab deleted for a kept click",
+      "cause": "js-internals"
+    },
+    {
+      "spec": "tests/cypress/e2e/web_push.cy.js",
+      "test": "Web push tests Goes by the stored opt-out alone where storage works, so another tab's enable lifts it",
+      "cause": "to-analyze",
+      "note": "expected 1 to equal 2"
+    },
+    {
+      "spec": "tests/cypress/e2e/web_push.cy.js",
+      "test": "Web push tests Goes by the stored record alone where storage works, so another tab's disable is not undone",
+      "cause": "to-analyze",
+      "note": "expected [ Array(1) ] to deeply equal []"
+    },
+    {
+      "spec": "tests/cypress/e2e/web_push.cy.js",
+      "test": "Web push tests Informs the push listener when a notification is received, clicked and closed",
+      "cause": "to-analyze",
+      "note": "expected [] to deeply equal [ 'received', 'clicked', 'closed' ]"
+    },
+    {
+      "spec": "tests/cypress/e2e/web_push.cy.js",
+      "test": "Web push tests Keeps no merged device IDs on the device once the next page starts afresh with clear_stored_id for someone else",
+      "cause": "to-analyze",
+      "note": "expected '[[\"b13056d5-cf64-4eb1-a8b4-e607561d49b7\",\"alice@example.com\"]]' to equal null"
+    },
+    {
+      "spec": "tests/cypress/e2e/web_push.cy.js",
+      "test": "Web push tests Keeps the token with the user when offline mode ends under the same ID",
+      "cause": "to-analyze",
+      "note": "expected 3 to equal 1"
+    },
+    {
+      "spec": "tests/cypress/e2e/web_push.cy.js",
+      "test": "Web push tests Keeps to the scope it subscribed under on a later page, also when that scope was given only to enable_push_notifications",
+      "cause": "to-analyze",
+      "note": "expected [ Array(1) ] to deeply equal [ 'http://localhost:44949/my-push/' ]"
+    },
+    {
+      "spec": "tests/cypress/e2e/web_push.cy.js",
+      "test": "Web push tests Leaves a subscription change alone with push_auto_register false once someone else logged in, and says that no token is registered for them",
+      "cause": "to-analyze",
+      "note": "expected 0 to equal 1"
+    },
+    {
+      "spec": "tests/cypress/e2e/web_push.cy.js",
+      "test": "Web push tests Leaves an old-key subscription it cannot recognise alone at the root scope",
+      "cause": "to-analyze",
+      "note": "expected 0 to equal 1"
+    },
+    {
+      "spec": "tests/cypress/e2e/web_push.cy.js",
+      "test": "Web push tests Leaves another push provider's subscription at the root scope alone, and says how to avoid sharing it",
+      "cause": "to-analyze",
+      "note": "expected 0 to equal 1"
+    },
+    {
+      "spec": "tests/cypress/e2e/web_push.cy.js",
+      "test": "Web push tests Leaves the location given to the SDK out of the request that takes the token back from the previous user",
+      "cause": "to-analyze",
+      "note": "expected [] to deeply equal [ 'web push tester' ]"
+    },
+    {
+      "spec": "tests/cypress/e2e/web_push.cy.js",
+      "test": "Web push tests Leaves the subscription another app made under its scope after it registered there, and says how to avoid that",
+      "cause": "to-analyze",
+      "note": "expected 0 to equal 1"
+    },
+    {
+      "spec": "tests/cypress/e2e/web_push.cy.js",
+      "test": "Web push tests Leaves the worker's details alone on a visit that is ignored only because it is prerendered",
+      "cause": "to-analyze",
+      "note": "expected [ Array(1) ] to deeply equal []"
+    },
+    {
+      "spec": "tests/cypress/e2e/web_push.cy.js",
+      "test": "Web push tests Looks its registration up under the scope this browser's subscription was made under before the configured one",
+      "cause": "to-analyze",
+      "note": "expected '/configured-push/' to equal 'http://localhost:44949/stored-push/'"
+    },
+    {
+      "spec": "tests/cypress/e2e/web_push.cy.js",
+      "test": "Web push tests Never registers a token without the subscription's encryption keys",
+      "cause": "js-internals"
+    },
+    {
+      "spec": "tests/cypress/e2e/web_push.cy.js",
+      "test": "Web push tests Only informs the listener about a click the worker already recorded",
+      "cause": "to-analyze",
+      "note": "expected [] to deeply equal [ 'clicked' ]"
+    },
+    {
+      "spec": "tests/cypress/e2e/web_push.cy.js",
+      "test": "Web push tests Prints log lines forwarded by the worker",
+      "cause": "to-analyze",
+      "note": "expected false to equal true"
+    },
+    {
+      "spec": "tests/cypress/e2e/web_push.cy.js",
+      "test": "Web push tests Re-registers a still valid subscription but re-subscribes after a key rotation",
+      "cause": "to-analyze",
+      "note": "expected 1 to equal 2"
+    },
+    {
+      "spec": "tests/cypress/e2e/web_push.cy.js",
+      "test": "Web push tests Records a kept click for the user who was signed in when it was made, after someone else signed in",
+      "cause": "to-analyze",
+      "note": "expected undefined to equal ''"
+    },
+    {
+      "spec": "tests/cypress/e2e/web_push.cy.js",
+      "test": "Web push tests Records a kept click once when a cookie banner grants every feature at once",
+      "cause": "to-analyze",
+      "note": "expected [ Array(2) ] to deeply equal [ Array(1) ]"
+    },
+    {
+      "spec": "tests/cypress/e2e/web_push.cy.js",
+      "test": "Web push tests Says so at INFO level when it replaces its own subscription made with another VAPID key",
+      "cause": "to-analyze",
+      "note": "expected 0 to equal 1"
+    },
+    {
+      "spec": "tests/cypress/e2e/web_push.cy.js",
+      "test": "Web push tests Says so when the silent registration gives up",
+      "cause": "to-analyze",
+      "note": "expected false to equal true"
+    },
+    {
+      "spec": "tests/cypress/e2e/web_push.cy.js",
+      "test": "Web push tests Sends the same token only once per page load without automatic session tracking, however long the page stays open",
+      "cause": "js-internals"
+    },
+    {
+      "spec": "tests/cypress/e2e/web_push.cy.js",
+      "test": "Web push tests Sends the token again with automatic session tracking when a new session begins while the page is open",
+      "cause": "to-analyze",
+      "note": "expected 1 to equal 2"
+    },
+    {
+      "spec": "tests/cypress/e2e/web_push.cy.js",
+      "test": "Web push tests Sends the token once per session with automatic session tracking, not again on a page that continues the session",
+      "cause": "to-analyze",
+      "note": "expected 1 to equal 0"
+    },
+    {
+      "spec": "tests/cypress/e2e/web_push.cy.js",
+      "test": "Web push tests Stays unsubscribed across a reload once push was disabled",
+      "cause": "to-analyze",
+      "note": "expected 2 to equal 1"
+    },
+    {
+      "spec": "tests/cypress/e2e/web_push.cy.js",
+      "test": "Web push tests Still marks later clicks as never to be recorded after an opt-out in another tab",
+      "cause": "to-analyze",
+      "note": "expected [ Array(1) ] to deeply equal [ null ]"
+    },
+    {
+      "spec": "tests/cypress/e2e/web_push.cy.js",
+      "test": "Web push tests Subscribes even when the browser cannot look for a newer version of its worker file, and says why at DEBUG level",
+      "cause": "to-analyze",
+      "note": "expected -1 to equal 0"
+    },
+    {
+      "spec": "tests/cypress/e2e/web_push.cy.js",
+      "test": "Web push tests Takes the push listener from init and keeps recording when it throws",
+      "cause": "to-analyze",
+      "note": "expected 0 to equal 2"
+    },
+    {
+      "spec": "tests/cypress/e2e/web_push.cy.js",
+      "test": "Web push tests Takes the server details back at every load of a visitor who opted out, also from a worker that does not control the page",
+      "cause": "to-analyze",
+      "note": "expected [ Array(1) ] to deeply equal [ Array(1) ]"
+    },
+    {
+      "spec": "tests/cypress/e2e/web_push.cy.js",
+      "test": "Web push tests Takes the server details back from the worker at a load the site itself starts with ignore_visitor",
+      "cause": "to-analyze",
+      "note": "expected [ Array(1) ] to deeply equal [ Array(1) ]"
+    },
+    {
+      "spec": "tests/cypress/e2e/web_push.cy.js",
+      "test": "Web push tests Takes the server details back from the worker at every load of a visitor who opted out",
+      "cause": "to-analyze",
+      "note": "expected [ Array(1) ] to deeply equal [ Array(1) ]"
+    },
+    {
+      "spec": "tests/cypress/e2e/web_push.cy.js",
+      "test": "Web push tests Takes the server details back from the worker for any true value of ignore_visitor",
+      "cause": "to-analyze",
+      "note": "expected [ Array(1) ] to deeply equal [ Array(1) ]"
+    },
+    {
+      "spec": "tests/cypress/e2e/web_push.cy.js",
+      "test": "Web push tests Takes the token away from the previous user when the next page starts afresh with clear_stored_id",
+      "cause": "to-analyze",
+      "note": "expected 0 to equal 1"
+    },
+    {
+      "spec": "tests/cypress/e2e/web_push.cy.js",
+      "test": "Web push tests Ties a click made before this page was open to no page view",
+      "cause": "to-analyze",
+      "note": "expected undefined to equal ''"
+    },
+    {
+      "spec": "tests/cypress/e2e/web_push.cy.js",
+      "test": "Web push tests Uses a supplied registration and disables through the scope it subscribed under on a later page",
+      "cause": "to-analyze",
+      "note": "expected [ Array(1) ] to deeply equal [ 'http://localhost:44949/app/' ]"
+    },
+    {
+      "spec": "tests/cypress/e2e/web_push.cy.js",
+      "test": "Web push tests Warns once per version when the service worker the site serves is another version than the SDK",
+      "cause": "to-analyze",
+      "note": "expected 0 to equal 1"
+    },
+    {
+      "spec": "tests/cypress/e2e/web_push.cy.js",
+      "test": "Web push tests Withdraws the server details from the worker when the next page starts afresh with clear_stored_id on a site that passes the key only to enable_push_notifications",
+      "cause": "to-analyze",
+      "note": "expected [] to deeply equal [ Array(1) ]"
+    },
+    {
+      "spec": "tests/cypress/e2e/web_worker_queues.cy.js",
+      "test": "Web Worker Local Queue Tests Does not record a failed immediate request for the health check",
+      "cause": "to-analyze",
+      "note": "Timed out retrying after 5000ms: `cy.wait()` timed out waiting `5000ms` for the 1st request to the route: `serverConfig`. No request ever occurred."
+    },
+    {
+      "spec": "tests/cypress/e2e/web_worker_queues.cy.js",
+      "test": "Web Worker Local Queue Tests Verify queues for all features",
+      "cause": "to-analyze",
+      "note": "expected 0 to equal 2"
+    }
+  ]
 }
