@@ -29,6 +29,12 @@
 * Mitigated an issue where a journey trigger event (`jte`) recorded while another request was on its way did not ask for content until the content zone timer, when the regular sending delivered the event first.
 * Mitigated an issue where, after `halt`, recording an event listed in the journey trigger events (`jte`) threw an error until the SDK was initialized again.
 * Mitigated an issue where two copies of the SDK on one page that share one Countly, as the script tag and a bundle do, handled each storage change from another tab twice.
+* Mitigated an issue where the heatmap overlay did not open when the dashboard passed its data in the page address (`#cly:`).
+* Mitigated an issue where the scroll depth of a page could be lost on phones, whose browsers often leave a page without `beforeunload`.
+* Mitigated an issue where a request the server answered with an empty `result` was sent again.
+* Mitigated an issue where the request queue kept one request more than `queue_size`, and a queue far over a lowered limit shrank by only one request at a time.
+* Mitigated an issue where the remaining request count (`rr`) sent with a request was one too high.
+* Mitigated an issue where a rating or NPS score that was not a whole number in its range was rounded or moved into the range and recorded, instead of being ignored with a warning.
 
 ## 26.8.1
 
