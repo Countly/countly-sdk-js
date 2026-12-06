@@ -815,12 +815,6 @@ class CountlyClass {
     }
 
     /**
-     * Populate server configuration with received settings
-     * Updates internal server configuration settings based on server response
-     * @private
-     * @param {Object} mainCache - Server configuration response object
-     */
-    /**
      *  Reads a whole-number SDK behavior setting: a valid value is used, an invalid one is ignored with a warning and the
      *  developer's value or the default comes back, and a missing one leaves the value in use
      *  @param {Object} cache - the settings of the answer
@@ -851,6 +845,12 @@ class CountlyClass {
         return this.#developerSC[key];
     };
 
+    /**
+     * Populate server configuration with received settings
+     * Updates internal server configuration settings based on server response
+     * @private
+     * @param {Object} mainCache - Server configuration response object
+     */
     #populateServerConfig = (mainCache) => {
         if (!mainCache || typeof mainCache !== "object") {
             return;
