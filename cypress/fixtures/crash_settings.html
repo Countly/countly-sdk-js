@@ -1,0 +1,24 @@
+<!-- Used in behavior settings tests: the server's acr setting decides whether the page's own errors are reported -->
+<html>
+<head>
+  <script type='module'>
+    import Countly from '../../Countly.js';
+
+    var query = new URLSearchParams(window.location.search);
+    window.localStorage.clear();
+    window.sessionStorage.clear();
+    Countly.init({
+      app_key: "TEST_APP_KEY",
+      url: "https://your.domain.count.ly",
+      test_mode: true,
+      behavior_settings: { c: { acr: query.get("acr") === "true" } }
+    });
+    if (query.get("track") === "true") {
+      Countly.track_errors();
+    }
+  </script>
+</head>
+<body>
+  <h1>Crash settings</h1>
+</body>
+</html>

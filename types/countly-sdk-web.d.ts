@@ -634,7 +634,9 @@ declare module "countly-sdk-web" {
       function pull(key: string, value: string | number): void;
 
       /**
-       * Save changes made to user's custom properties object and send them to server
+       * Save changes made to user's custom properties object and send them to server.
+       * The pending changes are also saved by themselves once there are as many as the user property cache limit of the
+       * server's behavior settings (`upcl`, default 100).
        */
       function save(): void;
     }
@@ -659,7 +661,9 @@ declare module "countly-sdk-web" {
     }): void;
 
     /**
-     * Automatically track JavaScript errors that happen on the website and report them to the server
+     * Automatically track JavaScript errors that happen on the website and report them to the server.
+     * While the server's behavior settings contain `acr`, they turn this on or off over this call: on, uncaught errors are
+     * reported also without the call; off, this call is ignored with a warning.
      * @param {Object} [segments] - additional key-value pairs you want to provide with error report, like versions of libraries used, etc.
      */
     function track_errors(segments?: Object): void;
@@ -711,7 +715,10 @@ declare module "countly-sdk-web" {
     function get_remote_config(key?: string): object;
 
     /**
-     * Track user sessions automatically, including time user spent on your website
+     * Track user sessions automatically, including time user spent on your website.
+     * While the server's behavior settings contain `ast`, they turn automatic session tracking on or off over this call:
+     * on, sessions are tracked also without the call; off, the automatic session ends, this call is ignored with a
+     * warning, and sessions follow begin_session and end_session.
      */
     function track_sessions(): void;
 
