@@ -475,7 +475,10 @@ class CountlyClass {
         }
         this.#initTimestamp = getMsTimestamp();
         if (isBrowser) {
-            add_event_listener(window, "pagehide", () => this.#HealthCheck.saveState(true));
+            add_event_listener(window, "pagehide", () => {
+                this.userData.save();
+                this.#HealthCheck.saveState(true);
+            });
             add_event_listener(document, "visibilitychange", () => {
                 if (document.visibilityState === "hidden") {
                     this.#HealthCheck.saveState(true);
@@ -570,6 +573,7 @@ class CountlyClass {
             details.custom = custom;
         }
         this.user_details(details);
+        this.userData.save();
     };
 
     /**
@@ -2976,6 +2980,8 @@ class CountlyClass {
             return;
         }
         this.#log(logLevelEnums.INFO, "enable_offline_mode, Enabling offline mode");
+        // the pending profile changes, and the events recorded before them, stay with the device ID they were made for
+        this.userData.save();
         // clear consents
         this.remove_consent_internal(Countly.features, false);
         this.#offlineMode = true;
@@ -3253,6 +3259,10 @@ class CountlyClass {
             return;
         }
         this.#announceChange(newId, DeviceIdTypeInternalEnums.DEVELOPER_SUPPLIED);
+        if (merge) {
+            // the pending profile changes go out under the ID they were made for, before the merge request
+            this.userData.save();
+        }
         if (!merge) {
             // process async queue before sending events
             this.#processAsyncQueue();
@@ -3263,6 +3273,7 @@ class CountlyClass {
             // save the previous user's pending profile changes while the ID and consents are still theirs, and never give them to the next user
             this.userData.save(true);
             this.#customData = {};
+            this.#pendingStandard = {};
             // end current session
             if (this.#endSession(null, true)) {
                 this.#HealthCheck.recordUsage("sessions", "end:a");
@@ -4807,7 +4818,9 @@ class CountlyClass {
     };
 
     /**
-    * Provide information about user
+    * Provide information about user. The details wait with the other pending user property changes and go out with
+    * userData.save or the next automatic save: the heartbeat, an event, a session request, a device ID change, the
+    * user property cache limit or leaving the page
     * @param {Object} user - Countly {@link UserDetails} object
     * @param {string=} user.name - user's full name
     * @param {string=} user.username - user's username or nickname
@@ -4822,11 +4835,6 @@ class CountlyClass {
     user_details = (user) => {
         this.#log(logLevelEnums.INFO, "user_details, Trying to add user details: ", user);
         if (this.check_consent(featureEnums.USERS)) {
-            // process async queue before sending events
-            this.#processAsyncQueue();
-            // flush events to event queue to prevent a drill issue
-            this.#sendEventsForced();
-            this.#log(logLevelEnums.INFO, "user_details, flushed the event queue");
             for (var prop in user) {
                 if (prop !=="custom") {
                     if (!this.#isUserPropertyAllowed(prop)) {
@@ -4846,11 +4854,19 @@ class CountlyClass {
             user.byear = truncateSingleValue(user.byear, this.#SCLimitValueSize , "user_details", this.#log, "w202");
             user.custom = this.#filterUserCustomProperties(user.custom);
             user.custom = truncateObject(user.custom, this.#SCLimitKeyLength, this.#SCLimitValueSize , this.#SCLimitSegmentationValues, "user_details", this.#log);
-            var props = ["name", "username", "email", "organization", "phone", "picture", "gender", "byear", "custom"];
-            this.userData.save(); // ensure user data (and events) is saved before sending user details
-            var details = createNewObjectFromProperties(user, props);
-            this.#toRequestQueue({ user_details: JSON.stringify(details) });
-            this.#handleJourneyTrigger(contentTriggerKeys.USER_PROPERTIES, null, null, this.#sentUserProperties(details));
+            var props = ["name", "username", "email", "organization", "phone", "picture", "gender", "byear"];
+            for (var i = 0; i < props.length; i++) {
+                if (typeof user[props[i]] !== "undefined") {
+                    this.#pendingStandard[props[i]] = user[props[i]];
+                }
+            }
+            for (var customKey in user.custom) {
+                if (Object.prototype.hasOwnProperty.call(user.custom, customKey)) {
+                    this.#queueCustomValue(customKey, user.custom[customKey]);
+                }
+            }
+            this.#log(logLevelEnums.INFO, "user_details, The user details wait for userData.save or the next automatic save");
+            this.#saveFullUserPropertyCache();
         }
     };
 
@@ -4867,6 +4883,7 @@ class CountlyClass {
     *  - addToSet, creates an array property, if property does not exist, and adds unique value to array, only if it does not yet exist in array
     ************************* */
     #customData = {};
+    #pendingStandard = {};
     #change_custom_property = (key, value, mod) => {
         if (this.check_consent(featureEnums.USERS)) {
             if (!this.#isUserPropertyAllowed(key)) {
@@ -4878,28 +4895,105 @@ class CountlyClass {
                 return;
             }
             value = safeValue;
-            if (!this.#customData[key]) {
-                this.#customData[key] = {};
-            }
-            if (mod === "$push" || mod === "$pull" || mod === "$addToSet") {
-                if (!this.#customData[key][mod]) {
-                    this.#customData[key][mod] = [];
+            var pending = this.#customData[key];
+            if (typeof pending !== "undefined") {
+                if (this.#pendingModifier(pending) === mod && this.#combineModifier(pending, mod, value)) {
+                    return;
                 }
-                this.#customData[key][mod].push(value);
+                this.#log(logLevelEnums.DEBUG, "[userData] change_custom_property, [" + key + "] has a different pending change, saving the pending changes first");
+                this.userData.save();
             }
-            else {
-                this.#customData[key][mod] = value;
-            }
+            this.#customData[key] = {};
+            this.#customData[key][mod] = mod === "$push" || mod === "$pull" || mod === "$addToSet" ? [value] : value;
             this.#saveFullUserPropertyCache();
         }
     };
 
     /**
-     * Saves the pending changes of the user's custom properties once there are as many as the user property cache limit
-     * ("upcl") allows, without waiting for userData.save
+     * The modifier of a pending custom property change, such as "$inc", or null for a plain value
+     * @param {Varies} pending - the pending change of a key
+     * @returns {String|null} the modifier
+     */
+    #pendingModifier = (pending) => {
+        if (pending && typeof pending === "object" && !Array.isArray(pending)) {
+            var keys = Object.keys(pending);
+            if (keys.length === 1 && keys[0].charAt(0) === "$") {
+                return keys[0];
+            }
+        }
+        return null;
+    };
+
+    /**
+     * Combines a modifier with the pending change of the same modifier: increments add up, multiplications multiply,
+     * $max keeps the highest value and $min the lowest, $setOnce keeps the first value, and $push, $addToSet and $pull
+     * collect the values in call order
+     * @param {Object} pending - the pending change, changed in place
+     * @param {String} mod - the modifier
+     * @param {Varies} value - the new value
+     * @returns {Boolean} false when the values can not be combined, so the pending change is saved first
+     */
+    #combineModifier = (pending, mod, value) => {
+        var current = pending[mod];
+        if (mod === "$push" || mod === "$pull" || mod === "$addToSet") {
+            if (!Array.isArray(current)) {
+                return false;
+            }
+            current.push(value);
+            return true;
+        }
+        if (mod === "$setOnce") {
+            return true;
+        }
+        if (typeof current !== "number" || typeof value !== "number") {
+            return false;
+        }
+        if (mod === "$inc") {
+            pending[mod] = current + value;
+        }
+        else if (mod === "$mul") {
+            pending[mod] = current * value;
+        }
+        else if (mod === "$max") {
+            pending[mod] = Math.max(current, value);
+        }
+        else if (mod === "$min") {
+            pending[mod] = Math.min(current, value);
+        }
+        else {
+            return false;
+        }
+        return true;
+    };
+
+    /**
+     * Queues a value for a custom property, as userData.set does: it replaces a pending value of the key, and a pending
+     * modifier of the key is saved first, as the server takes one change per property in a request
+     * @param {String} key - the custom property
+     * @param {Varies} value - the value
+     */
+    #queueCustomValue = (key, value) => {
+        var pending = this.#customData[key];
+        if (typeof pending !== "undefined" && this.#pendingModifier(pending) !== null) {
+            this.userData.save();
+        }
+        this.#customData[key] = value;
+    };
+
+    /**
+     * Whether user details or custom property changes wait to be saved
+     * @returns {Boolean} true when there are pending changes
+     */
+    #hasPendingUserChanges = () => {
+        return Object.keys(this.#customData).length > 0 || Object.keys(this.#pendingStandard).length > 0;
+    };
+
+    /**
+     * Saves the pending user details and custom property changes once there are as many as the user property cache
+     * limit ("upcl") allows, without waiting for userData.save
      */
     #saveFullUserPropertyCache = () => {
-        if (Object.keys(this.#customData).length >= this.#SCUserPropertyCacheLimit) {
+        if (Object.keys(this.#customData).length + Object.keys(this.#pendingStandard).length >= this.#SCUserPropertyCacheLimit) {
             this.#log(logLevelEnums.DEBUG, "[userData] The pending user property changes reached the cache limit (upcl) of [" + this.#SCUserPropertyCacheLimit + "], saving them");
             this.userData.save();
         }
@@ -4939,7 +5033,7 @@ class CountlyClass {
                 this.#log(logLevelEnums.DEBUG, "[userData] set, User property filtered by behavior settings: [" + key + "]");
                 return;
             }
-            this.#customData[key] = value;
+            this.#queueCustomValue(key, value);
             this.#saveFullUserPropertyCache();
         },
         /**
@@ -4953,7 +5047,7 @@ class CountlyClass {
                 this.#log(logLevelEnums.DEBUG, "[userData] unset, User property filtered by behavior settings: [" + key + "]");
                 return;
             }
-            this.#customData[key] = "";
+            this.#queueCustomValue(key, "");
             this.#saveFullUserPropertyCache();
         },
         /**
@@ -5074,7 +5168,7 @@ class CountlyClass {
         * */
         save: (forEvents) => {
             this.#log(logLevelEnums.INFO, "[userData] save, Saving changes to user's custom property. forEvents:[" + forEvents + "]");
-            if (!this.check_consent(featureEnums.USERS) || Object.keys(this.#customData).length === 0) { 
+            if (!this.check_consent(featureEnums.USERS) || !this.#hasPendingUserChanges()) {
                 return;
             }
 
@@ -5088,19 +5182,23 @@ class CountlyClass {
                 finally {
                     this.#isProcessingAsyncFromUserDataSave = false;
                 }
-
-                // flush events to request queue
-                this.#sendEventsForced();
             }
+            // the events recorded before the profile changes go out before them
+            this.#sendEventsForced();
 
-            this.#customData = this.#filterUserCustomProperties(this.#customData);
-            if (Object.keys(this.#customData).length === 0) {
+            var custom = this.#filterUserCustomProperties(this.#customData);
+            var details = this.#pendingStandard;
+            this.#customData = {};
+            this.#pendingStandard = {};
+            if (Object.keys(custom).length) {
+                details.custom = custom;
+            }
+            if (Object.keys(details).length === 0) {
                 return;
             }
-            this.#log(logLevelEnums.INFO, "[userData] save, will send the following custom data to server: [" + JSON.stringify(this.#customData) + "]");
-            var sentProperties = this.#sentUserProperties({ custom: this.#customData });
-            this.#toRequestQueue({ user_details: JSON.stringify({ custom: this.#customData }) });
-            this.#customData = {};
+            this.#log(logLevelEnums.INFO, "[userData] save, will send the following user details to server: [" + JSON.stringify(details) + "]");
+            var sentProperties = this.#sentUserProperties(details);
+            this.#toRequestQueue({ user_details: JSON.stringify(details) });
             this.#handleJourneyTrigger(contentTriggerKeys.USER_PROPERTIES, null, null, sentProperties);
         }
     };
@@ -8661,6 +8759,11 @@ class CountlyClass {
 
         this.#HealthCheck.saveState(false);
 
+        // the heartbeat saves the pending profile changes, after the events recorded before them
+        if (this.#hasPendingUserChanges()) {
+            this.userData.save();
+        }
+
         // process event queue
         if (this.#eventQueue.length > 0 && !this.test_mode_eq) {
             if (this.#eventQueue.length <= this.#SCSizeEventBatch) {
@@ -10935,6 +11038,7 @@ class CountlyClass {
     #listenForTabChanges = () => {
         add_event_listener(window, "onpagehide" in window ? "pagehide" : "unload", () => {
             this.#processScrollView();
+            this.userData.save();
             this.#handOver();
         });
         add_event_listener(window, "pageshow", (event) => {

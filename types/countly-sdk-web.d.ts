@@ -555,7 +555,9 @@ declare module "countly-sdk-web" {
     ): void;
 
     /**
-     * Provide information about user
+     * Provide information about user. The details wait with the other pending user property changes and go out with
+     * userData.save or the next automatic save: the heartbeat, an event, a session request, a device ID change, the
+     * user property cache limit or leaving the page.
      * @param {Object} user - Countly {@link UserDetails} object
      * @param {string} [user.name] - user's full name
      * @param {string} [user.username] - user's username or nickname
@@ -662,9 +664,11 @@ declare module "countly-sdk-web" {
       function pull(key: string, value: string | number): void;
 
       /**
-       * Save changes made to user's custom properties object and send them to server.
-       * The pending changes are also saved by themselves once there are as many as the user property cache limit of the
-       * server's behavior settings (`upcl`, default 100).
+       * Save changes made to user's custom properties object and the pending user_details, and send them to server in
+       * one request. The SDK also saves them by itself: on its heartbeat, before an event or a session request, before a
+       * device ID change, when the page is left, and once there are as many as the user property cache limit of the
+       * server's behavior settings (`upcl`, default 100). The same modifier called again for a key is combined, and a
+       * different change for a key with a pending one saves the pending changes first.
        */
       function save(): void;
     }

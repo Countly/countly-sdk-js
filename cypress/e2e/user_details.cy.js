@@ -408,7 +408,7 @@ describe("User details tests ", () => {
             });
         });
     });
-    it("Checks if all custom detail recording works together (early save)", () => {
+    it("Checks if all custom detail recording works together (early save, the rest on the heartbeat)", () => {
         hp.haltAndClearStorage(() => {
             initMain();
             Countly.userData.set("key", "value");
@@ -423,20 +423,21 @@ describe("User details tests ", () => {
             Countly.userData.push("key9", 6);
             Countly.userData.push_unique("key10", 7);
             Countly.userData.pull("key11", 8);
-            hp.waitFunction(hp.getTimestampMs(), 300, 100, () => {
+            cy.wait(1500).then(() => {
                 cy.fetch_local_request_queue().then((rq) => {
-                    expect(rq.length).to.equal(1);
+                    expect(rq.length).to.equal(2);
                     const custom = JSON.parse(rq[0].user_details).custom;
                     expect(Object.keys(custom).length).to.equal(4);
                     expect(custom.key).to.equal("value");
                     expect(custom.key2).to.equal("");
                     expect(custom.key3).to.eql({ $setOnce: 1 });
                     expect(custom.key4).to.eql({ $inc: 1 });
+                    expect(Object.keys(JSON.parse(rq[1].user_details).custom), "the rest, saved on the heartbeat").to.deep.equal(["key5", "key6", "key7", "key8", "key9", "key10", "key11"]);
                 });
             });
         });
     });
-    it("Checks if all custom detail recording wont works without save", () => {
+    it("Sends custom detail changes on the heartbeat without save", () => {
         hp.haltAndClearStorage(() => {
             initMain();
             Countly.userData.set("key", "value");
@@ -450,12 +451,15 @@ describe("User details tests ", () => {
             Countly.userData.push("key9", 6);
             Countly.userData.push_unique("key10", 7);
             Countly.userData.pull("key11", 8);
-            cy.fetch_local_request_queue().then((rq) => {
-                expect(rq.length).to.equal(0);
+            cy.wait(1500).then(() => {
+                cy.fetch_local_request_queue().then((rq) => {
+                    expect(rq.length).to.equal(1);
+                    expect(Object.keys(JSON.parse(rq[0].user_details).custom).length).to.equal(11);
+                });
             });
         });
     });
-    it("Checks all custom detail recording, event flush (with save)", () => {
+    it("Checks all custom detail recording, event flush (on the heartbeat)", () => {
         hp.haltAndClearStorage(() => {
             initMain();
             Countly.add_event(eventObj);
@@ -465,12 +469,15 @@ describe("User details tests ", () => {
             });
             cy.wait(300).then(() => {
                 Countly.userData.set("key", "value");
+            });
+            cy.wait(1500).then(() => {
                 cy.fetch_local_request_queue().then((rq) => {
-                    expect(rq.length).to.equal(0);
+                    expect(rq.length).to.equal(2);
+                    cy.check_event(JSON.parse(rq[0].events)[0], eventObj, undefined, false);
+                    expect(JSON.parse(rq[1].user_details).custom.key, "the profile change after the event").to.equal("value");
                 });
-                cy.fetch_local_event_queue().then((eq) => { // event should be in event queue
-                    expect(eq.length).to.equal(1);
-                    cy.check_event(eq[0], eventObj, undefined, false);
+                cy.fetch_local_event_queue().then((eq) => {
+                    expect(eq.length).to.equal(0);
                 });
             });
         });
