@@ -89,6 +89,11 @@ declare module "countly-sdk-web" {
       force_post?: boolean;
       /** HTTP headers to add to every request. (default: {}) */
       headers?: Record<string, string>;
+      /**
+       * Seconds the SDK waits for the server's answer before it counts the request as failed and tries it again later;
+       * a whole number of at least 1. (default: 30)
+       */
+      request_timeout_duration?: number;
       /** The most requests the SDK keeps while it cannot send them; the oldest ones go first. (default: 1000) */
       queue_size?: number;
       /** The most events the SDK sends in one request. (default: 100) */
