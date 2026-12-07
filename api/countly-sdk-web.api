@@ -132,6 +132,7 @@ user_details
 "countly-sdk-web".Countly.InitConfig.disable_auto_content_triggers: disable_auto_content_triggers?: boolean;
 "countly-sdk-web".Countly.InitConfig.disable_backoff_mechanism: disable_backoff_mechanism?: boolean;
 "countly-sdk-web".Countly.InitConfig.disable_health_check: disable_health_check?: boolean;
+"countly-sdk-web".Countly.InitConfig.disable_location: disable_location?: boolean;
 "countly-sdk-web".Countly.InitConfig.disable_sdk_behavior_settings_updates: disable_sdk_behavior_settings_updates?: boolean;
 "countly-sdk-web".Countly.InitConfig.enable_automatic_view_tracking: enable_automatic_view_tracking?: boolean;
 "countly-sdk-web".Countly.InitConfig.enable_orientation_tracking: enable_orientation_tracking?: boolean;
@@ -153,6 +154,7 @@ user_details
 "countly-sdk-web".Countly.InitConfig.inactivity_time: inactivity_time?: number;
 "countly-sdk-web".Countly.InitConfig.interval: interval?: number;
 "countly-sdk-web".Countly.InitConfig.ip_address: ip_address?: string | null;
+"countly-sdk-web".Countly.InitConfig.location: location?: string | null;
 "countly-sdk-web".Countly.InitConfig.log_listener: log_listener?: ((message: string, level: "error" | "warning" | "info" | "debug" | "verbose") => void) | null;
 "countly-sdk-web".Countly.InitConfig.max_breadcrumb_count: max_breadcrumb_count?: number;
 "countly-sdk-web".Countly.InitConfig.max_events: max_events?: number;
@@ -161,6 +163,7 @@ user_details
 "countly-sdk-web".Countly.InitConfig.max_stack_trace_line_length: max_stack_trace_line_length?: number;
 "countly-sdk-web".Countly.InitConfig.max_stack_trace_lines_per_thread: max_stack_trace_lines_per_thread?: number;
 "countly-sdk-web".Countly.InitConfig.max_value_size: max_value_size?: number;
+"countly-sdk-web".Countly.InitConfig.max_value_size_picture: max_value_size_picture?: number;
 "countly-sdk-web".Countly.InitConfig.metrics: metrics?: Record<string, string>;
 "countly-sdk-web".Countly.InitConfig.namespace: namespace?: string;
 "countly-sdk-web".Countly.InitConfig.offline_mode: offline_mode?: boolean;
@@ -175,6 +178,7 @@ user_details
 "countly-sdk-web".Countly.InitConfig.queue_size: queue_size?: number;
 "countly-sdk-web".Countly.InitConfig.rc_automatic_optin_for_ab: rc_automatic_optin_for_ab?: boolean;
 "countly-sdk-web".Countly.InitConfig.remote_config: remote_config?: boolean | ((error: unknown, configs: Record<string, unknown>) => void);
+"countly-sdk-web".Countly.InitConfig.request_drop_age_hours: request_drop_age_hours?: number;
 "countly-sdk-web".Countly.InitConfig.require_consent: require_consent?: boolean;
 "countly-sdk-web".Countly.InitConfig.salt: salt?: string | null;
 "countly-sdk-web".Countly.InitConfig.sdk_name: sdk_name?: string;
@@ -191,6 +195,7 @@ user_details
 "countly-sdk-web".Countly.InitConfig.url: url: string;
 "countly-sdk-web".Countly.InitConfig.use_explicit_rc_api: use_explicit_rc_api?: boolean;
 "countly-sdk-web".Countly.InitConfig.use_session_cookie: use_session_cookie?: boolean;
+"countly-sdk-web".Countly.InitConfig.user_properties: user_properties?: Record<string, string | number | boolean>;
 "countly-sdk-web".Countly.InitConfig.utm: utm?: { source?: boolean; medium?: boolean; campaign?: boolean; term?: boolean; content?: boolean; };
 "countly-sdk-web".Countly.InitConfig: interface InitConfig { }
 "countly-sdk-web".Countly.PushNotificationEvent.buttonIndex: buttonIndex?: number;

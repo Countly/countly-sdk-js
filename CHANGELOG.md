@@ -27,6 +27,11 @@
 * Improved internal logging.
 * Improved health check send count. It is now sent once per visit, when a new session begins, and once per page load only on pages that track no session.
 * Added the ID of the previous custom event (`peid`) to every custom event, so that the server can follow the order of a visitor's custom events.
+* Added `request_drop_age_hours` init option: a request that could not be sent for that many hours is dropped instead of sent (default 0, which keeps every request). The server's behavior settings (`dort`) decide over it.
+* Added `location` init option for the visitor's GPS coordinates ("latitude,longitude"), sent with the other location values.
+* Added `disable_location` init option, which starts the SDK with location turned off: requests carry an empty `location` and none of the location values, unless the server's behavior settings turn location tracking on (`lt`).
+* Added `user_properties` init option, whose user properties the SDK sends right after init, as `user_details` does.
+* Added `max_value_size_picture` init option, the longest the `picture` value of `user_details` can be (default 4096).
 
 * Mitigated an issue where the TypeScript definitions required the `merge` argument of `change_id`, which is optional.
 * Mitigated an issue where health check counters restarted even when it was not delivered, and what was counted while it was on its way was lost when it was.
