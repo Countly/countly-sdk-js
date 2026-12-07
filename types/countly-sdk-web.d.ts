@@ -945,6 +945,82 @@ declare module "countly-sdk-web" {
        */
       setTheme(theme: "dark" | "light" | false | null): void;
     }
+
+    /**
+     * Remote config and A/B testing tools:
+     * - exitABTestsForKeys(keys) - removes the user from the A/B tests of the keys, or from every A/B test without keys
+     * - registerDownloadCallback(callback) / removeDownloadCallback(callback) - callbacks for every remote config download
+     * - clearAll() - deletes the stored remote config values
+     * - testingDownloadVariantInformation, testingDownloadExperimentInformation, testingEnrollIntoVariant,
+     *   testingGetAllVariants, testingGetVariantsForKey, testingGetAllExperimentInfo - A/B testing helpers for testing
+     */
+    const remoteConfig: RemoteConfig;
+    /** The result an A/B testing call gives its callback */
+    type ABTestingResult = "Success" | "NetworkIssue" | "Error";
+    /** A running A/B test, as testingDownloadExperimentInformation downloads it */
+    interface ExperimentInformation {
+      experimentID: string;
+      experimentName: string;
+      experimentDescription: string;
+      /** The user's variant, or null when the user is not enrolled */
+      currentVariant: string | null;
+      /** The remote config values each variant sets, by variant name */
+      variants: { [variant: string]: { [key: string]: unknown } };
+    }
+    interface RemoteConfig {
+      /**
+       * Removes the user from the A/B tests of the given keys, or from every A/B test without keys. The request goes
+       * through the request queue. Needs the remote-config consent; omitted while the device ID is temporary.
+       * @param {string[]} [keys] - the remote config keys of the tests to leave
+       */
+      exitABTestsForKeys(keys?: string[]): void;
+      /**
+       * Adds a callback that gets the error, if any, and the values after every remote config download
+       * @param {Function} callback - called with (error, values)
+       */
+      registerDownloadCallback(callback: (error: Error | false | null, values: { [key: string]: unknown }) => void): void;
+      /**
+       * Removes a callback added with registerDownloadCallback
+       * @param {Function} callback - the callback to remove
+       */
+      removeDownloadCallback(callback: (error: Error | false | null, values: { [key: string]: unknown }) => void): void;
+      /**
+       * Deletes all stored remote config values
+       */
+      clearAll(): void;
+      /**
+       * Downloads the variants of all running A/B tests, which replace the stored ones. Sent right away.
+       * @param {Function} [callback] - called with the result and an error message, or null
+       */
+      testingDownloadVariantInformation(callback?: (result: ABTestingResult, error: string | null) => void): void;
+      /**
+       * Downloads information about all running A/B tests, including the user's variant in each. Sent right away.
+       * @param {Function} [callback] - called with the result and an error message, or null
+       */
+      testingDownloadExperimentInformation(callback?: (result: ABTestingResult, error: string | null) => void): void;
+      /**
+       * Puts the user into a variant of the A/B test of a key, for testing. Sent right away. On success the stored
+       * remote config values are deleted, as they no longer match the variant, and downloaded again when the
+       * remote_config init option downloads them by itself.
+       * @param {string} key - the remote config key of the test
+       * @param {string} variant - the variant name
+       * @param {Function} [callback] - called with the result and an error message, or null
+       */
+      testingEnrollIntoVariant(key: string, variant: string, callback?: (result: ABTestingResult, error: string | null) => void): void;
+      /**
+       * The downloaded variant names, by remote config key
+       */
+      testingGetAllVariants(): { [key: string]: string[] };
+      /**
+       * The downloaded variant names of one remote config key, or null when none were downloaded for it
+       * @param {string} key - the remote config key
+       */
+      testingGetVariantsForKey(key: string): string[] | null;
+      /**
+       * The downloaded experiment information, by experiment ID
+       */
+      testingGetAllExperimentInfo(): { [experimentID: string]: ExperimentInformation };
+    }
     /**
      * This function retrieves all associated widget information (IDs, type, name etc in an array/list of objects) of your app
      * @param {Function} callback - Callback function with two parameters, 1st for returned list, 2nd for error

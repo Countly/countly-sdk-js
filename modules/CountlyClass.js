@@ -172,6 +172,9 @@ class CountlyClass {
     #limitPictureSize;
     #initialUserProperties = null;
     #storageWriteFailing = false;
+    #rcDownloadCallbacks = [];
+    #abVariants = {};
+    #abExperiments = {};
     #SCEnableContent;
     #SCEnableConsentRequired;
     #SCEnableRefreshContentZone;
@@ -2648,6 +2651,9 @@ class CountlyClass {
         this.#locationOffByApp = false;
         this.#ltGiven = false;
         this.#initialUserProperties = null;
+        this.#rcDownloadCallbacks = [];
+        this.#abVariants = {};
+        this.#abExperiments = {};
         this.ignore_bots = undefined;
         this.force_post = undefined;
         this.#requestCompressionEnabled = false;
@@ -5435,25 +5441,19 @@ class CountlyClass {
         if (this.check_consent(featureEnums.REMOTE_CONFIG)) {
             if (!this.#SCNetwork) {
                 this.#log(logLevelEnums.WARNING, "fetch_remote_config_explicit, Networking is disabled by the SDK behavior settings");
-                if (providedCall) {
-                    providedCall(new Error("Networking is disabled by the SDK behavior settings"), this.#remoteConfigs);
-                }
+                this.#remoteConfigDone(providedCall, new Error("Networking is disabled by the SDK behavior settings"));
                 return;
             }
             this.#prepareRequest(request);
             this.#makeNetworkRequest("fetch_remote_config_explicit", this.url + this.#readPath, request, (err, params, responseText) => {
                 if (err) {
                     // error has been logged by the request function
-                    if (providedCall) {
-                        providedCall(new Error("Remote config could not be fetched"), this.#remoteConfigs);
-                    }
+                    this.#remoteConfigDone(providedCall, new Error("Remote config could not be fetched"));
                     return;
                 }
                 if (request.app_key !== this.app_key) {
                     this.#log(logLevelEnums.DEBUG, "fetch_remote_config_explicit, Ignoring the answer for a previous app key");
-                    if (providedCall) {
-                        providedCall(new Error("Remote config was fetched for a previous app key"), this.#remoteConfigs);
-                    }
+                    this.#remoteConfigDone(providedCall, new Error("Remote config was fetched for a previous app key"));
                     return;
                 }
                 var parseError = false;
@@ -5475,20 +5475,97 @@ class CountlyClass {
                     this.#log(logLevelEnums.DEBUG, "fetch_remote_config_explicit, Had an issue while parsing the response: " + ex);
                     parseError = new Error("Remote config answer could not be read");
                 }
-                if (providedCall) {
-                    this.#log(logLevelEnums.INFO, "fetch_remote_config_explicit, Callback function is provided");
-                    providedCall(parseError || err, this.#remoteConfigs);
-                }
+                this.#remoteConfigDone(providedCall, parseError || err);
                 // JSON array can pass    
             }, true);
         }
         else {
             this.#log(logLevelEnums.ERROR, "fetch_remote_config_explicit, Remote config requires explicit consent");
-            if (providedCall) {
-                providedCall(new Error("Remote config requires explicit consent"), this.#remoteConfigs);
-            }
+            this.#remoteConfigDone(providedCall, new Error("Remote config requires explicit consent"));
         }
     }
+
+    /**
+     * Ends a remote config download: the callback of the call, then every callback registered with
+     * remoteConfig.registerDownloadCallback, gets the error, if any, and the values
+     * @param {Function|undefined} providedCall - the callback of the call
+     * @param {Error|Boolean|null} error - the error, or a falsy value when the download worked
+     */
+    #remoteConfigDone = (providedCall, error) => {
+        if (providedCall) {
+            this.#log(logLevelEnums.INFO, "fetch_remote_config_explicit, Callback function is provided");
+            providedCall(error, this.#remoteConfigs);
+        }
+        var registered = this.#rcDownloadCallbacks.slice();
+        for (var i = 0; i < registered.length; i++) {
+            try {
+                registered[i](error, this.#remoteConfigs);
+            }
+            catch (ex) {
+                this.#log(logLevelEnums.ERROR, "remoteConfig, A registered download callback threw: " + ex);
+            }
+        }
+    };
+
+    /**
+     * Whether the A/B testing calls are omitted now: in offline mode, while the device ID is temporary or unknown, or
+     * while the request queue still holds requests with the temporary ID
+     * @returns {Boolean} true when the calls are omitted
+     */
+    #abTestingBlocked = () => {
+        return this.#offlineMode || !this.device_id || this.device_id === "[CLY]_temp_id" || this.#requestQueue.some((request) => request && request.device_id === "[CLY]_temp_id");
+    };
+
+    /**
+     * Sends a direct A/B testing request and tells the callback the result: "Success", "NetworkIssue" when the server
+     * could not be reached, or "Error" with a message
+     * @param {String} method - the method of the request
+     * @param {Object|null} extra - more parameters of the request
+     * @param {Function} callback - gets the result and an error message, or null
+     * @param {Function} apply - takes the parsed answer and gives false when it can not be used
+     * @param {Boolean} toApi - true to send it to /i instead of /o/sdk
+     */
+    #abTestingRequest = (method, extra, callback, apply, toApi) => {
+        var done = (result, error) => {
+            if (typeof callback === "function") {
+                callback(result, error);
+            }
+        };
+        if (!this.check_consent(featureEnums.REMOTE_CONFIG)) {
+            this.#log(logLevelEnums.WARNING, "remoteConfig." + method + ", The remote-config consent is not given");
+            done("Error", "The remote-config consent is not given");
+            return;
+        }
+        if (this.#abTestingBlocked()) {
+            this.#log(logLevelEnums.WARNING, "remoteConfig." + method + ", The device ID is temporary or the SDK is in offline mode, the call is omitted");
+            done("Error", "The device ID is temporary or the SDK is in offline mode");
+            return;
+        }
+        var request = { method: method };
+        for (var key in extra) {
+            request[key] = extra[key];
+        }
+        this.#prepareRequest(request);
+        this.#makeNetworkRequest(method, this.url + (toApi ? this.#apiPath : this.#readPath), request, (err, params, responseText) => {
+            if (err) {
+                done("NetworkIssue", "The server could not be reached");
+                return;
+            }
+            var answer = null;
+            try {
+                answer = JSON.parse(responseText);
+            }
+            catch (ex) {
+                this.#log(logLevelEnums.DEBUG, "remoteConfig." + method + ", The answer is not JSON: " + ex);
+            }
+            if (!apply(answer)) {
+                this.#log(logLevelEnums.WARNING, "remoteConfig." + method + ", The server's answer could not be used: [" + responseText + "]");
+                done("Error", "The server's answer could not be used");
+                return;
+            }
+            done("Success", null);
+        }, true);
+    };
 
     /**
     * AB testing key provider, opts the user in for the selected keys
@@ -7576,6 +7653,159 @@ class CountlyClass {
         setTheme: (theme) => {
             this.#setContentTheme(theme, "content.setTheme");
         },
+    };
+
+    remoteConfig = {
+        /**
+         * Removes the user from the A/B tests of the given keys, or from every A/B test without keys. The request goes
+         * through the request queue. Needs the remote-config consent; omitted while the device ID is temporary
+         * @param {Array<string>=} keys - the remote config keys of the tests to leave
+         */
+        exitABTestsForKeys: (keys) => {
+            this.#log(logLevelEnums.INFO, "remoteConfig.exitABTestsForKeys, Leaving the A/B tests of the keys:[" + keys + "]");
+            if (!this.check_consent(featureEnums.REMOTE_CONFIG)) {
+                this.#log(logLevelEnums.WARNING, "remoteConfig.exitABTestsForKeys, The remote-config consent is not given");
+                return;
+            }
+            if (this.#abTestingBlocked()) {
+                this.#log(logLevelEnums.WARNING, "remoteConfig.exitABTestsForKeys, The device ID is temporary or the SDK is in offline mode, the call is omitted");
+                return;
+            }
+            var request = { method: "ab_opt_out" };
+            if (Array.isArray(keys) && keys.length) {
+                request.keys = JSON.stringify(keys);
+            }
+            this.#toRequestQueue(request);
+        },
+        /**
+         * Adds a callback that gets the error, if any, and the values after every remote config download
+         * @param {Function} callback - called with (error, values)
+         */
+        registerDownloadCallback: (callback) => {
+            if (typeof callback !== "function") {
+                this.#log(logLevelEnums.WARNING, "remoteConfig.registerDownloadCallback, The callback must be a function");
+                this.#HealthCheck.recordLogCode("w700");
+                return;
+            }
+            if (this.#rcDownloadCallbacks.indexOf(callback) === -1) {
+                this.#rcDownloadCallbacks.push(callback);
+            }
+        },
+        /**
+         * Removes a callback added with registerDownloadCallback
+         * @param {Function} callback - the callback to remove
+         */
+        removeDownloadCallback: (callback) => {
+            var index = this.#rcDownloadCallbacks.indexOf(callback);
+            if (index !== -1) {
+                this.#rcDownloadCallbacks.splice(index, 1);
+            }
+        },
+        /**
+         * Deletes all stored remote config values
+         */
+        clearAll: () => {
+            this.#log(logLevelEnums.INFO, "remoteConfig.clearAll, Deleting the stored remote config values");
+            this.#remoteConfigs = {};
+            this.#storeIfInitApp("cly_remote_configs", this.#remoteConfigs);
+        },
+        /**
+         * Downloads the variants of all running A/B tests, which replace the stored ones. Sent right away, not through the
+         * request queue
+         * @param {Function=} callback - called with ("Success" | "NetworkIssue" | "Error", error message or null)
+         */
+        testingDownloadVariantInformation: (callback) => {
+            this.#abTestingRequest("ab_fetch_variants", null, callback, (answer) => {
+                if (!answer || typeof answer !== "object" || Array.isArray(answer)) {
+                    return false;
+                }
+                var variants = {};
+                for (var key in answer) {
+                    if (Array.isArray(answer[key])) {
+                        variants[key] = answer[key].map((variant) => variant && variant.name).filter((name) => typeof name === "string");
+                    }
+                }
+                this.#abVariants = variants;
+                return true;
+            });
+        },
+        /**
+         * Downloads information about all running A/B tests, including the user's variant in each, which replaces the
+         * stored information. Sent right away, not through the request queue
+         * @param {Function=} callback - called with ("Success" | "NetworkIssue" | "Error", error message or null)
+         */
+        testingDownloadExperimentInformation: (callback) => {
+            this.#abTestingRequest("ab_fetch_experiments", null, callback, (answer) => {
+                if (!Array.isArray(answer)) {
+                    return false;
+                }
+                var experiments = {};
+                answer.forEach((experiment) => {
+                    if (experiment && typeof experiment.id === "string") {
+                        experiments[experiment.id] = {
+                            experimentID: experiment.id,
+                            experimentName: experiment.name,
+                            experimentDescription: experiment.description,
+                            currentVariant: typeof experiment.currentVariant === "string" ? experiment.currentVariant : null,
+                            variants: experiment.variants && typeof experiment.variants === "object" ? experiment.variants : {}
+                        };
+                    }
+                });
+                this.#abExperiments = experiments;
+                return true;
+            });
+        },
+        /**
+         * Puts the user into a variant of the A/B test of a key, for testing. Sent right away to /i. On success the stored
+         * remote config values no longer match the variant, so they are deleted, and downloaded again when the
+         * remote_config init option downloads them by itself
+         * @param {string} key - the remote config key of the test
+         * @param {string} variant - the variant name
+         * @param {Function=} callback - called with ("Success" | "NetworkIssue" | "Error", error message or null)
+         */
+        testingEnrollIntoVariant: (key, variant, callback) => {
+            if (typeof key !== "string" || !key || typeof variant !== "string" || !variant) {
+                this.#log(logLevelEnums.WARNING, "remoteConfig.testingEnrollIntoVariant, The key and the variant must be non-empty strings");
+                this.#HealthCheck.recordLogCode("w700");
+                if (typeof callback === "function") {
+                    callback("Error", "The key and the variant must be non-empty strings");
+                }
+                return;
+            }
+            this.#abTestingRequest("ab_enroll_variant", { key: key, variant: variant }, callback, (answer) => {
+                if (!answer || answer.result !== "Success") {
+                    return false;
+                }
+                this.#remoteConfigs = {};
+                this.#storeIfInitApp("cly_remote_configs", this.#remoteConfigs);
+                if (this.remote_config) {
+                    this.fetch_remote_config(this.remote_config);
+                }
+                return true;
+            }, true);
+        },
+        /**
+         * The downloaded variants
+         * @returns {Object} the variant names by remote config key
+         */
+        testingGetAllVariants: () => {
+            return JSON.parse(JSON.stringify(this.#abVariants));
+        },
+        /**
+         * The downloaded variants of one remote config key
+         * @param {string} key - the remote config key
+         * @returns {Array<string>|null} the variant names, or null when none were downloaded for the key
+         */
+        testingGetVariantsForKey: (key) => {
+            return Object.prototype.hasOwnProperty.call(this.#abVariants, key) ? this.#abVariants[key].slice() : null;
+        },
+        /**
+         * The downloaded experiment information
+         * @returns {Object} the experiments by experiment ID
+         */
+        testingGetAllExperimentInfo: () => {
+            return JSON.parse(JSON.stringify(this.#abExperiments));
+        }
     };
 
     /**
