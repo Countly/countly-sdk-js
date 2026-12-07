@@ -171,6 +171,7 @@ class CountlyClass {
     #locationOffByApp = false;
     #limitPictureSize;
     #initialUserProperties = null;
+    #storageWriteFailing = false;
     #SCEnableContent;
     #SCEnableConsentRequired;
     #SCEnableRefreshContentZone;
@@ -356,12 +357,12 @@ class CountlyClass {
         this.#SCEnableConsentRequired = getConfig("require_consent", ob, false);
         this.#initialConsents = getConfig("consents", ob, []);
         this.#giveAllConsents = getConfig("give_all_consents", ob, false) === true;
-        this.#SCLimitKeyLength = getConfig("max_key_length", ob, configurationDefaultValues.MAX_KEY_LENGTH);
-        this.#SCLimitValueSize = getConfig("max_value_size", ob, configurationDefaultValues.MAX_VALUE_SIZE);
-        this.#SCLimitSegmentationValues = getConfig("max_segmentation_values", ob, configurationDefaultValues.MAX_SEGMENTATION_VALUES);
-        this.#SCLimitBreadcrumbCount = getConfig("max_breadcrumb_count", ob, configurationDefaultValues.MAX_BREADCRUMB_COUNT);
-        this.#SCLimitStackTraceLinesPerThread = getConfig("max_stack_trace_lines_per_thread", ob, configurationDefaultValues.MAX_STACKTRACE_LINES_PER_THREAD);
-        this.#SCLimitStackTraceLineLength = getConfig("max_stack_trace_line_length", ob, configurationDefaultValues.MAX_STACKTRACE_LINE_LENGTH);
+        this.#SCLimitKeyLength = this.#limitOrDefault(getConfig("max_key_length", ob, configurationDefaultValues.MAX_KEY_LENGTH), configurationDefaultValues.MAX_KEY_LENGTH);
+        this.#SCLimitValueSize = this.#limitOrDefault(getConfig("max_value_size", ob, configurationDefaultValues.MAX_VALUE_SIZE), configurationDefaultValues.MAX_VALUE_SIZE);
+        this.#SCLimitSegmentationValues = this.#limitOrDefault(getConfig("max_segmentation_values", ob, configurationDefaultValues.MAX_SEGMENTATION_VALUES), configurationDefaultValues.MAX_SEGMENTATION_VALUES);
+        this.#SCLimitBreadcrumbCount = this.#limitOrDefault(getConfig("max_breadcrumb_count", ob, configurationDefaultValues.MAX_BREADCRUMB_COUNT), configurationDefaultValues.MAX_BREADCRUMB_COUNT);
+        this.#SCLimitStackTraceLinesPerThread = this.#limitOrDefault(getConfig("max_stack_trace_lines_per_thread", ob, configurationDefaultValues.MAX_STACKTRACE_LINES_PER_THREAD), configurationDefaultValues.MAX_STACKTRACE_LINES_PER_THREAD);
+        this.#SCLimitStackTraceLineLength = this.#limitOrDefault(getConfig("max_stack_trace_line_length", ob, configurationDefaultValues.MAX_STACKTRACE_LINE_LENGTH), configurationDefaultValues.MAX_STACKTRACE_LINE_LENGTH);
         var pictureSize = getConfig("max_value_size_picture", ob, 4096);
         this.#limitPictureSize = isWholeNumberFrom(pictureSize, 1) ? pictureSize : 4096;
         this.#SCBackoffMechanismEnabled = !getConfig("disable_backoff_mechanism", ob, false);
@@ -494,6 +495,33 @@ class CountlyClass {
     };
 
     /**
+     * Tells whether a stored queue can not be read: anything stored that is not a list. The caller resets it, and the
+     * health check counts e503
+     * @param {Varies} stored - the stored value
+     * @param {String} key - the storage key
+     * @returns {Boolean} true when the stored value can not be read
+     */
+    #unreadableQueue = (stored, key) => {
+        if (Array.isArray(stored) || stored === null || typeof stored === "undefined" || stored === "") {
+            return false;
+        }
+        this.#log(logLevelEnums.ERROR, "storage, The stored [" + key + "] can not be read and is reset");
+        this.#HealthCheck.recordLogCode("e503");
+        return true;
+    };
+
+    /**
+     * Reads a limit of the init options: a whole number of at least 1 is used, anything else gives the default.
+     * #initialize logs the values it ignores
+     * @param {Varies} value - the value of the init option
+     * @param {Number} fallback - the default
+     * @returns {Number} the limit to use
+     */
+    #limitOrDefault = (value, fallback) => {
+        return isWholeNumberFrom(value, 1) ? value : fallback;
+    };
+
+    /**
      * Checks GPS coordinates: the latitude and the longitude in decimal degrees, separated by a comma
      * @param {Varies} value - the coordinates
      * @returns {String|null} the coordinates as "latitude,longitude", or null when they are not valid
@@ -606,7 +634,7 @@ class CountlyClass {
             return;
         }
         this.#lastViewUrl = page.url;
-        this.#HealthCheck.recordUsage("views", "start");
+        this.#HealthCheck.recordUsage("views", "start:a");
         this.#trackPageview(page.name, this.#autoViewExclusions, undefined, page.url);
     };
 
@@ -1388,6 +1416,20 @@ class CountlyClass {
             this.#log(logLevelEnums.WARNING, "initialize, request_drop_age_hours must be a whole number of 0 or more, keeping every request instead of:[" + configuredDropAge + "]");
             this.#HealthCheck.recordLogCode("w121");
         }
+        [
+            ["max_key_length", configurationDefaultValues.MAX_KEY_LENGTH],
+            ["max_value_size", configurationDefaultValues.MAX_VALUE_SIZE],
+            ["max_segmentation_values", configurationDefaultValues.MAX_SEGMENTATION_VALUES],
+            ["max_breadcrumb_count", configurationDefaultValues.MAX_BREADCRUMB_COUNT],
+            ["max_stack_trace_lines_per_thread", configurationDefaultValues.MAX_STACKTRACE_LINES_PER_THREAD],
+            ["max_stack_trace_line_length", configurationDefaultValues.MAX_STACKTRACE_LINE_LENGTH]
+        ].forEach(([option, fallback]) => {
+            var givenLimit = getConfig(option, ob, fallback);
+            if (!isWholeNumberFrom(givenLimit, 1)) {
+                this.#log(logLevelEnums.WARNING, "initialize, " + option + " must be a whole number of at least 1, using [" + fallback + "] instead of:[" + givenLimit + "]");
+                this.#HealthCheck.recordLogCode("w121");
+            }
+        });
         var configuredRequestTimeout = getConfig("request_timeout_duration", ob, 30);
         if (!isWholeNumberFrom(configuredRequestTimeout, 1)) {
             this.#log(logLevelEnums.WARNING, "initialize, request_timeout_duration must be a whole number of at least 1 second, using 30 instead of:[" + configuredRequestTimeout + "]");
@@ -1486,8 +1528,14 @@ class CountlyClass {
             }
             // each tab sends what it recorded; a reload, or a return after the tab was discarded, finds what it had not sent
             var ownRequests = this.#getTabValue("cly_queue");
+            if (this.#unreadableQueue(ownRequests, "cly_queue")) {
+                this.#setTabValue("cly_queue", []);
+            }
             this.#requestQueue = Array.isArray(ownRequests) ? ownRequests : [];
             var ownEvents = this.#getTabValue("cly_event");
+            if (this.#unreadableQueue(ownEvents, "cly_event")) {
+                this.#setTabValue("cly_event", []);
+            }
             this.#eventQueue = Array.isArray(ownEvents) ? ownEvents : [];
             if (!document.hidden) {
                 this.#takeHandedOver(false);
@@ -1497,8 +1545,14 @@ class CountlyClass {
         else {
             // the request queue is always written to localStorage, so it is read back from there
             var storedRequests = this.#getValueFromStorage("cly_queue", true);
+            if (this.#unreadableQueue(storedRequests, "cly_queue")) {
+                this.#removeValueFromStorage("cly_queue", true);
+            }
             this.#requestQueue = Array.isArray(storedRequests) ? storedRequests : [];
             var storedEvents = this.#getValueFromStorage("cly_event");
+            if (this.#unreadableQueue(storedEvents, "cly_event")) {
+                this.#removeValueFromStorage("cly_event");
+            }
             this.#eventQueue = Array.isArray(storedEvents) ? storedEvents : [];
         }
         this.#remoteConfigs = this.#getValueFromStorage("cly_remote_configs") || {};
@@ -5435,6 +5489,7 @@ class CountlyClass {
     track_pageview = (page, ignoreList, viewSegments) => {
         if (this.#autoViewTracking) {
             this.#log(logLevelEnums.WARNING, "track_pageview, Automatic view tracking is on, so the SDK records the pages itself and this call is ignored");
+            this.#HealthCheck.recordLogCode("w740", "views");
             return;
         }
         this.#HealthCheck.recordUsage("views", "start");
@@ -5596,6 +5651,7 @@ class CountlyClass {
         this.#log(logLevelEnums.INFO, "track_view, Initiating tracking page views");
         if (this.#autoViewTracking) {
             this.#log(logLevelEnums.WARNING, "track_view, Automatic view tracking is on, so the SDK records the pages itself and this call is ignored");
+            this.#HealthCheck.recordLogCode("w740", "views");
             return;
         }
         this.#HealthCheck.recordUsage("views", "start");
@@ -7303,7 +7359,8 @@ class CountlyClass {
             }
             // character limit check
             if (error.length > (this.#SCLimitStackTraceLineLength * this.#SCLimitStackTraceLinesPerThread)) {
-                this.#log(logLevelEnums.DEBUG, "record_error, Error stack is too long will be truncated");
+                this.#log(logLevelEnums.WARNING, "record_error, The error text is longer than the stack trace limits allow, so it is cut");
+                this.#HealthCheck.recordLogCode("w205", "crashes");
                 // convert error into an array split from each newline 
                 var splittedError = error.split("\n");
                 // trim the array if it is too long
@@ -8825,7 +8882,8 @@ class CountlyClass {
             dropped++;
         }
         if (dropped > 0) {
-            this.#log(logLevelEnums.INFO, "dropOldRequests, Dropped [" + dropped + "] request(s) older than [" + this.#SCDropOldRequestTime + "] hours");
+            this.#log(logLevelEnums.WARNING, "dropOldRequests, Dropped [" + dropped + "] request(s) older than [" + this.#SCDropOldRequestTime + "] hours");
+            this.#HealthCheck.recordLogCode("w330", undefined, dropped);
             this.#saveRequestQueue();
         }
     };
@@ -10402,6 +10460,7 @@ class CountlyClass {
                 // use dev provided storage if available
                 if (typeof this.storage === "object" && typeof this.storage.setItem === "function") {
                     this.storage.setItem(key, value);
+                    this.#storageWriteFailing = false;
                     return;
                 }
                 
@@ -10418,9 +10477,15 @@ class CountlyClass {
                 else if (this.storage !== "localstorage") { // Use Cookie
                     this.#createCookie(key, value, 30);
                 }
+                this.#storageWriteFailing = false;
             }
         } catch (error) {
-            // silent fail   
+            // counted once for a run of failed writes: each heartbeat writes again and would count the same failure
+            if (!this.#storageWriteFailing) {
+                this.#storageWriteFailing = true;
+                this.#log(logLevelEnums.ERROR, "storage, Storing [" + key + "] failed, the SDK keeps working in memory: " + error);
+                this.#HealthCheck.recordLogCode("e501");
+            }
         }
     }
 
@@ -10834,6 +10899,9 @@ class CountlyClass {
         }
         this.#waitingToRetry = false;
         var requests = this.#getValueFromStorage("cly_queue", true);
+        if (this.#unreadableQueue(requests, "cly_queue")) {
+            this.#removeValueFromStorage("cly_queue", true);
+        }
         if (Array.isArray(requests) && requests.length) {
             this.#removeValueFromStorage("cly_queue", true);
             this.#log(logLevelEnums.DEBUG, "takeHandedOver, Taking over [" + requests.length + "] request(s) other tabs left");
@@ -10850,6 +10918,9 @@ class CountlyClass {
         }
         // events are only left there by SDK versions that shared the event queue between tabs
         var events = this.#getValueFromStorage("cly_event");
+        if (this.#unreadableQueue(events, "cly_event")) {
+            this.#removeValueFromStorage("cly_event");
+        }
         if (Array.isArray(events) && events.length) {
             this.#removeValueFromStorage("cly_event");
             this.#eventQueue = events.concat(this.#eventQueue);
