@@ -172,6 +172,7 @@ class CountlyClass {
     #limitPictureSize;
     #initialUserProperties = null;
     #storageWriteFailing = false;
+    #immediateFlushEvents = [internalEventKeyEnums.NPS, internalEventKeyEnums.SURVEY, internalEventKeyEnums.STAR_RATING, internalEventKeyEnums.PUSH_ACTION];
     #rcDownloadCallbacks = [];
     #abVariants = {};
     #abExperiments = {};
@@ -4159,6 +4160,10 @@ class CountlyClass {
         this.#saveEventQueue();
         if (this.#eventQueue.length >= 1000) {
             this.#log(logLevelEnums.INFO, "add_cly_event, The event queue holds 1000 events, moving them into a request");
+            this.#sendEventsForced();
+        }
+        else if (this.#immediateFlushEvents.indexOf(e.key) !== -1 && !this.test_mode_eq) {
+            this.#log(logLevelEnums.INFO, "add_cly_event, [" + e.key + "] goes out right away, moving the event queue into a request");
             this.#sendEventsForced();
         }
         this.#log(logLevelEnums.INFO, "With event ID: [" + e.id + "], successfully adding the last event:", e);
