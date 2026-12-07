@@ -502,6 +502,15 @@ class CountlyClass {
     };
 
     /**
+     * Whether ratings may be recorded: the star-rating consent covers ratings, and the feedback consent covers the
+     * feedback widgets, the rating widget included
+     * @returns {Boolean} true when either consent is given
+     */
+    #hasRatingConsent = () => {
+        return this.check_consent(featureEnums.STAR_RATING) || this.check_consent(featureEnums.FEEDBACK);
+    };
+
+    /**
      * Tells whether a stored queue can not be read: anything stored that is not a list. The caller resets it, and the
      * health check counts e503
      * @param {Varies} stored - the stored value
@@ -2491,6 +2500,10 @@ class CountlyClass {
             this.#consentTimer = null;
         }
         this.#consentTimer = sdkSetTimeout(() => {
+            if (!this.#SCEnableConsentRequired) {
+                this.#log(logLevelEnums.DEBUG, "Consent is not required, so no consent update request is sent");
+                return;
+            }
             var consentMessage = {};
             for (var i = 0; i < Countly.features.length; i++) {
                 if (this.#consents[Countly.features[i]].optin === true) {
@@ -3376,7 +3389,7 @@ class CountlyClass {
                 respectiveConsent = this.check_consent(featureEnums.FEEDBACK);
                 break;
             case internalEventKeyEnums.STAR_RATING:
-                respectiveConsent = this.check_consent(featureEnums.STAR_RATING);
+                respectiveConsent = this.#hasRatingConsent();
                 break;
             case internalEventKeyEnums.VIEW:
                 respectiveConsent = this.check_consent(featureEnums.VIEWS);
@@ -4710,6 +4723,10 @@ class CountlyClass {
         if (!key || typeof key !== "string") {
             this.#log(logLevelEnums.WARNING, "start_event, you have to provide a valid string key instead of: [" + key + "]");
             this.#HealthCheck.recordLogCode("w700", "events");
+            return;
+        }
+        if (!this.check_consent(featureEnums.EVENTS)) {
+            this.#log(logLevelEnums.DEBUG, "start_event, The events consent is not given, so the timed event does not start");
             return;
         }
         this.#log(logLevelEnums.INFO, "start_event, Starting timed event with key: [" + key + "]");
@@ -6487,7 +6504,7 @@ class CountlyClass {
     * */
     recordRatingWidgetWithID = (ratingWidget) => {
         this.#log(logLevelEnums.INFO, "recordRatingWidgetWithID, Providing information about user with ID: [ " + ratingWidget.widget_id + " ]");
-        if (!this.check_consent(featureEnums.STAR_RATING)) {
+        if (!this.#hasRatingConsent()) {
             return;
         }
         if (!ratingWidget.widget_id) {
@@ -6675,7 +6692,7 @@ class CountlyClass {
             return;
         }
         this.#log(logLevelEnums.INFO, "presentRatingWidgetWithID, Showing rating widget popup for the widget with ID: [ " + id + " ]");
-        if (!this.check_consent(featureEnums.STAR_RATING)) {
+        if (!this.#hasRatingConsent()) {
             return;
         }
         if (this.#offlineMode) {
@@ -6726,7 +6743,7 @@ class CountlyClass {
             return;
         }
         this.#log(logLevelEnums.INFO, "initializeRatingWidgets, Initializing rating widget with provided widget IDs:[ " + enableWidgets + "]");
-        if (!this.check_consent(featureEnums.STAR_RATING)) {
+        if (!this.#hasRatingConsent()) {
             return;
         }
         if (!enableWidgets) {
@@ -6812,7 +6829,7 @@ class CountlyClass {
             return;
         }
         this.#log(logLevelEnums.INFO, "enableRatingWidgets, Enabling rating widget with params:", params);
-        if (!this.check_consent(featureEnums.STAR_RATING)) {
+        if (!this.#hasRatingConsent()) {
             return;
         }
         if (this.#offlineMode) {
