@@ -219,7 +219,7 @@ function events(omitList) {
 */
 function testNormalFlowInt(rq, viewName, countlyAppKey) {
     cy.log(JSON.stringify(rq));
-    expect(rq.length).to.equal(14);
+    expect(rq.length).to.equal(15);
     const idType = rq[0].t;
     const id = rq[0].device_id;
 
@@ -283,12 +283,14 @@ function testNormalFlowInt(rq, viewName, countlyAppKey) {
     expect(rq[12].begin_session).to.equal(1);
     expect(rq[12].device_id).to.equal("custom-device-id");
     
-    // 14 - Star rating events
+    // 14 - 15: each star rating event moves the event queue into a request right away
     const fourteenthRequest = JSON.parse(rq[13].events);
-    expect(fourteenthRequest.length).to.equal(3);
+    expect(fourteenthRequest.length).to.equal(2);
     cy.check_event(fourteenthRequest[0], { key: "[CLY]_orientation" }, undefined, true);
     cy.check_event(fourteenthRequest[1], { key: "[CLY]_star_rating", segmentation: { widget_id: "test-id", rating: 5 } }, undefined, true);
-    cy.check_event(fourteenthRequest[2], { key: "[CLY]_star_rating", segmentation: { widget_id: "test-id", rating: 5 } }, undefined, true);
+    const fifteenthRequest = JSON.parse(rq[14].events);
+    expect(fifteenthRequest.length).to.equal(1);
+    cy.check_event(fifteenthRequest[0], { key: "[CLY]_star_rating", segmentation: { widget_id: "test-id", rating: 5 } }, undefined, true);
 
     // each request should have same device id, device id type and app key
     rq.forEach((element, index) => {
