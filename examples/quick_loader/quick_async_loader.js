@@ -151,6 +151,14 @@
         "userData.pull",
         "userData.unset",
         "userData.save",
+        "clear_crash_breadcrumbs",
+        "set_consent",
+        "add_all_consents",
+        "remove_all_consents",
+        "check_all_consents",
+        "set_location",
+        "disable_location_tracking",
+        "add_custom_network_request_headers",
         // web push. Queue disable/record freely; enable_push_notifications should be called
         // directly from the click handler once the SDK is loaded, a queued call loses the gesture
         "enable_push_notifications",

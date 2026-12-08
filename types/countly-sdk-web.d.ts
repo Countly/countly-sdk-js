@@ -340,6 +340,48 @@ declare module "countly-sdk-web" {
     function remove_consent(feature: string | string[]): void;
 
     /**
+     * Gives consent for the given features with true and removes it with false, as add_consent and remove_consent do.
+     * A consent value that is not true or false is ignored with a warning.
+     * @param {string | string[]} feature - name of the feature or feature group, or an array of them
+     * @param {boolean} given - true to give the consent, false to remove it
+     */
+    function set_consent(feature: string | string[], given: boolean): void;
+
+    /**
+     * Gives consent for every feature, as add_consent does.
+     */
+    function add_all_consents(): void;
+
+    /**
+     * Removes consent for every feature, as remove_consent does.
+     */
+    function remove_all_consents(): void;
+
+    /**
+     * Logs whether consent is required and whether each feature may collect data. It changes nothing.
+     */
+    function check_all_consents(): void;
+
+    /**
+     * Replaces the location values: a value that is not given clears the stored one, and a call with at least one value
+     * turns location back on after disable_location_tracking. While a session runs, or no session can begin, the values
+     * go in a request of their own right away; otherwise they go with the next begin_session. A value in a wrong form is
+     * not used, with a warning. Ignored while the server's behavior settings turn location tracking off.
+     * @param {string | null} [country_code] - country of the user, a two-letter ISO 3166-1 code in upper case, for example "DE"
+     * @param {string | null} [city] - city of the user, given together with its country
+     * @param {string | null} [gps_coordinates] - latitude and longitude in decimal degrees, separated by a comma, for example "52.52,13.40"
+     * @param {string | null} [ip_address] - IPv4 or IPv6 address of the user
+     */
+    function set_location(country_code?: string | null, city?: string | null, gps_coordinates?: string | null, ip_address?: string | null): void;
+
+    /**
+     * Turns location off until set_location is called with a value: clears the location values and sends a location erase
+     * request (location=), unless the server's behavior settings keep location tracking on (lt). Applies whether or not the
+     * location consent is given. Kept for this page only; the disable_location init option turns location off from init.
+     */
+    function disable_location_tracking(): void;
+
+    /**
      * Enable offline mode, which disables data tracking and temporarily changes the device ID.
      */
     function enable_offline_mode(): void;
@@ -373,6 +415,15 @@ declare module "countly-sdk-web" {
      * @param {string} url - absolute http or https URL of the server, trailing "/" characters are removed
      */
     function change_server_url(url: string): void;
+
+    /**
+     * Adds HTTP headers to every request sent from now on, also to the requests that already wait in the queue, for example
+     * to rotate a token. A header with the name of an earlier one, also one of the headers init option, replaces its value.
+     * A header with an invalid name, or a value that is not text on one line, is left out with a warning. Header values are
+     * never logged. Kept in memory only: on each page, call it again after init.
+     * @param {Record<string, string>} headers - header names and their text values
+     */
+    function add_custom_network_request_headers(headers: Record<string, string>): void;
 
     /**
      * Change the app key. First the running view and session are ended and the pending events and user profile changes
@@ -726,6 +777,12 @@ declare module "countly-sdk-web" {
      * @param {string} record - any text describing what user did
      */
     function add_log(record: string): void;
+
+    /**
+     * Removes the breadcrumbs recorded so far, so that the next error report starts with an empty trail, for example after
+     * a logout. Does nothing when there are no breadcrumbs.
+     */
+    function clear_crash_breadcrumbs(): void;
 
     /**
      * Fetch remote config from the server

@@ -411,7 +411,9 @@ var preInitQueuedFunctions = [
     "userData.multiply", "userData.max", "userData.min", "userData.push", "userData.push_unique", "userData.pull",
     "userData.unset", "userData.save", "enable_push_notifications", "disable_push_notifications", "record_push_action",
     "set_push_notification_listener", "enableRatingWidgets", "enable_feedback", "initializeRatingWidgets",
-    "initialize_feedback_popups", "presentRatingWidgetWithID", "show_feedback_popup", "report_conversion", "report_feedback"
+    "initialize_feedback_popups", "presentRatingWidgetWithID", "show_feedback_popup", "report_conversion", "report_feedback",
+    "clear_crash_breadcrumbs", "set_consent", "add_all_consents", "remove_all_consents", "check_all_consents", "set_location",
+    "disable_location_tracking", "add_custom_network_request_headers"
 ];
 
 /**

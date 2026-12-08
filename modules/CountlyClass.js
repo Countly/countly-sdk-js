@@ -2935,6 +2935,141 @@ class CountlyClass {
     };
 
     /**
+    * Gives consent for the given features with true and removes it with false, as add_consent and remove_consent do
+    * @param {string|array} feature - name of the feature or feature group, or an array of them
+    * @param {boolean} given - true to give the consent, false to remove it
+    */
+    set_consent = (feature, given) => {
+        this.#log(logLevelEnums.INFO, "set_consent, Setting the consent of [" + feature + "] to [" + given + "]");
+        if (typeof given !== "boolean") {
+            this.#log(logLevelEnums.WARNING, "set_consent, The consent value must be true or false, ignoring the call:[" + given + "]");
+            this.#HealthCheck.recordLogCode("w700");
+            return;
+        }
+        if (given) {
+            this.add_consent(feature);
+        }
+        else {
+            this.remove_consent(feature);
+        }
+    };
+
+    /**
+    * Gives consent for every feature, as add_consent does
+    */
+    add_all_consents = () => {
+        this.#log(logLevelEnums.INFO, "add_all_consents, Adding consent for every feature");
+        this.add_consent(featureList.slice());
+    };
+
+    /**
+    * Removes consent for every feature, as remove_consent does
+    */
+    remove_all_consents = () => {
+        this.#log(logLevelEnums.INFO, "remove_all_consents, Removing consent for every feature");
+        this.remove_consent(featureList.slice());
+    };
+
+    /**
+    * Logs whether consent is required and whether each feature may collect data. It changes nothing
+    */
+    check_all_consents = () => {
+        var states = featureList.map((feature) => {
+            var allowed = !this.#SCEnableConsentRequired || (!!this.#consents[feature] && this.#consents[feature].optin === true);
+            return feature + ":[" + allowed + "]";
+        });
+        this.#log(logLevelEnums.INFO, "check_all_consents, Consent required:[" + this.#SCEnableConsentRequired + "], " + states.join(", "));
+    };
+
+    /**
+    * Replaces the location values: a value that is not given clears the stored one, and a call with at least one value
+    * turns location back on after disable_location_tracking. While a session runs, or no session can begin, the values go
+    * in a request of their own right away; otherwise they go with the next begin_session. Ignored while the server's
+    * behavior settings turn location tracking off
+    * @param {string=} country_code - country of the user, a two-letter ISO 3166-1 code in upper case, for example "DE"
+    * @param {string=} city - city of the user, given together with its country
+    * @param {string=} gps_coordinates - latitude and longitude in decimal degrees, separated by a comma, for example "52.52,13.40"
+    * @param {string=} ip_address - IPv4 or IPv6 address of the user
+    */
+    set_location = (country_code, city, gps_coordinates, ip_address) => {
+        this.#log(logLevelEnums.INFO, "set_location, Setting the location, country_code:[" + country_code + "], city:[" + city + "], gps_coordinates:[" + gps_coordinates + "], ip_address:[" + ip_address + "]");
+        if (this.#ltGiven && !this.#SCTrackingLocation) {
+            this.#log(logLevelEnums.INFO, "set_location, Location tracking is turned off by the server, ignoring the call");
+            return;
+        }
+        var given = (value) => value !== null && typeof value !== "undefined" && value !== "";
+        var notUsed = (message) => {
+            this.#log(logLevelEnums.WARNING, "set_location, " + message);
+            this.#HealthCheck.recordLogCode("w700");
+        };
+        var values = { country_code: null, city: null, gps: null, ip_address: null };
+        if (given(country_code)) {
+            if (typeof country_code === "string" && /^[A-Z]{2}$/.test(country_code)) {
+                values.country_code = country_code;
+            }
+            else {
+                notUsed("country_code must be a two-letter code in upper case, not using it:[" + country_code + "]");
+            }
+        }
+        if (given(city)) {
+            if (typeof city === "string") {
+                values.city = city;
+            }
+            else {
+                notUsed("city must be text, not using it:[" + city + "]");
+            }
+        }
+        if (given(gps_coordinates)) {
+            values.gps = this.#coordinates(gps_coordinates);
+            if (values.gps === null) {
+                notUsed("gps_coordinates must be the latitude and longitude in decimal degrees, separated by a comma, not using them:[" + gps_coordinates + "]");
+            }
+        }
+        if (given(ip_address)) {
+            if (typeof ip_address === "string" && (/^(25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)(\.(25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)){3}$/.test(ip_address) || (ip_address.indexOf(":") !== -1 && /^[0-9a-fA-F:.]+$/.test(ip_address)))) {
+                values.ip_address = ip_address;
+            }
+            else {
+                notUsed("ip_address must be an IPv4 or IPv6 address, not using it:[" + ip_address + "]");
+            }
+        }
+        if ((values.city === null) !== (values.country_code === null)) {
+            this.#log(logLevelEnums.WARNING, "set_location, city and country_code should be given together, as the server places a city only together with its country");
+        }
+        this.country_code = values.country_code;
+        this.city = values.city;
+        this.ip_address = values.ip_address;
+        this.#gpsCoordinates = values.gps;
+        if (values.country_code === null && values.city === null && values.gps === null && values.ip_address === null) {
+            this.#log(logLevelEnums.DEBUG, "set_location, No value to use, so the stored location values are only cleared");
+            return;
+        }
+        this.#locationOffByApp = false;
+        if (this.check_consent(featureEnums.LOCATION) && (this.#sessionStarted || !this.check_consent(featureEnums.SESSIONS) || !this.#SCTrackingSession)) {
+            this.#toRequestQueue({});
+        }
+    };
+
+    /**
+    * Turns location off until set_location is called with a value: clears the location values and sends a location erase
+    * request, unless the server's behavior settings keep location tracking on. Applies whether or not the location consent
+    * is given, so that a later consent does not turn location back on. The off state is kept for this page only
+    */
+    disable_location_tracking = () => {
+        this.#log(logLevelEnums.INFO, "disable_location_tracking, Turning location off");
+        this.#locationOffByApp = true;
+        this.country_code = null;
+        this.city = null;
+        this.ip_address = null;
+        this.#gpsCoordinates = null;
+        if (this.#ltGiven && this.#SCTrackingLocation) {
+            this.#log(logLevelEnums.DEBUG, "disable_location_tracking, The server keeps location tracking on, so no location erase request is sent");
+            return;
+        }
+        this.#toRequestQueue({ location: "" });
+    };
+
+    /**
     * Remove consent for specific feature, meaning, user opted out to track that data (either core feature of from custom feature group)
     * @param {string|array} feature - name of the feature, possible values, "sessions","events","views","scrolls","clicks","forms","crashes","attribution","users", etc or custom provided through {@link Countly.group_features}
     * @param {Boolean} enforceConsentUpdate - regulates if a request will be sent to the server or not. If true, removing consents will send a request to the server and if false, consents will be removed without a request 
@@ -3914,6 +4049,39 @@ class CountlyClass {
         this.#log(logLevelEnums.INFO, "attemptToSendStoredRequests, Attempting to send stored requests");
         this.#processAsyncQueue();
         this.#sendEventsForced();
+    };
+
+    /**
+     * Adds HTTP headers to every request sent from now on, also to the requests that already wait in the queue, for example
+     * to rotate a token. A header with the name of an earlier one, also one of the headers init option, replaces its
+     * value. A header with an invalid name, or a value that is not text on one line, is left out. Header values are never
+     * logged. Kept in memory only: on each page, call it again after init
+     * @param {Object} headers - header names and their text values
+     */
+    add_custom_network_request_headers = (headers) => {
+        var names = headers && typeof headers === "object" && !Array.isArray(headers) ? Object.keys(headers) : [];
+        this.#log(logLevelEnums.INFO, "add_custom_network_request_headers, Adding the headers:[" + names.join(", ") + "]");
+        if (!names.length) {
+            this.#log(logLevelEnums.WARNING, "add_custom_network_request_headers, The headers must be an object with at least one header, ignoring the call");
+            this.#HealthCheck.recordLogCode("w700");
+            return;
+        }
+        var merged = this.headers && typeof this.headers === "object" ? Object.assign({}, this.headers) : {};
+        for (var i = 0; i < names.length; i++) {
+            var name = names[i];
+            if (!/^[!#$%&'*+.^_`|~0-9A-Za-z-]+$/.test(name)) {
+                this.#log(logLevelEnums.WARNING, "add_custom_network_request_headers, The header name:[" + name + "] is not a valid header name, leaving it out");
+                this.#HealthCheck.recordLogCode("w700");
+            }
+            else if (typeof headers[name] !== "string" || /[\r\n]/.test(headers[name])) {
+                this.#log(logLevelEnums.WARNING, "add_custom_network_request_headers, The value of header:[" + name + "] must be text on one line, leaving it out");
+                this.#HealthCheck.recordLogCode("w700");
+            }
+            else {
+                merged[name] = headers[name];
+            }
+        }
+        this.headers = merged;
     };
 
     /**
@@ -5384,6 +5552,17 @@ class CountlyClass {
             this.#crashLogs.push(record);
         }
     };
+
+    /**
+    * Removes the breadcrumbs recorded so far, so that the next error report starts with an empty trail, for example after a
+    * logout. Does nothing when there are no breadcrumbs
+    * */
+    clear_crash_breadcrumbs = () => {
+        this.#log(logLevelEnums.INFO, "clear_crash_breadcrumbs, Clearing the crash breadcrumbs");
+        this.#HealthCheck.recordUsage("crashes", "clear");
+        this.#crashLogs = [];
+    };
+
     /**
     * Fetch remote config from the server, with the method=rc API, or with the legacy method=fetch_remote_config API when use_explicit_rc_api is false
     * @param {array=} keys - Array of keys to fetch, if not provided will fetch all keys
