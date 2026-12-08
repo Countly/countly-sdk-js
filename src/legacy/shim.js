@@ -92,6 +92,7 @@ const CONFIG_FIELD_MAP = {
   ignore_prefetch: 'ignorePrefetch',
   ignore_bots: 'botDetection',               // value-compatible; buildClient consumes it (src/legacy/index.js)
   ignore_visitor: 'initialOptOut',           // legacy soft opt-out flag; opt_in() lifts it
+  disable_location: 'disableLocation',
   // Legacy location keys → the `location` config object in translateConfig (no GPS).
   country_code: undefined,
   city: undefined,
