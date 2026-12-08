@@ -23,14 +23,14 @@ function initWithServer(answers, methods, options) {
         req.reply({ statusCode: 200, body: { result: "Success" } });
     });
     cy.then(() => {
-        Countly.init(Object.assign({ app_key: hp.appKey, url: "https://test.count.ly", device_id: "visitor" }, options));
+        Countly.init(Object.assign({ manual_session_control: true, app_key: hp.appKey, url: "https://test.count.ly", device_id: "visitor" }, options));
     });
 }
 
 describe("Remote config and A/B testing tools", () => {
     it("exitABTestsForKeys queues an ab_opt_out request for the keys, and for every test without keys", () => {
         hp.haltAndClearStorage(() => {
-            Countly.init({ app_key: hp.appKey, url: "https://test.count.ly", test_mode: true });
+            Countly.init({ manual_session_control: true, app_key: hp.appKey, url: "https://test.count.ly", test_mode: true });
             Countly.remoteConfig.exitABTestsForKeys(["a", "b"]);
             Countly.remoteConfig.exitABTestsForKeys();
             cy.wait(1500).then(() => {
@@ -153,7 +153,7 @@ describe("Remote config and A/B testing tools", () => {
     it("gives Error to the testing calls while the device ID is temporary", () => {
         hp.haltAndClearStorage(() => {
             var results = [];
-            Countly.init({ app_key: hp.appKey, url: "https://test.count.ly", offline_mode: true });
+            Countly.init({ manual_session_control: true, app_key: hp.appKey, url: "https://test.count.ly", offline_mode: true });
             Countly.remoteConfig.testingDownloadVariantInformation((result) => results.push(result));
             Countly.remoteConfig.testingDownloadExperimentInformation((result) => results.push(result));
             Countly.remoteConfig.testingEnrollIntoVariant("k", "v", (result) => results.push(result));

@@ -80,6 +80,12 @@ declare module "countly-sdk-web" {
       session_cookie_timeout?: number;
       /** Minutes without the visitor's activity after which the session pauses. (default: 20) */
       inactivity_time?: number;
+      /**
+       * Leaves the sessions to begin_session, session_duration and end_session instead of tracking them automatically
+       * from init; track_sessions still turns automatic tracking on. While the sessions are automatic, those three calls
+       * are ignored with a warning. (default: false)
+       */
+      manual_session_control?: boolean;
       /** Milliseconds between the SDK's checks for what to send. (default: 500) */
       interval?: number;
       /** Seconds the SDK waits after a failed request before it tries again. (default: 60) */
@@ -747,7 +753,8 @@ declare module "countly-sdk-web" {
     function get_remote_config(key?: string): object;
 
     /**
-     * Track user sessions automatically, including time user spent on your website.
+     * Track user sessions automatically, including time user spent on your website. The SDK does this from init unless
+     * the manual_session_control init option is set; this call turns it on then.
      * While the server's behavior settings contain `ast`, they turn automatic session tracking on or off over this call:
      * on, sessions are tracked also without the call; off, the automatic session ends, this call is ignored with a
      * warning, and sessions follow begin_session and end_session.

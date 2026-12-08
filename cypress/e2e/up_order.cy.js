@@ -7,6 +7,7 @@ Countly.q = Countly.q || [];
 
 function initMain() {
     Countly.init({
+        manual_session_control: true,
         app_key: "TEST_APP_KEY",
         url: "https://your.domain.count.ly",
         test_mode_eq: true,

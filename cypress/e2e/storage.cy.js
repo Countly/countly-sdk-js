@@ -4,6 +4,7 @@ var hp = require("../support/helper");
 
 function initMain(val) {
     Countly.init({
+        manual_session_control: true,
         app_key: "TEST_APP_KEY",
         url: "https://your.domain.count.ly",
         test_mode_eq: true,
@@ -283,6 +284,7 @@ describe("Cookie storage contents", () => {
 describe("Saved SDK behavior settings", () => {
     function initWithSettings(extra) {
         Countly.init(Object.assign({
+            manual_session_control: true,
             app_key: "TEST_APP_KEY",
             url: "https://your.domain.count.ly",
             test_mode: true,

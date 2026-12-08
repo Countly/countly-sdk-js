@@ -10,6 +10,7 @@
     window.serverAvt = params.get("avt") === "1";
     window.localStorage.clear();
     Countly.init({
+      manual_session_control: true,
       app_key: "AVT_APP_KEY",
       url: "https://your.domain.count.ly",
       debug: true,

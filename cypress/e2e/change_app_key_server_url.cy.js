@@ -15,6 +15,7 @@ const URL_B = "https://b.count.ly";
  */
 function initWith(sent, config, answer) {
     Countly.init(Object.assign({
+        manual_session_control: true,
         app_key: KEY_A,
         url: URL_A,
         device_id: "device",
@@ -252,7 +253,7 @@ describe("Changing the server URL and the app key, and the queue operations", ()
             });
             hp.haltAndClearStorage(() => {
                 // without a tab store, as with storage "none", the sent request was taken off the front of the queue
-                Countly.init({ app_key: KEY_A, url: "https://slow.count.ly", device_id: "device", storage: "none", enable_orientation_tracking: false });
+                Countly.init({ manual_session_control: true, app_key: KEY_A, url: "https://slow.count.ly", device_id: "device", storage: "none", enable_orientation_tracking: false });
                 cy.wait(1200).then(() => {
                     Countly.add_event({ key: "first" });
                 });
@@ -342,7 +343,7 @@ describe("Changing the server URL and the app key, and the queue operations", ()
             req.reply({ delay: forA && params.get("method") ? 2000 : 0, statusCode: 200, body: body });
         });
         hp.haltAndClearStorage(() => {
-            Countly.init({ app_key: KEY_A, url: "https://slow.count.ly", device_id: "device", remote_config: true, enable_orientation_tracking: false });
+            Countly.init({ manual_session_control: true, app_key: KEY_A, url: "https://slow.count.ly", device_id: "device", remote_config: true, enable_orientation_tracking: false });
             cy.wait(500).then(() => {
                 Countly.change_app_key(KEY_B);
             });

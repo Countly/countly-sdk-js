@@ -12,6 +12,7 @@ var ROW_ORDER = [
 // exactly as a real sc response would arrive.
 function initWithServerConfig(armed) {
     Countly.init({
+        manual_session_control: true,
         app_key: hp.appKey,
         url: "https://test.count.ly",
         test_mode: true,
@@ -654,6 +655,7 @@ describe("Connection test custom headers", () => {
         });
         hp.haltAndClearStorage(() => {
             Countly.init({
+                manual_session_control: true,
                 app_key: hp.appKey,
                 url: "https://test.count.ly",
                 test_mode: true,

@@ -5,6 +5,7 @@ var hp = require("../support/helper");
 // Inits the SDK with the given log listener, answering every request and collecting its params in "sent" when given
 function initWithListener(listener, sent, extra) {
     var config = {
+        manual_session_control: true,
         app_key: hp.appKey,
         url: "https://your.domain.count.ly",
         log_listener: listener,

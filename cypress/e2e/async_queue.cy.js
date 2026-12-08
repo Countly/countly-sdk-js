@@ -4,6 +4,7 @@ var hp = require("../support/helper.js");
 
 function initMain(clear) {
     Countly.init({
+        manual_session_control: true,
         app_key: "TEST_APP_KEY",
         url: "https://your.domain.count.ly",
         debug: true,
@@ -332,6 +333,7 @@ describe("Test Countly.q related methods and processes", () => {
             var kept = Countly.q;
             kept.push(["add_event", event(1)]);
             Countly.init({
+                manual_session_control: true,
                 app_key: "TEST_APP_KEY",
                 url: "https://your.domain.count.ly",
                 fake_request_handler: (req) => {

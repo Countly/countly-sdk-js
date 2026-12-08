@@ -1298,6 +1298,7 @@ class CountlyClass {
         this.#failTimeoutAmount = getConfig("fail_timeout", ob, configurationDefaultValues.FAIL_TIMEOUT_AMOUNT);
         this.#inactivityTime = getConfig("inactivity_time", ob, configurationDefaultValues.INACTIVITY_TIME);
         this.#useSessionCookie = getConfig("use_session_cookie", ob, true);
+        this.#developerAutoSessions = getConfig("manual_session_control", ob, false) !== true;
         this.#sessionCookieTimeout = getConfig("session_cookie_timeout", ob, configurationDefaultValues.SESSION_COOKIE_TIMEOUT);
         this.#offlineMode = getConfig("offline_mode", ob, false);
         this.#sdkName = getConfig("sdk_name", ob, SDK_NAME);
@@ -3069,6 +3070,11 @@ class CountlyClass {
     */
     begin_session = (noHeartBeat, force) => {
         this.#HealthCheck.recordUsage("sessions", "begin");
+        if (this.#autoSessionTracking) {
+            this.#log(logLevelEnums.WARNING, "begin_session, Automatic session tracking is on, so this call is ignored; manual_session_control leaves the sessions to the app");
+            this.#HealthCheck.recordLogCode("w740", "sessions");
+            return;
+        }
         if (this.#sessionStarted && this.#SCTrackingSession && this.check_consent(featureEnums.SESSIONS)) {
             this.#log(logLevelEnums.WARNING, "begin_session, A session is already running, this call will be ignored");
             this.#HealthCheck.recordLogCode("w760", "sessions");
@@ -3152,6 +3158,11 @@ class CountlyClass {
     */
     session_duration = (sec) => {
         this.#HealthCheck.recordUsage("sessions", "update");
+        if (this.#autoSessionTracking) {
+            this.#log(logLevelEnums.WARNING, "session_duration, Automatic session tracking is on, so this call is ignored; manual_session_control leaves the sessions to the app");
+            this.#HealthCheck.recordLogCode("w740", "sessions");
+            return;
+        }
         if (!this.#sessionStarted && this.#SCTrackingSession && this.check_consent(featureEnums.SESSIONS)) {
             this.#log(logLevelEnums.WARNING, "session_duration, No session was started, this call will be ignored");
             this.#HealthCheck.recordLogCode("w760", "sessions");
@@ -3194,6 +3205,11 @@ class CountlyClass {
     */
     end_session = (sec, force) => {
         this.#HealthCheck.recordUsage("sessions", "end");
+        if (this.#autoSessionTracking) {
+            this.#log(logLevelEnums.WARNING, "end_session, Automatic session tracking is on, so this call is ignored; manual_session_control leaves the sessions to the app");
+            this.#HealthCheck.recordLogCode("w740", "sessions");
+            return;
+        }
         if (!this.#sessionStarted && this.#SCTrackingSession && this.check_consent(featureEnums.SESSIONS)) {
             this.#log(logLevelEnums.WARNING, "end_session, No session was started, this call will be ignored");
             this.#HealthCheck.recordLogCode("w760", "sessions");

@@ -5,6 +5,7 @@ import { triggerStorageChange } from "../support/integration_helper";
 
 function initMain(val) {
     Countly.init({
+        manual_session_control: true,
         app_key: "TEST_APP_KEY",
         url: "https://your.domain.count.ly",
         device_id: 0, // provide number
@@ -78,6 +79,7 @@ describe("Multi tab storage change test", () => {
     it("Check in multi instance scenarions device ID assigned correctly", () => {
         hp.haltAndClearStorage(() => {
             let firstIns = Countly.init({
+                manual_session_control: true,
                 app_key: "YOUR_APP_KEY1",
                 url: "https://your.domain.count.ly",
                 device_id: 0,
@@ -87,6 +89,7 @@ describe("Multi tab storage change test", () => {
                 storage: "localstorage"
             });
             let secondIns = Countly.init({
+                manual_session_control: true,
                 app_key: "YOUR_APP_KEY2",
                 url: "https://your.domain.count.ly",
                 device_id: -1,

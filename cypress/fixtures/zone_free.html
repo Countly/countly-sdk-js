@@ -40,6 +40,7 @@
     window.localStorage.clear();
     window.zoned.listeners.length = 0;
     Countly.init({
+      manual_session_control: true,
       app_key: "ZONE_FREE_APP_KEY",
       url: "https://your.domain.count.ly",
       debug: true,

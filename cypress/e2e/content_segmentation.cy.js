@@ -10,6 +10,7 @@ var contentAnswer = JSON.stringify({ html: "https://your.domain.count.ly/_extern
 
 function init(config) {
     Countly.init(Object.assign({
+        manual_session_control: true,
         app_key: "TEST_APP_KEY",
         url: "https://your.domain.count.ly",
         device_id: "segmentation tester",
