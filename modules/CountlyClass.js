@@ -666,7 +666,13 @@ class CountlyClass {
             var request = buffer[i];
             // Re-compute metrics for begin_session requests with now-resolved hints
             if (request.begin_session) {
-                request.metrics = JSON.stringify(this.#getMetrics());
+                var recordedAgent = JSON.parse(request.metrics)._agent;
+                var metrics = this.#getMetrics();
+                // the agent evidence stays what it was when the session began
+                if (recordedAgent) {
+                    metrics._agent = recordedAgent;
+                }
+                request.metrics = JSON.stringify(metrics);
             }
             if (this.#requestQueue.length > this.#SCSizeReqQueue) {
                 this.#requestQueue.shift();
@@ -9013,12 +9019,6 @@ class CountlyClass {
 
         if (this.#isReferrerUsable()) {
             metrics._store = metrics._store || document.referrer;
-        }
-
-        // the client hints flush rebuilds a waiting begin_session's metrics after #prepareRequest added the key
-        var agent = this.#agentMetric();
-        if (agent) {
-            metrics._agent = agent;
         }
 
         this.#log(logLevelEnums.DEBUG, "Got metrics", metrics);
