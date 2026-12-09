@@ -1,5 +1,5 @@
 import { isBrowser, Countly } from "./Platform.js";
-import { logLevelEnums, requestCompressionValues, urlParseRE } from "./Constants.js";
+import { agentEvidenceEnums, automationGlobals, logLevelEnums, requestCompressionValues, urlParseRE } from "./Constants.js";
 
 /**
  *  Get selected values from multi select input
@@ -806,6 +806,46 @@ function userAgentSearchBotDetection(uaOverride) {
 }
 
 /**
+ *  Reads what the page alone can tell about software driving it: the WebDriver flag, a headless browser's user agent
+ *  or brands, and globals that automation tools add to the page
+ *  @memberof Countly._internals
+ *  @param {Navigator} nav - the navigator to read
+ *  @param {Window} win - the window to read
+ *  @returns {Array<string>} evidence tokens from agentEvidenceEnums, empty when nothing shows
+ */
+function detectAutomationEvidence(nav, win) {
+    var tokens = [];
+    if (!nav || !win) {
+        return tokens;
+    }
+    try {
+        if (nav.webdriver === true) {
+            tokens.push(agentEvidenceEnums.WEBDRIVER);
+        }
+        var brands = nav.userAgentData && Array.isArray(nav.userAgentData.brands) ? nav.userAgentData.brands : [];
+        var headlessBrand = false;
+        for (var i = 0; i < brands.length; i++) {
+            if (brands[i] && brands[i].brand === "HeadlessChrome") {
+                headlessBrand = true;
+            }
+        }
+        if (headlessBrand || /HeadlessChrome/.test(nav.userAgent || "")) {
+            tokens.push(agentEvidenceEnums.HEADLESS);
+        }
+        for (var j = 0; j < automationGlobals.length; j++) {
+            if (typeof win[automationGlobals[j]] !== "undefined") {
+                tokens.push(agentEvidenceEnums.AUTOMATION);
+                break;
+            }
+        }
+    }
+    catch (e) {
+        // a page can redefine these properties with getters that throw; what was read so far still counts
+    }
+    return tokens;
+}
+
+/**
  *  Modify event to set standard coordinate properties if they are not available
  *  @memberof Countly._internals
  *  @param {Event} e - event object
@@ -1243,6 +1283,7 @@ export {
     currentUserAgentString,
     userAgentDeviceDetection,
     userAgentSearchBotDetection,
+    detectAutomationEvidence,
     get_page_coord,
     getDocHeight,
     getDocWidth,

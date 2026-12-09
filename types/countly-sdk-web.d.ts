@@ -49,6 +49,10 @@ declare module "countly-sdk-web" {
       ignore_bots?: boolean;
       /** Records nothing while the browser only prefetches or prerenders the page. (default: true) */
       ignore_prefetch?: boolean;
+      /** Records nothing from a visit that shows automation or an AI agent driving it, as ignore_bots does for crawlers. The server's behavior settings ("iga") can turn it on or off. (default: false) */
+      ignore_agents?: boolean;
+      /** Sends what the page shows about automation or an AI agent driving it, and the label given with set_agent, in each request's "_agent" metric. The server's behavior settings ("ags") can turn it on or off. (default: true) */
+      agent_signals?: boolean;
       /** A referrer that contains any of these texts is not recorded as where the visitor came from. (default: []) */
       ignore_referrers?: string[];
       /** Records the values entered in the forms track_forms records; false records the submissions without them. (default: true) */
@@ -462,6 +466,12 @@ declare module "countly-sdk-web" {
      * @param {boolean} [merge] - move data from old ID to new ID on server (default: false)
      */
     function change_id(newId: string, merge?: boolean): void;
+
+    /**
+     * Reports the site's own verdict that an AI agent drives this visit, such as the label its bot manager gives. It is sent in the "_agent" metric of the following requests.
+     * @param {string|null} label - the agent or its operator, such as "chatgpt-agent"; null clears it
+     */
+    function set_agent(label: string | null): void;
 
     /**
      * Changes the current device ID according to the device ID type (the preffered method)
