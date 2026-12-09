@@ -56,7 +56,7 @@ describe("Health Check tests", () => {
                 expect(hcParamObj).to.eql({ el: 0, wl: 1, sc: -1, em: "", bom: 0, cbom: 0, fu: {}, lc: {} });
 
                 const metricsParam = params.get("metrics");
-                expect(metricsParam).to.equal("{\"_app_version\":\"0.0\",\"_ua\":\"abcd\"}");
+                expect(metricsParam).to.equal("{\"_app_version\":\"0.0\",\"_ua\":\"abcd\",\"_agent\":\"" + hp.agentEvidence() + "\"}");
 
                 cy.fetch_local_request_queue().then((rq) => {
                     expect(rq.length).to.equal(0);
