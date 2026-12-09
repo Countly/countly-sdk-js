@@ -342,25 +342,4 @@ describe("Agent signals", () => {
             });
         });
     });
-
-    it("Counts set_agent in the health check's method usage", () => {
-        hp.haltAndClearStorage(() => {
-            var sent = [];
-            Countly.init({
-                app_key: hp.appKey,
-                url: "https://your.domain.count.ly",
-                fake_request_handler: (req) => {
-                    sent.push(req.params);
-                    return { status: 200, responseText: "{\"result\":\"Success\"}" };
-                }
-            });
-            Countly.set_agent("chatgpt-agent");
-            Countly.set_agent(null);
-            cy.wait(500).then(() => {
-                var checks = sent.filter((p) => p.hc).map((p) => JSON.parse(p.hc));
-                expect(checks).to.have.length(1);
-                expect(checks[0].fu.agent).to.eql({ set: 2 });
-            });
-        });
-    });
 });

@@ -5912,7 +5912,6 @@ class CountlyClass {
      * @param {string|null} label - the agent or its operator, such as "chatgpt-agent"; null clears it
      */
     set_agent = (label) => {
-        this.#HealthCheck.recordUsage("agent", "set");
         if (label === null) {
             this.#agentLabel = null;
             this.#log(logLevelEnums.INFO, "set_agent, Cleared the site's agent label");
