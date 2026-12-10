@@ -398,3 +398,78 @@ describe("Health Check tests", () => {
         });
     });
 });
+
+describe("Log codes and method names of the guide", () => {
+    function linesFrom(lines) {
+        return { log_listener: (message, level) => lines.push(level + " " + message) };
+    }
+
+    it("Reports a second init for the same app key as w110", () => {
+        hp.haltAndClearStorage(() => {
+            var sent = [];
+            var lines = [];
+            initSending(sent, false, linesFrom(lines));
+            initSending(sent);
+            cy.wait(500).then(() => {
+                expect(healthChecks(sent)[0].lc.w110).to.equal(1);
+                expect(lines.some((line) => line.indexOf("warning [Countly] init, The SDK is already initialized") === 0)).to.equal(true);
+            });
+        });
+    });
+    it("Reports each request dropped for its age as w330", () => {
+        hp.haltAndClearStorage(() => {
+            var sent = [];
+            var ts = Date.now() - 2 * 60 * 60 * 1000;
+            var old = { app_key: "TEST_APP_KEY", device_id: "visitor", t: 0, timestamp: ts, events: "[]" };
+            localStorage.setItem("TEST_APP_KEY/cly_queue", JSON.stringify([old, old]));
+            initSending(sent, false, { request_drop_age_hours: 1 });
+            cy.wait(500).then(() => {
+                expect(healthChecks(sent)[0].lc.w330).to.equal(2);
+            });
+        });
+    });
+    it("Reports a stored queue that cannot be read, and is reset, as e503", () => {
+        hp.haltAndClearStorage(() => {
+            var sent = [];
+            localStorage.setItem("TEST_APP_KEY/cly_queue", "not a queue");
+            initSending(sent);
+            cy.wait(500).then(() => {
+                expect(healthChecks(sent)[0].lc.e503).to.equal(1);
+            });
+        });
+    });
+    it("Reports a failing storage write as e501, once until a write works again", () => {
+        hp.haltAndClearStorage(() => {
+            var sent = [];
+            var failing = { getItem: () => null, setItem: () => { throw new Error("quota exceeded"); }, removeItem: () => {} };
+            initSending(sent, false, { storage: failing });
+            cy.wait(500).then(() => {
+                expect(healthChecks(sent)[0].lc.e501).to.equal(1);
+            });
+        });
+    });
+    it("Reports a page view call that automatic view tracking ignores as w740, and the automatic view as start:a", () => {
+        hp.haltAndClearStorage(() => {
+            var sent = [];
+            initSending(sent, false, { enable_automatic_view_tracking: true });
+            Countly.track_pageview("manual");
+            cy.wait(500).then(() => {
+                var check = healthChecks(sent)[0];
+                expect(check.lc.w740).to.equal(1);
+                expect(check.fu.views).to.eql({ "start:a": 1 });
+            });
+        });
+    });
+    it("Reports an error text cut to the stack trace limits as w205, with a warning", () => {
+        hp.haltAndClearStorage(() => {
+            var sent = [];
+            var lines = [];
+            initSending(sent, false, Object.assign({ max_stack_trace_line_length: 10, max_stack_trace_lines_per_thread: 2 }, linesFrom(lines)));
+            Countly.log_error(new Error("an error message that is long enough to be cut"));
+            cy.wait(500).then(() => {
+                expect(healthChecks(sent)[0].lc.w205).to.equal(1);
+                expect(lines.some((line) => line.indexOf("warning [Countly] record_error") === 0)).to.equal(true);
+            });
+        });
+    });
+});

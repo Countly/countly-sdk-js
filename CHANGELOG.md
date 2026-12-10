@@ -33,6 +33,7 @@
 * Added `user_properties` init option, whose user properties the SDK sends right after init, as `user_details` does.
 * Added `max_value_size_picture` init option, the longest the `picture` value of `user_details` can be (default 4096).
 * Added `request_timeout_duration` init option, the seconds the SDK waits for the server's answer before it counts the request as failed (default 30).
+* Improved the health check log codes: a second `init` for the same app key (`w110`), each request dropped for its age (`w330`, now logged as a warning), a failing storage write (`e501`, once per run of failures), a stored queue that can not be read and is reset (`e503`), an error text cut to the stack trace limits (`w205`, now logged as a warning) and a page view call that automatic view tracking ignores (`w740`). The views that automatic view tracking starts are counted as `start:a`.
 
 * Mitigated an issue where the TypeScript definitions required the `merge` argument of `change_id`, which is optional.
 * Mitigated an issue where health check counters restarted even when it was not delivered, and what was counted while it was on its way was lost when it was.
@@ -51,6 +52,7 @@
 * Mitigated an issue where a server config update interval (`scui`) below 4 hours was raised to 4 hours.
 * Mitigated an issue where a `content_zone_timer_interval` below 15 was raised to 15 instead of being ignored with a warning.
 * Mitigated an issue where calling `track_sessions` more than once counted the visitor's inactivity more than once a minute, so the session time stopped counting early.
+* Mitigated an issue where a limit option below 1, such as `max_key_length: 0`, was used as given. It is now ignored with a warning and the default applies.
 * Mitigated an issue where the event queue had no upper limit while its events were not sent: once it holds 1,000 events, they are moved into a request, also when `max_events` is higher. No event is dropped.
 * Mitigated an issue where a backoff started only when the server's answer took longer than `bom_at` in whole seconds and less than the accepted share of the queue was left. It now starts at `bom_at`, measured in milliseconds, and at the accepted share.
 
