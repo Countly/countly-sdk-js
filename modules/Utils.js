@@ -839,7 +839,7 @@ function detectAutomationEvidence(nav, win) {
             }
         }
     }
-    catch (e) {
+    catch {
         // a page can redefine these properties with getters that throw; what was read so far still counts
     }
     return tokens;

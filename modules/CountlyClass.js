@@ -902,10 +902,10 @@ class CountlyClass {
         if (cache.hasOwnProperty("rcz")) {
             this.#SCEnableRefreshContentZone = cache.rcz;
         }
-        if (cache.hasOwnProperty("ags")) {
+        if (Object.prototype.hasOwnProperty.call(cache, "ags")) {
             this.#SCAgentSignals = cache.ags;
         }
-        if (cache.hasOwnProperty("iga")) {
+        if (Object.prototype.hasOwnProperty.call(cache, "iga")) {
             this.#SCIgnoreAgents = cache.iga;
         }
         if (cache.hasOwnProperty("bom")) {
