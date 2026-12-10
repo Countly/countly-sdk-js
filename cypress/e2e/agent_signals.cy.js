@@ -213,6 +213,8 @@ describe("Agent signals", () => {
             installModelContext();
             initMain();
             var form = document.createElement("form");
+            // Firefox submits a form for a dispatched submit event, which would reload the spec's page
+            form.addEventListener("submit", (event) => event.preventDefault());
             document.body.appendChild(form);
             form.dispatchEvent(submitEvent(false));
             Countly.begin_session();
