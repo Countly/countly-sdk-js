@@ -179,6 +179,7 @@ user_details
 "countly-sdk-web".Countly.InitConfig.rc_automatic_optin_for_ab: rc_automatic_optin_for_ab?: boolean;
 "countly-sdk-web".Countly.InitConfig.remote_config: remote_config?: boolean | ((error: unknown, configs: Record<string, unknown>) => void);
 "countly-sdk-web".Countly.InitConfig.request_drop_age_hours: request_drop_age_hours?: number;
+"countly-sdk-web".Countly.InitConfig.request_timeout_duration: request_timeout_duration?: number;
 "countly-sdk-web".Countly.InitConfig.require_consent: require_consent?: boolean;
 "countly-sdk-web".Countly.InitConfig.salt: salt?: string | null;
 "countly-sdk-web".Countly.InitConfig.sdk_name: sdk_name?: string;

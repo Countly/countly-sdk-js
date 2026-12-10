@@ -400,7 +400,8 @@ class CountlyClass {
         this.#contentTriggerChain = 0;
         // undecided until the server answers, so the init lines below are captured and adopted or dropped later
         this.#resetLogGathering(false);
-        this.#requestTimeoutDuration = 30000; // 30 seconds
+        var requestTimeout = getConfig("request_timeout_duration", ob, 30);
+        this.#requestTimeoutDuration = (isWholeNumberFrom(requestTimeout, 1) ? requestTimeout : 30) * 1000;
         this.#contentFilterCallback = null;
         this.#isProcessingAsyncFromUserDataSave = false;
         this.#journeyTriggerInProgress = false;
@@ -1385,6 +1386,11 @@ class CountlyClass {
         var configuredDropAge = getConfig("request_drop_age_hours", ob, 0);
         if (!isWholeNumberFrom(configuredDropAge, 0)) {
             this.#log(logLevelEnums.WARNING, "initialize, request_drop_age_hours must be a whole number of 0 or more, keeping every request instead of:[" + configuredDropAge + "]");
+            this.#HealthCheck.recordLogCode("w121");
+        }
+        var configuredRequestTimeout = getConfig("request_timeout_duration", ob, 30);
+        if (!isWholeNumberFrom(configuredRequestTimeout, 1)) {
+            this.#log(logLevelEnums.WARNING, "initialize, request_timeout_duration must be a whole number of at least 1 second, using 30 instead of:[" + configuredRequestTimeout + "]");
             this.#HealthCheck.recordLogCode("w121");
         }
         var configuredPictureSize = getConfig("max_value_size_picture", ob, 4096);
@@ -4080,6 +4086,10 @@ class CountlyClass {
         }
         this.#eventQueue.push(e);
         this.#saveEventQueue();
+        if (this.#eventQueue.length >= 1000) {
+            this.#log(logLevelEnums.INFO, "add_cly_event, The event queue holds 1000 events, moving them into a request");
+            this.#sendEventsForced();
+        }
         this.#log(logLevelEnums.INFO, "With event ID: [" + e.id + "], successfully adding the last event:", e);
         if (e.key !== internalEventKeyEnums.VIEW) {
             this.#handleJourneyTrigger(initialKey, e.id);
@@ -8654,8 +8664,9 @@ class CountlyClass {
     }
 
     /**
-     * Check if back-off conditions are met and activate back-off if necessary. The request's timestamp is in
-     * milliseconds, its age is compared in seconds.
+     * Check if back-off conditions are met and activate back-off if necessary: an answer that took at least bom_at
+     * seconds, measured in milliseconds, with at most the accepted share of the request queue left. The request's
+     * timestamp is in milliseconds, its age is compared in seconds.
      * @param {Object} parameters - Request parameters to check timestamp
      */
     #checkBackoffConditions = (parameters) => {
@@ -8666,13 +8677,13 @@ class CountlyClass {
             return;
         }
 
-        var responseTimeExceeded = this.#lastRequestDuration > this.#SCBackoffAcceptedTimeout;
+        var responseTimeExceeded = this.#lastRequestDuration >= this.#SCBackoffAcceptedTimeout * 1000;
         if (!responseTimeExceeded) {
             this.#HealthCheck.endBackoffRun();
             return; // No need to check further if response time is acceptable
         }
         
-        var queueNotHalfFull = this.#requestQueue.length < (this.#SCSizeReqQueue * this.#SCBackoffRQPercentage);
+        var queueNotHalfFull = this.#requestQueue.length <= (this.#SCSizeReqQueue * this.#SCBackoffRQPercentage);
         
         var currentTime = getTimestamp();
         var requestTimestamp = parameters && parameters.timestamp ? parameters.timestamp : getMsTimestamp();
@@ -8680,7 +8691,7 @@ class CountlyClass {
         var requestIsYoung = requestAge < (this.#SCBackoffRequestAge * 60 * 60); // 24 hours in seconds
         
         if (responseTimeExceeded && queueNotHalfFull && requestIsYoung) {
-            this.#log(logLevelEnums.INFO, "Activating request back-off: response time [" + this.#lastRequestDuration + "s], queue size [" + this.#requestQueue.length + "/" + this.#SCSizeReqQueue + "], request age [" + requestAge + "s]");
+            this.#log(logLevelEnums.INFO, "Activating request back-off: response time [" + this.#lastRequestDuration + " ms], queue size [" + this.#requestQueue.length + "/" + this.#SCSizeReqQueue + "], request age [" + requestAge + "s]");
             
             this.#isInBackoff = true;
             this.#backoffEndTime = currentTime + this.#SCBackoffDuration; // 60 seconds from now
@@ -8690,7 +8701,7 @@ class CountlyClass {
             
             this.#log(logLevelEnums.INFO, "Request back-off activated until: " + this.#backoffEndTime);
         } else {
-            this.#log(logLevelEnums.DEBUG, "No back-off conditions met: response time [" + this.#lastRequestDuration + "s], queue size [" + this.#requestQueue.length + "/" + this.#SCSizeReqQueue + "], request age [" + requestAge + "s]");
+            this.#log(logLevelEnums.DEBUG, "No back-off conditions met: response time [" + this.#lastRequestDuration + " ms], queue size [" + this.#requestQueue.length + "/" + this.#SCSizeReqQueue + "], request age [" + requestAge + "s]");
             this.#HealthCheck.endBackoffRun();
         }
     };
@@ -9840,13 +9851,13 @@ class CountlyClass {
                 }
                 
                 // Track request start time for back-off mechanism
-                var requestStartTime = getTimestamp();
+                var requestStartTime = Date.now();
                 
                 // fallback on error
                 xhr.onreadystatechange = () => this.#forRequest(params, () => {
                     if (xhr.readyState === 4) {
                         // Calculate request duration for back-off mechanism
-                        var requestEndTime = getTimestamp();
+                        var requestEndTime = Date.now();
                         var requestDuration = requestEndTime - requestStartTime;
                         this.#lastRequestDuration = requestDuration;
 
@@ -9998,7 +10009,7 @@ class CountlyClass {
                 }
 
                 // Track request start time for back-off mechanism
-                var requestStartTime = getTimestamp();
+                var requestStartTime = Date.now();
 
                 const controller = new AbortController();
                 const signal = controller.signal;
@@ -10031,7 +10042,7 @@ class CountlyClass {
                     response = res;
                     return response.text();
                 }).then((data) => this.#forRequest(params, () => {
-                    var requestEndTime = getTimestamp();
+                    var requestEndTime = Date.now();
                     var requestDuration = requestEndTime - requestStartTime;
                     this.#lastRequestDuration = requestDuration;
                     
