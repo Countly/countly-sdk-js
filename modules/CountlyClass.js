@@ -18,6 +18,7 @@ import {
     prepareParams,
     prepareFormFields,
     stripTrailingSlash,
+    isWholeNumberFrom,
     createNewObjectFromProperties,
     addNewProperties,
     makeJsonSafe,
@@ -74,6 +75,14 @@ class CountlyClass {
     #crashSegments;
     #autoExtend;
     #autoSessionTracking;
+    #developerAutoSessions = false;
+    #serverAutoSessions;
+    #autoSessionReady = false;
+    #autoSessionListeners = [];
+    #inactivityTimer = null;
+    #developerAutoCrashes = false;
+    #developerCrashSegments;
+    #serverAutoCrashes;
     #halted;
     #serverConfigTimer;
     #serverConfigAfterMerge;
@@ -172,6 +181,7 @@ class CountlyClass {
     #SCBackoffRequestAge;
     #SCBackoffDuration;
     #SCDropOldRequestTime;
+    #SCUserPropertyCacheLimit;
     #SCEventBlacklist;
     #SCEventWhitelist;
     #SCUserPropertyBlacklist;
@@ -203,6 +213,7 @@ class CountlyClass {
     #gzipAcceptingUrl;
     #requestCompressionBlocked;
     #rcAutoOptinTurnedOff;
+    #developerSC;
     #connectionTestRunning = false;
     #standingInForAnotherUser = false;
     #lastRequestDuration;
@@ -326,7 +337,8 @@ class CountlyClass {
         this.#SCSizeReqQueue = getConfig("queue_size", ob, configurationDefaultValues.QUEUE_SIZE);
         this.#SCSizeEventBatch = getConfig("max_events", ob, configurationDefaultValues.MAX_EVENT_BATCH);
         this.#SCIntervalSessionUpdate = getConfig("session_update", ob, configurationDefaultValues.SESSION_UPDATE);
-        this.#SCIntervalContent = Math.max(getConfig("content_zone_timer_interval", ob, 30), 15) * 1000; // min 15 seconds
+        var contentInterval = getConfig("content_zone_timer_interval", ob, 30);
+        this.#SCIntervalContent = (isWholeNumberFrom(contentInterval, 15) ? contentInterval : 30) * 1000;
         this.#SCInterval = 4; // 4 hours
         this.#SCTrackingAll = true;
         this.#SCTrackingSession = true;
@@ -353,6 +365,14 @@ class CountlyClass {
         this.#SCBackoffRequestAge = 24; // 24 hours
         this.#SCBackoffDuration = 60; // 60 seconds
         this.#SCDropOldRequestTime = 0; // hours, 0 keeps every request
+        this.#SCUserPropertyCacheLimit = 100;
+        this.#developerSC = {
+            rqs: this.#SCSizeReqQueue, eqs: this.#SCSizeEventBatch, sui: this.#SCIntervalSessionUpdate, czi: this.#SCIntervalContent / 1000,
+            lkl: this.#SCLimitKeyLength, lvs: this.#SCLimitValueSize, lsv: this.#SCLimitSegmentationValues, lbc: this.#SCLimitBreadcrumbCount,
+            ltlpt: this.#SCLimitStackTraceLinesPerThread, ltl: this.#SCLimitStackTraceLineLength, scui: this.#SCInterval, dort: this.#SCDropOldRequestTime,
+            bom_at: this.#SCBackoffAcceptedTimeout, bom_rqp: this.#SCBackoffRQPercentage, bom_ra: this.#SCBackoffRequestAge, bom_d: this.#SCBackoffDuration,
+            upcl: this.#SCUserPropertyCacheLimit
+        };
         this.#SCEventBlacklist = [];
         this.#SCEventWhitelist = [];
         this.#SCUserPropertyBlacklist = [];
@@ -457,6 +477,8 @@ class CountlyClass {
             this.#enterContentZoneInternal();
             this.#initContentSent = true;
         }
+        this.#autoSessionReady = true;
+        this.#syncAutomaticSessions();
         this.#startAutomaticViewTracking();
         this.#log(logLevelEnums.INFO, "initialize, Countly initialized");
     };
@@ -586,6 +608,186 @@ class CountlyClass {
             this.#autoViewTimer = null;
         }
         this.#autoViewTracking = false;
+    };
+
+    /**
+     * Turns automatic session tracking on or off: the server's behavior settings decide while they contain "ast", the
+     * app's track_sessions call otherwise. Turning it off ends the automatic session, after which the app's own session
+     * calls drive the sessions. Until init ends it only keeps the choice
+     */
+    #syncAutomaticSessions = () => {
+        if (!isBrowser || !this.#autoSessionReady || this.#halted) {
+            return;
+        }
+        var on = typeof this.#serverAutoSessions === "boolean" ? this.#serverAutoSessions : this.#developerAutoSessions;
+        if (on === this.#autoSessionTracking) {
+            return;
+        }
+        this.#log(logLevelEnums.INFO, "server_config, Automatic session tracking turns " + (on ? "on" : "off") + ", behavior settings ast:[" + this.#serverAutoSessions + "], track_sessions called:[" + this.#developerAutoSessions + "]");
+        if (on) {
+            this.#startAutomaticSessions();
+        }
+        else {
+            this.#stopAutomaticSessions();
+        }
+    };
+
+    /**
+     * Tracks the sessions by itself: begins one now, ends it when the visitor leaves the page, and counts the session
+     * time only while the page is visible and the visitor is active. Does nothing while it already runs
+     */
+    #startAutomaticSessions = () => {
+        if (this.#autoSessionTracking) {
+            return;
+        }
+        this.#log(logLevelEnums.INFO, "track_session, Starting tracking user session");
+        this.#autoSessionTracking = true;
+        // start session
+        this.#beginSession(undefined, undefined, true);
+        this.#start_time();
+        // end session on unload
+        this.#listenForAutomaticSessions(window, "beforeunload", () => {
+            // process async queue before sending events
+            this.#processAsyncQueue();
+            // empty the event queue
+            this.#sendEventsForced();
+            if (this.#endSession()) {
+                this.#HealthCheck.recordUsage("sessions", "end:a");
+            }
+            this.#HealthCheck.saveState(true);
+        });
+
+        // manage sessions on window visibility events
+        var hidden = "hidden";
+
+        /**
+         *  Handle visibility change events
+         */
+        var onchange = () => {
+            if (document[hidden] || !document.hasFocus()) {
+                this.#stop_time();
+            }
+            else {
+                this.#start_time();
+            }
+        }
+
+        // add focus handling eventListeners
+        this.#listenForAutomaticSessions(window, "focus", onchange);
+        this.#listenForAutomaticSessions(window, "blur", onchange);
+
+        // newer mobile compatible way
+        this.#listenForAutomaticSessions(window, "pageshow", onchange);
+        this.#listenForAutomaticSessions(window, "pagehide", onchange);
+
+        // IE 9 and lower:
+        if ("onfocusin" in document) {
+            this.#listenForAutomaticSessions(window, "focusin", onchange);
+            this.#listenForAutomaticSessions(window, "focusout", onchange);
+        }
+
+        // Page Visibility API for changing tabs and minimizing browser
+        if (hidden in document) {
+            this.#listenForAutomaticSessions(document, "visibilitychange", onchange);
+        }
+        else if ("mozHidden" in document) {
+            hidden = "mozHidden";
+            this.#listenForAutomaticSessions(document, "mozvisibilitychange", onchange);
+        }
+        else if ("webkitHidden" in document) {
+            hidden = "webkitHidden";
+            this.#listenForAutomaticSessions(document, "webkitvisibilitychange", onchange);
+        }
+        else if ("msHidden" in document) {
+            hidden = "msHidden";
+            this.#listenForAutomaticSessions(document, "msvisibilitychange", onchange);
+        }
+
+        /**
+         *  Reset inactivity counter and time
+         */
+        var resetInactivity = () => {
+            if (this.#inactivityCounter >= this.#inactivityTime) {
+                this.#start_time();
+            }
+            this.#inactivityCounter = 0;
+        }
+
+        this.#listenForAutomaticSessions(window, "mousemove", resetInactivity);
+        this.#listenForAutomaticSessions(window, "click", resetInactivity);
+        this.#listenForAutomaticSessions(window, "keydown", resetInactivity);
+        this.#listenForAutomaticSessions(window, "scroll", resetInactivity);
+
+        // track user inactivity
+        this.#inactivityTimer = sdkSetInterval(() => {
+            this.#inactivityCounter++;
+            if (this.#inactivityCounter >= this.#inactivityTime) {
+                this.#stop_time();
+            }
+        }, 60000);
+    };
+
+    /**
+     * Adds a listener of automatic session tracking and keeps it, so that turning automatic session tracking off removes it
+     * @param {Object} target - the window or the document
+     * @param {String} type - the event type
+     * @param {Function} listener - the listener
+     */
+    #listenForAutomaticSessions = (target, type, listener) => {
+        add_event_listener(target, type, listener);
+        this.#autoSessionListeners.push([target, type, listener]);
+    };
+
+    /**
+     * Removes the listeners and the inactivity timer of automatic session tracking
+     */
+    #detachAutomaticSessions = () => {
+        for (var i = 0; i < this.#autoSessionListeners.length; i++) {
+            remove_event_listener(this.#autoSessionListeners[i][0], this.#autoSessionListeners[i][1], this.#autoSessionListeners[i][2]);
+        }
+        this.#autoSessionListeners = [];
+        if (this.#inactivityTimer !== null) {
+            sdkClearInterval(this.#inactivityTimer);
+            this.#inactivityTimer = null;
+        }
+    };
+
+    /**
+     * Stops automatic session tracking: ends the running session with an end_session request and clears the session
+     * cookie, as the visit no longer continues it, drops an automatic session start that waits for consent, and leaves
+     * the sessions to the app's begin_session and end_session calls
+     */
+    #stopAutomaticSessions = () => {
+        this.#detachAutomaticSessions();
+        this.#autoSessionTracking = false;
+        if (this.#lastParams.begin_session && this.#lastParams.begin_session[2]) {
+            this.#lastParams.begin_session = null;
+        }
+        if (this.#endSession(undefined, true)) {
+            this.#HealthCheck.recordUsage("sessions", "end:a");
+        }
+        this.#removeValueFromStorage("cly_session");
+    };
+
+    /**
+     * Turns the automatic reporting of uncaught errors on or off: the server's behavior settings decide while they
+     * contain "acr", the app's track_errors call otherwise
+     */
+    #syncAutomaticCrashes = () => {
+        if (!isBrowser || this.#halted) {
+            return;
+        }
+        var on = typeof this.#serverAutoCrashes === "boolean" ? this.#serverAutoCrashes : this.#developerAutoCrashes;
+        if (on === !!this.tracking_crashes) {
+            return;
+        }
+        this.#log(logLevelEnums.INFO, "server_config, Automatic crash reporting turns " + (on ? "on" : "off") + ", behavior settings acr:[" + this.#serverAutoCrashes + "], track_errors called:[" + this.#developerAutoCrashes + "]");
+        if (on) {
+            this.#startAutomaticCrashes(this.#developerCrashSegments);
+        }
+        else {
+            this.tracking_crashes = false;
+        }
     };
 
     /**
@@ -806,6 +1008,37 @@ class CountlyClass {
     }
 
     /**
+     *  Reads a whole-number SDK behavior setting: a valid value is used, an invalid one is ignored with a warning and the
+     *  developer's value or the default comes back, and a missing one leaves the value in use
+     *  @param {Object} cache - the settings of the answer
+     *  @param {String} key - the setting
+     *  @param {Number} min - the lowest valid value
+     *  @param {Number} inUse - the value in use
+     *  @returns {Number} the value to use
+     */
+    #wholeNumberSetting = (cache, key, min, inUse) => {
+        if (!Object.prototype.hasOwnProperty.call(cache, key)) {
+            return inUse;
+        }
+        if (isWholeNumberFrom(cache[key], min)) {
+            return cache[key];
+        }
+        return this.#ignoredSetting(key, cache[key]);
+    };
+
+    /**
+     *  Logs an invalid SDK behavior setting and gives back the developer's value or the default
+     *  @param {String} key - the setting
+     *  @param {Varies} value - the invalid value
+     *  @returns {Number} the developer's value or the default
+     */
+    #ignoredSetting = (key, value) => {
+        this.#log(logLevelEnums.WARNING, "populateServerConfig, The behavior setting [" + key + "] has an invalid value and is ignored: [" + value + "]");
+        this.#HealthCheck.recordLogCode("w121");
+        return this.#developerSC[key];
+    };
+
+    /**
      * Populate server configuration with received settings
      * Updates internal server configuration settings based on server response
      * @private
@@ -828,18 +1061,10 @@ class CountlyClass {
         if (cache.hasOwnProperty("tracking")) {
             this.#SCTrackingAll = cache.tracking;
         }
-        if (cache.hasOwnProperty("rqs")) {
-            this.#SCSizeReqQueue = cache.rqs;
-        }
-        if (cache.hasOwnProperty("eqs")) {
-            this.#SCSizeEventBatch = cache.eqs;
-        }
-        if (cache.hasOwnProperty("sui")) {
-            this.#SCIntervalSessionUpdate = cache.sui;
-        }
-        if (cache.hasOwnProperty("czi") && cache.czi > 14) {
-            this.#SCIntervalContent = cache.czi * 1000;
-        }
+        this.#SCSizeReqQueue = this.#wholeNumberSetting(cache, "rqs", 1, this.#SCSizeReqQueue);
+        this.#SCSizeEventBatch = this.#wholeNumberSetting(cache, "eqs", 1, this.#SCSizeEventBatch);
+        this.#SCIntervalSessionUpdate = this.#wholeNumberSetting(cache, "sui", 1, this.#SCIntervalSessionUpdate);
+        this.#SCIntervalContent = this.#wholeNumberSetting(cache, "czi", 15, this.#SCIntervalContent / 1000) * 1000;
         // "ecz" decides only the content zone entry at init, on the first answer of a first start, or when offline mode ends
         if (cache.hasOwnProperty("ecz")) {
             this.#SCEnableContent = cache.ecz;
@@ -861,54 +1086,37 @@ class CountlyClass {
         if (Object.prototype.hasOwnProperty.call(cache, "avt")) {
             this.#setAutomaticViewTracking(cache.avt === true);
         }
+        this.#serverAutoSessions = Object.prototype.hasOwnProperty.call(cache, "ast") ? cache.ast === true : undefined;
+        this.#syncAutomaticSessions();
+        this.#serverAutoCrashes = Object.prototype.hasOwnProperty.call(cache, "acr") ? cache.acr === true : undefined;
+        this.#syncAutomaticCrashes();
         if (cache.hasOwnProperty("cet")) {
             this.#SCTrackingEvents = cache.cet;
         }
-        if (cache.hasOwnProperty("lkl")) {
-            this.#SCLimitKeyLength = cache.lkl;
-        }
-        if (cache.hasOwnProperty("lvs")) {
-            this.#SCLimitValueSize = cache.lvs;
-        }
-        if (cache.hasOwnProperty("lsv")) {
-            this.#SCLimitSegmentationValues = cache.lsv;
-        }
-        if (cache.hasOwnProperty("lbc")) {
-            this.#SCLimitBreadcrumbCount = cache.lbc;
-        }
-        if (cache.hasOwnProperty("ltlpt")) {
-            this.#SCLimitStackTraceLinesPerThread = cache.ltlpt;
-        }
-        if (cache.hasOwnProperty("ltl")) {
-            this.#SCLimitStackTraceLineLength = cache.ltl;
-        }
-        if (cache.hasOwnProperty("scui")) {
-            this.#SCInterval = Math.max(cache.scui,4);
-        }
+        this.#SCLimitKeyLength = this.#wholeNumberSetting(cache, "lkl", 1, this.#SCLimitKeyLength);
+        this.#SCLimitValueSize = this.#wholeNumberSetting(cache, "lvs", 1, this.#SCLimitValueSize);
+        this.#SCLimitSegmentationValues = this.#wholeNumberSetting(cache, "lsv", 1, this.#SCLimitSegmentationValues);
+        this.#SCLimitBreadcrumbCount = this.#wholeNumberSetting(cache, "lbc", 1, this.#SCLimitBreadcrumbCount);
+        this.#SCLimitStackTraceLinesPerThread = this.#wholeNumberSetting(cache, "ltlpt", 1, this.#SCLimitStackTraceLinesPerThread);
+        this.#SCLimitStackTraceLineLength = this.#wholeNumberSetting(cache, "ltl", 1, this.#SCLimitStackTraceLineLength);
+        this.#SCInterval = this.#wholeNumberSetting(cache, "scui", 1, this.#SCInterval);
         if (cache.hasOwnProperty("lt")) {
             this.#SCTrackingLocation = cache.lt;
         }
-        if (cache.hasOwnProperty("dort")) {
-            this.#SCDropOldRequestTime = cache.dort;
-        }
+        this.#SCDropOldRequestTime = this.#wholeNumberSetting(cache, "dort", 0, this.#SCDropOldRequestTime);
+        this.#SCUserPropertyCacheLimit = this.#wholeNumberSetting(cache, "upcl", 1, this.#SCUserPropertyCacheLimit);
         if (cache.hasOwnProperty("rcz")) {
             this.#SCEnableRefreshContentZone = cache.rcz;
         }
         if (cache.hasOwnProperty("bom")) {
             this.#SCBackoffMechanismEnabled = cache.bom;
         }
-        if (cache.hasOwnProperty("bom_at")) {
-            this.#SCBackoffAcceptedTimeout = cache.bom_at;
-        }
+        this.#SCBackoffAcceptedTimeout = this.#wholeNumberSetting(cache, "bom_at", 1, this.#SCBackoffAcceptedTimeout);
         if (cache.hasOwnProperty("bom_rqp")) {
-            this.#SCBackoffRQPercentage = cache.bom_rqp;
+            this.#SCBackoffRQPercentage = typeof cache.bom_rqp === "number" && cache.bom_rqp > 0 && cache.bom_rqp <= 1 ? cache.bom_rqp : this.#ignoredSetting("bom_rqp", cache.bom_rqp);
         }
-        if (cache.hasOwnProperty("bom_ra")) {
-            this.#SCBackoffRequestAge = cache.bom_ra;
-        }
-        if (cache.hasOwnProperty("bom_d")) {
-            this.#SCBackoffDuration = cache.bom_d;
-        }
+        this.#SCBackoffRequestAge = this.#wholeNumberSetting(cache, "bom_ra", 1, this.#SCBackoffRequestAge);
+        this.#SCBackoffDuration = this.#wholeNumberSetting(cache, "bom_d", 1, this.#SCBackoffDuration);
         if (cache.hasOwnProperty("eb") && Array.isArray(cache.eb)) {
             this.#SCEventBlacklist = cache.eb;
         }
@@ -1086,6 +1294,11 @@ class CountlyClass {
         if (typeof this.app_key !== "string" || !this.app_key || this.app_key === "YOUR_APP_KEY") {
             this.#log(logLevelEnums.ERROR, "initialize, The app key must be a non-empty string other than YOUR_APP_KEY, the SDK does not start:[" + this.app_key + "]");
             this.ignore_visitor = true;
+        }
+        var configuredContentInterval = getConfig("content_zone_timer_interval", ob, 30);
+        if (!isWholeNumberFrom(configuredContentInterval, 15)) {
+            this.#log(logLevelEnums.WARNING, "initialize, content_zone_timer_interval must be a whole number of at least 15 seconds, using 30 instead of:[" + configuredContentInterval + "]");
+            this.#HealthCheck.recordLogCode("w121");
         }
         if (this.#getValueFromStorage("cly_ignore")) {
             // opted out user
@@ -2142,6 +2355,15 @@ class CountlyClass {
         this.#log(logLevelEnums.WARNING, "halt, Resetting Countly");
         this.#halted = true;
         this.#stopAutomaticViewTracking();
+        this.#detachAutomaticSessions();
+        this.#autoSessionTracking = false;
+        this.#autoSessionReady = false;
+        this.#developerAutoSessions = false;
+        this.#serverAutoSessions = undefined;
+        this.#developerAutoCrashes = false;
+        this.#developerCrashSegments = undefined;
+        this.#serverAutoCrashes = undefined;
+        this.#SCUserPropertyCacheLimit = 100;
         Countly.i = undefined;
         if (Array.isArray(Countly.q)) {
             Countly.q.length = 0;
@@ -2735,7 +2957,7 @@ class CountlyClass {
             }
         }
         else {
-            this.#lastParams.begin_session = [noHeartBeat, force];
+            this.#lastParams.begin_session = [noHeartBeat, force, bySdk];
         }
         return false;
     };
@@ -4506,6 +4728,18 @@ class CountlyClass {
             else {
                 this.#customData[key][mod] = value;
             }
+            this.#saveFullUserPropertyCache();
+        }
+    };
+
+    /**
+     * Saves the pending changes of the user's custom properties once there are as many as the user property cache limit
+     * ("upcl") allows, without waiting for userData.save
+     */
+    #saveFullUserPropertyCache = () => {
+        if (Object.keys(this.#customData).length >= this.#SCUserPropertyCacheLimit) {
+            this.#log(logLevelEnums.DEBUG, "[userData] The pending user property changes reached the cache limit (upcl) of [" + this.#SCUserPropertyCacheLimit + "], saving them");
+            this.userData.save();
         }
     };
 
@@ -4544,6 +4778,7 @@ class CountlyClass {
                 return;
             }
             this.#customData[key] = value;
+            this.#saveFullUserPropertyCache();
         },
         /**
         * Unset/deletes user's custom property
@@ -4557,6 +4792,7 @@ class CountlyClass {
                 return;
             }
             this.#customData[key] = "";
+            this.#saveFullUserPropertyCache();
         },
         /**
         * Sets user's custom property value only if it was not set before
@@ -4753,6 +4989,21 @@ class CountlyClass {
             this.#log(logLevelEnums.WARNING, "track_errors, Crash tracking is disabled by the server config. Not tracking errors.");
             return
         }
+        this.#developerAutoCrashes = true;
+        this.#developerCrashSegments = segments;
+        if (this.#serverAutoCrashes === false) {
+            this.#log(logLevelEnums.WARNING, "track_errors, The behavior settings turned automatic crash reporting off (acr), so this call is ignored");
+            return;
+        }
+        this.#startAutomaticCrashes(segments);
+    };
+
+    /**
+     * Reports the uncaught errors and the unhandled promise rejections of the page as crashes. The handlers are added to
+     * the window once and serve every instance whose crash tracking is on
+     * @param {Object} segments - additional key value pairs reported with each crash
+     */
+    #startAutomaticCrashes = (segments) => {
         this.#log(logLevelEnums.INFO, "track_errors, Started tracking errors");
         // Indicated that for this instance of the countly error tracking is enabled
         this.tracking_crashes = true;
@@ -5059,91 +5310,12 @@ class CountlyClass {
             this.#log(logLevelEnums.WARNING, "track_sessions, window object is not available. Not tracking sessions.");
             return;
         }
-        this.#log(logLevelEnums.INFO, "track_session, Starting tracking user session");
-        this.#autoSessionTracking = true;
-        // start session
-        this.#beginSession(undefined, undefined, true);
-        this.#start_time();
-        // end session on unload
-        add_event_listener(window, "beforeunload", () => {
-            // process async queue before sending events
-            this.#processAsyncQueue();
-            // empty the event queue
-            this.#sendEventsForced();
-            if (this.#endSession()) {
-                this.#HealthCheck.recordUsage("sessions", "end:a");
-            }
-            this.#HealthCheck.saveState(true);
-        });
-
-        // manage sessions on window visibility events
-        var hidden = "hidden";
-
-        /**
-         *  Handle visibility change events
-         */
-        var onchange = () => {
-            if (document[hidden] || !document.hasFocus()) {
-                this.#stop_time();
-            }
-            else {
-                this.#start_time();
-            }
+        this.#developerAutoSessions = true;
+        if (this.#serverAutoSessions === false) {
+            this.#log(logLevelEnums.WARNING, "track_sessions, The behavior settings turned automatic session tracking off (ast), so sessions follow begin_session and end_session and this call is ignored");
+            return;
         }
-
-        // add focus handling eventListeners
-        add_event_listener(window, "focus", onchange);
-        add_event_listener(window, "blur", onchange);
-
-        // newer mobile compatible way
-        add_event_listener(window, "pageshow", onchange);
-        add_event_listener(window, "pagehide", onchange);
-
-        // IE 9 and lower:
-        if ("onfocusin" in document) {
-            add_event_listener(window, "focusin", onchange);
-            add_event_listener(window, "focusout", onchange);
-        }
-
-        // Page Visibility API for changing tabs and minimizing browser
-        if (hidden in document) {
-            add_event_listener(document, "visibilitychange", onchange);
-        }
-        else if ("mozHidden" in document) {
-            hidden = "mozHidden";
-            add_event_listener(document, "mozvisibilitychange", onchange);
-        }
-        else if ("webkitHidden" in document) {
-            hidden = "webkitHidden";
-            add_event_listener(document, "webkitvisibilitychange", onchange);
-        }
-        else if ("msHidden" in document) {
-            hidden = "msHidden";
-            add_event_listener(document, "msvisibilitychange", onchange);
-        }
-
-        /**
-         *  Reset inactivity counter and time
-         */
-        var resetInactivity = () => {
-            if (this.#inactivityCounter >= this.#inactivityTime) {
-                this.#start_time();
-            }
-            this.#inactivityCounter = 0;
-        }
-
-        add_event_listener(window, "mousemove", resetInactivity);
-        add_event_listener(window, "click", resetInactivity);
-        add_event_listener(window, "keydown", resetInactivity);
-        add_event_listener(window, "scroll", resetInactivity);
-
-        // track user inactivity
-        sdkSetInterval(() => {
-            this.#inactivityCounter++;
-            if (this.#inactivityCounter >= this.#inactivityTime) {
-                this.#stop_time();
-            }
-        }, 60000);
+        this.#startAutomaticSessions();
     };
 
     /**
