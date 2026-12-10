@@ -166,6 +166,11 @@ class CountlyClass {
     #SCTrackingCrashes;
     #SCTrackingEvents;
     #SCTrackingLocation;
+    #ltGiven = false;
+    #gpsCoordinates = null;
+    #locationOffByApp = false;
+    #limitPictureSize;
+    #initialUserProperties = null;
     #SCEnableContent;
     #SCEnableConsentRequired;
     #SCEnableRefreshContentZone;
@@ -357,6 +362,8 @@ class CountlyClass {
         this.#SCLimitBreadcrumbCount = getConfig("max_breadcrumb_count", ob, configurationDefaultValues.MAX_BREADCRUMB_COUNT);
         this.#SCLimitStackTraceLinesPerThread = getConfig("max_stack_trace_lines_per_thread", ob, configurationDefaultValues.MAX_STACKTRACE_LINES_PER_THREAD);
         this.#SCLimitStackTraceLineLength = getConfig("max_stack_trace_line_length", ob, configurationDefaultValues.MAX_STACKTRACE_LINE_LENGTH);
+        var pictureSize = getConfig("max_value_size_picture", ob, 4096);
+        this.#limitPictureSize = isWholeNumberFrom(pictureSize, 1) ? pictureSize : 4096;
         this.#SCBackoffMechanismEnabled = !getConfig("disable_backoff_mechanism", ob, false);
         this.#disableHealthCheck = !!getConfig("disable_health_check", ob, false);
         this.#autoContentTriggersDisabled = !!getConfig("disable_auto_content_triggers", ob, false);
@@ -364,7 +371,8 @@ class CountlyClass {
         this.#SCBackoffRQPercentage = 0.5; // 50% of the request queue
         this.#SCBackoffRequestAge = 24; // 24 hours
         this.#SCBackoffDuration = 60; // 60 seconds
-        this.#SCDropOldRequestTime = 0; // hours, 0 keeps every request
+        var dropAge = getConfig("request_drop_age_hours", ob, 0);
+        this.#SCDropOldRequestTime = isWholeNumberFrom(dropAge, 0) ? dropAge : 0; // hours, 0 keeps every request
         this.#SCUserPropertyCacheLimit = 100;
         this.#developerSC = {
             rqs: this.#SCSizeReqQueue, eqs: this.#SCSizeEventBatch, sui: this.#SCIntervalSessionUpdate, czi: this.#SCIntervalContent / 1000,
@@ -477,10 +485,62 @@ class CountlyClass {
             this.#enterContentZoneInternal();
             this.#initContentSent = true;
         }
+        this.#sendInitialUserProperties();
         this.#autoSessionReady = true;
         this.#syncAutomaticSessions();
         this.#startAutomaticViewTracking();
         this.#log(logLevelEnums.INFO, "initialize, Countly initialized");
+    };
+
+    /**
+     * Checks GPS coordinates: the latitude and the longitude in decimal degrees, separated by a comma
+     * @param {Varies} value - the coordinates
+     * @returns {String|null} the coordinates as "latitude,longitude", or null when they are not valid
+     */
+    #coordinates = (value) => {
+        if (typeof value !== "string") {
+            return null;
+        }
+        var parts = value.split(",");
+        if (parts.length !== 2) {
+            return null;
+        }
+        var latitude = parts[0].trim();
+        var longitude = parts[1].trim();
+        var decimal = /^-?\d+(\.\d+)?$/;
+        if (!decimal.test(latitude) || !decimal.test(longitude) || Math.abs(Number(latitude)) > 90 || Math.abs(Number(longitude)) > 180) {
+            return null;
+        }
+        return latitude + "," + longitude;
+    };
+
+    /**
+     * Sends the user_properties of the init options at the end of init, as user_details does: the standard fields as
+     * they are and every other key as a custom property
+     */
+    #sendInitialUserProperties = () => {
+        if (!this.#initialUserProperties) {
+            return;
+        }
+        var standard = ["name", "username", "email", "organization", "phone", "picture", "gender", "byear"];
+        var properties = this.#initialUserProperties;
+        var details = {};
+        var custom = {};
+        this.#initialUserProperties = null;
+        for (var key in properties) {
+            if (Object.prototype.hasOwnProperty.call(properties, key)) {
+                if (standard.indexOf(key) !== -1) {
+                    details[key] = properties[key];
+                }
+                else {
+                    custom[key] = properties[key];
+                }
+            }
+        }
+        if (Object.keys(custom).length) {
+            details.custom = custom;
+        }
+        this.user_details(details);
     };
 
     /**
@@ -1100,7 +1160,8 @@ class CountlyClass {
         this.#SCLimitStackTraceLinesPerThread = this.#wholeNumberSetting(cache, "ltlpt", 1, this.#SCLimitStackTraceLinesPerThread);
         this.#SCLimitStackTraceLineLength = this.#wholeNumberSetting(cache, "ltl", 1, this.#SCLimitStackTraceLineLength);
         this.#SCInterval = this.#wholeNumberSetting(cache, "scui", 1, this.#SCInterval);
-        if (cache.hasOwnProperty("lt")) {
+        this.#ltGiven = Object.prototype.hasOwnProperty.call(cache, "lt");
+        if (this.#ltGiven) {
             this.#SCTrackingLocation = cache.lt;
         }
         this.#SCDropOldRequestTime = this.#wholeNumberSetting(cache, "dort", 0, this.#SCDropOldRequestTime);
@@ -1224,6 +1285,27 @@ class CountlyClass {
         this.country_code = getConfig("country_code", ob, null);
         this.city = getConfig("city", ob, null);
         this.ip_address = getConfig("ip_address", ob, null);
+        var gps = getConfig("location", ob, null);
+        this.#gpsCoordinates = null;
+        if (gps !== null && typeof gps !== "undefined") {
+            this.#gpsCoordinates = this.#coordinates(gps);
+            if (this.#gpsCoordinates === null) {
+                this.#log(logLevelEnums.WARNING, "initialize, location must be the latitude and longitude in decimal degrees, separated by a comma, ignoring it:[" + gps + "]");
+                this.#HealthCheck.recordLogCode("w121");
+            }
+        }
+        this.#locationOffByApp = getConfig("disable_location", ob, false) === true;
+        var userProperties = getConfig("user_properties", ob, null);
+        this.#initialUserProperties = null;
+        if (userProperties !== null && typeof userProperties !== "undefined") {
+            if (typeof userProperties === "object" && !Array.isArray(userProperties) && Object.keys(userProperties).length) {
+                this.#initialUserProperties = userProperties;
+            }
+            else {
+                this.#log(logLevelEnums.WARNING, "initialize, user_properties must be an object with at least one property, ignoring it");
+                this.#HealthCheck.recordLogCode("w121");
+            }
+        }
         this.ignore_bots = getConfig("ignore_bots", ob, true);
         this.force_post = getConfig("force_post", ob, true);
         this.remote_config = getConfig("remote_config", ob, false);
@@ -1298,6 +1380,16 @@ class CountlyClass {
         var configuredContentInterval = getConfig("content_zone_timer_interval", ob, 30);
         if (!isWholeNumberFrom(configuredContentInterval, 15)) {
             this.#log(logLevelEnums.WARNING, "initialize, content_zone_timer_interval must be a whole number of at least 15 seconds, using 30 instead of:[" + configuredContentInterval + "]");
+            this.#HealthCheck.recordLogCode("w121");
+        }
+        var configuredDropAge = getConfig("request_drop_age_hours", ob, 0);
+        if (!isWholeNumberFrom(configuredDropAge, 0)) {
+            this.#log(logLevelEnums.WARNING, "initialize, request_drop_age_hours must be a whole number of 0 or more, keeping every request instead of:[" + configuredDropAge + "]");
+            this.#HealthCheck.recordLogCode("w121");
+        }
+        var configuredPictureSize = getConfig("max_value_size_picture", ob, 4096);
+        if (!isWholeNumberFrom(configuredPictureSize, 1)) {
+            this.#log(logLevelEnums.WARNING, "initialize, max_value_size_picture must be a whole number of at least 1, using 4096 instead of:[" + configuredPictureSize + "]");
             this.#HealthCheck.recordLogCode("w121");
         }
         if (this.#getValueFromStorage("cly_ignore")) {
@@ -2038,13 +2130,14 @@ class CountlyClass {
      *  @returns {*} what fn returns
      */
     #asDeviceId = (identity, fn) => {
-        var current = { id: this.device_id, type: this.#deviceIdType, country_code: this.country_code, city: this.city, ip_address: this.ip_address };
+        var current = { id: this.device_id, type: this.#deviceIdType, country_code: this.country_code, city: this.city, ip_address: this.ip_address, gps: this.#gpsCoordinates };
         this.#standingInForAnotherUser = true;
         this.device_id = identity.id;
         this.#deviceIdType = identity.type;
         this.country_code = null;
         this.city = null;
         this.ip_address = null;
+        this.#gpsCoordinates = null;
         try {
             return fn();
         }
@@ -2054,6 +2147,7 @@ class CountlyClass {
             this.country_code = current.country_code;
             this.city = current.city;
             this.ip_address = current.ip_address;
+            this.#gpsCoordinates = current.gps;
             this.#standingInForAnotherUser = false;
         }
     };
@@ -2486,6 +2580,10 @@ class CountlyClass {
         this.country_code = undefined;
         this.city = undefined;
         this.ip_address = undefined;
+        this.#gpsCoordinates = null;
+        this.#locationOffByApp = false;
+        this.#ltGiven = false;
+        this.#initialUserProperties = null;
         this.ignore_bots = undefined;
         this.force_post = undefined;
         this.#requestCompressionEnabled = false;
@@ -4679,7 +4777,7 @@ class CountlyClass {
             user.email = truncateSingleValue(user.email, this.#SCLimitValueSize , "user_details", this.#log, "w202");
             user.organization = truncateSingleValue(user.organization, this.#SCLimitValueSize , "user_details", this.#log, "w202");
             user.phone = truncateSingleValue(user.phone, this.#SCLimitValueSize , "user_details", this.#log, "w202");
-            user.picture = truncateSingleValue(user.picture, 4096, "user_details", this.#log, "w202");
+            user.picture = truncateSingleValue(user.picture, this.#limitPictureSize, "user_details", this.#log, "w202");
             user.gender = truncateSingleValue(user.gender, this.#SCLimitValueSize , "user_details", this.#log, "w202");
             user.byear = truncateSingleValue(user.byear, this.#SCLimitValueSize , "user_details", this.#log, "w202");
             user.custom = this.#filterUserCustomProperties(user.custom);
@@ -8045,7 +8143,9 @@ class CountlyClass {
             }
         }
 
-        if (this.check_consent(featureEnums.LOCATION) && this.#SCTrackingLocation) {
+        // the server's "lt" decides while the settings contain it, otherwise disable_location can turn location off
+        var locationOn = this.#ltGiven ? this.#SCTrackingLocation : this.#SCTrackingLocation && !this.#locationOffByApp;
+        if (this.check_consent(featureEnums.LOCATION) && locationOn) {
             if (this.country_code) {
                 request.country_code = this.country_code;
             }
@@ -8056,6 +8156,10 @@ class CountlyClass {
 
             if (this.ip_address !== null) {
                 request.ip_address = this.ip_address;
+            }
+
+            if (this.#gpsCoordinates) {
+                request.location = this.#gpsCoordinates;
             }
         }
         else {

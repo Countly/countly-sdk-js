@@ -25,6 +25,22 @@ declare module "countly-sdk-web" {
       city?: string | null;
       /** IP address of the visitor, to find their location from. */
       ip_address?: string | null;
+      /**
+       * GPS coordinates of the visitor: latitude and longitude in decimal degrees, separated by a comma, for example
+       * "52.52001,13.40495". Other values are ignored with a warning.
+       */
+      location?: string | null;
+      /**
+       * Starts with location turned off: requests carry an empty location and none of the location values, until the
+       * server's behavior settings turn location tracking on (lt). (default: false)
+       */
+      disable_location?: boolean;
+      /**
+       * User properties that the SDK sends right after init, as user_details does: name, username, email, organization,
+       * phone, picture, gender and byear as they are, every other key as a custom property. An empty object is ignored
+       * with a warning.
+       */
+      user_properties?: Record<string, string | number | boolean>;
 
       /** Prints the SDK's logs in the browser console. (default: false) */
       debug?: boolean;
@@ -77,6 +93,11 @@ declare module "countly-sdk-web" {
       queue_size?: number;
       /** The most events the SDK sends in one request. (default: 100) */
       max_events?: number;
+      /**
+       * Hours after which a request that could not be sent yet is dropped instead of sent; 0 keeps every request. The
+       * server's behavior settings (dort) decide over it. (default: 0)
+       */
+      request_drop_age_hours?: number;
       /** Keeps sending at the usual pace when the server answers slowly. (default: false) */
       disable_backoff_mechanism?: boolean;
       /**
@@ -100,6 +121,8 @@ declare module "countly-sdk-web" {
       max_key_length?: number;
       /** The longest a segmentation or user property value can be; longer ones are cut. (default: 256) */
       max_value_size?: number;
+      /** The longest the picture value of user_details can be; longer ones are cut. (default: 4096) */
+      max_value_size_picture?: number;
       /** The most segmentation keys an event or view can have. (default: 100) */
       max_segmentation_values?: number;
       /** The most logs add_log keeps for the next crash report. (default: 100) */
