@@ -1,0 +1,347 @@
+/* eslint-disable require-jsdoc */
+var Countly = require("../../Countly.js");
+var hp = require("../support/helper");
+
+function initMain(extra) {
+    Countly.init(Object.assign({
+        app_key: hp.appKey,
+        url: "https://your.domain.count.ly",
+        test_mode: true
+    }, extra || {}));
+}
+
+/**
+ * The parsed metrics of every queued request, in queue order, with the request
+ * @returns {Cypress.Chainable<Array<{request: Object, metrics: Object}>>} one entry per queued request
+ */
+function queuedMetrics() {
+    return cy.fetch_local_request_queue().then((rq) => (rq || []).map((r) => ({ request: r, metrics: JSON.parse(r.metrics) })));
+}
+
+/**
+ * The queued request that carries an event
+ * @param {Array<{request: Object, metrics: Object}>} queued - what queuedMetrics gave
+ * @param {string} key - the event key
+ * @returns {{request: Object, metrics: Object}} the request and its metrics
+ */
+function withEvent(queued, key) {
+    var found = queued.find((q) => q.request.events && JSON.parse(q.request.events).some((e) => e.key === key));
+    expect(found, "the request with event " + key).to.exist;
+    return found;
+}
+
+/**
+ * Records an event and moves it into the request queue
+ * @param {string} key - the event key
+ */
+function recordEvent(key) {
+    Countly.add_event({ key: key });
+    Countly._internals.sendEventsForced();
+}
+
+/**
+ * Gives the page a WebMCP context, as Chrome does on document.modelContext, that counts its toolactivated listeners
+ * @returns {EventTarget} the context
+ */
+function installModelContext() {
+    class RecordingContext extends EventTarget {
+        constructor() {
+            super();
+            this.toolListeners = 0;
+        }
+
+        addEventListener(type, listener, options) {
+            if (type === "toolactivated") {
+                this.toolListeners++;
+            }
+            super.addEventListener(type, listener, options);
+        }
+
+        removeEventListener(type, listener, options) {
+            if (type === "toolactivated") {
+                this.toolListeners--;
+            }
+            super.removeEventListener(type, listener, options);
+        }
+    }
+    var context = new RecordingContext();
+    Object.defineProperty(document, "modelContext", { value: context, configurable: true });
+    return context;
+}
+
+/**
+ * A WebMCP tool activation, as the browser fires it when an agent calls one of the page's tools
+ * @param {string} toolName - the tool's name
+ * @returns {Event} the event
+ */
+function toolActivated(toolName) {
+    var event = new Event("toolactivated");
+    event.toolName = toolName;
+    return event;
+}
+
+/**
+ * A form submit, as an agent or a person makes it
+ * @param {boolean} byAgent - whether an agent invoked it through WebMCP
+ * @returns {Event} the event
+ */
+function submitEvent(byAgent) {
+    var event = new Event("submit", { bubbles: true, cancelable: true });
+    if (byAgent) {
+        Object.defineProperty(event, "agentInvoked", { value: true });
+    }
+    return event;
+}
+
+describe("Agent signals", () => {
+    afterEach(() => {
+        delete document.modelContext;
+        delete navigator.modelContext;
+    });
+
+    it("Reads automation evidence from the navigator and window it is given", () => {
+        hp.haltAndClearStorage(() => {
+            initMain();
+            var probe = Countly._internals.detectAutomationEvidence;
+            var person = {
+                webdriver: false,
+                userAgent: "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/141.0.0.0 Safari/537.36",
+                userAgentData: { brands: [{ brand: "Google Chrome" }, { brand: "Chromium" }] }
+            };
+            expect(probe(person, {}), "a person's browser").to.eql([]);
+            expect(probe(Object.assign({}, person, { webdriver: true }), {}), "WebDriver").to.eql(["wd"]);
+            expect(probe(Object.assign({}, person, { userAgent: "Mozilla/5.0 HeadlessChrome/141.0.0.0" }), {}), "a headless user agent").to.eql(["hl"]);
+            expect(probe(Object.assign({}, person, { userAgentData: { brands: [{ brand: "HeadlessChrome" }] } }), {}), "headless brands").to.eql(["hl"]);
+            ["__playwright__binding__", "__pwInitScripts", "callPhantom", "_phantom", "domAutomation", "domAutomationController", "__nightmare", "Cypress"].forEach((name) => {
+                var win = {};
+                win[name] = {};
+                expect(probe(person, win), name).to.eql(["ag"]);
+            });
+            expect(probe({ webdriver: true, userAgent: "HeadlessChrome" }, { Cypress: {} }), "all of them").to.eql(["wd", "hl", "ag"]);
+            expect(probe(null, {}), "no navigator").to.eql([]);
+            expect(probe(person, null), "no window").to.eql([]);
+            var throwing = {};
+            Object.defineProperty(throwing, "webdriver", { get: () => {
+                throw new Error("blocked");
+            } });
+            expect(probe(throwing, {}), "a navigator that throws").to.eql([]);
+        });
+    });
+
+    it("Sends the evidence of this automated browser with every request", () => {
+        hp.haltAndClearStorage(() => {
+            initMain();
+            Countly.begin_session();
+            recordEvent("agent_test");
+            queuedMetrics().then((queued) => {
+                expect(queued.filter((q) => q.request.begin_session), "the session's start").to.have.length(1);
+                withEvent(queued, "agent_test");
+                queued.forEach((q) => expect(q.metrics._agent).to.equal(hp.agentEvidence()));
+            });
+        });
+    });
+
+    it("Sends no evidence with agent_signals off", () => {
+        hp.haltAndClearStorage(() => {
+            initMain({ agent_signals: false });
+            Countly.begin_session();
+            recordEvent("agent_test");
+            queuedMetrics().then((queued) => {
+                expect(queued.filter((q) => q.request.begin_session), "the session's start").to.have.length(1);
+                withEvent(queued, "agent_test");
+                queued.forEach((q) => expect(q.metrics).to.not.have.property("_agent"));
+            });
+        });
+    });
+
+    it("Follows the server's ags setting over the init option", () => {
+        hp.haltAndClearStorage(() => {
+            initMain({ behavior_settings: { c: { ags: false } } });
+            Countly.begin_session();
+            queuedMetrics().then((queued) => {
+                expect(queued.length).to.be.at.least(1);
+                queued.forEach((q) => expect(q.metrics).to.not.have.property("_agent"));
+            });
+        });
+    });
+
+    it("Sends evidence when the server's ags turns on what the init option turned off", () => {
+        hp.haltAndClearStorage(() => {
+            initMain({ agent_signals: false, behavior_settings: { c: { ags: true } } });
+            Countly.begin_session();
+            queuedMetrics().then((queued) => {
+                expect(queued.length).to.be.at.least(1);
+                queued.forEach((q) => expect(q.metrics._agent).to.equal(hp.agentEvidence()));
+            });
+        });
+    });
+
+    it("Sends the evidence only with the sessions consent", () => {
+        hp.haltAndClearStorage(() => {
+            initMain({ require_consent: true });
+            Countly.add_consent(["events"]);
+            recordEvent("before_sessions_consent");
+            queuedMetrics().then((queued) => {
+                expect(withEvent(queued, "before_sessions_consent").metrics).to.not.have.property("_agent");
+                Countly.add_consent(["sessions"]);
+                recordEvent("after_sessions_consent");
+                queuedMetrics().then((later) => {
+                    expect(withEvent(later, "after_sessions_consent").metrics._agent).to.equal(hp.agentEvidence());
+                });
+            });
+        });
+    });
+
+    it("Adds wm once an agent uses the page's WebMCP tools", () => {
+        hp.haltAndClearStorage(() => {
+            var context = installModelContext();
+            initMain();
+            expect(context.toolListeners, "listens on document.modelContext").to.equal(1);
+            Countly.begin_session();
+            context.dispatchEvent(toolActivated("book_table"));
+            context.dispatchEvent(toolActivated("book_table"));
+            recordEvent("after_tool");
+            queuedMetrics().then((queued) => {
+                expect(queued.find((q) => q.request.begin_session).metrics._agent, "before the tool was used").to.equal(hp.agentEvidence());
+                expect(withEvent(queued, "after_tool").metrics._agent, "after, once").to.equal(hp.agentEvidence() + ",wm");
+            });
+        });
+    });
+
+    it("Adds wm when an agent submits a form through WebMCP, not when a person does", () => {
+        hp.haltAndClearStorage(() => {
+            installModelContext();
+            initMain();
+            var form = document.createElement("form");
+            // Firefox submits a form for a dispatched submit event, which would reload the spec's page
+            form.addEventListener("submit", (event) => event.preventDefault());
+            document.body.appendChild(form);
+            form.dispatchEvent(submitEvent(false));
+            Countly.begin_session();
+            form.dispatchEvent(submitEvent(true));
+            recordEvent("after_submit");
+            form.remove();
+            queuedMetrics().then((queued) => {
+                expect(queued.find((q) => q.request.begin_session).metrics._agent, "after a person's submit").to.equal(hp.agentEvidence());
+                expect(withEvent(queued, "after_submit").metrics._agent, "after an agent's submit").to.equal(hp.agentEvidence() + ",wm");
+            });
+        });
+    });
+
+    it("Listens on window where the browser has navigator.modelContext only", () => {
+        hp.haltAndClearStorage(() => {
+            Object.defineProperty(navigator, "modelContext", { value: {}, configurable: true });
+            initMain();
+            window.dispatchEvent(toolActivated("book_table"));
+            Countly.begin_session();
+            queuedMetrics().then((queued) => {
+                expect(queued.find((q) => q.request.begin_session).metrics._agent).to.equal(hp.agentEvidence() + ",wm");
+            });
+        });
+    });
+
+    it("Listens for nothing on a page without WebMCP", () => {
+        hp.haltAndClearStorage(() => {
+            initMain();
+            window.dispatchEvent(toolActivated("book_table"));
+            document.dispatchEvent(submitEvent(true));
+            Countly.begin_session();
+            queuedMetrics().then((queued) => {
+                expect(queued.find((q) => q.request.begin_session).metrics._agent).to.equal(hp.agentEvidence());
+            });
+        });
+    });
+
+    it("Stops listening for WebMCP when halted", () => {
+        hp.haltAndClearStorage(() => {
+            var context = installModelContext();
+            initMain();
+            expect(context.toolListeners).to.equal(1);
+            Countly.halt();
+            expect(context.toolListeners).to.equal(0);
+        });
+    });
+
+    it("Sends the site's label after the evidence, and clears it with null", () => {
+        hp.haltAndClearStorage(() => {
+            initMain();
+            Countly.set_agent("chatgpt-agent");
+            Countly.begin_session();
+            Countly.set_agent(null);
+            recordEvent("after_clear");
+            queuedMetrics().then((queued) => {
+                expect(queued.find((q) => q.request.begin_session).metrics._agent).to.equal(hp.agentEvidence() + ",d:chatgpt-agent");
+                expect(withEvent(queued, "after_clear").metrics._agent).to.equal(hp.agentEvidence());
+            });
+        });
+    });
+
+    it("Ignores labels that are not non-empty strings, and cuts long ones to the value limit", () => {
+        hp.haltAndClearStorage(() => {
+            initMain({ max_value_size: 10 });
+            Countly.set_agent("  bot-manager-label  ");
+            Countly.set_agent("");
+            Countly.set_agent("   ");
+            Countly.set_agent(42);
+            Countly.set_agent(undefined);
+            Countly.set_agent({ name: "x" });
+            Countly.begin_session();
+            queuedMetrics().then((queued) => {
+                expect(queued.find((q) => q.request.begin_session).metrics._agent).to.equal(hp.agentEvidence() + ",d:bot-manage");
+            });
+        });
+    });
+
+    it("Applies a label queued before init", () => {
+        hp.haltAndClearStorage(() => {
+            Countly.q.push(["set_agent", "queued-agent"]);
+            initMain();
+            Countly._internals.processAsyncQueue();
+            Countly.begin_session();
+            queuedMetrics().then((queued) => {
+                expect(queued.find((q) => q.request.begin_session).metrics._agent).to.equal(hp.agentEvidence() + ",d:queued-agent");
+            });
+        });
+    });
+
+    it("Sends nothing from this automated browser with ignore_agents on", () => {
+        hp.haltAndClearStorage(() => {
+            initMain({ ignore_agents: true });
+            Countly.begin_session();
+            recordEvent("blocked");
+            cy.fetch_local_request_queue().then((rq) => {
+                expect(rq.length).to.equal(0);
+            });
+        });
+    });
+
+    it("Ignores agent visits also when it sends no evidence", () => {
+        hp.haltAndClearStorage(() => {
+            initMain({ ignore_agents: true, agent_signals: false });
+            Countly.begin_session();
+            cy.fetch_local_request_queue().then((rq) => {
+                expect(rq.length).to.equal(0);
+            });
+        });
+    });
+
+    it("Ignores agent visits when the server's iga says so", () => {
+        hp.haltAndClearStorage(() => {
+            initMain({ behavior_settings: { c: { iga: true } } });
+            Countly.begin_session();
+            cy.fetch_local_request_queue().then((rq) => {
+                expect(rq.length).to.equal(0);
+            });
+        });
+    });
+
+    it("Keeps agent visits when the server's iga turns off the init option", () => {
+        hp.haltAndClearStorage(() => {
+            initMain({ ignore_agents: true, behavior_settings: { c: { iga: false } } });
+            Countly.begin_session();
+            queuedMetrics().then((queued) => {
+                expect(queued.filter((q) => q.request.begin_session)).to.have.length(1);
+            });
+        });
+    });
+});

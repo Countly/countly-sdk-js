@@ -1,4 +1,4 @@
-import { DeviceIdTypeInternalEnums, SDK_NAME, SDK_VERSION, configurationDefaultValues, contentReservedSegmentationKeys, contentReservedSegmentationPrefix, contentTriggerGaps, contentTriggerKeys, featureEnums, featureList, healthCheckCounterEnum, internalEventKeyEnums, internalEventKeyEnumsArray, logGatheringDefaultValues, logLevelEnums, logLevelToListenerName, logLevelToWireChar, logLineConsent, pushConstants, pushMessageTypes, pushStorageKeys, pushWorkerParams, requestCompressionValues, tabHandoverTimes, urlParseRE } from "./Constants.js";
+import { DeviceIdTypeInternalEnums, SDK_NAME, SDK_VERSION, agentEvidenceEnums, configurationDefaultValues, contentReservedSegmentationKeys, contentReservedSegmentationPrefix, contentTriggerGaps, contentTriggerKeys, featureEnums, featureList, healthCheckCounterEnum, internalEventKeyEnums, internalEventKeyEnumsArray, logGatheringDefaultValues, logLevelEnums, logLevelToListenerName, logLevelToWireChar, logLineConsent, pushConstants, pushMessageTypes, pushStorageKeys, pushWorkerParams, requestCompressionValues, tabHandoverTimes, urlParseRE } from "./Constants.js";
 import { runConnectionTest, probeViaFetch, capReport } from "./ConnectionTest.js";
 import {
     isSafeActionUrl,
@@ -37,6 +37,8 @@ import {
     currentUserAgentDataString,
     userAgentDeviceDetection,
     userAgentSearchBotDetection,
+    detectAutomationEvidence,
+    watchAgentBehavior,
     get_page_coord,
     getDocHeight,
     getDocWidth,
@@ -182,6 +184,9 @@ class CountlyClass {
     #SCJourneyTriggerEvents;
     #SCJourneyTriggerViews;
     #SCContentTriggers;
+    #SCAgentSignals;
+    #SCIgnoreAgents;
+    #agentBehaviorEnabled;
     #autoContentTriggersDisabled;
     #liveSettingsSettled;
     #settingsStoredAtInit;
@@ -209,6 +214,12 @@ class CountlyClass {
     #backOffLogShown;
     #hcBackoffRun = 0;
     #hcMethodUsage = {};
+    #agentEvidence = [];
+    #agentLabel = null;
+    #webMcpTarget = null;
+    #suspectedAgent = false;
+    #stopBehaviorWatch = null;
+    #agentSignalsStarted = false;
     #hcLogCodes = {};
     #hcSent = false;
     #hcDirty = false;
@@ -361,6 +372,9 @@ class CountlyClass {
         this.#SCJourneyTriggerEvents = [];
         this.#SCJourneyTriggerViews = [];
         this.#SCContentTriggers = null;
+        this.#SCAgentSignals = getConfig("agent_signals", ob, true);
+        this.#SCIgnoreAgents = getConfig("ignore_agents", ob, false);
+        this.#agentBehaviorEnabled = getConfig("agent_behavior", ob, false);
         this.#liveSettingsSettled = false;
         this.#settingsStoredAtInit = false;
         this.#contentZoneEnabledAtInit = false;
@@ -658,7 +672,13 @@ class CountlyClass {
             var request = buffer[i];
             // Re-compute metrics for begin_session requests with now-resolved hints
             if (request.begin_session) {
-                request.metrics = JSON.stringify(this.#getMetrics());
+                var recordedAgent = JSON.parse(request.metrics)._agent;
+                var metrics = this.#getMetrics();
+                // the agent evidence stays what it was when the session began
+                if (recordedAgent) {
+                    metrics._agent = recordedAgent;
+                }
+                request.metrics = JSON.stringify(metrics);
             }
             if (this.#requestQueue.length > this.#SCSizeReqQueue) {
                 this.#requestQueue.shift();
@@ -888,6 +908,16 @@ class CountlyClass {
         if (cache.hasOwnProperty("rcz")) {
             this.#SCEnableRefreshContentZone = cache.rcz;
         }
+        if (Object.prototype.hasOwnProperty.call(cache, "ags")) {
+            this.#SCAgentSignals = cache.ags;
+        }
+        if (Object.prototype.hasOwnProperty.call(cache, "iga")) {
+            this.#SCIgnoreAgents = cache.iga;
+        }
+        if (Object.prototype.hasOwnProperty.call(cache, "agb")) {
+            this.#agentBehaviorEnabled = cache.agb;
+            this.#syncBehaviorWatch();
+        }
         if (cache.hasOwnProperty("bom")) {
             this.#SCBackoffMechanismEnabled = cache.bom;
         }
@@ -1076,6 +1106,7 @@ class CountlyClass {
             this.ignore_visitor = true;
         }
         this.#checkIgnore();
+        this.#startAgentSignals();
 
         if (isBrowser) {
             if (window.name && window.name.indexOf("cly:") === 0) {
@@ -2089,6 +2120,7 @@ class CountlyClass {
      * @private
      */
     #updateConsent = () => {
+        this.#syncBehaviorWatch();
         if (this.#consentTimer) {
             // delay syncing consents
             sdkClearTimeout(this.#consentTimer);
@@ -2121,6 +2153,7 @@ class CountlyClass {
         this.#log(logLevelEnums.WARNING, "halt, Resetting Countly");
         this.#halted = true;
         this.#stopAutomaticViewTracking();
+        this.#stopAgentSignals();
         Countly.i = undefined;
         if (Array.isArray(Countly.q)) {
             Countly.q.length = 0;
@@ -5885,6 +5918,28 @@ class CountlyClass {
     };
 
     /**
+     * Reports the site's own verdict that an AI agent drives this visit, such as the label its bot manager gives. The
+     * label goes out with the following requests in the "_agent" metric, so the server counts the visit as an agent's.
+     * @param {string|null} label - the agent or its operator, such as "chatgpt-agent"; null clears it
+     */
+    set_agent = (label) => {
+        if (label === null) {
+            this.#agentLabel = null;
+            this.#log(logLevelEnums.INFO, "set_agent, Cleared the site's agent label");
+            return;
+        }
+        if (typeof label !== "string" || !label.trim()) {
+            this.#log(logLevelEnums.WARNING, "set_agent, The label must be a non-empty string, ignoring:[" + label + "]");
+            return;
+        }
+        this.#agentLabel = truncateSingleValue(label.trim(), this.#SCLimitValueSize, "set_agent", this.#log, "w202");
+        this.#log(logLevelEnums.INFO, "set_agent, The site labels this visit as an agent's:[" + this.#agentLabel + "]");
+        if (this.#SCIgnoreAgents) {
+            this.#log(logLevelEnums.INFO, "set_agent, Visits with agent evidence are ignored, nothing more will be sent from this visit");
+        }
+    };
+
+    /**
     * Opts in user for tracking, if complies with other user ignore rules like bot useragent and prefetch settings
     * */
     opt_in = () => {
@@ -5894,6 +5949,7 @@ class CountlyClass {
         this.ignore_visitor = false;
         this.#ignoredByChoice = false;
         this.#checkIgnore();
+        this.#startAgentSignals();
         this.#syncPushWorkerConfig();
         if (!this.ignore_visitor && !this.#hasPulse) {
             this.#heartBeat();
@@ -7095,6 +7151,164 @@ class CountlyClass {
         }
     }
 
+    /**
+     *  Reads the page's automation evidence once and, on a page that offers WebMCP tools, starts listening for agents
+     *  that use them
+     */
+    #startAgentSignals = () => {
+        if (!isBrowser || this.ignore_visitor) {
+            return;
+        }
+        this.#agentSignalsStarted = true;
+        var found = detectAutomationEvidence(navigator, window);
+        for (var i = 0; i < found.length; i++) {
+            if (this.#agentEvidence.indexOf(found[i]) === -1) {
+                this.#agentEvidence.push(found[i]);
+            }
+        }
+        if (this.#agentEvidence.length > 0) {
+            this.#log(logLevelEnums.DEBUG, "agent_signals, Automation evidence on this page:[" + this.#agentEvidence.join(",") + "]");
+            if (this.#SCIgnoreAgents) {
+                this.#log(logLevelEnums.INFO, "agent_signals, Visits with agent evidence are ignored, nothing will be sent from this visit");
+            }
+        }
+        this.#listenForWebMcp();
+        this.#syncBehaviorWatch();
+    };
+
+    /**
+     *  Watches the page's input for what only software makes, once per page load, while the agent_behavior option or
+     *  the "agb" behavior settings key is on and the "clicks" and "sessions" consents are given. When any of them goes
+     *  away, stops the watch and withdraws a suspicion that was not sent yet.
+     */
+    #syncBehaviorWatch = () => {
+        if (!this.#agentSignalsStarted) {
+            return;
+        }
+        if (!this.#agentBehaviorEnabled || !this.check_consent(featureEnums.CLICKS) || !this.check_consent(featureEnums.SESSIONS)) {
+            if (this.#stopBehaviorWatch) {
+                this.#stopBehaviorWatch();
+                this.#stopBehaviorWatch = null;
+            }
+            this.#suspectedAgent = false;
+            return;
+        }
+        if (this.#stopBehaviorWatch || this.#suspectedAgent) {
+            return;
+        }
+        this.#stopBehaviorWatch = watchAgentBehavior(window, this.#onSuspectedAgent);
+    };
+
+    /**
+     *  Notes that the page's input behaved as only software makes it, which adds "sb" to the following requests
+     */
+    #onSuspectedAgent = () => {
+        this.#stopBehaviorWatch = null;
+        this.#suspectedAgent = true;
+        this.#log(logLevelEnums.DEBUG, "agent_signals, The page's input behaves as only software makes it, suspected agent");
+    };
+
+    /**
+     *  Listens for an agent using the page's WebMCP tools: a tool activation, which Chrome fires on document.modelContext
+     *  and fired on window before that object existed, and a form submit an agent invoked
+     */
+    #listenForWebMcp = () => {
+        if (this.#webMcpTarget) {
+            return;
+        }
+        var modelContext = document.modelContext;
+        if (modelContext && typeof modelContext.addEventListener === "function") {
+            this.#webMcpTarget = modelContext;
+        }
+        else if (navigator.modelContext) {
+            this.#webMcpTarget = window;
+        }
+        else {
+            return;
+        }
+        add_event_listener(this.#webMcpTarget, "toolactivated", this.#onAgentTool);
+        add_event_listener(document, "submit", this.#onAgentSubmit);
+    };
+
+    /**
+     *  Handles a WebMCP tool activation
+     *  @param {Event} event - the toolactivated event, which names the tool
+     */
+    #onAgentTool = (event) => {
+        this.#markWebMcp(event && event.toolName);
+    };
+
+    /**
+     *  Handles a form submit, which counts when an agent invoked it through WebMCP
+     *  @param {SubmitEvent} event - the submit event
+     */
+    #onAgentSubmit = (event) => {
+        if (event && event.agentInvoked === true) {
+            this.#markWebMcp();
+        }
+    };
+
+    /**
+     *  Adds the WebMCP evidence, once per page load
+     *  @param {string=} toolName - the tool the agent used, when known
+     */
+    #markWebMcp = (toolName) => {
+        if (this.#agentEvidence.indexOf(agentEvidenceEnums.WEBMCP) !== -1) {
+            return;
+        }
+        this.#agentEvidence.push(agentEvidenceEnums.WEBMCP);
+        this.#log(logLevelEnums.DEBUG, "agent_signals, An agent used the page's WebMCP tools" + (toolName ? ":[" + toolName + "]" : ""));
+        if (this.#SCIgnoreAgents) {
+            this.#log(logLevelEnums.INFO, "agent_signals, Visits with agent evidence are ignored, nothing more will be sent from this visit");
+        }
+    };
+
+    /**
+     *  Stops listening for WebMCP and watching the input, and forgets the evidence and the site's label
+     */
+    #stopAgentSignals = () => {
+        if (this.#webMcpTarget) {
+            remove_event_listener(this.#webMcpTarget, "toolactivated", this.#onAgentTool);
+            remove_event_listener(document, "submit", this.#onAgentSubmit);
+            this.#webMcpTarget = null;
+        }
+        if (this.#stopBehaviorWatch) {
+            this.#stopBehaviorWatch();
+            this.#stopBehaviorWatch = null;
+        }
+        this.#agentSignalsStarted = false;
+        this.#suspectedAgent = false;
+        this.#agentEvidence = [];
+        this.#agentLabel = null;
+    };
+
+    /**
+     *  The "_agent" metric at this moment: the evidence tokens, "sb" when the input behaved as only software makes it,
+     *  then the site's label after "d:"
+     *  @returns {string} the metric's value, empty when there is nothing to send or sending is off
+     */
+    #agentMetric = () => {
+        if (!this.#SCAgentSignals || (this.#agentEvidence.length === 0 && !this.#agentLabel && !this.#suspectedAgent) || !this.check_consent(featureEnums.SESSIONS)) {
+            return "";
+        }
+        var parts = this.#agentEvidence.slice();
+        if (this.#suspectedAgent) {
+            parts.push(agentEvidenceEnums.SUSPECTED_BEHAVIOR);
+        }
+        if (this.#agentLabel) {
+            parts.push(agentEvidenceEnums.LABEL_PREFIX + this.#agentLabel);
+        }
+        return parts.join(",");
+    };
+
+    /**
+     *  Whether this visit's requests are dropped: visits with agent evidence are ignored and this one shows some
+     *  @returns {boolean} true when nothing should be sent
+     */
+    #agentBlocked = () => {
+        return !!this.#SCIgnoreAgents && (this.#agentEvidence.length > 0 || !!this.#agentLabel);
+    };
+
     content = {
         enterContentZone: (filter_callback) => {
             this.#enterContentZoneInternal(undefined, filter_callback);
@@ -7834,17 +8048,13 @@ class CountlyClass {
         request.t = this.#deviceIdType;
         request.av = this.app_version;
 
-        var ua = this.#getUA();
-        if (!request.metrics) { // if metrics not provided pass useragent with this event
-            request.metrics = JSON.stringify({ _ua: ua });
+        var currentMetrics = request.metrics ? JSON.parse(request.metrics) : {};
+        currentMetrics._ua = currentMetrics._ua || this.#getUA();
+        var agent = this.#agentMetric();
+        if (agent) {
+            currentMetrics._agent = agent;
         }
-        else { // if metrics provided
-            var currentMetrics = JSON.parse(request.metrics);
-            if (!currentMetrics._ua) { // check if ua is present and if not add that
-                currentMetrics._ua = ua;
-                request.metrics = JSON.stringify(currentMetrics);
-            }
-        }
+        request.metrics = JSON.stringify(currentMetrics);
 
         if (this.check_consent(featureEnums.LOCATION) && this.#SCTrackingLocation) {
             if (this.country_code) {
@@ -8226,6 +8436,11 @@ class CountlyClass {
 
         if (!this.#SCTrackingAll) {
             this.#log(logLevelEnums.DEBUG, "Tracking is disabled by server config, will not track the request: " + JSON.stringify(request));
+            return false;
+        }
+
+        if (this.#agentBlocked()) {
+            this.#log(logLevelEnums.DEBUG, "Visits with agent evidence are ignored, will not track the request: " + JSON.stringify(request));
             return false;
         }
 
@@ -10719,6 +10934,8 @@ class CountlyClass {
         currentUserAgentDataString: currentUserAgentDataString,
         userAgentDeviceDetection: userAgentDeviceDetection,
         userAgentSearchBotDetection: userAgentSearchBotDetection,
+        detectAutomationEvidence: detectAutomationEvidence,
+        watchAgentBehavior: watchAgentBehavior,
         getRequestQueue: this.#getRequestQueue,
         getEventQueue: this.#getEventQueue,
         sendFetchRequest: this.#sendFetchRequest,

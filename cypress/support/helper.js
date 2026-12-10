@@ -568,8 +568,18 @@ function createFakeRequestHandler(options = {}) {
     };
 }
 
+/**
+ * The "_agent" metric the SDK sends from this test browser, which automation drives: Cypress adds window.Cypress to
+ * the page, and the browsers it launches report navigator.webdriver
+ * @returns {string} the evidence tokens joined by commas
+ */
+function agentEvidence() {
+    return navigator.webdriver === true ? "wd,ag" : "ag";
+}
+
 module.exports = {
     haltAndClearStorage,
+    agentEvidence,
     waitForContentZone,
     waitingQueues,
     sWait,

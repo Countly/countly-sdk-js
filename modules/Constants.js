@@ -340,6 +340,38 @@ var pushConstants = Object.freeze({
     DEFAULT_SCOPE_FOLDER: "countly-push/",
 });
 
+/**
+ * Evidence the SDK reports in the "_agent" metric, about software or an AI agent driving the page: "wd" when
+ * navigator.webdriver is true, "hl" for a headless browser's user agent or brands, "ag" for a global an automation
+ * tool adds to the page, "wm" once an agent used the page's WebMCP tools, and "sb" once the page's input behaved as
+ * only software makes it (see agentBehaviorRule). The site's own label, given with set_agent, comes last, after "d:".
+ */
+var agentEvidenceEnums = Object.freeze({
+    WEBDRIVER: "wd",
+    HEADLESS: "hl",
+    AUTOMATION: "ag",
+    WEBMCP: "wm",
+    SUSPECTED_BEHAVIOR: "sb",
+    LABEL_PREFIX: "d:"
+});
+
+/**
+ * What the page's input must show, all of it, before the SDK reports "sb": this many mouse clicks, each this many CSS
+ * pixels or more from the one before, with no pointer movement at all, and text this long or longer that arrived in
+ * one insertion without a key pressed
+ */
+var agentBehaviorRule = Object.freeze({
+    MOUSE_CLICKS: 3,
+    CLICK_DISTANCE_PX: 10,
+    TEXT_LENGTH: 2
+});
+
+/**
+ * Globals that automation tools add to the pages they drive: Playwright, PhantomJS, ChromeDriver, Nightmare and
+ * Cypress, so that a site's own end-to-end runs against production do not count as people
+ */
+var automationGlobals = Object.freeze(["__playwright__binding__", "__pwInitScripts", "callPhantom", "_phantom", "domAutomation", "domAutomationController", "__nightmare", "Cypress"]);
+
 var SDK_VERSION = "26.8.1";
 var SDK_NAME = "javascript_native_web";
 
@@ -397,7 +429,8 @@ var preInitQueuedFunctions = [
     "userData.multiply", "userData.max", "userData.min", "userData.push", "userData.push_unique", "userData.pull",
     "userData.unset", "userData.save", "enable_push_notifications", "disable_push_notifications", "record_push_action",
     "set_push_notification_listener", "enableRatingWidgets", "enable_feedback", "initializeRatingWidgets",
-    "initialize_feedback_popups", "presentRatingWidgetWithID", "show_feedback_popup", "report_conversion", "report_feedback"
+    "initialize_feedback_popups", "presentRatingWidgetWithID", "show_feedback_popup", "report_conversion", "report_feedback",
+    "set_agent"
 ];
 
 /**
@@ -419,4 +452,4 @@ var preInitValueFunctions = {
     sdk_version: SDK_VERSION
 };
 
-export { CDN, DeviceIdTypeInternalEnums, SDK_NAME, SDK_VERSION, configurationDefaultValues, contentReservedSegmentationKeys, contentReservedSegmentationPrefix, contentTriggerGaps, contentTriggerKeys, featureEnums, featureList, healthCheckCounterEnum, internalEventKeyEnums, internalEventKeyEnumsArray, logGatheringDefaultValues, logLevelEnums, logLevelToListenerName, logLevelToWireChar, logLineConsent, preInitCallLimit, preInitQueuedFunctions, preInitValueFunctions, pushConstants, pushMessageTypes, pushStorageKeys, pushWorkerParams, requestCompressionValues, tabHandoverTimes, urlParseRE };
+export { CDN, DeviceIdTypeInternalEnums, SDK_NAME, SDK_VERSION, agentBehaviorRule, agentEvidenceEnums, automationGlobals, configurationDefaultValues, contentReservedSegmentationKeys, contentReservedSegmentationPrefix, contentTriggerGaps, contentTriggerKeys, featureEnums, featureList, healthCheckCounterEnum, internalEventKeyEnums, internalEventKeyEnumsArray, logGatheringDefaultValues, logLevelEnums, logLevelToListenerName, logLevelToWireChar, logLineConsent, preInitCallLimit, preInitQueuedFunctions, preInitValueFunctions, pushConstants, pushMessageTypes, pushStorageKeys, pushWorkerParams, requestCompressionValues, tabHandoverTimes, urlParseRE };
