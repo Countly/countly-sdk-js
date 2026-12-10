@@ -5943,8 +5943,9 @@ class CountlyClass {
             this.#HealthCheck.recordLogCode("w700");
             return;
         }
-        if (!ratingWidget.rating) {
-            this.#log(logLevelEnums.WARNING, "recordRatingWidgetWithID, Rating Widget must contain rating property");
+        var rating = this.#wholeRatingInRange(ratingWidget.rating, 1, 5);
+        if (rating === null) {
+            this.#log(logLevelEnums.WARNING, "recordRatingWidgetWithID, The rating must be a whole number from 1 to 5, ignoring the call: [" + ratingWidget.rating + "]");
             this.#HealthCheck.recordLogCode("w700");
             return;
         }
@@ -5958,19 +5959,24 @@ class CountlyClass {
         if (!event.segmentation.app_version) {
             event.segmentation.app_version = this.metrics._app_version || this.app_version;
         }
-        if (event.segmentation.rating > 5) {
-            this.#log(logLevelEnums.WARNING, "recordRatingWidgetWithID, You have entered a rating higher than 5. Changing it back to 5 now.");
-            this.#HealthCheck.recordLogCode("w700");
-            event.segmentation.rating = 5;
-        }
-        else if (event.segmentation.rating < 1) {
-            this.#log(logLevelEnums.WARNING, "recordRatingWidgetWithID, You have entered a rating lower than 1. Changing it back to 1 now.");
-            this.#HealthCheck.recordLogCode("w700");
-            event.segmentation.rating = 1;
-        }
+        event.segmentation.rating = rating;
         event.segmentation = this.#withGlobalContentSegmentation(event.segmentation);
         this.#log(logLevelEnums.INFO, "recordRatingWidgetWithID, Reporting Rating Widget: ", event);
         this.#add_cly_events(event);
+    };
+    /**
+     *  Reads a rating that must be a whole number in a range, given as a number or as numeric text
+     *  @param {*} value - the rating the app passed
+     *  @param {Number} min - the lowest valid rating
+     *  @param {Number} max - the highest valid rating
+     *  @returns {Number|null} the rating, or null when it is missing, not a whole number or out of range
+     */
+    #wholeRatingInRange = (value, min, max) => {
+        var rating = typeof value === "string" && value.trim() !== "" ? Number(value) : value;
+        if (typeof rating !== "number" || !isFinite(rating) || Math.floor(rating) !== rating || rating < min || rating > max) {
+            return null;
+        }
+        return rating;
     };
     /**
     * Report information about survey, nps or rating widget answers/results
@@ -6026,23 +6032,13 @@ class CountlyClass {
         var eventKey;
         if (type === "nps") {
             if (widgetResult) {
-                var npsScore = parseFloat(widgetResult.rating);
-                if (isNaN(npsScore)) {
-                    this.#log(logLevelEnums.WARNING, "reportFeedbackWidgetManually, Widget must contain rating property");
+                var npsScore = this.#wholeRatingInRange(widgetResult.rating, 0, 10);
+                if (npsScore === null) {
+                    this.#log(logLevelEnums.WARNING, "reportFeedbackWidgetManually, The NPS rating must be a whole number from 0 to 10, ignoring the result: [" + widgetResult.rating + "]");
                     this.#HealthCheck.recordLogCode("w700");
                     return;
                 }
-                widgetResult.rating = Math.round(npsScore);
-                if (widgetResult.rating > 10) {
-                    this.#log(logLevelEnums.WARNING, "reportFeedbackWidgetManually, You have entered a rating higher than 10. Changing it back to 10 now.");
-                    this.#HealthCheck.recordLogCode("w700");
-                    widgetResult.rating = 10;
-                }
-                else if (widgetResult.rating < 0) {
-                    this.#log(logLevelEnums.WARNING, "reportFeedbackWidgetManually, You have entered a rating lower than 0. Changing it back to 0 now.");
-                    this.#HealthCheck.recordLogCode("w700");
-                    widgetResult.rating = 0;
-                }
+                widgetResult.rating = npsScore;
                 props = ["rating", "comment"];
             }
             eventKey = internalEventKeyEnums.NPS;
@@ -6060,22 +6056,13 @@ class CountlyClass {
         }
         else if (type === "rating") {
             if (widgetResult) {
-                if (!widgetResult.rating) {
-                    this.#log(logLevelEnums.WARNING, "reportFeedbackWidgetManually, Widget must contain rating property");
+                var widgetRating = this.#wholeRatingInRange(widgetResult.rating, 1, 5);
+                if (widgetRating === null) {
+                    this.#log(logLevelEnums.WARNING, "reportFeedbackWidgetManually, The rating must be a whole number from 1 to 5, ignoring the result: [" + widgetResult.rating + "]");
                     this.#HealthCheck.recordLogCode("w700");
                     return;
                 }
-                widgetResult.rating = Math.round(widgetResult.rating);
-                if (widgetResult.rating > 5) {
-                    this.#log(logLevelEnums.WARNING, "reportFeedbackWidgetManually, You have entered a rating higher than 5. Changing it back to 5 now.");
-                    this.#HealthCheck.recordLogCode("w700");
-                    widgetResult.rating = 5;
-                }
-                else if (widgetResult.rating < 1) {
-                    this.#log(logLevelEnums.WARNING, "reportFeedbackWidgetManually, You have entered a rating lower than 1. Changing it back to 1 now.");
-                    this.#HealthCheck.recordLogCode("w700");
-                    widgetResult.rating = 1;
-                }
+                widgetResult.rating = widgetRating;
                 props = ["rating", "comment", "email", "contactMe"];
             }
             eventKey = internalEventKeyEnums.STAR_RATING;
