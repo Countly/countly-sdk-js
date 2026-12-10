@@ -4,7 +4,7 @@ var hp = require("../support/helper");
 
 function initMain(deviceId, offline, searchQuery, clear, rq, eq) {
     Countly.init({
-        app_key: "YOUR_APP_KEY",
+        app_key: "TEST_APP_KEY",
         url: "https://your.domain.count.ly",
         device_id: deviceId,
         test_mode: rq,
@@ -305,7 +305,7 @@ describe("Device ID init tests for request state", ()=>{
     });
     it("Start with a long numerical device ID", () => {
         hp.haltAndClearStorage(() => {
-            localStorage.setItem("YOUR_APP_KEY/cly_id", "12345678901234567890123456789012345678901234567890123456789012345678901234567890");
+            localStorage.setItem("TEST_APP_KEY/cly_id", "12345678901234567890123456789012345678901234567890123456789012345678901234567890");
             initMain(undefined, false, undefined, false, true, true);
             expect(Countly.get_device_id()).to.equal("12345678901234567890123456789012345678901234567890123456789012345678901234567890");
         });

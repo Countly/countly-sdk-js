@@ -56,7 +56,7 @@ function serve(server, behavior) {
 
 function initWith(extra) {
     Countly.init(Object.assign({
-        app_key: "YOUR_APP_KEY",
+        app_key: "TEST_APP_KEY",
         url: SERVER,
         device_id: "gzip-device",
         max_value_size: 3000,
@@ -152,7 +152,7 @@ describe("Request compression", () => {
                 expect(request.body[1]).to.equal(0x8b);
                 expect(request.body.length).to.be.lessThan(request.decoded.length);
                 var params = new URLSearchParams(request.decoded);
-                expect(params.get("app_key")).to.equal("YOUR_APP_KEY");
+                expect(params.get("app_key")).to.equal("TEST_APP_KEY");
                 expect(params.get("device_id")).to.equal("gzip-device");
                 expect(JSON.parse(params.get("events"))[0].segmentation.payload).to.equal(BIG);
             });

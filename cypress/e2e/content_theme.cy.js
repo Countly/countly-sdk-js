@@ -10,7 +10,7 @@ var originalMatchMedia = window.matchMedia;
 
 function init(config) {
     Countly.init(Object.assign({
-        app_key: "YOUR_APP_KEY",
+        app_key: "TEST_APP_KEY",
         url: "https://your.domain.count.ly",
         device_id: "theme tester",
         test_mode_eq: true,

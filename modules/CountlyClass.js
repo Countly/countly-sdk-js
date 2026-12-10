@@ -386,7 +386,12 @@ class CountlyClass {
         this.#clientHintsBufferTimeoutId = null;
         this.app_key = getConfig("app_key", ob, null);
         this.#storageAppKey = this.app_key;
-        this.url = stripTrailingSlash(getConfig("url", ob, ""));
+        var configuredUrl = getConfig("url", ob, "");
+        var urlEnd = typeof configuredUrl === "string" ? configuredUrl.length : 0;
+        while (urlEnd > 0 && configuredUrl.charAt(urlEnd - 1) === "/") {
+            urlEnd--;
+        }
+        this.url = typeof configuredUrl === "string" ? configuredUrl.slice(0, urlEnd) : configuredUrl;
         this.serialize = getConfig("serialize", ob, Countly.serialize);
         this.deserialize = getConfig("deserialize", ob, Countly.deserialize);
         this.#isSCDisabled = getConfig("disable_sdk_behavior_settings_updates", ob, false);
@@ -1073,6 +1078,13 @@ class CountlyClass {
 
         if (this.url === "") {
             this.#log(logLevelEnums.ERROR, "initialize, Please provide server URL");
+            this.ignore_visitor = true;
+        }
+        else if (typeof getConfig("url", ob, "") === "string" && getConfig("url", ob, "") !== this.url) {
+            this.#log(logLevelEnums.WARNING, "initialize, Removed the trailing '/' characters of the server URL, using:[" + this.url + "]");
+        }
+        if (typeof this.app_key !== "string" || !this.app_key || this.app_key === "YOUR_APP_KEY") {
+            this.#log(logLevelEnums.ERROR, "initialize, The app key must be a non-empty string other than YOUR_APP_KEY, the SDK does not start:[" + this.app_key + "]");
             this.ignore_visitor = true;
         }
         if (this.#getValueFromStorage("cly_ignore")) {

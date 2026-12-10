@@ -5,7 +5,7 @@ var hp = require("../support/helper");
 
 function initMain() {
     Countly.init({
-        app_key: "YOUR_APP_KEY",
+        app_key: "TEST_APP_KEY",
         url: "https://your.domain.count.ly",
         session_update: 3,
         test_mode: true,
@@ -213,7 +213,7 @@ describe("Events tests ", () => {
         hp.haltAndClearStorage(() => {
             var sent = [];
             Countly.init({
-                app_key: "YOUR_APP_KEY",
+                app_key: "TEST_APP_KEY",
                 url: "https://your.domain.count.ly",
                 fake_request_handler: (req) => {
                     sent.push(req.params);
@@ -237,7 +237,7 @@ describe("Events tests ", () => {
         hp.haltAndClearStorage(() => {
             var sent = [];
             Countly.init({
-                app_key: "YOUR_APP_KEY",
+                app_key: "TEST_APP_KEY",
                 url: "https://your.domain.count.ly",
                 fake_request_handler: (req) => {
                     sent.push(req.params);

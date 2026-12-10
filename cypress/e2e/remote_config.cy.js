@@ -5,7 +5,7 @@ var hp = require("../support/helper");
 // answers remote config requests with the given response and every other request with success
 function initWithRemoteConfigAnswer(answer, extra) {
     Countly.init(Object.assign({
-        app_key: "YOUR_APP_KEY",
+        app_key: "TEST_APP_KEY",
         url: "https://your.domain.count.ly",
         test_mode: true,
         debug: true,
@@ -27,7 +27,7 @@ function fetchAndRecord(calls) {
 // records the parameters of remote config requests and the counters of health checks
 function initRecording(extra, rcRequests, healthChecks) {
     Countly.init(Object.assign({
-        app_key: "YOUR_APP_KEY",
+        app_key: "TEST_APP_KEY",
         url: "https://your.domain.count.ly",
         test_mode: true,
         fake_request_handler: (req) => {
