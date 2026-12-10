@@ -219,6 +219,7 @@ class CountlyClass {
     #webMcpTarget = null;
     #suspectedAgent = false;
     #stopBehaviorWatch = null;
+    #agentSignalsStarted = false;
     #hcLogCodes = {};
     #hcSent = false;
     #hcDirty = false;
@@ -912,6 +913,10 @@ class CountlyClass {
         }
         if (Object.prototype.hasOwnProperty.call(cache, "iga")) {
             this.#SCIgnoreAgents = cache.iga;
+        }
+        if (Object.prototype.hasOwnProperty.call(cache, "agb")) {
+            this.#agentBehaviorEnabled = cache.agb;
+            this.#syncBehaviorWatch();
         }
         if (cache.hasOwnProperty("bom")) {
             this.#SCBackoffMechanismEnabled = cache.bom;
@@ -2115,6 +2120,7 @@ class CountlyClass {
      * @private
      */
     #updateConsent = () => {
+        this.#syncBehaviorWatch();
         if (this.#consentTimer) {
             // delay syncing consents
             sdkClearTimeout(this.#consentTimer);
@@ -7153,6 +7159,7 @@ class CountlyClass {
         if (!isBrowser || this.ignore_visitor) {
             return;
         }
+        this.#agentSignalsStarted = true;
         var found = detectAutomationEvidence(navigator, window);
         for (var i = 0; i < found.length; i++) {
             if (this.#agentEvidence.indexOf(found[i]) === -1) {
@@ -7166,14 +7173,27 @@ class CountlyClass {
             }
         }
         this.#listenForWebMcp();
-        this.#watchBehavior();
+        this.#syncBehaviorWatch();
     };
 
     /**
-     *  With the agent_behavior option on, watches the page's input for what only software makes, once per page load
+     *  Watches the page's input for what only software makes, once per page load, while the agent_behavior option or
+     *  the "agb" behavior settings key is on and the "clicks" and "sessions" consents are given. When any of them goes
+     *  away, stops the watch and withdraws a suspicion that was not sent yet.
      */
-    #watchBehavior = () => {
-        if (!this.#agentBehaviorEnabled || this.#stopBehaviorWatch || this.#suspectedAgent) {
+    #syncBehaviorWatch = () => {
+        if (!this.#agentSignalsStarted) {
+            return;
+        }
+        if (!this.#agentBehaviorEnabled || !this.check_consent(featureEnums.CLICKS) || !this.check_consent(featureEnums.SESSIONS)) {
+            if (this.#stopBehaviorWatch) {
+                this.#stopBehaviorWatch();
+                this.#stopBehaviorWatch = null;
+            }
+            this.#suspectedAgent = false;
+            return;
+        }
+        if (this.#stopBehaviorWatch || this.#suspectedAgent) {
             return;
         }
         this.#stopBehaviorWatch = watchAgentBehavior(window, this.#onSuspectedAgent);
@@ -7256,6 +7276,7 @@ class CountlyClass {
             this.#stopBehaviorWatch();
             this.#stopBehaviorWatch = null;
         }
+        this.#agentSignalsStarted = false;
         this.#suspectedAgent = false;
         this.#agentEvidence = [];
         this.#agentLabel = null;
