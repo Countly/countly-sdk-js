@@ -2,6 +2,8 @@
      drives it through its debugging interface does.
      ?top=1 makes the page count as the top window (Cypress shows it in a frame); ?behavior=0 leaves agent_behavior off;
      ?ags=0 turns agent_signals off; ?consent=1 requires consent and gives none; ?iga=1 turns ignore_agents on;
+     ?agb=1 or ?agb=0 gives the "agb" behavior settings key at init; ?scagb=1 or ?scagb=0 answers the behavior settings
+     request with it;
      ?evidence=1 keeps the test browser's automation evidence, which the page hides otherwise, as an agentic browser shows
      none; ?hidden=1 shows the page as in the background; ?net=1 sends to the network instead of window.sentRequests -->
 <html>
@@ -38,8 +40,15 @@
       ignore_agents: params.get("iga") === "1",
       require_consent: params.get("consent") === "1"
     };
+    if (params.get("agb") !== null) {
+      config.behavior_settings = { c: { agb: params.get("agb") === "1" } };
+    }
     if (params.get("net") !== "1") {
       config.fake_request_handler = function (req) {
+        if (req.params.method === "sc") {
+          var answer = params.get("scagb") === null ? {} : { c: { agb: params.get("scagb") === "1" } };
+          return { status: 200, responseText: JSON.stringify(answer) };
+        }
         window.sentRequests.push(req.params);
         return { status: 200, responseText: "{\"result\":\"Success\"}" };
       };

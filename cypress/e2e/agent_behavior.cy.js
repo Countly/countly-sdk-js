@@ -311,13 +311,61 @@ describe("Agent behavior, in the page", () => {
         sentMetrics("after_form").then((metrics) => expect(metrics).to.not.have.property("_agent"));
     });
 
-    it("Sends sb only with the sessions consent", () => {
+    it("Watches only once the sessions consent is given too", () => {
         cy.visit(fixture + "?top=1&consent=1");
-        cy.window().then((win) => win.Countly.add_consent(["events"]));
+        cy.window().then((win) => win.Countly.add_consent(["events", "clicks"]));
         agentFillsForm();
         sentMetrics("without_sessions").then((metrics) => expect(metrics, "without the sessions consent").to.not.have.property("_agent"));
         cy.window().then((win) => win.Countly.add_consent(["sessions"]));
-        sentMetrics("with_sessions").then((metrics) => expect(metrics._agent, "with it").to.equal("sb"));
+        sentMetrics("sessions_given").then((metrics) => expect(metrics, "input before the consent").to.not.have.property("_agent"));
+        agentFillsForm();
+        sentMetrics("with_sessions").then((metrics) => expect(metrics._agent, "input after it").to.equal("sb"));
+    });
+
+    it("Watches nothing without the clicks consent", () => {
+        cy.visit(fixture + "?top=1&consent=1");
+        cy.window().then((win) => win.Countly.add_consent(["events", "sessions"]));
+        agentFillsForm();
+        sentMetrics("after_form").then((metrics) => expect(metrics).to.not.have.property("_agent"));
+    });
+
+    it("Starts watching when the clicks consent is given later", () => {
+        cy.visit(fixture + "?top=1&consent=1");
+        cy.window().then((win) => win.Countly.add_consent(["events", "sessions"]));
+        sentMetrics("before_clicks").then((metrics) => expect(metrics, "before").to.not.have.property("_agent"));
+        cy.window().then((win) => win.Countly.add_consent(["clicks"]));
+        agentFillsForm();
+        sentMetrics("after_form").then((metrics) => expect(metrics._agent, "after").to.equal("sb"));
+    });
+
+    it("Withdraws sb when the clicks consent is removed", () => {
+        cy.visit(fixture + "?top=1&consent=1");
+        cy.window().then((win) => win.Countly.add_consent(["events", "sessions", "clicks"]));
+        agentFillsForm();
+        sentMetrics("with_clicks").then((metrics) => expect(metrics._agent, "with the clicks consent").to.equal("sb"));
+        cy.window().then((win) => win.Countly.remove_consent(["clicks"]));
+        sentMetrics("without_clicks").then((metrics) => expect(metrics, "after it was removed").to.not.have.property("_agent"));
+    });
+
+    it("Watches when the agb behavior settings key turns it on", () => {
+        cy.visit(fixture + "?top=1&behavior=0&agb=1");
+        agentFillsForm();
+        sentMetrics("after_form").then((metrics) => expect(metrics._agent).to.equal("sb"));
+    });
+
+    it("Watches nothing when the agb behavior settings key turns it off, whatever the init option says", () => {
+        cy.visit(fixture + "?top=1&agb=0");
+        agentFillsForm();
+        sentMetrics("after_form").then((metrics) => expect(metrics).to.not.have.property("_agent"));
+    });
+
+    it("Follows agb from the server's answer", () => {
+        cy.visit(fixture + "?top=1&behavior=0&scagb=1");
+        agentFillsForm();
+        sentMetrics("turned_on").then((metrics) => expect(metrics._agent, "turned on").to.equal("sb"));
+        cy.visit(fixture + "?top=1&scagb=0");
+        agentFillsForm();
+        sentMetrics("turned_off").then((metrics) => expect(metrics, "turned off").to.not.have.property("_agent"));
     });
 
     it("Keeps sending a suspected agent's requests with ignore_agents on", () => {
