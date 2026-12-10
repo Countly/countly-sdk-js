@@ -53,6 +53,8 @@ declare module "countly-sdk-web" {
       ignore_agents?: boolean;
       /** Sends what the page shows about automation or an AI agent driving it, and the label given with set_agent, in each request's "_agent" metric. The server's behavior settings ("ags") can turn it on or off. (default: true) */
       agent_signals?: boolean;
+      /** Adds "sb" to the "_agent" metric once the page's input shows what only software makes: mouse clicks at three places with no pointer movement, and text that arrived in one piece without a key. A key press, pointer movement, a touch, a pen or an input method ends the check, and pages in a frame or on a touch device are never checked. Sent only while agent_signals is on; ignore_agents does not act on it. (default: false) */
+      agent_behavior?: boolean;
       /** A referrer that contains any of these texts is not recorded as where the visitor came from. (default: []) */
       ignore_referrers?: string[];
       /** Records the values entered in the forms track_forms records; false records the submissions without them. (default: true) */

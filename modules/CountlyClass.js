@@ -38,6 +38,7 @@ import {
     userAgentDeviceDetection,
     userAgentSearchBotDetection,
     detectAutomationEvidence,
+    watchAgentBehavior,
     get_page_coord,
     getDocHeight,
     getDocWidth,
@@ -185,6 +186,7 @@ class CountlyClass {
     #SCContentTriggers;
     #SCAgentSignals;
     #SCIgnoreAgents;
+    #agentBehaviorEnabled;
     #autoContentTriggersDisabled;
     #liveSettingsSettled;
     #settingsStoredAtInit;
@@ -215,6 +217,8 @@ class CountlyClass {
     #agentEvidence = [];
     #agentLabel = null;
     #webMcpTarget = null;
+    #suspectedAgent = false;
+    #stopBehaviorWatch = null;
     #hcLogCodes = {};
     #hcSent = false;
     #hcDirty = false;
@@ -369,6 +373,7 @@ class CountlyClass {
         this.#SCContentTriggers = null;
         this.#SCAgentSignals = getConfig("agent_signals", ob, true);
         this.#SCIgnoreAgents = getConfig("ignore_agents", ob, false);
+        this.#agentBehaviorEnabled = getConfig("agent_behavior", ob, false);
         this.#liveSettingsSettled = false;
         this.#settingsStoredAtInit = false;
         this.#contentZoneEnabledAtInit = false;
@@ -7161,6 +7166,26 @@ class CountlyClass {
             }
         }
         this.#listenForWebMcp();
+        this.#watchBehavior();
+    };
+
+    /**
+     *  With the agent_behavior option on, watches the page's input for what only software makes, once per page load
+     */
+    #watchBehavior = () => {
+        if (!this.#agentBehaviorEnabled || this.#stopBehaviorWatch || this.#suspectedAgent) {
+            return;
+        }
+        this.#stopBehaviorWatch = watchAgentBehavior(window, this.#onSuspectedAgent);
+    };
+
+    /**
+     *  Notes that the page's input behaved as only software makes it, which adds "sb" to the following requests
+     */
+    #onSuspectedAgent = () => {
+        this.#stopBehaviorWatch = null;
+        this.#suspectedAgent = true;
+        this.#log(logLevelEnums.DEBUG, "agent_signals, The page's input behaves as only software makes it, suspected agent");
     };
 
     /**
@@ -7219,7 +7244,7 @@ class CountlyClass {
     };
 
     /**
-     *  Stops listening for WebMCP and forgets the evidence and the site's label
+     *  Stops listening for WebMCP and watching the input, and forgets the evidence and the site's label
      */
     #stopAgentSignals = () => {
         if (this.#webMcpTarget) {
@@ -7227,19 +7252,28 @@ class CountlyClass {
             remove_event_listener(document, "submit", this.#onAgentSubmit);
             this.#webMcpTarget = null;
         }
+        if (this.#stopBehaviorWatch) {
+            this.#stopBehaviorWatch();
+            this.#stopBehaviorWatch = null;
+        }
+        this.#suspectedAgent = false;
         this.#agentEvidence = [];
         this.#agentLabel = null;
     };
 
     /**
-     *  The "_agent" metric at this moment: the evidence tokens, then the site's label after "d:"
+     *  The "_agent" metric at this moment: the evidence tokens, "sb" when the input behaved as only software makes it,
+     *  then the site's label after "d:"
      *  @returns {string} the metric's value, empty when there is nothing to send or sending is off
      */
     #agentMetric = () => {
-        if (!this.#SCAgentSignals || (this.#agentEvidence.length === 0 && !this.#agentLabel) || !this.check_consent(featureEnums.SESSIONS)) {
+        if (!this.#SCAgentSignals || (this.#agentEvidence.length === 0 && !this.#agentLabel && !this.#suspectedAgent) || !this.check_consent(featureEnums.SESSIONS)) {
             return "";
         }
         var parts = this.#agentEvidence.slice();
+        if (this.#suspectedAgent) {
+            parts.push(agentEvidenceEnums.SUSPECTED_BEHAVIOR);
+        }
         if (this.#agentLabel) {
             parts.push(agentEvidenceEnums.LABEL_PREFIX + this.#agentLabel);
         }
@@ -10880,6 +10914,7 @@ class CountlyClass {
         userAgentDeviceDetection: userAgentDeviceDetection,
         userAgentSearchBotDetection: userAgentSearchBotDetection,
         detectAutomationEvidence: detectAutomationEvidence,
+        watchAgentBehavior: watchAgentBehavior,
         getRequestQueue: this.#getRequestQueue,
         getEventQueue: this.#getEventQueue,
         sendFetchRequest: this.#sendFetchRequest,
