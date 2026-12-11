@@ -5940,11 +5940,16 @@ class CountlyClass {
             this.#log(logLevelEnums.INFO, "set_agent, Cleared the site's agent label");
             return;
         }
-        if (typeof label !== "string" || !label.trim()) {
-            this.#log(logLevelEnums.WARNING, "set_agent, The label must be a non-empty string, ignoring:[" + label + "]");
+        // the metric separates its tokens with commas, so a comma or a control character in the label cannot go out
+        var cleaned = typeof label === "string" ? label.split("").map((c) => {
+            var code = c.charCodeAt(0);
+            return c === "," || code < 32 || code === 127 ? " " : c;
+        }).join("").replace(/ {2,}/g, " ").trim() : "";
+        if (!cleaned) {
+            this.#log(logLevelEnums.WARNING, "set_agent, The label must be a non-empty string, ignoring a value of type:[" + typeof label + "]");
             return;
         }
-        this.#agentLabel = truncateSingleValue(label.trim(), this.#SCLimitValueSize, "set_agent", this.#log, "w202");
+        this.#agentLabel = truncateSingleValue(cleaned, this.#SCLimitValueSize, "set_agent", this.#log, "w202");
         this.#log(logLevelEnums.INFO, "set_agent, The site labels this visit as an agent's:[" + this.#agentLabel + "]");
         if (this.#SCIgnoreAgents) {
             this.#log(logLevelEnums.INFO, "set_agent, Visits with agent evidence are ignored, nothing more will be sent from this visit");
