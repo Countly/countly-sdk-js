@@ -5938,21 +5938,22 @@ class CountlyClass {
     /**
      * Reports the site's own verdict that an AI agent drives this visit, such as the label its bot manager gives. The
      * label goes out with the following requests in the "_agent" metric, so the server counts the visit as an agent's.
-     * @param {string|null} label - the agent or its operator, such as "chatgpt-agent"; null clears it
+     * @param {string|null} label - the agent or its operator, such as "chatgpt-agent"; null, an empty string or one that
+     * holds only commas, spaces and control characters clears it
      */
     set_agent = (label) => {
-        if (label === null) {
-            this.#agentLabel = null;
-            this.#log(logLevelEnums.INFO, "set_agent, Cleared the site's agent label");
+        if (label !== null && typeof label !== "string") {
+            this.#log(logLevelEnums.WARNING, "set_agent, The label must be a string or null, ignoring a value of type:[" + typeof label + "]");
             return;
         }
         // the metric separates its tokens with commas, so a comma or a control character in the label cannot go out
-        var cleaned = typeof label === "string" ? label.split("").map((c) => {
+        var cleaned = label === null ? "" : label.split("").map((c) => {
             var code = c.charCodeAt(0);
             return c === "," || code < 32 || code === 127 ? " " : c;
-        }).join("").replace(/ {2,}/g, " ").trim() : "";
+        }).join("").replace(/ {2,}/g, " ").trim();
         if (!cleaned) {
-            this.#log(logLevelEnums.WARNING, "set_agent, The label must be a non-empty string, ignoring a value of type:[" + typeof label + "]");
+            this.#agentLabel = null;
+            this.#log(logLevelEnums.INFO, "set_agent, Cleared the site's agent label");
             return;
         }
         this.#agentLabel = truncateSingleValue(cleaned, this.#SCLimitValueSize, "set_agent", this.#log, "w202");
