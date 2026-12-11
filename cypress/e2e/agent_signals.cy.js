@@ -278,12 +278,10 @@ describe("Agent signals", () => {
         });
     });
 
-    it("Ignores labels that are not non-empty strings, and cuts long ones to the value limit", () => {
+    it("Ignores labels that are not strings, and cuts long ones to the value limit", () => {
         hp.haltAndClearStorage(() => {
             initMain({ max_value_size: 10 });
             Countly.set_agent("  bot-manager-label  ");
-            Countly.set_agent("");
-            Countly.set_agent("   ");
             Countly.set_agent(42);
             Countly.set_agent(undefined);
             Countly.set_agent({ name: "x" });
@@ -294,12 +292,27 @@ describe("Agent signals", () => {
         });
     });
 
+    it("Clears the label with an empty one, or one of only commas, spaces and control characters", () => {
+        hp.haltAndClearStorage(() => {
+            initMain();
+            Countly.set_agent("first");
+            Countly.set_agent("");
+            Countly.begin_session();
+            Countly.set_agent("second");
+            Countly.set_agent(" ,\n, ");
+            recordEvent("after_blank");
+            queuedMetrics().then((queued) => {
+                expect(queued.find((q) => q.request.begin_session).metrics._agent, "after an empty label").to.equal(hp.agentEvidence());
+                expect(withEvent(queued, "after_blank").metrics._agent, "after a blank one").to.equal(hp.agentEvidence());
+            });
+        });
+    });
+
     it("Keeps commas and control characters out of the label, and never throws on a bad one", () => {
         hp.haltAndClearStorage(() => {
             initMain();
             Countly.set_agent("crawler,hl\n x");
             expect(() => Countly.set_agent(Symbol("bot")), "a symbol").to.not.throw();
-            Countly.set_agent(",,,");
             Countly.begin_session();
             queuedMetrics().then((queued) => {
                 expect(queued.find((q) => q.request.begin_session).metrics._agent).to.equal(hp.agentEvidence() + ",d:crawler hl x");
