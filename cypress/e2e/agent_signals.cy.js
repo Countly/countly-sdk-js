@@ -118,6 +118,8 @@ describe("Agent signals", () => {
                 expect(probe(person, win), name).to.eql(["ag"]);
             });
             expect(probe({ webdriver: true, userAgent: "HeadlessChrome" }, { Cypress: {} }), "all of them").to.eql(["wd", "hl", "ag"]);
+            // an element with id="Cypress" or name="_phantom" is readable on window, but from its prototype
+            expect(probe(person, Object.create({ Cypress: {}, _phantom: {} })), "an element named like a tool").to.eql([]);
             expect(probe(null, {}), "no navigator").to.eql([]);
             expect(probe(person, null), "no window").to.eql([]);
             var throwing = {};
@@ -288,6 +290,64 @@ describe("Agent signals", () => {
             Countly.begin_session();
             queuedMetrics().then((queued) => {
                 expect(queued.find((q) => q.request.begin_session).metrics._agent).to.equal(hp.agentEvidence() + ",d:bot-manage");
+            });
+        });
+    });
+
+    it("Keeps commas and control characters out of the label, and never throws on a bad one", () => {
+        hp.haltAndClearStorage(() => {
+            initMain();
+            Countly.set_agent("crawler,hl\n x");
+            expect(() => Countly.set_agent(Symbol("bot")), "a symbol").to.not.throw();
+            Countly.set_agent(",,,");
+            Countly.begin_session();
+            queuedMetrics().then((queued) => {
+                expect(queued.find((q) => q.request.begin_session).metrics._agent).to.equal(hp.agentEvidence() + ",d:crawler hl x");
+            });
+        });
+    });
+
+    it("Sees an agent's WebMCP submit also when the page stops the event", () => {
+        hp.haltAndClearStorage(() => {
+            installModelContext();
+            initMain();
+            var form = document.createElement("form");
+            form.addEventListener("submit", (event) => {
+                event.preventDefault();
+                event.stopPropagation();
+            });
+            document.body.appendChild(form);
+            Countly.begin_session();
+            form.dispatchEvent(submitEvent(true));
+            recordEvent("after_submit");
+            form.remove();
+            queuedMetrics().then((queued) => {
+                expect(withEvent(queued, "after_submit").metrics._agent).to.equal(hp.agentEvidence() + ",wm");
+            });
+        });
+    });
+
+    it("Sends no health check, remote config, A/B or content request from an ignored agent visit", () => {
+        var sent = [];
+        hp.haltAndClearStorage(() => {
+            Countly.init({
+                app_key: hp.appKey,
+                url: "https://your.domain.count.ly",
+                ignore_agents: true,
+                remote_config: true,
+                fake_request_handler: (req) => {
+                    if (req.params.method !== "sc") {
+                        sent.push(req.url + " " + (req.params.method || (req.params.hc ? "hc" : "")));
+                    }
+                    return { status: 200, responseText: "{\"result\":\"Success\"}" };
+                }
+            });
+            Countly.begin_session();
+            Countly.fetch_remote_config();
+            Countly.enrollUserToAb(["key"]);
+            Countly.content.enterContentZone();
+            cy.wait(1500).then(() => {
+                expect(sent).to.eql([]);
             });
         });
     });

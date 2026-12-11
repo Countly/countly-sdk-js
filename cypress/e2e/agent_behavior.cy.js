@@ -369,6 +369,40 @@ describe("Agent behavior, in the page", { browser: "!firefox" }, () => {
         sentMetrics("turned_off").then((metrics) => expect(metrics, "turned off").to.not.have.property("_agent"));
     });
 
+    it("Starts watching when the server stops requiring consent", () => {
+        cy.visit(fixture + "?top=1&consent=1&sccr=0");
+        agentFillsForm();
+        sentMetrics("after_form").then((metrics) => expect(metrics._agent).to.equal("sb"));
+    });
+
+    it("Does not watch again on a page whose input showed a person", () => {
+        cy.visit(fixture + "?top=1&consent=1");
+        cy.window().then((win) => win.Countly.add_consent(["events", "sessions", "clicks"]));
+        personMoveTo("#name");
+        cy.window().then((win) => {
+            win.Countly.remove_consent(["clicks"]);
+            win.Countly.add_consent(["clicks"]);
+        });
+        agentFillsForm();
+        sentMetrics("after_form").then((metrics) => expect(metrics).to.not.have.property("_agent"));
+    });
+
+    it("Drops the page's unsent requests once the site labels the visit an ignored agent's", () => {
+        cy.visit(fixture + "?top=1&iga=1&offline=1");
+        cy.window().then((win) => {
+            win.Countly.begin_session();
+            win.Countly.add_event({ key: "before_label" });
+            win.Countly._internals.sendEventsForced();
+            win.Countly.set_agent("bot-manager");
+            win.Countly.disable_offline_mode("person-device");
+        });
+        cy.wait(1500);
+        cy.window().then((win) => {
+            var sent = win.sentRequests.filter((params) => params.begin_session || (params.events && params.events.indexOf("before_label") !== -1));
+            expect(sent, "requests queued before the label").to.eql([]);
+        });
+    });
+
     it("Keeps sending a suspected agent's requests with ignore_agents on", () => {
         cy.visit(fixture + "?top=1&iga=1");
         agentFillsForm();
