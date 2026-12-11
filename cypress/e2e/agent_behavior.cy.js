@@ -169,7 +169,8 @@ function watch(page) {
     return { stop: stop, hits: () => hits };
 }
 
-describe("Agent behavior, in the page", () => {
+// the input comes through the browser's debugging protocol, which only Chromium browsers offer
+describe("Agent behavior, in the page", { browser: "!firefox" }, () => {
     afterEach(() => {
         cdp("Emulation.setTouchEmulationEnabled", { enabled: false });
     });
