@@ -863,6 +863,7 @@ class CountlyClass {
             this.#SCEnableConsentRequired = cache.cr;
             this.#releaseHeldLogLines();
             this.#giveInitialConsents();
+            this.#syncBehaviorWatch();
         }
         if (cache.hasOwnProperty("st")) {
             this.#SCTrackingSession = cache.st;
@@ -2564,6 +2565,10 @@ class CountlyClass {
                 // this is core feature
                 if (enforceConsentUpdate && wasOptedIn) {
                     this.#updateConsent();
+                }
+                // a removal that sends no consent update still ends the input watch
+                if (wasOptedIn && (feature === featureEnums.CLICKS || feature === featureEnums.SESSIONS)) {
+                    this.#syncBehaviorWatch();
                 }
                 if (wasOptedIn && feature === featureEnums.CONTENT) {
                     this.#exitContentZoneInternal();
