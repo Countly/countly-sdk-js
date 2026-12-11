@@ -835,7 +835,8 @@ function detectAutomationEvidence(nav, win) {
             tokens.push(agentEvidenceEnums.HEADLESS);
         }
         for (var j = 0; j < automationGlobals.length; j++) {
-            if (typeof win[automationGlobals[j]] !== "undefined") {
+            // an element's id or name is readable on window too, but not as the window's own property
+            if (Object.prototype.hasOwnProperty.call(win, automationGlobals[j]) && typeof win[automationGlobals[j]] !== "undefined") {
                 tokens.push(agentEvidenceEnums.AUTOMATION);
                 break;
             }
