@@ -116,4 +116,47 @@ describe("User profile changes wait for save and are combined", () => {
             });
         });
     });
+
+    it("saves the pending value of a key first when a modifier for it comes, and the pending modifier first when a value comes", () => {
+        hp.haltAndClearStorage(() => {
+            initKeeping(false);
+            Countly.userData.set("score", 5);
+            Countly.userData.increment("score");
+            Countly.userData.set("score", 7);
+            Countly.userData.save();
+            afterQueue((details) => {
+                expect(details).to.deep.equal([
+                    { custom: { score: 5 } },
+                    { custom: { score: { $inc: 1 } } },
+                    { custom: { score: 7 } }
+                ]);
+            });
+        });
+    });
+
+    it("keeps the pending changes without the users consent, with no save on each heartbeat, until the consent is given", () => {
+        hp.haltAndClearStorage(() => {
+            var saveLines = [];
+            Countly.init({
+                app_key: hp.appKey,
+                url: "https://example.count.ly",
+                test_mode: true,
+                require_consent: true,
+                log_listener: (message) => {
+                    if (message.indexOf("[userData] save") !== -1) {
+                        saveLines.push(message);
+                    }
+                }
+            });
+            Countly.userData.set("plan", "pro");
+            afterQueue((details) => {
+                expect(details, "nothing sent without the users consent").to.have.length(0);
+                expect(saveLines, "no save on each heartbeat while the consent is missing").to.have.length(0);
+                Countly.add_consent("users");
+            });
+            afterQueue((details) => {
+                expect(details).to.deep.equal([{ custom: { plan: "pro" } }]);
+            });
+        });
+    });
 });

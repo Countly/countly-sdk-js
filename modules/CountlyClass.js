@@ -8759,8 +8759,8 @@ class CountlyClass {
 
         this.#HealthCheck.saveState(false);
 
-        // the heartbeat saves the pending profile changes, after the events recorded before them
-        if (this.#hasPendingUserChanges()) {
+        // the heartbeat saves the pending profile changes, after the events recorded before them; without the users consent they wait silently
+        if (this.#hasPendingUserChanges() && (!this.#SCEnableConsentRequired || this.#hasConsent(featureEnums.USERS))) {
             this.userData.save();
         }
 
