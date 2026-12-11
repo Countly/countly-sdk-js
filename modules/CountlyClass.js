@@ -220,6 +220,7 @@ class CountlyClass {
     #suspectedAgent = false;
     #stopBehaviorWatch = null;
     #agentSignalsStarted = false;
+    #behaviorWatchEnded = false;
     #pageRequests = new WeakSet();
     #hcLogCodes = {};
     #hcSent = false;
@@ -7216,10 +7217,18 @@ class CountlyClass {
             this.#suspectedAgent = false;
             return;
         }
-        if (this.#stopBehaviorWatch || this.#suspectedAgent) {
+        if (this.#stopBehaviorWatch || this.#suspectedAgent || this.#behaviorWatchEnded) {
             return;
         }
-        this.#stopBehaviorWatch = watchAgentBehavior(window, this.#onSuspectedAgent);
+        this.#stopBehaviorWatch = watchAgentBehavior(window, this.#onSuspectedAgent, this.#onBehaviorWatchEnded);
+    };
+
+    /**
+     *  Notes that the page's input showed a person, so the watch does not start again on this page
+     */
+    #onBehaviorWatchEnded = () => {
+        this.#stopBehaviorWatch = null;
+        this.#behaviorWatchEnded = true;
     };
 
     /**
@@ -7316,6 +7325,7 @@ class CountlyClass {
             this.#stopBehaviorWatch = null;
         }
         this.#agentSignalsStarted = false;
+        this.#behaviorWatchEnded = false;
         this.#suspectedAgent = false;
         this.#agentEvidence = [];
         this.#agentLabel = null;

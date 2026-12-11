@@ -855,9 +855,10 @@ function detectAutomationEvidence(nav, win) {
  *  @memberof Countly._internals
  *  @param {Window} win - the page's window
  *  @param {Function} found - called once, when the input matches the rule
+ *  @param {Function=} ended - called once, when the page's input showed a person and the watch ended for good
  *  @returns {Function|null} stops the watch; null when this page is not watched
  */
-function watchAgentBehavior(win, found) {
+function watchAgentBehavior(win, found, ended) {
     var doc;
     try {
         doc = win && win.document;
@@ -896,6 +897,19 @@ function watchAgentBehavior(win, found) {
     }
 
     /**
+     *  Ends the watch for good, because the page's input showed a person or could not be read
+     */
+    function end() {
+        if (stopped) {
+            return;
+        }
+        stop();
+        if (typeof ended === "function") {
+            ended();
+        }
+    }
+
+    /**
      *  Whether an event can count toward the rule: the browser made it while the page was shown
      *  @param {Event} event - the event
      *  @returns {boolean} true when it counts
@@ -920,7 +934,7 @@ function watchAgentBehavior(win, found) {
      */
     function onPerson(event) {
         if (event && event.isTrusted === true) {
-            stop();
+            end();
         }
     }
 
@@ -930,7 +944,7 @@ function watchAgentBehavior(win, found) {
      */
     function onPointerDown(event) {
         if (event && event.isTrusted === true && event.pointerType !== "mouse") {
-            stop();
+            end();
         }
     }
 
@@ -954,7 +968,7 @@ function watchAgentBehavior(win, found) {
             check();
         }
         catch {
-            stop();
+            end();
         }
     }
 
@@ -970,7 +984,7 @@ function watchAgentBehavior(win, found) {
             }
         }
         catch {
-            stop();
+            end();
         }
     }
 
