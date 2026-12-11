@@ -220,6 +220,7 @@ class CountlyClass {
     #suspectedAgent = false;
     #stopBehaviorWatch = null;
     #agentSignalsStarted = false;
+    #pageRequests = new WeakSet();
     #hcLogCodes = {};
     #hcSent = false;
     #hcDirty = false;
@@ -5947,6 +5948,7 @@ class CountlyClass {
         this.#log(logLevelEnums.INFO, "set_agent, The site labels this visit as an agent's:[" + this.#agentLabel + "]");
         if (this.#SCIgnoreAgents) {
             this.#log(logLevelEnums.INFO, "set_agent, Visits with agent evidence are ignored, nothing more will be sent from this visit");
+            this.#dropPageRequests();
         }
     };
 
@@ -7271,7 +7273,23 @@ class CountlyClass {
         this.#log(logLevelEnums.DEBUG, "agent_signals, An agent used the page's WebMCP tools" + (toolName ? ":[" + toolName + "]" : ""));
         if (this.#SCIgnoreAgents) {
             this.#log(logLevelEnums.INFO, "agent_signals, Visits with agent evidence are ignored, nothing more will be sent from this visit");
+            this.#dropPageRequests();
         }
+    };
+
+    /**
+     *  Drops the requests this page queued and has not sent yet, once its visit turned out to be an ignored agent's
+     */
+    #dropPageRequests = () => {
+        var before = this.#requestQueue.length;
+        this.#requestQueue = this.#requestQueue.filter((request) => !this.#pageRequests.has(request));
+        if (this.#requestQueue.length !== before) {
+            this.#saveRequestQueue();
+        }
+        if (this.#pendingRequestBuffer !== null) {
+            this.#pendingRequestBuffer = this.#pendingRequestBuffer.filter((request) => !this.#pageRequests.has(request));
+        }
+        this.#log(logLevelEnums.DEBUG, "agent_signals, Dropped the requests of this page that were not sent:[" + (before - this.#requestQueue.length) + "]");
     };
 
     /**
@@ -8469,6 +8487,7 @@ class CountlyClass {
 
         // Buffer requests while client hints are still resolving. Counts as accepted: the buffer is
         // flushed into the queue as soon as the hints land.
+        this.#pageRequests.add(request);
         if (this.#pendingRequestBuffer !== null) {
             this.#pendingRequestBuffer.push(request);
             return true;
