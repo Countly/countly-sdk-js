@@ -7250,7 +7250,7 @@ class CountlyClass {
             return;
         }
         add_event_listener(this.#webMcpTarget, "toolactivated", this.#onAgentTool);
-        add_event_listener(document, "submit", this.#onAgentSubmit);
+        add_event_listener(document, "submit", this.#onAgentSubmit, { capture: true });
     };
 
     /**
@@ -7308,7 +7308,7 @@ class CountlyClass {
     #stopAgentSignals = () => {
         if (this.#webMcpTarget) {
             remove_event_listener(this.#webMcpTarget, "toolactivated", this.#onAgentTool);
-            remove_event_listener(document, "submit", this.#onAgentSubmit);
+            remove_event_listener(document, "submit", this.#onAgentSubmit, { capture: true });
             this.#webMcpTarget = null;
         }
         if (this.#stopBehaviorWatch) {
