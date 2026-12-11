@@ -4916,6 +4916,13 @@ class CountlyClass {
             request.metrics = JSON.stringify(this.#getMetrics());
         }
         if (this.check_consent(featureEnums.REMOTE_CONFIG)) {
+            if (this.#agentBlocked()) {
+                this.#log(logLevelEnums.DEBUG, "fetch_remote_config_explicit, Visits with agent evidence are ignored, not fetching");
+                if (providedCall) {
+                    providedCall(new Error("Visits with agent evidence are ignored"), this.#remoteConfigs);
+                }
+                return;
+            }
             if (!this.#SCNetwork) {
                 this.#log(logLevelEnums.WARNING, "fetch_remote_config_explicit, Networking is disabled by the SDK behavior settings");
                 if (providedCall) {
@@ -4982,6 +4989,10 @@ class CountlyClass {
         if (!keys || !Array.isArray(keys) || keys.length === 0) {
             this.#log(logLevelEnums.WARNING, "enrollUserToAb, No keys provided");
             this.#HealthCheck.recordLogCode("w700");
+            return;
+        }
+        if (this.#agentBlocked()) {
+            this.#log(logLevelEnums.DEBUG, "enrollUserToAb, Visits with agent evidence are ignored, not enrolling");
             return;
         }
         var request = {
@@ -7611,6 +7622,11 @@ class CountlyClass {
         }
         if (this.#contentZoneExited) {
             this.#log(logLevelEnums.DEBUG, "sendContentRequest, The content zone was exited, no content until it is entered again");
+            finalizeContentRequest(false);
+            return;
+        }
+        if (this.#agentBlocked()) {
+            this.#log(logLevelEnums.DEBUG, "sendContentRequest, Visits with agent evidence are ignored, no content request");
             finalizeContentRequest(false);
             return;
         }
@@ -10985,6 +11001,10 @@ class CountlyClass {
             }
             if (this.#hcSent) {
                 this.#log(logLevelEnums.DEBUG, "sendInstantHCRequest, The health check of this page was already sent.");
+                return;
+            }
+            if (this.#agentBlocked()) {
+                this.#log(logLevelEnums.DEBUG, "sendInstantHCRequest, Visits with agent evidence are ignored, not sending the health check.");
                 return;
             }
             this.#hcSent = true;
