@@ -75,6 +75,20 @@ describe("Feedback widget URL values", () => {
     });
 });
 
+describe("Feedback widget compact layout", () => {
+    it("is offered to the widget page next to the window size, which decides whether the page uses it", () => {
+        hp.haltAndClearStorage(() => {
+            initWithUrl("https://your.domain.count.ly");
+            Countly.present_feedback_widget(npsWidget);
+            var custom = JSON.parse(readLikeTheWidgetPage(presentedIframeSrc(), "custom"));
+            expect(custom.cm).to.equal(1);
+            expect(custom.tc).to.equal(1);
+            expect(custom.width).to.be.a("number").and.to.be.above(0);
+            expect(custom.height).to.be.a("number").and.to.be.above(0);
+        });
+    });
+});
+
 describe("Feedback widget platform", () => {
     it("is left out when the SDK does not know it, so the widget page uses its web default", () => {
         hp.haltAndClearStorage(() => {

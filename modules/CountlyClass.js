@@ -6935,6 +6935,7 @@ class CountlyClass {
             url += "&sdk_version=" + encodeURIComponent(this.#sdkVersion);
             var customObjectToSendWithTheWidget = {};
             customObjectToSendWithTheWidget.tc = 1; // indicates SDK supports opening links from the widget in a new tab
+            customObjectToSendWithTheWidget.cm = 1; // indicates SDK supports the compact widget layout for small windows
             var widgetSegmentation = this.#withGlobalContentSegmentation(feedbackWidgetSegmentation);
             if (Object.keys(widgetSegmentation).length) {
                 customObjectToSendWithTheWidget.sg = widgetSegmentation;
