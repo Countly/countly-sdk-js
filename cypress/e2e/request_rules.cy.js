@@ -45,6 +45,7 @@ describe("Request rules", () => {
             Countly.init({ app_key: hp.appKey, url: "https://test.count.ly", test_mode: true, queue_size: 3 });
             for (var step = 1; step <= 5; step++) {
                 Countly.user_details({ custom: { step: step } });
+                Countly.userData.save();
             }
             cy.wait(1000).then(() => {
                 var waiting = hp.waitingQueues().requestQ;

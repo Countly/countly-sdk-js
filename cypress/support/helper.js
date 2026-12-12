@@ -235,31 +235,21 @@ function testNormalFlowInt(rq, viewName, countlyAppKey) {
     cy.check_event(thirdRequest[0], { key: "test", count: 1, sum: 1, dur: 1, segmentation: { test: "test" } }, undefined, "");
     cy.check_event(thirdRequest[0], { key: "test", count: 1, sum: 1, dur: 1, segmentation: { } }, undefined, "");
 
-    // 4
+    // 4: the user details and the custom changes go out together; the $pull of "array-property" saves them first
     const fourthRequest = JSON.parse(rq[3].user_details);
     expect(fourthRequest.name).to.equal("Test User");
-    expect(fourthRequest.custom).to.eql({});
+    expect(fourthRequest.custom).to.have.property('custom-property', '');
+    expect(fourthRequest.custom['unique-property']).to.have.property('$setOnce', 'unique-value');
+    expect(fourthRequest.custom.counter, "increment and increment_by add up").to.have.property('$inc', 6);
+    expect(fourthRequest.custom.value).to.have.property('$mul', 2);
+    expect(fourthRequest.custom['max-value']).to.have.property('$max', 100);
+    expect(fourthRequest.custom['min-value']).to.have.property('$min', 1);
+    expect(fourthRequest.custom['array-property']).to.eql({ $push: ['new-value'] });
+    expect(fourthRequest.custom['unique-array']).to.have.property('$addToSet').to.be.an('array').that.includes('unique-item');
 
-    // 5
+    // 5: the different change of "array-property"
     const fifthRequest = JSON.parse(rq[4].user_details);
-    // Instead of expecting a simple object, check for the presence of all the properties
-    expect(fifthRequest).to.have.property('custom');
-    expect(fifthRequest.custom).to.have.property('custom-property');
-    expect(fifthRequest.custom).to.have.property('unique-property');
-    expect(fifthRequest.custom['unique-property']).to.have.property('$setOnce', 'unique-value');
-    expect(fifthRequest.custom).to.have.property('counter');
-    expect(fifthRequest.custom.counter).to.have.property('$inc', 5);
-    expect(fifthRequest.custom).to.have.property('value');
-    expect(fifthRequest.custom.value).to.have.property('$mul', 2);
-    expect(fifthRequest.custom).to.have.property('max-value');
-    expect(fifthRequest.custom['max-value']).to.have.property('$max', 100);
-    expect(fifthRequest.custom).to.have.property('min-value');
-    expect(fifthRequest.custom['min-value']).to.have.property('$min', 1);
-    expect(fifthRequest.custom).to.have.property('array-property');
-    expect(fifthRequest.custom['array-property']).to.have.property('$push').to.be.an('array').that.includes('new-value');
-    expect(fifthRequest.custom['array-property']).to.have.property('$pull').to.be.an('array').that.includes('value-to-remove');
-    expect(fifthRequest.custom).to.have.property('unique-array');
-    expect(fifthRequest.custom['unique-array']).to.have.property('$addToSet').to.be.an('array').that.includes('unique-item');
+    expect(fifthRequest).to.eql({ custom: { 'array-property': { $pull: ['value-to-remove'] } } });
 
     // 6
     const sixthRequest = JSON.parse(rq[5].crash);
@@ -333,7 +323,7 @@ function testNormalFlowInt(rq, viewName, countlyAppKey) {
 */
 function testNormalFlow(rq, viewName, countlyAppKey) {
     cy.log(rq);
-    expect(rq.length).to.equal(8);
+    expect(rq.length).to.equal(7);
     const idType = rq[0].t;
     const id = rq[0].device_id;
 
@@ -349,27 +339,22 @@ function testNormalFlow(rq, viewName, countlyAppKey) {
     cy.check_event(thirdRequest[0], { key: "test", count: 1, sum: 1, dur: 1, segmentation: { test: "test" } }, undefined, "");
     cy.check_event(thirdRequest[0], { key: "test", count: 1, sum: 1, dur: 1, segmentation: {} }, undefined, "");
 
-    // 4
+    // 4: the user details and the custom change go out together on save
     const fourthRequest = JSON.parse(rq[3].user_details);
-    expect(fourthRequest.name).to.equal("name");
-    expect(fourthRequest.custom).to.eql({});
+    expect(fourthRequest).to.eql({ name: "name", custom: { set: "set" } });
 
     // 5
-    const fifthRequest = JSON.parse(rq[4].user_details);
-    expect(fifthRequest).to.eql({ custom: { set: "set" } });
+    const fifthRequest = JSON.parse(rq[4].crash);
+    expect(fifthRequest._error).to.equal("stack");
 
     // 6
-    const sixthRequest = JSON.parse(rq[5].crash);
-    expect(sixthRequest._error).to.equal("stack");
+    expect(rq[5].begin_session).to.equal(1);
 
     // 7
-    expect(rq[6].begin_session).to.equal(1);
-
-    // 8
-    const eighthRequest = JSON.parse(rq[7].events);
-    expect(eighthRequest.length).to.equal(2);
-    cy.check_event(eighthRequest[0], { key: "[CLY]_orientation" }, undefined, "");
-    cy.check_view_event(eighthRequest[1], viewName, undefined, false);
+    const seventhRequest = JSON.parse(rq[6].events);
+    expect(seventhRequest.length).to.equal(2);
+    cy.check_event(seventhRequest[0], { key: "[CLY]_orientation" }, undefined, "");
+    cy.check_view_event(seventhRequest[1], viewName, undefined, false);
 
     // each request should have same device id, device id type and app key
     rq.forEach(element => {
