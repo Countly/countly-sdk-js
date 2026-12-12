@@ -505,8 +505,9 @@ class CountlyClass {
     };
 
     /**
-     * Whether ratings may be recorded: the star-rating consent covers ratings, and the feedback consent covers the
-     * feedback widgets, the rating widget included
+     * Whether a [CLY]_star_rating event that the app records itself may be recorded: the star-rating consent or the
+     * feedback consent allows it, as the rating widget of the feedback widgets records it too. The legacy rating calls
+     * need the star-rating consent
      * @returns {Boolean} true when either consent is given
      */
     #hasRatingConsent = () => {
@@ -2978,6 +2979,10 @@ class CountlyClass {
                 this.#consents[feature].optin = false;
                 if (wasOptedIn && feature === featureEnums.USERS && this.#SCEnableConsentRequired) {
                     this.#dropPendingUserChanges("remove_consent, The users consent was removed");
+                }
+                if (wasOptedIn && feature === featureEnums.EVENTS && this.#SCEnableConsentRequired && Object.keys(this.#timedEvents).length) {
+                    this.#log(logLevelEnums.INFO, "remove_consent, The events consent was removed, so the running timed events are cleared");
+                    this.#timedEvents = {};
                 }
                 // this is core feature
                 if (enforceConsentUpdate && wasOptedIn) {
@@ -6599,7 +6604,7 @@ class CountlyClass {
     * */
     recordRatingWidgetWithID = (ratingWidget) => {
         this.#log(logLevelEnums.INFO, "recordRatingWidgetWithID, Providing information about user with ID: [ " + ratingWidget.widget_id + " ]");
-        if (!this.#hasRatingConsent()) {
+        if (!this.check_consent(featureEnums.STAR_RATING)) {
             return;
         }
         if (!ratingWidget.widget_id) {
@@ -6787,7 +6792,7 @@ class CountlyClass {
             return;
         }
         this.#log(logLevelEnums.INFO, "presentRatingWidgetWithID, Showing rating widget popup for the widget with ID: [ " + id + " ]");
-        if (!this.#hasRatingConsent()) {
+        if (!this.check_consent(featureEnums.STAR_RATING)) {
             return;
         }
         if (this.#offlineMode) {
@@ -6838,7 +6843,7 @@ class CountlyClass {
             return;
         }
         this.#log(logLevelEnums.INFO, "initializeRatingWidgets, Initializing rating widget with provided widget IDs:[ " + enableWidgets + "]");
-        if (!this.#hasRatingConsent()) {
+        if (!this.check_consent(featureEnums.STAR_RATING)) {
             return;
         }
         if (!enableWidgets) {
@@ -6924,7 +6929,7 @@ class CountlyClass {
             return;
         }
         this.#log(logLevelEnums.INFO, "enableRatingWidgets, Enabling rating widget with params:", params);
-        if (!this.#hasRatingConsent()) {
+        if (!this.check_consent(featureEnums.STAR_RATING)) {
             return;
         }
         if (this.#offlineMode) {

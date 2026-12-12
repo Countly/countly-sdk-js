@@ -55,7 +55,8 @@
 * Mitigated an issue where a `content_zone_timer_interval` below 15 was raised to 15 instead of being ignored with a warning.
 * Mitigated an issue where calling `track_sessions` more than once counted the visitor's inactivity more than once a minute, so the session time stopped counting early.
 * Mitigated an issue where `start_event` started a timed event without the events consent, so that the event was recorded once consent was given later.
-* Mitigated an issue where a rating needed the star-rating consent only. The feedback consent, which covers the feedback widgets and the rating widget among them, now allows it too.
+* Mitigated an issue where a `[CLY]_star_rating` event that the app records itself needed the star-rating consent only. The feedback consent, which covers the rating widget, now allows it too; the legacy rating calls still need the star-rating consent.
+* Mitigated an issue where a timed event kept running after the events consent was removed, so it was recorded with its full time once the consent was given again.
 * Mitigated an issue where consent changes were sent to the server while consent was not required.
 * Mitigated an issue where an NPS, survey or rating result waited in the event queue for the next batch. Recording one now moves the event queue into a request right away, as a push action already did, so the server can stop offering an answered widget.
 * Mitigated an issue where pending user property changes saved together with a session request or an event went out before the events recorded before them.

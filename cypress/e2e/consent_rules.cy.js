@@ -27,11 +27,46 @@ describe("Consent rules", () => {
         });
     });
 
-    it("records a rating with the feedback consent, as with the star-rating consent", () => {
+    it("clears a running timed event when the events consent is removed", () => {
+        hp.haltAndClearStorage(() => {
+            initKeeping({ require_consent: true, consents: ["events"] });
+            Countly.start_event("timed");
+            Countly.remove_consent("events");
+            Countly.add_consent("events");
+            Countly.end_event("timed");
+            waiting((queues) => {
+                expect(queues.eventQ.map((e) => e.key)).to.not.include("timed");
+            });
+        });
+    });
+
+    it("ignores the legacy rating calls with only the feedback consent", () => {
         hp.haltAndClearStorage(() => {
             initKeeping({ require_consent: true });
             Countly.add_consent("feedback");
             Countly.recordRatingWidgetWithID({ widget_id: "widget", rating: 4 });
+            waiting((queues) => {
+                expect(queues.eventQ.map((e) => e.key)).to.not.include("[CLY]_star_rating");
+            });
+        });
+    });
+
+    it("records the legacy rating calls with the star-rating consent", () => {
+        hp.haltAndClearStorage(() => {
+            initKeeping({ require_consent: true });
+            Countly.add_consent("star-rating");
+            Countly.recordRatingWidgetWithID({ widget_id: "widget", rating: 4 });
+            waiting((queues) => {
+                expect(queues.eventQ.map((e) => e.key)).to.include("[CLY]_star_rating");
+            });
+        });
+    });
+
+    it("records a [CLY]_star_rating event of the app with the feedback consent, as with the star-rating consent", () => {
+        hp.haltAndClearStorage(() => {
+            initKeeping({ require_consent: true });
+            Countly.add_consent(["feedback", "events"]);
+            Countly.add_event({ key: "[CLY]_star_rating", count: 1, segmentation: { widget_id: "widget", rating: 4, platform: "web", app_version: "1.0" } });
             waiting((queues) => {
                 expect(queues.eventQ.map((e) => e.key)).to.include("[CLY]_star_rating");
             });
