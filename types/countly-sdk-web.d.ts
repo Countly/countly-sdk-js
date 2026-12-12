@@ -83,7 +83,8 @@ declare module "countly-sdk-web" {
       /**
        * Leaves the sessions to begin_session, session_duration and end_session instead of tracking them automatically
        * from init; track_sessions still turns automatic tracking on. While the sessions are automatic, those three calls
-       * are ignored with a warning. (default: false)
+       * are ignored with a warning, and the session begins at the end of init, before the calls made before init run.
+       * (default: false)
        */
       manual_session_control?: boolean;
       /** Milliseconds between the SDK's checks for what to send. (default: 500) */
@@ -521,20 +522,23 @@ declare module "countly-sdk-web" {
     function set_push_notification_listener(listener: ((event: PushNotificationEvent) => void) | null): void;
 
     /**
-     * Start session
+     * Start session. Ignored with a warning while the sessions are tracked automatically, which is the default; the
+     * manual_session_control init option leaves the sessions to this call, session_duration and end_session
      * @param {boolean} noHeartBeat - true if you don't want to use internal heartbeat to manage session
      * @param {boolean} force - force begin session request even if session cookie is enabled
      */
     function begin_session(noHeartBeat: boolean, force: boolean): void;
 
     /**
-     * Report session duration
+     * Report session duration. Ignored with a warning while the sessions are tracked automatically, which is the
+     * default; see manual_session_control
      * @param {number} sec - amount of seconds to report for current session
      */
     function session_duration(sec: number): void;
 
     /**
-     * End current session
+     * End current session. Ignored with a warning while the sessions are tracked automatically, which is the default;
+     * see manual_session_control. A device ID change without merge ends the automatic session, for example on logout
      * @param {number} sec - amount of seconds to report for current session, before ending it
      * @param {boolean} force - force end session request even if session cookie is enabled
      */
@@ -725,7 +729,9 @@ declare module "countly-sdk-web" {
        * one request. The SDK also saves them by itself: on its heartbeat, before an event or a session request, before a
        * device ID change, when the page is left, and once there are as many as the user property cache limit of the
        * server's behavior settings (`upcl`, default 100). The same modifier called again for a key is combined, and a
-       * different change for a key with a pending one saves the pending changes first.
+       * different change for a key with a pending one saves the pending changes first. While consent is required, the
+       * user property calls need the "users" consent: without it they are ignored, and pending changes are dropped when
+       * the consent is removed or a save finds it missing.
        */
       function save(): void;
     }
@@ -1019,8 +1025,19 @@ declare module "countly-sdk-web" {
      *   testingGetAllVariants, testingGetVariantsForKey, testingGetAllExperimentInfo - A/B testing helpers for testing
      */
     const remoteConfig: RemoteConfig;
-    /** The result an A/B testing call gives its callback */
+    /** The result an A/B testing call or a remote config download gives its callback */
     type ABTestingResult = "Success" | "NetworkIssue" | "Error";
+    /** A remote config value, as the download callbacks get it */
+    interface RCData {
+      value: unknown;
+      /** Whether the value was downloaded for the current user */
+      isCurrentUsersData: boolean;
+    }
+    /**
+     * A callback registered with registerDownloadCallback: the result, the error message or null, whether the download
+     * replaced all values, and the values the download returned
+     */
+    type RCDownloadCallback = (requestResult: ABTestingResult, error: string | null, fullValueUpdate: boolean, downloadedValues: { [key: string]: RCData }) => void;
     /** A running A/B test, as testingDownloadExperimentInformation downloads it */
     interface ExperimentInformation {
       experimentID: string;
@@ -1033,21 +1050,24 @@ declare module "countly-sdk-web" {
     }
     interface RemoteConfig {
       /**
-       * Removes the user from the A/B tests of the given keys, or from every A/B test without keys. The request goes
-       * through the request queue. Needs the remote-config consent; omitted while the device ID is temporary.
+       * Removes the user from the A/B tests of the given keys, or from every A/B test without keys or with an empty
+       * list. Keys that are not non-empty strings are left out with a warning; when keys are given but none is valid,
+       * the call is ignored with a warning. The request goes through the request queue. Needs the remote-config
+       * consent; omitted while the device ID is temporary.
        * @param {string[]} [keys] - the remote config keys of the tests to leave
        */
       exitABTestsForKeys(keys?: string[]): void;
       /**
-       * Adds a callback that gets the error, if any, and the values after every remote config download
-       * @param {Function} callback - called with (error, values)
+       * Adds a callback that runs after every remote config download, with the result, the error message or null,
+       * whether the download replaced all values, and the values the download returned
+       * @param {Function} callback - called with (requestResult, error, fullValueUpdate, downloadedValues)
        */
-      registerDownloadCallback(callback: (error: Error | false | null, values: { [key: string]: unknown }) => void): void;
+      registerDownloadCallback(callback: RCDownloadCallback): void;
       /**
        * Removes a callback added with registerDownloadCallback
        * @param {Function} callback - the callback to remove
        */
-      removeDownloadCallback(callback: (error: Error | false | null, values: { [key: string]: unknown }) => void): void;
+      removeDownloadCallback(callback: RCDownloadCallback): void;
       /**
        * Deletes all stored remote config values
        */

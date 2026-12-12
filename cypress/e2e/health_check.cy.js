@@ -297,8 +297,8 @@ describe("Health Check tests", () => {
             var sent = [];
             initSending(sent);
             Countly.track_sessions();
-            Countly.end_session(null, true);
-            Countly.begin_session(false, true);
+            // a device ID change without merge ends the automatic session and begins a new one on the same page
+            Countly.change_id("new ID", false);
             cy.wait(1000).then(() => {
                 var checks = healthChecks(sent);
                 expect(checks).to.have.length(1);

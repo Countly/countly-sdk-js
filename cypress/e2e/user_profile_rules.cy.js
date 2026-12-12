@@ -116,4 +116,80 @@ describe("User profile changes wait for save and are combined", () => {
             });
         });
     });
+
+    it("saves the pending value of a key first when a modifier for it comes, and the pending modifier first when a value comes", () => {
+        hp.haltAndClearStorage(() => {
+            initKeeping(false);
+            Countly.userData.set("score", 5);
+            Countly.userData.increment("score");
+            Countly.userData.set("score", 7);
+            Countly.userData.save();
+            afterQueue((details) => {
+                expect(details).to.deep.equal([
+                    { custom: { score: 5 } },
+                    { custom: { score: { $inc: 1 } } },
+                    { custom: { score: 7 } }
+                ]);
+            });
+        });
+    });
+
+    it("saves a pending deletion of a key first when a modifier for it comes", () => {
+        hp.haltAndClearStorage(() => {
+            initKeeping(false);
+            Countly.userData.unset("tags");
+            Countly.userData.push("tags", "x");
+            Countly.userData.save();
+            afterQueue((details) => {
+                expect(details).to.deep.equal([
+                    { custom: { tags: "" } },
+                    { custom: { tags: { $push: ["x"] } } }
+                ]);
+            });
+        });
+    });
+
+    it("ignores the profile calls made without the users consent, so nothing goes out once the consent is given", () => {
+        hp.haltAndClearStorage(() => {
+            var saveLines = [];
+            Countly.init({
+                app_key: hp.appKey,
+                url: "https://example.count.ly",
+                test_mode: true,
+                require_consent: true,
+                log_listener: (message) => {
+                    if (message.indexOf("[userData] save") !== -1) {
+                        saveLines.push(message);
+                    }
+                }
+            });
+            Countly.userData.set("plan", "pro");
+            Countly.userData.unset("old");
+            Countly.userData.increment("score");
+            Countly.user_details({ name: "Jane" });
+            afterQueue((details) => {
+                expect(details, "nothing sent without the users consent").to.have.length(0);
+                expect(saveLines, "nothing waits, so the heartbeat does not save").to.have.length(0);
+                Countly.add_consent("users");
+            });
+            afterQueue((details) => {
+                expect(details, "the calls made without the consent stay ignored").to.have.length(0);
+            });
+        });
+    });
+
+    it("drops the pending changes when the users consent is removed", () => {
+        hp.haltAndClearStorage(() => {
+            Countly.noHeartBeat = true;
+            Countly.init({ app_key: hp.appKey, url: "https://example.count.ly", test_mode: true, require_consent: true, consents: ["users"] });
+            Countly.userData.set("plan", "pro");
+            Countly.user_details({ name: "Jane" });
+            Countly.remove_consent("users");
+            Countly.add_consent("users");
+            Countly.userData.save();
+            afterQueue((details) => {
+                expect(details).to.have.length(0);
+            });
+        });
+    });
 });

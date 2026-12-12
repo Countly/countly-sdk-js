@@ -55,9 +55,13 @@ describe("Automatic sessions by default", () => {
             cy.wait(1500).then(() => {
                 expect(waitingWith("begin_session"), "no session at init").to.equal(0);
                 Countly.begin_session();
+                Countly.session_duration(30);
+                Countly.end_session(10, true);
             });
             cy.wait(1500).then(() => {
                 expect(waitingWith("begin_session")).to.equal(1);
+                var durations = hp.waitingQueues().requestQ.filter((req) => typeof req.session_duration !== "undefined");
+                expect(durations.map((req) => [Number(req.session_duration), typeof req.end_session !== "undefined"])).to.deep.equal([[30, false], [10, true]]);
             });
         });
     });

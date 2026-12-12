@@ -34,7 +34,7 @@
 * Added `disable_location` init option, which starts the SDK with location turned off: requests carry an empty `location` and none of the location values, unless the server's behavior settings turn location tracking on (`lt`).
 * Added `user_properties` init option, whose user properties the SDK sends right after init, as `user_details` does.
 * Added `max_value_size_picture` init option, the longest the `picture` value of `user_details` can be (default 4096).
-* Added `remoteConfig` with `exitABTestsForKeys`, which removes the user from the A/B tests of the given keys or from all of them, `registerDownloadCallback` and `removeDownloadCallback` for callbacks that run after every remote config download, `clearAll`, which deletes the stored values, and the A/B testing helpers `testingDownloadVariantInformation`, `testingDownloadExperimentInformation`, `testingEnrollIntoVariant`, `testingGetAllVariants`, `testingGetVariantsForKey` and `testingGetAllExperimentInfo`.
+* Added `remoteConfig` with `exitABTestsForKeys`, which removes the user from the A/B tests of the given keys or from all of them, `registerDownloadCallback` and `removeDownloadCallback` for callbacks that run after every remote config download (with the result, the error, whether all values were replaced and the downloaded values), `clearAll`, which deletes the stored values, and the A/B testing helpers `testingDownloadVariantInformation`, `testingDownloadExperimentInformation`, `testingEnrollIntoVariant`, `testingGetAllVariants`, `testingGetVariantsForKey` and `testingGetAllExperimentInfo`.
 * Added `request_timeout_duration` init option, the seconds the SDK waits for the server's answer before it counts the request as failed (default 30).
 * Added `clear_crash_breadcrumbs`, which removes the breadcrumbs recorded so far, so that the next error report starts with an empty trail.
 * Added `set_consent`, which gives consent for the given features with `true` and removes it with `false`, `add_all_consents` and `remove_all_consents`, which give or remove the consent of every feature, and `check_all_consents`, which logs whether consent is required and the consent of every feature.
@@ -60,13 +60,17 @@
 * Mitigated an issue where a `content_zone_timer_interval` below 15 was raised to 15 instead of being ignored with a warning.
 * Mitigated an issue where calling `track_sessions` more than once counted the visitor's inactivity more than once a minute, so the session time stopped counting early.
 * Mitigated an issue where `start_event` started a timed event without the events consent, so that the event was recorded once consent was given later.
-* Mitigated an issue where a rating needed the star-rating consent only. The feedback consent, which covers the feedback widgets and the rating widget among them, now allows it too.
+* Mitigated an issue where a `[CLY]_star_rating` event that the app records itself needed the star-rating consent only. The feedback consent, which covers the rating widget, now allows it too; the legacy rating calls still need the star-rating consent.
+* Mitigated an issue where a timed event kept running after the events consent was removed, so it was recorded with its full time once the consent was given again.
 * Mitigated an issue where consent changes were sent to the server while consent was not required.
 * Mitigated an issue where an NPS, survey or rating result waited in the event queue for the next batch. Recording one now moves the event queue into a request right away, as a push action already did, so the server can stop offering an answered widget.
 * Mitigated an issue where pending user property changes saved together with a session request or an event went out before the events recorded before them.
 * Mitigated an issue where a limit option below 1, such as `max_key_length: 0`, was used as given. It is now ignored with a warning and the default applies.
 * Mitigated an issue where the event queue had no upper limit while its events were not sent: once it holds 1,000 events, they are moved into a request, also when `max_events` is higher. No event is dropped.
 * Mitigated an issue where a backoff started only when the server's answer took longer than `bom_at` in whole seconds and less than the accepted share of the queue was left. It now starts at `bom_at`, measured in milliseconds, and at the accepted share.
+* Mitigated an issue where a modifier call, such as `increment` or `push`, for a custom property with an unsaved value from `set` threw an error, and a modifier call after an unsaved `unset` replaced the deletion, so the property stayed.
+* Mitigated an issue where two different modifier calls for one custom property before a save, such as `push` and then `pull`, went out in one request that the server could not apply, so all profile changes of that request were lost.
+* Mitigated an issue where `userData.set` and `userData.unset`, which also record the UTM tags at init, worked without the "users" consent, so their values were sent once it was given. Pending changes are now also dropped when the consent is removed. The UTM tags get the consent of the `consents` init option.
 
 ## 26.8.1
 
