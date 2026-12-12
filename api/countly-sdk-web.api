@@ -227,10 +227,14 @@ user_details
 "countly-sdk-web".Countly.PushNotificationEvent.type: type: "received" | "clicked" | "closed";
 "countly-sdk-web".Countly.PushNotificationEvent.url: url: string;
 "countly-sdk-web".Countly.PushNotificationEvent: interface PushNotificationEvent { }
+"countly-sdk-web".Countly.RCData.isCurrentUsersData: isCurrentUsersData: boolean;
+"countly-sdk-web".Countly.RCData.value: value: unknown;
+"countly-sdk-web".Countly.RCData: interface RCData { }
+"countly-sdk-web".Countly.RCDownloadCallback: type RCDownloadCallback = (requestResult: ABTestingResult, error: string | null, fullValueUpdate: boolean, downloadedValues: { [key: string]: RCData; }) => void;
 "countly-sdk-web".Countly.RemoteConfig.clearAll: clearAll(): void;
 "countly-sdk-web".Countly.RemoteConfig.exitABTestsForKeys: exitABTestsForKeys(keys?: string[]): void;
-"countly-sdk-web".Countly.RemoteConfig.registerDownloadCallback: registerDownloadCallback(callback: (error: Error | false | null, values: { [key: string]: unknown; }) => void): void;
-"countly-sdk-web".Countly.RemoteConfig.removeDownloadCallback: removeDownloadCallback(callback: (error: Error | false | null, values: { [key: string]: unknown; }) => void): void;
+"countly-sdk-web".Countly.RemoteConfig.registerDownloadCallback: registerDownloadCallback(callback: RCDownloadCallback): void;
+"countly-sdk-web".Countly.RemoteConfig.removeDownloadCallback: removeDownloadCallback(callback: RCDownloadCallback): void;
 "countly-sdk-web".Countly.RemoteConfig.testingDownloadExperimentInformation: testingDownloadExperimentInformation(callback?: (result: ABTestingResult, error: string | null) => void): void;
 "countly-sdk-web".Countly.RemoteConfig.testingDownloadVariantInformation: testingDownloadVariantInformation(callback?: (result: ABTestingResult, error: string | null) => void): void;
 "countly-sdk-web".Countly.RemoteConfig.testingEnrollIntoVariant: testingEnrollIntoVariant(key: string, variant: string, callback?: (result: ABTestingResult, error: string | null) => void): void;
