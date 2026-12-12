@@ -123,6 +123,7 @@ class CountlyClass {
     #currentViewId;
     #previousViewId;
     #freshUTMTags;
+    #initialUTMTags;
     #sdkName;
     #sdkVersion;
     #shouldSendHC;
@@ -329,6 +330,7 @@ class CountlyClass {
         this.#currentViewId = null; // this is the global variable for tracking the current view's ID. Used in view tracking. Becomes previous view ID at the end.
         this.#previousViewId = null; // this is the global variable for tracking the previous view's ID. Used in view tracking. First view has no previous view ID.
         this.#freshUTMTags = null;
+        this.#initialUTMTags = null;
         this.#shouldSendHC = false;
         this.#hcSent = false;
         this.#log.recordLogCode = (code) => this.#HealthCheck.recordLogCode(code);
@@ -489,6 +491,7 @@ class CountlyClass {
             });
         }
         this.#giveInitialConsents();
+        this.#saveInitialUTMTags();
         if (this.#contentZoneEnabledAtInit) {
             this.#enterContentZoneInternal();
             this.#initContentSent = true;
@@ -576,6 +579,28 @@ class CountlyClass {
             details.custom = custom;
         }
         this.user_details(details);
+        this.userData.save();
+    };
+
+    /**
+     * Records the UTM tags of the page address as user properties at the end of init, after the consent of the init
+     * options: the tags in the address get their values, and the other allowed tags are unset. Without the "users"
+     * consent the calls are ignored, as for the app's own calls
+     */
+    #saveInitialUTMTags = () => {
+        var utms = this.#initialUTMTags;
+        if (!utms) {
+            return;
+        }
+        this.#initialUTMTags = null;
+        for (var tag in this.utm) { // this.utm is a filter for allowed tags
+            if (utms[tag]) {
+                this.userData.set("utm_" + tag, utms[tag]);
+            }
+            else {
+                this.userData.unset("utm_" + tag);
+            }
+        }
         this.userData.save();
     };
 
@@ -1851,19 +1876,15 @@ class CountlyClass {
             }
         }
 
-        // as we have assigned the device ID now we can save the tags
+        // the views use the tags from now on; #saveInitialUTMTags records them as user properties at the end of init
         if (hasUTM) {
             this.#freshUTMTags = {};
             for (var tag in this.utm) { // this.utm is a filter for allowed tags
                 if (utms[tag]) { // utms is the tags that were passed in the URL
-                    this.userData.set("utm_" + tag, utms[tag]);
                     this.#freshUTMTags[tag] = utms[tag];
                 }
-                else {
-                    this.userData.unset("utm_" + tag);
-                }
             }
-            this.userData.save();
+            this.#initialUTMTags = utms;
         }
 
         this.#initPushMessageListener();
@@ -2581,6 +2602,7 @@ class CountlyClass {
         this.#currentViewId = null;
         this.#previousViewId = null;
         this.#freshUTMTags = null;
+        this.#initialUTMTags = null;
         this.#generatedRequests = [];
         this.#HealthCheck.resetCounters();
         this.#hcSent = false;
@@ -2940,6 +2962,9 @@ class CountlyClass {
             else {
                 var wasOptedIn = this.#consents[feature].optin === true;
                 this.#consents[feature].optin = false;
+                if (wasOptedIn && feature === featureEnums.USERS && this.#SCEnableConsentRequired) {
+                    this.#dropPendingUserChanges("remove_consent, The users consent was removed");
+                }
                 // this is core feature
                 if (enforceConsentUpdate && wasOptedIn) {
                     this.#updateConsent();
@@ -4995,6 +5020,19 @@ class CountlyClass {
     };
 
     /**
+     * Drops the pending user details and custom property changes without a request, as the "users" consent is missing
+     * @param {String} reason - the start of the log line
+     */
+    #dropPendingUserChanges = (reason) => {
+        if (!this.#hasPendingUserChanges()) {
+            return;
+        }
+        this.#log(logLevelEnums.INFO, reason + ", so the pending user property changes are dropped");
+        this.#customData = {};
+        this.#pendingStandard = {};
+    };
+
+    /**
      * Saves the pending user details and custom property changes once there are as many as the user property cache
      * limit ("upcl") allows, without waiting for userData.save
      */
@@ -5028,6 +5066,9 @@ class CountlyClass {
         * */
         set: (key, value) => {
             this.#log(logLevelEnums.INFO, "[userData] set, Setting user's custom property value: [" + value + "] under the key: [" + key + "]");
+            if (!this.check_consent(featureEnums.USERS)) {
+                return;
+            }
             var safeValue = makeJsonSafe(value, "userData set", this.#log);
             if (typeof safeValue === "undefined" && typeof value !== "undefined") {
                 return;
@@ -5049,6 +5090,9 @@ class CountlyClass {
         * */
         unset: (key) => {
             this.#log(logLevelEnums.INFO, "[userData] unset, Resetting user's custom property with key: [" + key + "] ");
+            if (!this.check_consent(featureEnums.USERS)) {
+                return;
+            }
             if (!this.#isUserPropertyAllowed(key)) {
                 this.#log(logLevelEnums.DEBUG, "[userData] unset, User property filtered by behavior settings: [" + key + "]");
                 return;
@@ -5174,7 +5218,11 @@ class CountlyClass {
         * */
         save: (forEvents) => {
             this.#log(logLevelEnums.INFO, "[userData] save, Saving changes to user's custom property. forEvents:[" + forEvents + "]");
-            if (!this.check_consent(featureEnums.USERS) || !this.#hasPendingUserChanges()) {
+            if (!this.check_consent(featureEnums.USERS)) {
+                this.#dropPendingUserChanges("[userData] save, The users consent is not given");
+                return;
+            }
+            if (!this.#hasPendingUserChanges()) {
                 return;
             }
 

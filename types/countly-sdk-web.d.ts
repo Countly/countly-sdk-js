@@ -668,7 +668,9 @@ declare module "countly-sdk-web" {
        * one request. The SDK also saves them by itself: on its heartbeat, before an event or a session request, before a
        * device ID change, when the page is left, and once there are as many as the user property cache limit of the
        * server's behavior settings (`upcl`, default 100). The same modifier called again for a key is combined, and a
-       * different change for a key with a pending one saves the pending changes first.
+       * different change for a key with a pending one saves the pending changes first. While consent is required, the
+       * user property calls need the "users" consent: without it they are ignored, and pending changes are dropped when
+       * the consent is removed or a save finds it missing.
        */
       function save(): void;
     }

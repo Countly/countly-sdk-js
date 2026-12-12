@@ -58,6 +58,9 @@
 * Mitigated an issue where a limit option below 1, such as `max_key_length: 0`, was used as given. It is now ignored with a warning and the default applies.
 * Mitigated an issue where the event queue had no upper limit while its events were not sent: once it holds 1,000 events, they are moved into a request, also when `max_events` is higher. No event is dropped.
 * Mitigated an issue where a backoff started only when the server's answer took longer than `bom_at` in whole seconds and less than the accepted share of the queue was left. It now starts at `bom_at`, measured in milliseconds, and at the accepted share.
+* Mitigated an issue where a modifier call, such as `increment` or `push`, for a custom property with an unsaved value from `set` threw an error, and a modifier call after an unsaved `unset` replaced the deletion, so the property stayed.
+* Mitigated an issue where two different modifier calls for one custom property before a save, such as `push` and then `pull`, went out in one request that the server could not apply, so all profile changes of that request were lost.
+* Mitigated an issue where `userData.set` and `userData.unset`, which also record the UTM tags at init, worked without the "users" consent, so their values were sent once it was given. Pending changes are now also dropped when the consent is removed. The UTM tags get the consent of the `consents` init option.
 
 ## 26.8.1
 
