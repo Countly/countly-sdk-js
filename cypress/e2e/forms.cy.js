@@ -4,7 +4,7 @@ var hp = require("../support/helper");
 
 function initMain() {
     Countly.init({
-        app_key: "YOUR_APP_KEY",
+        app_key: "TEST_APP_KEY",
         url: "https://your.domain.count.ly",
         test_mode: true,
         test_mode_eq: true,
@@ -57,7 +57,7 @@ describe("Form tracking", () => {
     it("records only that the form was sent when field values are turned off", () => {
         hp.haltAndClearStorage(() => {
             Countly.init({
-                app_key: "YOUR_APP_KEY",
+                app_key: "TEST_APP_KEY",
                 url: "https://your.domain.count.ly",
                 test_mode: true,
                 test_mode_eq: true,

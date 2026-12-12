@@ -41,6 +41,13 @@ Countly.init = function (conf) {
             inst._internals.processAsyncQueue();
         }
     }
+    else {
+        var started = Countly.i[appKey];
+        started._internals.log(logLevelEnums.WARNING, "init, The SDK is already initialized for this app key, this call is ignored");
+        if (typeof started._internals.log.recordLogCode === "function") {
+            started._internals.log.recordLogCode("w110");
+        }
+    }
     return Countly.i[appKey];
 };
 

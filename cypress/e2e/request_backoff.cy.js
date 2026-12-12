@@ -19,7 +19,7 @@ var hp = require("../support/helper");
 
 function initMain(beat, time, test_mode, backoff, sc) {
     Countly.init({
-        app_key: "YOUR_APP_KEY",
+        app_key: "TEST_APP_KEY",
         url: "http://localhost:9000",
         debug: true,
         queue_size: 10,
@@ -334,7 +334,8 @@ describe("Request Back-off Mechanism Tests", () => {
             cy.wait(12000).then(() => {
                 cy.fetch_local_request_queue().then((rq) => {
                     cy.log("Request Queue: " + JSON.stringify(rq));
-                    expect(rq.length).to.equal(0);
+                    // the second answer leaves 1 request, the accepted share of 10 x 0.1, so a backoff holds the last one
+                    expect(rq.length).to.equal(1);
                     cy.task("stopServer");
                 });
             });
@@ -371,11 +372,12 @@ describe("Request Back-off Mechanism Tests", () => {
                             cy.wait(21000).then(() => {
                                 cy.fetch_local_request_queue().then((rq) => {
                                     cy.log("Request Queue: " + JSON.stringify(rq));
-                                    expect(rq.length).to.equal(4);
+                                    // a backoff starts once 5 requests are left, the accepted share of 10 x 0.5
+                                    expect(rq.length).to.equal(5);
                                     cy.wait(30000).then(() => {
                                         cy.fetch_local_request_queue().then((rq) => {
                                             cy.log("Request Queue: " + JSON.stringify(rq));
-                                            expect(rq.length).to.equal(4);
+                                            expect(rq.length).to.equal(5);
                                             cy.task("stopServer");
                                         });
                                     });

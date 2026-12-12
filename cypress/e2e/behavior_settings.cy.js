@@ -696,3 +696,181 @@ describe("Drop old request time (dort)", () => {
         });
     });
 });
+
+describe("Behavior settings values", () => {
+    function initLogging(lines, options) {
+        Countly.init(Object.assign({
+            app_key: hp.appKey,
+            url: "https://example.count.ly",
+            test_mode: true,
+            test_mode_eq: true,
+            log_listener: (message, level) => lines.push(level + " " + message)
+        }, options));
+    }
+
+    it("Ignores invalid numeric settings with a warning and keeps the developer's values", () => {
+        hp.haltAndClearStorage(() => {
+            var lines = [];
+            initLogging(lines, { queue_size: 3, behavior_settings: { c: { rqs: 0, lkl: 0, scui: 2 } } });
+            for (var step = 1; step <= 5; step++) {
+                Countly.user_details({ custom: { step: step } });
+            }
+            Countly.add_event({ key: "a_key_with_some_length", count: 1 });
+            cy.wait(1000).then(() => {
+                var queues = hp.waitingQueues();
+                expect(queues.requestQ.length, "the developer's queue size").to.equal(3);
+                expect(queues.eventQ.map((e) => e.key), "the default key length").to.include("a_key_with_some_length");
+                var warnings = lines.filter((line) => line.indexOf("warning [Countly] populateServerConfig, The behavior setting") === 0);
+                expect(warnings.some((line) => line.indexOf("[rqs]") !== -1), "rqs ignored").to.equal(true);
+                expect(warnings.some((line) => line.indexOf("[lkl]") !== -1), "lkl ignored").to.equal(true);
+                expect(warnings.some((line) => line.indexOf("[scui]") !== -1), "scui of 2 hours accepted").to.equal(false);
+            });
+        });
+    });
+
+    it("Ignores a content zone interval below 15 seconds with a warning", () => {
+        hp.haltAndClearStorage(() => {
+            var lines = [];
+            initLogging(lines, { content_zone_timer_interval: 5 });
+            expect(lines.some((line) => line.indexOf("warning [Countly] initialize, content_zone_timer_interval must be") === 0)).to.equal(true);
+        });
+    });
+});
+
+describe("Automatic sessions, automatic crash reporting and the user property cache limit", () => {
+    function initLogging(lines, options) {
+        Countly.init(Object.assign({
+            app_key: hp.appKey,
+            url: "https://example.count.ly",
+            test_mode: true,
+            test_mode_eq: true,
+            log_listener: (message, level) => lines.push(level + " " + message)
+        }, options));
+    }
+
+    function waitingWith(param) {
+        return hp.waitingQueues().requestQ.filter((req) => typeof req[param] !== "undefined").length;
+    }
+
+    /**
+     * Starts the SDK against a server whose behavior settings answer comes 2.5 seconds later. New requests reach the
+     * queue once the client hints resolve, within a second
+     * @param {Object} answer - the behavior settings answer
+     * @param {Object} settings - the behavior settings given at init
+     */
+    function initAnsweredLater(answer, settings) {
+        cy.intercept("https://test.count.ly/o/**", (req) => {
+            req.reply({ delay: 2500, statusCode: 200, body: answer });
+        });
+        cy.intercept("https://test.count.ly/i*", { statusCode: 200, body: { result: "Success" } });
+        cy.then(() => {
+            Countly.init({ app_key: hp.appKey, url: "https://test.count.ly", test_mode: true, behavior_settings: settings });
+            Countly.track_sessions();
+        });
+    }
+
+    function crashesAfterPageError(query) {
+        cy.on("uncaught:exception", () => false);
+        hp.haltAndClearStorage(() => {
+            cy.visit("./cypress/fixtures/crash_settings.html?" + query);
+        });
+        cy.window().then((win) => {
+            win.eval("setTimeout(function () { throw new Error('page failure'); }, 0);");
+        });
+        cy.wait(500);
+        return cy.fetch_local_request_queue().then((rq) => rq.filter((r) => r.crash).map((r) => JSON.parse(r.crash)));
+    }
+
+    it("ast on tracks the sessions without track_sessions", () => {
+        hp.haltAndClearStorage(() => {
+            var lines = [];
+            initLogging(lines, { behavior_settings: { c: { ast: true } } });
+            cy.wait(1500).then(() => {
+                expect(waitingWith("begin_session"), "a session began at init").to.equal(1);
+            });
+        });
+    });
+
+    it("ast off ignores track_sessions with a warning and leaves the sessions to begin_session", () => {
+        hp.haltAndClearStorage(() => {
+            var lines = [];
+            initLogging(lines, { behavior_settings: { c: { ast: false } } });
+            Countly.track_sessions();
+            expect(lines.some((line) => line.indexOf("warning [Countly] track_sessions, The behavior settings turned automatic session tracking off") === 0)).to.equal(true);
+            cy.wait(1500).then(() => {
+                expect(waitingWith("begin_session"), "no automatic session").to.equal(0);
+                Countly.begin_session();
+            });
+            cy.wait(500).then(() => {
+                expect(waitingWith("begin_session"), "the app's own session").to.equal(1);
+            });
+        });
+    });
+
+    it("A later answer that turns ast off ends the automatic session", () => {
+        hp.haltAndClearStorage(() => {
+            initAnsweredLater({ c: { ast: false } }, {});
+            cy.wait(1500).then(() => {
+                expect(waitingWith("begin_session"), "the automatic session began").to.equal(1);
+                expect(waitingWith("end_session"), "and runs").to.equal(0);
+            });
+            cy.window({ timeout: 8000 }).should(() => {
+                expect(waitingWith("end_session"), "the answer ended it").to.equal(1);
+            });
+        });
+    });
+
+    it("An answer without ast gives the decision back to track_sessions", () => {
+        hp.haltAndClearStorage(() => {
+            initAnsweredLater({ c: {} }, { c: { ast: false } });
+            cy.wait(1500).then(() => {
+                expect(waitingWith("begin_session"), "ast off at init").to.equal(0);
+            });
+            cy.window({ timeout: 8000 }).should(() => {
+                expect(waitingWith("begin_session"), "track_sessions decides again").to.equal(1);
+            });
+        });
+    });
+
+    it("acr on reports the page's uncaught errors without track_errors", () => {
+        crashesAfterPageError("acr=true").then((crashes) => {
+            expect(crashes).to.have.length(1);
+            expect(crashes[0]._error).to.contain("page failure");
+        });
+    });
+
+    it("acr off ignores track_errors, so the page's uncaught errors are not reported", () => {
+        crashesAfterPageError("acr=false&track=true").then((crashes) => {
+            expect(crashes).to.have.length(0);
+        });
+    });
+
+    it("upcl saves the pending user property changes once there are that many", () => {
+        hp.haltAndClearStorage(() => {
+            var lines = [];
+            initLogging(lines, { behavior_settings: { c: { upcl: 2 } } });
+            Countly.userData.set("first", 1);
+            cy.wait(1500).then(() => {
+                expect(waitingWith("user_details"), "one change waits").to.equal(0);
+                Countly.userData.increment("second");
+            });
+            cy.wait(500).then(() => {
+                var details = hp.waitingQueues().requestQ.filter((req) => req.user_details).map((req) => JSON.parse(req.user_details).custom);
+                expect(details).to.deep.equal([{ first: 1, second: { $inc: 1 } }]);
+            });
+        });
+    });
+
+    it("upcl below 1 is ignored with a warning, and the default of 100 applies", () => {
+        hp.haltAndClearStorage(() => {
+            var lines = [];
+            initLogging(lines, { behavior_settings: { c: { upcl: 0 } } });
+            Countly.userData.set("first", 1);
+            Countly.userData.set("second", 2);
+            expect(lines.some((line) => line.indexOf("warning [Countly] populateServerConfig, The behavior setting [upcl]") === 0)).to.equal(true);
+            cy.wait(1500).then(() => {
+                expect(waitingWith("user_details"), "the changes wait for save").to.equal(0);
+            });
+        });
+    });
+});

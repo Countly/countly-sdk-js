@@ -4,7 +4,7 @@ var hp = require("../support/helper");
 
 function initMain() {
     Countly.init({
-        app_key: "YOUR_APP_KEY",
+        app_key: "TEST_APP_KEY",
         url: "https://your.domain.count.ly",
         test_mode: true
     });
@@ -18,7 +18,7 @@ function initMain() {
  */
 function initSending(sent, debug, extra) {
     Countly.init(Object.assign({
-        app_key: "YOUR_APP_KEY",
+        app_key: "TEST_APP_KEY",
         url: "https://your.domain.count.ly",
         debug: !!debug,
         fake_request_handler: (req) => {
@@ -67,7 +67,7 @@ describe("Health Check tests", () => {
     it("Check no health check is sent in offline mode", () => {
         hp.haltAndClearStorage(() => {
             Countly.init({
-                app_key: "YOUR_APP_KEY",
+                app_key: "TEST_APP_KEY",
                 url: "https://your.domain.count.ly",
                 test_mode: true,
                 offline_mode: true
@@ -84,7 +84,7 @@ describe("Health Check tests", () => {
         var sent = [];
         hp.haltAndClearStorage(() => {
             Countly.init({
-                app_key: "YOUR_APP_KEY",
+                app_key: "TEST_APP_KEY",
                 url: "https://your.domain.count.ly",
                 debug: true,
                 ignore_visitor: true,
@@ -103,11 +103,11 @@ describe("Health Check tests", () => {
     });
     it("Reads the counters back from cookies with cookie storage", () => {
         hp.haltAndClearStorage(() => {
-            document.cookie = "YOUR_APP_KEY/cly_hc_error_count=3; path=/";
-            document.cookie = "YOUR_APP_KEY/cly_hc_warning_count=2; path=/";
+            document.cookie = "TEST_APP_KEY/cly_hc_error_count=3; path=/";
+            document.cookie = "TEST_APP_KEY/cly_hc_warning_count=2; path=/";
             var sent = [];
             Countly.init({
-                app_key: "YOUR_APP_KEY",
+                app_key: "TEST_APP_KEY",
                 url: "https://your.domain.count.ly",
                 storage: "cookie",
                 fake_request_handler: (req) => {
@@ -123,11 +123,11 @@ describe("Health Check tests", () => {
     });
     it("Keeps the counters when the health check fails", () => {
         hp.haltAndClearStorage(() => {
-            localStorage.setItem("YOUR_APP_KEY/cly_hc_error_count", "3");
-            localStorage.setItem("YOUR_APP_KEY/cly_hc_warning_count", "2");
+            localStorage.setItem("TEST_APP_KEY/cly_hc_error_count", "3");
+            localStorage.setItem("TEST_APP_KEY/cly_hc_warning_count", "2");
             var sent = [];
             Countly.init({
-                app_key: "YOUR_APP_KEY",
+                app_key: "TEST_APP_KEY",
                 url: "https://your.domain.count.ly",
                 fake_request_handler: (req) => {
                     sent.push(req.params);
@@ -139,17 +139,17 @@ describe("Health Check tests", () => {
             });
             cy.wait(500).then(() => {
                 expect(healthChecks(sent).map((c) => [c.el, c.wl])).to.deep.equal([[3, 2]]);
-                expect(Countly.i.YOUR_APP_KEY.hcErrorCount).to.equal(3);
-                expect(Countly.i.YOUR_APP_KEY.hcWarningCount).to.equal(2);
+                expect(Countly.i.TEST_APP_KEY.hcErrorCount).to.equal(3);
+                expect(Countly.i.TEST_APP_KEY.hcWarningCount).to.equal(2);
                 // a refused health check is no SDK problem of its own: it does not add to the counters it reports
                 window.dispatchEvent(new Event("pagehide"));
-                expect(localStorage.getItem("YOUR_APP_KEY/cly_hc_error_count")).to.equal("3");
+                expect(localStorage.getItem("TEST_APP_KEY/cly_hc_error_count")).to.equal("3");
             });
         });
     });
     it("Takes away only what a delivered health check reported", () => {
         hp.haltAndClearStorage(() => {
-            localStorage.setItem("YOUR_APP_KEY/cly_hc_warning_count", "2");
+            localStorage.setItem("TEST_APP_KEY/cly_hc_warning_count", "2");
             var sent = [];
             initSending(sent);
             // logged before the health check of the page load goes out
@@ -157,8 +157,8 @@ describe("Health Check tests", () => {
             Countly.start_event("checkout");
             cy.wait(500).then(() => {
                 expect(healthChecks(sent).map((c) => c.wl)).to.deep.equal([3]);
-                expect(Countly.i.YOUR_APP_KEY.hcWarningCount).to.equal(0);
-                expect(localStorage.getItem("YOUR_APP_KEY/cly_hc_warning_count")).to.equal("0");
+                expect(Countly.i.TEST_APP_KEY.hcWarningCount).to.equal(0);
+                expect(localStorage.getItem("TEST_APP_KEY/cly_hc_warning_count")).to.equal("0");
             });
         });
     });
@@ -171,8 +171,8 @@ describe("Health Check tests", () => {
             // a warning: an event without a key
             Countly.add_event({});
             // the counters of the running instance, Countly itself holds their values from init
-            expect(Countly.i.YOUR_APP_KEY.hcWarningCount).to.equal(2);
-            expect(Countly.i.YOUR_APP_KEY.hcErrorCount).to.equal(0);
+            expect(Countly.i.TEST_APP_KEY.hcWarningCount).to.equal(2);
+            expect(Countly.i.TEST_APP_KEY.hcErrorCount).to.equal(0);
         });
     });
     it("Stores the counters when the page is hidden, for the next page", () => {
@@ -183,9 +183,9 @@ describe("Health Check tests", () => {
             Countly.add_event({});
             window.dispatchEvent(new Event("pagehide"));
             // what the next page reads back and reports in its health check
-            expect(localStorage.getItem("YOUR_APP_KEY/cly_hc_error_count")).to.equal("0");
-            expect(localStorage.getItem("YOUR_APP_KEY/cly_hc_warning_count")).to.equal("2");
-            expect(JSON.parse(localStorage.getItem("YOUR_APP_KEY/cly_hc_log_codes"))).to.eql({ w722: 1, w701: 1 });
+            expect(localStorage.getItem("TEST_APP_KEY/cly_hc_error_count")).to.equal("0");
+            expect(localStorage.getItem("TEST_APP_KEY/cly_hc_warning_count")).to.equal("2");
+            expect(JSON.parse(localStorage.getItem("TEST_APP_KEY/cly_hc_log_codes"))).to.eql({ w722: 1, w701: 1 });
         });
     });
     it("Keeps the warnings logged while the health check is on its way for the next health check", () => {
@@ -193,7 +193,7 @@ describe("Health Check tests", () => {
             cy.task("setResponseDelay", 1000);
             cy.task("startServer").then(() => {
                 Countly.init({
-                    app_key: "YOUR_APP_KEY",
+                    app_key: "TEST_APP_KEY",
                     url: "http://localhost:9000"
                 });
             });
@@ -203,15 +203,15 @@ describe("Health Check tests", () => {
                 Countly.start_event("checkout");
             });
             cy.wait(2500).then(() => {
-                expect(Countly.i.YOUR_APP_KEY.hcWarningCount).to.equal(1);
-                expect(localStorage.getItem("YOUR_APP_KEY/cly_hc_warning_count")).to.equal("1");
+                expect(Countly.i.TEST_APP_KEY.hcWarningCount).to.equal(1);
+                expect(localStorage.getItem("TEST_APP_KEY/cly_hc_warning_count")).to.equal("1");
             });
         });
     });
     it("Records the status and the plain message of a failed queued request", () => {
         hp.haltAndClearStorage(() => {
             Countly.init({
-                app_key: "YOUR_APP_KEY",
+                app_key: "TEST_APP_KEY",
                 url: "https://your.domain.count.ly",
                 fake_request_handler: (req) => {
                     if (req.functionName === "send_request_queue") {
@@ -225,8 +225,8 @@ describe("Health Check tests", () => {
                 Countly.add_event({ key: "fails_to_send" });
             });
             cy.wait(1500).then(() => {
-                expect(Countly.i.YOUR_APP_KEY.hcStatusCode).to.equal(503);
-                expect(Countly.i.YOUR_APP_KEY.hcErrorMessage).to.equal("{\"result\":\"Service Unavailable\"}");
+                expect(Countly.i.TEST_APP_KEY.hcStatusCode).to.equal(503);
+                expect(Countly.i.TEST_APP_KEY.hcErrorMessage).to.equal("{\"result\":\"Service Unavailable\"}");
             });
         });
     });
@@ -236,14 +236,14 @@ describe("Health Check tests", () => {
             // the server configuration request at start fails
             cy.intercept("POST", "https://your.domain.count.ly/o/sdk", { statusCode: 503, body: "{\"result\":\"Service Unavailable\"}" }).as("serverConfig").then(() => {
                 Countly.init({
-                    app_key: "YOUR_APP_KEY",
+                    app_key: "TEST_APP_KEY",
                     url: "https://your.domain.count.ly"
                 });
             });
             cy.wait("@serverConfig");
             cy.wait(500).then(() => {
-                expect(Countly.i.YOUR_APP_KEY.hcStatusCode).to.equal(-1);
-                expect(Countly.i.YOUR_APP_KEY.hcErrorCount).to.equal(0);
+                expect(Countly.i.TEST_APP_KEY.hcStatusCode).to.equal(-1);
+                expect(Countly.i.TEST_APP_KEY.hcErrorCount).to.equal(0);
             });
         });
     });
@@ -251,13 +251,13 @@ describe("Health Check tests", () => {
         hp.haltAndClearStorage(() => {
             cy.intercept("https://your.domain.count.ly/**", { forceNetworkError: true }).then(() => {
                 Countly.init({
-                    app_key: "YOUR_APP_KEY",
+                    app_key: "TEST_APP_KEY",
                     url: "https://your.domain.count.ly"
                 });
                 Countly.add_event({ key: "connection_lost" });
             });
             cy.wait(2000).then(() => {
-                expect(Countly.i.YOUR_APP_KEY.hcStatusCode).to.equal(-1);
+                expect(Countly.i.TEST_APP_KEY.hcStatusCode).to.equal(-1);
             });
         });
     });
@@ -265,7 +265,7 @@ describe("Health Check tests", () => {
         hp.haltAndClearStorage(() => {
             var sent = [];
             Countly.init({
-                app_key: "YOUR_APP_KEY",
+                app_key: "TEST_APP_KEY",
                 url: "https://your.domain.count.ly",
                 disable_health_check: true,
                 fake_request_handler: (req) => {
@@ -277,7 +277,7 @@ describe("Health Check tests", () => {
             cy.wait(1000).then(() => {
                 expect(sent.filter((r) => r.params.hc), "health check requests").to.have.length(0);
                 expect(sent.filter((r) => r.functionName === "server_config"), "the other start-up requests still go out").to.have.length(1);
-                expect(Countly.i.YOUR_APP_KEY.hcWarningCount).to.be.at.least(1);
+                expect(Countly.i.TEST_APP_KEY.hcWarningCount).to.be.at.least(1);
             });
         });
     });
@@ -298,7 +298,7 @@ describe("Health Check tests", () => {
     it("Sends no health check on a page that continues the session of the visit", () => {
         hp.haltAndClearStorage(() => {
             // the visit's session cookie of an earlier page, valid for another 10 minutes
-            localStorage.setItem("YOUR_APP_KEY/cly_session", JSON.stringify(Math.round(Date.now() / 1000) + 600));
+            localStorage.setItem("TEST_APP_KEY/cly_session", JSON.stringify(Math.round(Date.now() / 1000) + 600));
             var sent = [];
             initSending(sent);
             Countly.track_sessions();
@@ -345,7 +345,7 @@ describe("Health Check tests", () => {
                 expect(checks).to.have.length(1);
                 expect(checks[0].fu.sessions).to.eql({ update: 1, end: 1, begin: 1 });
                 expect(checks[0].lc).to.eql({ w760: 2 });
-                expect(Countly.i.YOUR_APP_KEY.hcWarningCount).to.be.at.least(1);
+                expect(Countly.i.TEST_APP_KEY.hcWarningCount).to.be.at.least(1);
             });
         });
     });
@@ -388,12 +388,87 @@ describe("Health Check tests", () => {
     });
     it("Keeps the counters for the next page while the behavior settings turn networking off", () => {
         hp.haltAndClearStorage(() => {
-            localStorage.setItem("YOUR_APP_KEY/cly_hc_warning_count", "4");
+            localStorage.setItem("TEST_APP_KEY/cly_hc_warning_count", "4");
             var sent = [];
             initSending(sent, false, { behavior_settings: { v: 1, t: 1, c: { networking: false } }, disable_sdk_behavior_settings_updates: true });
             cy.wait(500).then(() => {
                 expect(healthChecks(sent)).to.have.length(0);
-                expect(Countly.i.YOUR_APP_KEY.hcWarningCount).to.be.at.least(4);
+                expect(Countly.i.TEST_APP_KEY.hcWarningCount).to.be.at.least(4);
+            });
+        });
+    });
+});
+
+describe("Log codes and method names of the guide", () => {
+    function linesFrom(lines) {
+        return { log_listener: (message, level) => lines.push(level + " " + message) };
+    }
+
+    it("Reports a second init for the same app key as w110", () => {
+        hp.haltAndClearStorage(() => {
+            var sent = [];
+            var lines = [];
+            initSending(sent, false, linesFrom(lines));
+            initSending(sent);
+            cy.wait(500).then(() => {
+                expect(healthChecks(sent)[0].lc.w110).to.equal(1);
+                expect(lines.some((line) => line.indexOf("warning [Countly] init, The SDK is already initialized") === 0)).to.equal(true);
+            });
+        });
+    });
+    it("Reports each request dropped for its age as w330", () => {
+        hp.haltAndClearStorage(() => {
+            var sent = [];
+            var ts = Date.now() - 2 * 60 * 60 * 1000;
+            var old = { app_key: "TEST_APP_KEY", device_id: "visitor", t: 0, timestamp: ts, events: "[]" };
+            localStorage.setItem("TEST_APP_KEY/cly_queue", JSON.stringify([old, old]));
+            initSending(sent, false, { request_drop_age_hours: 1 });
+            cy.wait(500).then(() => {
+                expect(healthChecks(sent)[0].lc.w330).to.equal(2);
+            });
+        });
+    });
+    it("Reports a stored queue that cannot be read, and is reset, as e503", () => {
+        hp.haltAndClearStorage(() => {
+            var sent = [];
+            localStorage.setItem("TEST_APP_KEY/cly_queue", "not a queue");
+            initSending(sent);
+            cy.wait(500).then(() => {
+                expect(healthChecks(sent)[0].lc.e503).to.equal(1);
+            });
+        });
+    });
+    it("Reports a failing storage write as e501, once until a write works again", () => {
+        hp.haltAndClearStorage(() => {
+            var sent = [];
+            var failing = { getItem: () => null, setItem: () => { throw new Error("quota exceeded"); }, removeItem: () => {} };
+            initSending(sent, false, { storage: failing });
+            cy.wait(500).then(() => {
+                expect(healthChecks(sent)[0].lc.e501).to.equal(1);
+            });
+        });
+    });
+    it("Reports a page view call that automatic view tracking ignores as w740, and the automatic view as start:a", () => {
+        hp.haltAndClearStorage(() => {
+            var sent = [];
+            initSending(sent, false, { enable_automatic_view_tracking: true });
+            Countly.track_pageview("manual");
+            cy.wait(500).then(() => {
+                var check = healthChecks(sent)[0];
+                expect(check.lc.w740).to.equal(1);
+                expect(check.fu.views).to.eql({ "start:a": 1 });
+            });
+        });
+    });
+    it("Reports an error text cut to the stack trace limits as w205, with a warning", () => {
+        hp.haltAndClearStorage(() => {
+            var sent = [];
+            var lines = [];
+            initSending(sent, false, Object.assign({ max_stack_trace_line_length: 10, max_stack_trace_lines_per_thread: 2 }, linesFrom(lines)));
+            Countly.log_error(new Error("an error message that is long enough to be cut"));
+            cy.wait(500).then(() => {
+                expect(healthChecks(sent)[0].lc.w205).to.equal(1);
+                expect(lines.some((line) => line.indexOf("warning [Countly] record_error") === 0)).to.equal(true);
             });
         });
     });

@@ -14,7 +14,7 @@ const limits = {
 
 function initMain() {
     Countly.init({
-        app_key: "YOUR_APP_KEY",
+        app_key: "TEST_APP_KEY",
         url: "https://your.domain.count.ly",
         test_mode_eq: true,
         test_mode: true,
@@ -166,7 +166,7 @@ const userDetailJson = JSON.stringify(userDetail);
  */
 function initWithServerLimits() {
     Countly.init({
-        app_key: "YOUR_APP_KEY",
+        app_key: "TEST_APP_KEY",
         url: "https://your.domain.count.ly",
         test_mode_eq: true,
         test_mode: true,
@@ -235,6 +235,32 @@ describe("Internal limit tests with the limits from the SDK behavior settings", 
             cy.fetch_local_request_queue().then((rq) => {
                 expect(rq.length).to.equal(1);
                 cy.check_custom_properties_limit(rq[0], customProperties, limits);
+            });
+        });
+    });
+});
+
+describe("Developer limits below 1", () => {
+    it("Ignores a limit below 1 with a warning and keeps the default", () => {
+        hp.haltAndClearStorage(() => {
+            var lines = [];
+            Countly.init({
+                app_key: "TEST_APP_KEY",
+                url: "https://your.domain.count.ly",
+                test_mode_eq: true,
+                test_mode: true,
+                max_key_length: 0,
+                max_value_size: -5,
+                max_segmentation_values: 0,
+                log_listener: (message, level) => lines.push(level + " " + message)
+            });
+            Countly.add_event({ key: "a_key_of_some_length", segmentation: { color: "a value of some length" } });
+            ["max_key_length", "max_value_size", "max_segmentation_values"].forEach((option) => {
+                expect(lines.some((line) => line.indexOf("warning [Countly] initialize, " + option + " must be") === 0), option).to.equal(true);
+            });
+            cy.fetch_local_event_queue().then((eq) => {
+                expect(eq[0].key).to.equal("a_key_of_some_length");
+                expect(eq[0].segmentation.color).to.equal("a value of some length");
             });
         });
     });

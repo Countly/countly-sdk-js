@@ -25,6 +25,22 @@ declare module "countly-sdk-web" {
       city?: string | null;
       /** IP address of the visitor, to find their location from. */
       ip_address?: string | null;
+      /**
+       * GPS coordinates of the visitor: latitude and longitude in decimal degrees, separated by a comma, for example
+       * "52.52001,13.40495". Other values are ignored with a warning.
+       */
+      location?: string | null;
+      /**
+       * Starts with location turned off: requests carry an empty location and none of the location values, until the
+       * server's behavior settings turn location tracking on (lt). (default: false)
+       */
+      disable_location?: boolean;
+      /**
+       * User properties that the SDK sends right after init, as user_details does: name, username, email, organization,
+       * phone, picture, gender and byear as they are, every other key as a custom property. An empty object is ignored
+       * with a warning.
+       */
+      user_properties?: Record<string, string | number | boolean>;
 
       /** Prints the SDK's logs in the browser console. (default: false) */
       debug?: boolean;
@@ -73,10 +89,20 @@ declare module "countly-sdk-web" {
       force_post?: boolean;
       /** HTTP headers to add to every request. (default: {}) */
       headers?: Record<string, string>;
+      /**
+       * Seconds the SDK waits for the server's answer before it counts the request as failed and tries it again later;
+       * a whole number of at least 1. (default: 30)
+       */
+      request_timeout_duration?: number;
       /** The most requests the SDK keeps while it cannot send them; the oldest ones go first. (default: 1000) */
       queue_size?: number;
       /** The most events the SDK sends in one request. (default: 100) */
       max_events?: number;
+      /**
+       * Hours after which a request that could not be sent yet is dropped instead of sent; 0 keeps every request. The
+       * server's behavior settings (dort) decide over it. (default: 0)
+       */
+      request_drop_age_hours?: number;
       /** Keeps sending at the usual pace when the server answers slowly. (default: false) */
       disable_backoff_mechanism?: boolean;
       /**
@@ -100,6 +126,8 @@ declare module "countly-sdk-web" {
       max_key_length?: number;
       /** The longest a segmentation or user property value can be; longer ones are cut. (default: 256) */
       max_value_size?: number;
+      /** The longest the picture value of user_details can be; longer ones are cut. (default: 4096) */
+      max_value_size_picture?: number;
       /** The most segmentation keys an event or view can have. (default: 100) */
       max_segmentation_values?: number;
       /** The most logs add_log keeps for the next crash report. (default: 100) */
@@ -139,14 +167,14 @@ declare module "countly-sdk-web" {
 
       /** Fetches remote config at init; a function is called with the values when they arrive. (default: false) */
       remote_config?: boolean | ((error: unknown, configs: Record<string, unknown>) => void);
-      /** Enrolls the visitor in the A/B tests of the values remote config fetches. (default: true) */
+      /** Enrolls the visitor in the A/B tests of the values remote config fetches. The legacy API (`use_explicit_rc_api: false`) always enrolls. (default: false) */
       rc_automatic_optin_for_ab?: boolean;
       /** Uses the current remote config API; false keeps the legacy one. (default: true) */
       use_explicit_rc_api?: boolean;
 
       /** Other origins the content the SDK shows may come from; the server's is always allowed. (default: []) */
       content_whitelist?: string[];
-      /** Seconds between a content zone's checks for new content, at least 15. (default: 30) */
+      /** Seconds between a content zone's checks for new content, a whole number of at least 15; other values are ignored with a warning. (default: 30) */
       content_zone_timer_interval?: number;
       /** Theme of the content the SDK shows. (default: the page's theme) */
       content_theme?: "light" | "dark" | null;
@@ -634,7 +662,9 @@ declare module "countly-sdk-web" {
       function pull(key: string, value: string | number): void;
 
       /**
-       * Save changes made to user's custom properties object and send them to server
+       * Save changes made to user's custom properties object and send them to server.
+       * The pending changes are also saved by themselves once there are as many as the user property cache limit of the
+       * server's behavior settings (`upcl`, default 100).
        */
       function save(): void;
     }
@@ -659,7 +689,9 @@ declare module "countly-sdk-web" {
     }): void;
 
     /**
-     * Automatically track JavaScript errors that happen on the website and report them to the server
+     * Automatically track JavaScript errors that happen on the website and report them to the server.
+     * While the server's behavior settings contain `acr`, they turn this on or off over this call: on, uncaught errors are
+     * reported also without the call; off, this call is ignored with a warning.
      * @param {Object} [segments] - additional key-value pairs you want to provide with error report, like versions of libraries used, etc.
      */
     function track_errors(segments?: Object): void;
@@ -711,7 +743,10 @@ declare module "countly-sdk-web" {
     function get_remote_config(key?: string): object;
 
     /**
-     * Track user sessions automatically, including time user spent on your website
+     * Track user sessions automatically, including time user spent on your website.
+     * While the server's behavior settings contain `ast`, they turn automatic session tracking on or off over this call:
+     * on, sessions are tracked also without the call; off, the automatic session ends, this call is ignored with a
+     * warning, and sessions follow begin_session and end_session.
      */
     function track_sessions(): void;
 

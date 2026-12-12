@@ -4,7 +4,7 @@ var hp = require("../support/helper");
 
 function initMain() {
     Countly.init({
-        app_key: "YOUR_APP_KEY",
+        app_key: "TEST_APP_KEY",
         url: "https://your.domain.count.ly",
         test_mode: true
     });
@@ -34,21 +34,24 @@ describe("Crashes tests ", () => {
         });
     });
 
-    it("Keeps no breadcrumbs when the breadcrumb limit is 0", () => {
+    it("Ignores a breadcrumb limit of 0 with a warning and keeps the breadcrumbs under the default limit", () => {
         hp.haltAndClearStorage(() => {
+            var lines = [];
             Countly.init({
-                app_key: "YOUR_APP_KEY",
+                app_key: "TEST_APP_KEY",
                 url: "https://your.domain.count.ly",
                 test_mode: true,
-                max_breadcrumb_count: 0
+                max_breadcrumb_count: 0,
+                log_listener: (message, level) => lines.push(level + " " + message)
             });
             Countly.add_log("first breadcrumb");
             Countly.add_log("second breadcrumb");
-            Countly.log_error(new Error("reported without breadcrumbs"));
+            Countly.log_error(new Error("reported with breadcrumbs"));
+            expect(lines.some((line) => line.indexOf("warning [Countly] initialize, max_breadcrumb_count must be") === 0)).to.equal(true);
             cy.wait(1000).then(() => {
                 cy.fetch_local_request_queue().then((rq) => {
                     var crash = JSON.parse(rq.filter((r) => r.crash)[0].crash);
-                    expect(crash._logs || "").to.not.contain("breadcrumb");
+                    expect(crash._logs).to.equal("first breadcrumb\nsecond breadcrumb");
                 });
             });
         });
@@ -177,7 +180,7 @@ describe("Crashes from errors given to the SDK", () => {
     it("Sends a crash as the crash filter changes it, and drops it when the filter returns nothing", () => {
         hp.haltAndClearStorage(() => {
             Countly.init({
-                app_key: "YOUR_APP_KEY",
+                app_key: "TEST_APP_KEY",
                 url: "https://your.domain.count.ly",
                 test_mode: true,
                 crash_filter_callback: (crash) => {

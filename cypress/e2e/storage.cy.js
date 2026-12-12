@@ -4,7 +4,7 @@ var hp = require("../support/helper");
 
 function initMain(val) {
     Countly.init({
-        app_key: "YOUR_APP_KEY",
+        app_key: "TEST_APP_KEY",
         url: "https://your.domain.count.ly",
         test_mode_eq: true,
         test_mode: true,
@@ -282,7 +282,7 @@ describe("Cookie storage contents", () => {
 describe("Saved SDK behavior settings", () => {
     function initWithSettings(extra) {
         Countly.init(Object.assign({
-            app_key: "YOUR_APP_KEY",
+            app_key: "TEST_APP_KEY",
             url: "https://your.domain.count.ly",
             test_mode: true,
             test_mode_eq: true,
@@ -302,21 +302,21 @@ describe("Saved SDK behavior settings", () => {
 
     it("are read from the storage of the given namespace", () => {
         hp.haltAndClearStorage(() => {
-            localStorage.setItem("shop/YOUR_APP_KEY/cly_config", JSON.stringify({ c: { tracking: false } }));
+            localStorage.setItem("shop/TEST_APP_KEY/cly_config", JSON.stringify({ c: { tracking: false } }));
             initWithSettings({ namespace: "shop" });
             Countly.add_event({ key: "while_tracking_is_off" });
             expect(Countly._internals.getLocalQueues().eventQ.length, "events recorded while the saved settings turn tracking off").to.equal(0);
-            expect(localStorage.getItem("YOUR_APP_KEY/cly_config"), "settings saved outside the namespace").to.equal(null);
+            expect(localStorage.getItem("TEST_APP_KEY/cly_config"), "settings saved outside the namespace").to.equal(null);
         });
     });
 
     it("are read from cookies when storage is cookie", () => {
         hp.haltAndClearStorage(() => {
-            document.cookie = "YOUR_APP_KEY/cly_config=" + JSON.stringify({ c: { tracking: false } }) + "; path=/";
+            document.cookie = "TEST_APP_KEY/cly_config=" + JSON.stringify({ c: { tracking: false } }) + "; path=/";
             initWithSettings({ storage: "cookie" });
             Countly.add_event({ key: "while_tracking_is_off" });
             expect(Countly._internals.getLocalQueues().eventQ.length, "events recorded while the saved settings turn tracking off").to.equal(0);
-            expect(localStorage.getItem("YOUR_APP_KEY/cly_config"), "settings saved in localStorage").to.equal(null);
+            expect(localStorage.getItem("TEST_APP_KEY/cly_config"), "settings saved in localStorage").to.equal(null);
         });
     });
 });
@@ -328,7 +328,7 @@ describe("Storage left by older SDK versions", () => {
             document.cookie = "cly_id=returning-visitor; path=/";
             document.cookie = "cly_id_type=0; path=/";
             document.cookie = "cly_queue=" + JSON.stringify([
-                { app_key: "YOUR_APP_KEY", device_id: "returning-visitor", events: JSON.stringify([{ key: "kept_from_old_version", count: 1 }]), timestamp: 1700000000000 },
+                { app_key: "TEST_APP_KEY", device_id: "returning-visitor", events: JSON.stringify([{ key: "kept_from_old_version", count: 1 }]), timestamp: 1700000000000 },
                 { app_key: "ANOTHER_APP_KEY", device_id: "returning-visitor", events: JSON.stringify([{ key: "of_another_app", count: 1 }]), timestamp: 1700000000000 }
             ]) + "; path=/";
             initMain();

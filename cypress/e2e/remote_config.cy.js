@@ -5,7 +5,7 @@ var hp = require("../support/helper");
 // answers remote config requests with the given response and every other request with success
 function initWithRemoteConfigAnswer(answer, extra) {
     Countly.init(Object.assign({
-        app_key: "YOUR_APP_KEY",
+        app_key: "TEST_APP_KEY",
         url: "https://your.domain.count.ly",
         test_mode: true,
         debug: true,
@@ -27,7 +27,7 @@ function fetchAndRecord(calls) {
 // records the parameters of remote config requests and the counters of health checks
 function initRecording(extra, rcRequests, healthChecks) {
     Countly.init(Object.assign({
-        app_key: "YOUR_APP_KEY",
+        app_key: "TEST_APP_KEY",
         url: "https://your.domain.count.ly",
         test_mode: true,
         fake_request_handler: (req) => {
@@ -96,7 +96,7 @@ describe("Remote config callback", () => {
 });
 
 describe("Remote config request", () => {
-    it("uses the current API and enrolls in A/B tests by default", () => {
+    it("uses the current API without A/B test enrollment by default", () => {
         var rcRequests = [];
         var healthChecks = [];
         hp.haltAndClearStorage(() => {
@@ -105,7 +105,7 @@ describe("Remote config request", () => {
             cy.wait(1500).then(() => {
                 expect(rcRequests.length).to.equal(1);
                 expect(rcRequests[0].method).to.equal("rc");
-                expect(rcRequests[0].oi).to.equal(1);
+                expect(rcRequests[0].oi).to.equal(0);
                 expect(Countly.get_remote_config()).to.deep.equal({ color: "red" });
                 // the only warning is the test_mode one
                 expect(healthChecks.map((hc) => hc.wl)).to.deep.equal([1]);
@@ -125,6 +125,34 @@ describe("Remote config request", () => {
                 expect(rcRequests[0].oi).to.equal(0);
                 expect(Countly.get_remote_config()).to.deep.equal({ color: "red" });
                 expect(healthChecks.map((hc) => hc.wl)).to.deep.equal([1]);
+            });
+        });
+    });
+
+    it("enrolls in A/B tests when automatic opt-in is on", () => {
+        var rcRequests = [];
+        var healthChecks = [];
+        hp.haltAndClearStorage(() => {
+            initRecording({ rc_automatic_optin_for_ab: true }, rcRequests, healthChecks);
+            Countly.fetch_remote_config();
+            cy.wait(1500).then(() => {
+                expect(rcRequests.length).to.equal(1);
+                expect(rcRequests[0].method).to.equal("rc");
+                expect(rcRequests[0].oi).to.equal(1);
+            });
+        });
+    });
+
+    it("leaves the legacy API, which always enrolls, when automatic opt-in is turned off", () => {
+        var rcRequests = [];
+        var healthChecks = [];
+        hp.haltAndClearStorage(() => {
+            initRecording({ use_explicit_rc_api: false, rc_automatic_optin_for_ab: false }, rcRequests, healthChecks);
+            Countly.fetch_remote_config();
+            cy.wait(1500).then(() => {
+                expect(rcRequests.length).to.equal(1);
+                expect(rcRequests[0].method).to.equal("rc");
+                expect(rcRequests[0].oi).to.equal(0);
             });
         });
     });
