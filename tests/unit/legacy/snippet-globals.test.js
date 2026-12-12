@@ -49,7 +49,7 @@ describe('init() with no object reads the legacy global-style settings', () => {
       q: [], app_key: 'SNIP', url: 'https://snip.count.ly',
       device_id: 'snippet-dev', app_version: '9.8.7', require_consent: true, debug: true,
       metrics: { _os: 'SnippetOS' }, use_session_cookie: false, interval: 77, test_mode: true,
-      ignore_referrers: ['spam.example'], remote_config: rc, max_events: 7,
+      ignore_referrers: ['spam.example'], remote_config: rc, max_events: 7, disable_location: true,
     };
     const Countly = shim();
     const inst = Countly.init();
@@ -65,6 +65,7 @@ describe('init() with no object reads the legacy global-style settings', () => {
     expect(inst.config.testMode).toBe(true);
     expect(inst.config.ignoreReferrers).toEqual(['spam.example']);
     expect(inst.config.maxEventBatchSize).toBe(7);
+    expect(inst.config.disableLocation).toBe(true);
     expect(inst.remote_config).toBe(rc);
     Countly.halt();
   });

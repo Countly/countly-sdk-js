@@ -28,8 +28,9 @@ declare namespace Countly {
     /** IP address of the visitor, to find their location from. */
     ip_address?: string | null;
     /**
-     * Starts with location turned off: requests carry an empty location and none of the location values, until the
-     * server's behavior settings turn location tracking on (lt). (default: false)
+     * Starts with location turned off: no request carries the location values, and begin_session and the location
+     * erase request carry an empty location, until the server's behavior settings turn location tracking on (lt).
+     * (default: false)
      */
     disable_location?: boolean;
 
