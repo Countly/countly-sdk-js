@@ -134,7 +134,22 @@ describe("User profile changes wait for save and are combined", () => {
         });
     });
 
-    it("keeps the pending changes without the users consent, with no save on each heartbeat, until the consent is given", () => {
+    it("saves a pending deletion of a key first when a modifier for it comes", () => {
+        hp.haltAndClearStorage(() => {
+            initKeeping(false);
+            Countly.userData.unset("tags");
+            Countly.userData.push("tags", "x");
+            Countly.userData.save();
+            afterQueue((details) => {
+                expect(details).to.deep.equal([
+                    { custom: { tags: "" } },
+                    { custom: { tags: { $push: ["x"] } } }
+                ]);
+            });
+        });
+    });
+
+    it("ignores the profile calls made without the users consent, so nothing goes out once the consent is given", () => {
         hp.haltAndClearStorage(() => {
             var saveLines = [];
             Countly.init({
@@ -149,13 +164,31 @@ describe("User profile changes wait for save and are combined", () => {
                 }
             });
             Countly.userData.set("plan", "pro");
+            Countly.userData.unset("old");
+            Countly.userData.increment("score");
+            Countly.user_details({ name: "Jane" });
             afterQueue((details) => {
                 expect(details, "nothing sent without the users consent").to.have.length(0);
-                expect(saveLines, "no save on each heartbeat while the consent is missing").to.have.length(0);
+                expect(saveLines, "nothing waits, so the heartbeat does not save").to.have.length(0);
                 Countly.add_consent("users");
             });
             afterQueue((details) => {
-                expect(details).to.deep.equal([{ custom: { plan: "pro" } }]);
+                expect(details, "the calls made without the consent stay ignored").to.have.length(0);
+            });
+        });
+    });
+
+    it("drops the pending changes when the users consent is removed", () => {
+        hp.haltAndClearStorage(() => {
+            Countly.noHeartBeat = true;
+            Countly.init({ app_key: hp.appKey, url: "https://example.count.ly", test_mode: true, require_consent: true, consents: ["users"] });
+            Countly.userData.set("plan", "pro");
+            Countly.user_details({ name: "Jane" });
+            Countly.remove_consent("users");
+            Countly.add_consent("users");
+            Countly.userData.save();
+            afterQueue((details) => {
+                expect(details).to.have.length(0);
             });
         });
     });
