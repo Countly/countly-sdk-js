@@ -4,6 +4,7 @@ var hp = require("../support/helper");
 
 function initMain() {
     Countly.init({
+        manual_session_control: true,
         app_key: "TEST_APP_KEY",
         url: "https://your.domain.count.ly",
         test_mode: true
@@ -18,6 +19,7 @@ function initMain() {
  */
 function initSending(sent, debug, extra) {
     Countly.init(Object.assign({
+        manual_session_control: true,
         app_key: "TEST_APP_KEY",
         url: "https://your.domain.count.ly",
         debug: !!debug,
@@ -67,6 +69,7 @@ describe("Health Check tests", () => {
     it("Check no health check is sent in offline mode", () => {
         hp.haltAndClearStorage(() => {
             Countly.init({
+                manual_session_control: true,
                 app_key: "TEST_APP_KEY",
                 url: "https://your.domain.count.ly",
                 test_mode: true,
@@ -84,6 +87,7 @@ describe("Health Check tests", () => {
         var sent = [];
         hp.haltAndClearStorage(() => {
             Countly.init({
+                manual_session_control: true,
                 app_key: "TEST_APP_KEY",
                 url: "https://your.domain.count.ly",
                 debug: true,
@@ -107,6 +111,7 @@ describe("Health Check tests", () => {
             document.cookie = "TEST_APP_KEY/cly_hc_warning_count=2; path=/";
             var sent = [];
             Countly.init({
+                manual_session_control: true,
                 app_key: "TEST_APP_KEY",
                 url: "https://your.domain.count.ly",
                 storage: "cookie",
@@ -127,6 +132,7 @@ describe("Health Check tests", () => {
             localStorage.setItem("TEST_APP_KEY/cly_hc_warning_count", "2");
             var sent = [];
             Countly.init({
+                manual_session_control: true,
                 app_key: "TEST_APP_KEY",
                 url: "https://your.domain.count.ly",
                 fake_request_handler: (req) => {
@@ -193,6 +199,7 @@ describe("Health Check tests", () => {
             cy.task("setResponseDelay", 1000);
             cy.task("startServer").then(() => {
                 Countly.init({
+                    manual_session_control: true,
                     app_key: "TEST_APP_KEY",
                     url: "http://localhost:9000"
                 });
@@ -211,6 +218,7 @@ describe("Health Check tests", () => {
     it("Records the status and the plain message of a failed queued request", () => {
         hp.haltAndClearStorage(() => {
             Countly.init({
+                manual_session_control: true,
                 app_key: "TEST_APP_KEY",
                 url: "https://your.domain.count.ly",
                 fake_request_handler: (req) => {
@@ -236,6 +244,7 @@ describe("Health Check tests", () => {
             // the server configuration request at start fails
             cy.intercept("POST", "https://your.domain.count.ly/o/sdk", { statusCode: 503, body: "{\"result\":\"Service Unavailable\"}" }).as("serverConfig").then(() => {
                 Countly.init({
+                    manual_session_control: true,
                     app_key: "TEST_APP_KEY",
                     url: "https://your.domain.count.ly"
                 });
@@ -251,6 +260,7 @@ describe("Health Check tests", () => {
         hp.haltAndClearStorage(() => {
             cy.intercept("https://your.domain.count.ly/**", { forceNetworkError: true }).then(() => {
                 Countly.init({
+                    manual_session_control: true,
                     app_key: "TEST_APP_KEY",
                     url: "https://your.domain.count.ly"
                 });
@@ -265,6 +275,7 @@ describe("Health Check tests", () => {
         hp.haltAndClearStorage(() => {
             var sent = [];
             Countly.init({
+                manual_session_control: true,
                 app_key: "TEST_APP_KEY",
                 url: "https://your.domain.count.ly",
                 disable_health_check: true,
@@ -286,8 +297,8 @@ describe("Health Check tests", () => {
             var sent = [];
             initSending(sent);
             Countly.track_sessions();
-            Countly.end_session(null, true);
-            Countly.begin_session(false, true);
+            // a device ID change without merge ends the automatic session and begins a new one on the same page
+            Countly.change_id("new ID", false);
             cy.wait(1000).then(() => {
                 var checks = healthChecks(sent);
                 expect(checks).to.have.length(1);

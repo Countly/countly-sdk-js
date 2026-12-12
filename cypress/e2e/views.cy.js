@@ -5,6 +5,7 @@ var hp = require("../support/helper");
 
 function initMain() {
     Countly.init({
+        manual_session_control: true,
         app_key: "TEST_APP_KEY",
         url: "https://your.domain.count.ly",
         test_mode_eq: true,
@@ -249,7 +250,7 @@ describe("View ID tests ", () => {
     it("Checks a sequence of events and page views, with end_session, with session started", () => {
         hp.haltAndClearStorage(() => {
             initMain();
-            Countly.track_sessions();
+            Countly.begin_session();
             hp.events(["[CLY]_view"]); // first events
             Countly.end_session(); // no view started so must be ignored
             Countly.track_view("A");
@@ -273,10 +274,10 @@ describe("View ID tests ", () => {
     it("Checks a sequence of events and page views, with end_session, with session started and called after view", () => {
         hp.haltAndClearStorage(() => {
             initMain();
-            Countly.track_sessions();
+            Countly.begin_session();
             hp.events(["[CLY]_view"]); // first events
             Countly.track_view("A");
-            Countly.end_session(); // no view started so must be ignored
+            Countly.end_session(); // ends view A
             Countly.add_event({ key: "A" });
 
             Countly.track_view("B");

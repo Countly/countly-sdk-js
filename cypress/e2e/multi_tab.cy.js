@@ -11,6 +11,7 @@ function handedOver() {
 
 function initRecording(sent, extra) {
     Countly.init(Object.assign({
+        manual_session_control: true,
         app_key: hp.appKey,
         url: "https://your.domain.count.ly",
         device_id: "this tab",
@@ -204,7 +205,7 @@ describe("Several tabs of one site", () => {
             req.reply({ delay: 1500, statusCode: 200, body: { result: "Success" } });
         });
         hp.haltAndClearStorage(() => {
-            Countly.init({ app_key: hp.appKey, url: "https://your.domain.count.ly", device_id: "this tab", debug: true });
+            Countly.init({ manual_session_control: true, app_key: hp.appKey, url: "https://your.domain.count.ly", device_id: "this tab", debug: true });
             Countly.add_event({ key: "mine_in_flight", count: 1 });
             cy.wait(800).then(() => {
                 // while this tab's request waits for the server, a closing tab hands its own over
@@ -223,6 +224,7 @@ describe("Several tabs of one site", () => {
         var sent = [];
         hp.haltAndClearStorage(() => {
             Countly.init({
+                manual_session_control: true,
                 app_key: hp.appKey,
                 url: "https://your.domain.count.ly",
                 device_id: "this tab",
@@ -251,6 +253,7 @@ describe("Several tabs of one site", () => {
     it("hands over a request the server did not take when the page is left", () => {
         hp.haltAndClearStorage(() => {
             Countly.init({
+                manual_session_control: true,
                 app_key: hp.appKey,
                 url: "https://your.domain.count.ly",
                 device_id: "this tab",
@@ -274,6 +277,7 @@ describe("Leaving a tab", () => {
     // what reached the fake server; the heartbeat is slowed down so that only an immediate send can be seen
     function initSlowHeartbeat(sent, extra) {
         Countly.init(Object.assign({
+            manual_session_control: true,
             app_key: hp.appKey,
             url: "https://your.domain.count.ly",
             device_id: "this tab",
@@ -324,6 +328,7 @@ describe("Leaving a tab", () => {
     // no connection: whatever is sent fails
     function initFailing(extra) {
         Countly.init(Object.assign({
+            manual_session_control: true,
             app_key: hp.appKey,
             url: "https://your.domain.count.ly",
             device_id: "this tab",
@@ -693,6 +698,7 @@ describe("Requests that change how the server treats what follows", () => {
     // what reached the fake server, in order; the heartbeat is slowed down so that only an immediate send can be seen
     function initSlowHeartbeat(sent, extra) {
         Countly.init(Object.assign({
+            manual_session_control: true,
             app_key: hp.appKey,
             url: "https://your.domain.count.ly",
             device_id: "this tab",
@@ -715,6 +721,7 @@ describe("Requests that change how the server treats what follows", () => {
                 sent.length = 0;
                 Countly.add_event({ key: "before_the_change", count: 1 });
                 Countly.user_details({ custom: { plan: "pro" } });
+                Countly.userData.save();
             });
             cy.wait(1000).then(() => {
                 expect(sent).to.deep.equal(["events", "profile"]);
@@ -758,11 +765,13 @@ describe("Requests that change how the server treats what follows", () => {
             req.reply({ delay: 800, statusCode: 200, body: { result: "Success" } });
         });
         hp.haltAndClearStorage(() => {
-            Countly.init({ app_key: hp.appKey, url: "https://your.domain.count.ly", device_id: "this tab", interval: 10000, force_post: true });
+            Countly.init({ manual_session_control: true, app_key: hp.appKey, url: "https://your.domain.count.ly", device_id: "this tab", interval: 10000, force_post: true });
             cy.wait(1500).then(() => {
                 sent.length = 0;
                 Countly.user_details({ custom: { step: "one" } });
+                Countly.userData.save();
                 Countly.user_details({ custom: { step: "two" } });
+                Countly.userData.save();
             });
             cy.wait(2500).then(() => {
                 expect(sent).to.deep.equal(["profile", "profile"]);
@@ -803,6 +812,7 @@ describe("Requests that change how the server treats what follows", () => {
             localStorage.setItem(hp.appKey + "/cly_id_type", "2");
             localStorage.setItem(hp.appKey + "/cly_queue", JSON.stringify([{ app_key: hp.appKey, device_id: "[CLY]_temp_id", t: 2, timestamp: 1700000000000, user_details: JSON.stringify({ custom: { plan: "pro" } }) }]));
             Countly.init({
+                manual_session_control: true,
                 app_key: hp.appKey,
                 url: "https://your.domain.count.ly",
                 device_id: "real user",
@@ -836,7 +846,7 @@ describe("Requests that change how the server treats what follows", () => {
 describe("Namespaces open in several tabs", () => {
     it("reacts only to its own namespace and app key", () => {
         hp.haltAndClearStorage(() => {
-            Countly.init({ app_key: hp.appKey, url: "https://your.domain.count.ly", namespace: "ns2", device_id: "two", test_mode: true });
+            Countly.init({ manual_session_control: true, app_key: hp.appKey, url: "https://your.domain.count.ly", namespace: "ns2", device_id: "two", test_mode: true });
             triggerStorageChange("ns1/" + hp.appKey + "/cly_id", "one");
             expect(Countly.get_device_id(), "another namespace's device ID").to.equal("two");
             triggerStorageChange(hp.appKey + "/cly_id", "no namespace");
@@ -848,7 +858,7 @@ describe("Namespaces open in several tabs", () => {
 
     it("without a namespace ignores keys that have one", () => {
         hp.haltAndClearStorage(() => {
-            Countly.init({ app_key: hp.appKey, url: "https://your.domain.count.ly", device_id: "plain", test_mode: true });
+            Countly.init({ manual_session_control: true, app_key: hp.appKey, url: "https://your.domain.count.ly", device_id: "plain", test_mode: true });
             triggerStorageChange("ns1/" + hp.appKey + "/cly_id", "namespaced");
             expect(Countly.get_device_id()).to.equal("plain");
         });
@@ -886,6 +896,7 @@ describe("Device ID and profile changes with several tabs", () => {
     // what reached the fake server, in order, with the device ID each went out for; the heartbeat is slowed down
     function initRecordingIds(sent, extra) {
         Countly.init(Object.assign({
+            manual_session_control: true,
             app_key: hp.appKey,
             url: "https://your.domain.count.ly",
             device_id: "this tab user",
@@ -947,6 +958,7 @@ describe("Device ID and profile changes with several tabs", () => {
                 sent.length = 0;
                 Countly.add_event({ key: "after_the_change", count: 1 });
                 Countly.user_details({ custom: { plan: "pro" } });
+                Countly.userData.save();
             });
             cy.wait(1000).then(() => {
                 expect(sent, "while the changing tab sends what was left before its change").to.deep.equal([]);
@@ -1015,6 +1027,7 @@ describe("Device ID and profile changes with several tabs", () => {
                 expect(Countly.get_device_id()).to.equal("this tab user");
                 sent.length = 0;
                 Countly.user_details({ custom: { plan: "pro" } });
+                Countly.userData.save();
             });
             cy.wait(1200).then(() => {
                 expect(sent, "no pause for a profile change").to.include("profile for this tab user");
@@ -1029,6 +1042,7 @@ describe("Device ID and profile changes with several tabs", () => {
             cy.wait(1500).then(() => {
                 sent.length = 0;
                 Countly.user_details({ custom: { plan: "pro" } });
+                Countly.userData.save();
                 expect(shared("cly_handover"), "the other tabs are told").to.have.property("at");
                 triggerStorageChange(hp.appKey + "/cly_queue", JSON.stringify([{ app_key: hp.appKey, device_id: "this tab user", t: 0, timestamp: Date.now(), events: JSON.stringify([{ key: "other_tab_before", count: 1 }]) }]));
             });

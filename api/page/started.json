@@ -6,13 +6,25 @@
     "ServiceWorkerContainer: message",
     "document: visibilitychange",
     "document: visibilitychange",
+    "document: visibilitychange",
+    "window: beforeunload",
+    "window: blur",
+    "window: click",
+    "window: focus",
+    "window: keydown",
+    "window: mousemove",
+    "window: pagehide",
     "window: pagehide",
     "window: pagehide",
     "window: pageshow",
+    "window: pageshow",
+    "window: resize",
+    "window: scroll",
     "window: storage"
   ],
   "replaced": [],
   "timers": [
+    "setInterval 60000",
     "setTimeout 14400000",
     "setTimeout 500"
   ],
@@ -27,7 +39,8 @@
     "<app_key>/cly_hc_status_code",
     "<app_key>/cly_hc_warning_count",
     "<app_key>/cly_id",
-    "<app_key>/cly_id_type"
+    "<app_key>/cly_id_type",
+    "<app_key>/cly_session"
   ],
   "sessionStorage": [
     "<app_key>/cly_event",

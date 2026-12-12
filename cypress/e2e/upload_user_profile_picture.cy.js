@@ -5,6 +5,7 @@ var hp = require("../support/helper");
 
 function initMain() {
     Countly.init({
+        manual_session_control: true,
         app_key: "TEST_APP_KEY",
         url: "https://your.domain.count.ly",
         test_mode: true,
@@ -52,7 +53,7 @@ describe("Upload user profile picture", () => {
             req.reply({ statusCode: 200, body: { result: "Success" } });
         });
         hp.haltAndClearStorage(() => {
-            Countly.init({ app_key: "TEST_APP_KEY", url: "https://your.domain.count.ly", device_id: "john+test@mail.com&x 100%", debug: true });
+            Countly.init({ manual_session_control: true, app_key: "TEST_APP_KEY", url: "https://your.domain.count.ly", device_id: "john+test@mail.com&x 100%", debug: true });
             const binary = Cypress.Blob.base64StringToBlob("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR4nGNgYAAAAAMAAWgmWQ0AAAAASUVORK5CYII=", "image/png");
             binary.name = "avatar.png";
             Countly.uploadUserProfilePicture(binary);
@@ -77,7 +78,7 @@ describe("Upload user profile picture", () => {
             req.reply({ statusCode: 200, body: { result: "Success" } });
         });
         hp.haltAndClearStorage(() => {
-            Countly.init({ app_key: "TEST_APP_KEY", url: "https://your.domain.count.ly", debug: true });
+            Countly.init({ manual_session_control: true, app_key: "TEST_APP_KEY", url: "https://your.domain.count.ly", debug: true });
             const binary = Cypress.Blob.base64StringToBlob("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR4nGNgYAAAAAMAAWgmWQ0AAAAASUVORK5CYII=", "image/png");
             binary.name = "avatar.png";
             Countly.uploadUserProfilePicture(binary);
@@ -101,7 +102,7 @@ describe("Upload user profile picture", () => {
             req.reply({ statusCode: 200, body: { result: "Success" } });
         });
         hp.haltAndClearStorage(() => {
-            Countly.init({ app_key: "TEST_APP_KEY", url: "https://your.domain.count.ly", device_id: "john+test@mail.com&x 100%", salt: "salt", debug: true });
+            Countly.init({ manual_session_control: true, app_key: "TEST_APP_KEY", url: "https://your.domain.count.ly", device_id: "john+test@mail.com&x 100%", salt: "salt", debug: true });
             const binary = Cypress.Blob.base64StringToBlob("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR4nGNgYAAAAAMAAWgmWQ0AAAAASUVORK5CYII=", "image/png");
             binary.name = "avatar.png";
             Countly.uploadUserProfilePicture(binary);
@@ -127,7 +128,7 @@ describe("Upload user profile picture", () => {
 
     it("uploads nothing without users consent when consent is required", () => {
         hp.haltAndClearStorage(() => {
-            Countly.init({ app_key: "TEST_APP_KEY", url: "https://your.domain.count.ly", require_consent: true, test_mode: true, test_mode_eq: true, debug: true });
+            Countly.init({ manual_session_control: true, app_key: "TEST_APP_KEY", url: "https://your.domain.count.ly", require_consent: true, test_mode: true, test_mode_eq: true, debug: true });
             const binary = Cypress.Blob.base64StringToBlob("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR4nGNgYAAAAAMAAWgmWQ0AAAAASUVORK5CYII=", "image/png");
             binary.name = "avatar.png";
             Countly.uploadUserProfilePicture(binary);

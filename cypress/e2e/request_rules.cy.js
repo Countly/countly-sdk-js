@@ -6,7 +6,7 @@ function initAnsweredBy(body) {
     cy.intercept("https://test.count.ly/o/**", { statusCode: 200, body: {} });
     cy.intercept("POST", "https://test.count.ly/i*", { statusCode: 200, body: body }).as("ingest");
     cy.then(() => {
-        Countly.init({ app_key: hp.appKey, url: "https://test.count.ly" });
+        Countly.init({ manual_session_control: true, app_key: hp.appKey, url: "https://test.count.ly" });
         Countly.begin_session();
     });
 }
@@ -42,9 +42,10 @@ describe("Request rules", () => {
 
     it("holds exactly the request queue size, dropping the oldest requests", () => {
         hp.haltAndClearStorage(() => {
-            Countly.init({ app_key: hp.appKey, url: "https://test.count.ly", test_mode: true, queue_size: 3 });
+            Countly.init({ manual_session_control: true, app_key: hp.appKey, url: "https://test.count.ly", test_mode: true, queue_size: 3 });
             for (var step = 1; step <= 5; step++) {
                 Countly.user_details({ custom: { step: step } });
+                Countly.userData.save();
             }
             cy.wait(1000).then(() => {
                 var waiting = hp.waitingQueues().requestQ;
@@ -84,6 +85,7 @@ describe("Event queue cap, request timeout and backoff start", () => {
         });
         cy.then(() => {
             Countly.init(Object.assign({
+                manual_session_control: true,
                 app_key: hp.appKey,
                 url: "https://test.count.ly",
                 device_id: "visitor",
@@ -100,7 +102,7 @@ describe("Event queue cap, request timeout and backoff start", () => {
     it("moves the events into a request once the event queue holds 1,000, also with a higher max_events", () => {
         hp.haltAndClearStorage(() => {
             Countly.noHeartBeat = true;
-            Countly.init({ app_key: hp.appKey, url: "https://test.count.ly", test_mode: true, max_events: 5000 });
+            Countly.init({ manual_session_control: true, app_key: hp.appKey, url: "https://test.count.ly", test_mode: true, max_events: 5000 });
             for (var i = 0; i < 1000; i++) {
                 Countly.add_event({ key: "event_" + i });
             }
@@ -127,7 +129,7 @@ describe("Event queue cap, request timeout and backoff start", () => {
     it("ignores a request_timeout_duration below 1 with a warning", () => {
         hp.haltAndClearStorage(() => {
             var lines = [];
-            Countly.init({ app_key: hp.appKey, url: "https://test.count.ly", test_mode: true, request_timeout_duration: 0, log_listener: (message, level) => lines.push(level + " " + message) });
+            Countly.init({ manual_session_control: true, app_key: hp.appKey, url: "https://test.count.ly", test_mode: true, request_timeout_duration: 0, log_listener: (message, level) => lines.push(level + " " + message) });
             expect(lines.some((line) => line.indexOf("warning [Countly] initialize, request_timeout_duration") === 0)).to.equal(true);
         });
     });

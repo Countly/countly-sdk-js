@@ -12,6 +12,7 @@ var LEVEL_CHARS = "ewidv";
 // means the response carries no directive at all.
 function initWithDirective(lg, extra) {
     var config = {
+        manual_session_control: true,
         app_key: hp.appKey,
         url: "https://test.count.ly",
         test_mode: true,

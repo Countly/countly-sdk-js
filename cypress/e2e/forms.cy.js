@@ -4,6 +4,7 @@ var hp = require("../support/helper");
 
 function initMain() {
     Countly.init({
+        manual_session_control: true,
         app_key: "TEST_APP_KEY",
         url: "https://your.domain.count.ly",
         test_mode: true,
@@ -34,6 +35,8 @@ function formSubmitSegmentation() {
 }
 
 function collectedUserDetails() {
+    // the collected details wait with the other profile changes until they are saved
+    Countly.userData.save();
     var requests = Countly._internals.getLocalQueues().requestQ.filter((r) => r.user_details);
     expect(requests.length, "user details were collected").to.be.greaterThan(0);
     return JSON.parse(requests[requests.length - 1].user_details);
@@ -57,6 +60,7 @@ describe("Form tracking", () => {
     it("records only that the form was sent when field values are turned off", () => {
         hp.haltAndClearStorage(() => {
             Countly.init({
+                manual_session_control: true,
                 app_key: "TEST_APP_KEY",
                 url: "https://your.domain.count.ly",
                 test_mode: true,
