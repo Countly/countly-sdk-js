@@ -23,21 +23,26 @@ describe("Bridged SDK Utilities Tests", () => {
         hp.haltAndClearStorage(() => {
             initMain('javascript_gtm_web', '24.0.0');
             hp.events();
-            cy.fetch_local_request_queue().then((eq) => {
-                expect(eq).to.have.length(1);
-                expect(eq[0].sdk_name).to.equal("javascript_gtm_web");
-                expect(eq[0].sdk_version).to.equal("24.0.0");
+            cy.fetch_local_request_queue().then((rq) => {
+                // the NPS, survey and rating events each move the event queue into a request
+                expect(rq).to.have.length(4);
+                rq.forEach((request) => {
+                    expect(request.sdk_name).to.equal("javascript_gtm_web");
+                    expect(request.sdk_version).to.equal("24.0.0");
+                });
             });
         });
     });
     it("Check if SDK uses default values if SDK name and version was not overriden", () => {
         hp.haltAndClearStorage(() => {
-            initMain(undefined, undefined); 
+            initMain(undefined, undefined);
             hp.events();
-            cy.fetch_local_request_queue().then((eq) => {
-                expect(eq).to.have.length(1);
-                expect(eq[0].sdk_name).to.equal(SDK_NAME);
-                expect(eq[0].sdk_version).to.equal(SDK_VERSION);
+            cy.fetch_local_request_queue().then((rq) => {
+                expect(rq).to.have.length(4);
+                rq.forEach((request) => {
+                    expect(request.sdk_name).to.equal(SDK_NAME);
+                    expect(request.sdk_version).to.equal(SDK_VERSION);
+                });
             });
         });
     });
