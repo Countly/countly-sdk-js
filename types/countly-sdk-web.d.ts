@@ -957,8 +957,19 @@ declare module "countly-sdk-web" {
      *   testingGetAllVariants, testingGetVariantsForKey, testingGetAllExperimentInfo - A/B testing helpers for testing
      */
     const remoteConfig: RemoteConfig;
-    /** The result an A/B testing call gives its callback */
+    /** The result an A/B testing call or a remote config download gives its callback */
     type ABTestingResult = "Success" | "NetworkIssue" | "Error";
+    /** A remote config value, as the download callbacks get it */
+    interface RCData {
+      value: unknown;
+      /** Whether the value was downloaded for the current user */
+      isCurrentUsersData: boolean;
+    }
+    /**
+     * A callback registered with registerDownloadCallback: the result, the error message or null, whether the download
+     * replaced all values, and the values the download returned
+     */
+    type RCDownloadCallback = (requestResult: ABTestingResult, error: string | null, fullValueUpdate: boolean, downloadedValues: { [key: string]: RCData }) => void;
     /** A running A/B test, as testingDownloadExperimentInformation downloads it */
     interface ExperimentInformation {
       experimentID: string;
@@ -971,21 +982,24 @@ declare module "countly-sdk-web" {
     }
     interface RemoteConfig {
       /**
-       * Removes the user from the A/B tests of the given keys, or from every A/B test without keys. The request goes
-       * through the request queue. Needs the remote-config consent; omitted while the device ID is temporary.
+       * Removes the user from the A/B tests of the given keys, or from every A/B test without keys or with an empty
+       * list. Keys that are not non-empty strings are left out with a warning; when keys are given but none is valid,
+       * the call is ignored with a warning. The request goes through the request queue. Needs the remote-config
+       * consent; omitted while the device ID is temporary.
        * @param {string[]} [keys] - the remote config keys of the tests to leave
        */
       exitABTestsForKeys(keys?: string[]): void;
       /**
-       * Adds a callback that gets the error, if any, and the values after every remote config download
-       * @param {Function} callback - called with (error, values)
+       * Adds a callback that runs after every remote config download, with the result, the error message or null,
+       * whether the download replaced all values, and the values the download returned
+       * @param {Function} callback - called with (requestResult, error, fullValueUpdate, downloadedValues)
        */
-      registerDownloadCallback(callback: (error: Error | false | null, values: { [key: string]: unknown }) => void): void;
+      registerDownloadCallback(callback: RCDownloadCallback): void;
       /**
        * Removes a callback added with registerDownloadCallback
        * @param {Function} callback - the callback to remove
        */
-      removeDownloadCallback(callback: (error: Error | false | null, values: { [key: string]: unknown }) => void): void;
+      removeDownloadCallback(callback: RCDownloadCallback): void;
       /**
        * Deletes all stored remote config values
        */

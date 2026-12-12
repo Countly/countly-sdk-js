@@ -5486,22 +5486,23 @@ class CountlyClass {
         if (this.check_consent(featureEnums.SESSIONS)) {
             request.metrics = JSON.stringify(this.#getMetrics());
         }
+        var fullValueUpdate = !request.keys && !request.omit_keys;
         if (this.check_consent(featureEnums.REMOTE_CONFIG)) {
             if (!this.#SCNetwork) {
                 this.#log(logLevelEnums.WARNING, "fetch_remote_config_explicit, Networking is disabled by the SDK behavior settings");
-                this.#remoteConfigDone(providedCall, new Error("Networking is disabled by the SDK behavior settings"));
+                this.#remoteConfigDone(providedCall, new Error("Networking is disabled by the SDK behavior settings"), "Error", fullValueUpdate, {});
                 return;
             }
             this.#prepareRequest(request);
             this.#makeNetworkRequest("fetch_remote_config_explicit", this.url + this.#readPath, request, (err, params, responseText) => {
                 if (err) {
-                    // error has been logged by the request function
-                    this.#remoteConfigDone(providedCall, new Error("Remote config could not be fetched"));
+                    // error has been logged by the request function; after a failure the third argument is the status code of an answer
+                    this.#remoteConfigDone(providedCall, new Error("Remote config could not be fetched"), this.#failureResult(responseText), fullValueUpdate, {});
                     return;
                 }
                 if (request.app_key !== this.app_key) {
                     this.#log(logLevelEnums.DEBUG, "fetch_remote_config_explicit, Ignoring the answer for a previous app key");
-                    this.#remoteConfigDone(providedCall, new Error("Remote config was fetched for a previous app key"));
+                    this.#remoteConfigDone(providedCall, new Error("Remote config was fetched for a previous app key"), "Error", fullValueUpdate, {});
                     return;
                 }
                 var parseError = false;
@@ -5523,31 +5524,55 @@ class CountlyClass {
                     this.#log(logLevelEnums.DEBUG, "fetch_remote_config_explicit, Had an issue while parsing the response: " + ex);
                     parseError = new Error("Remote config answer could not be read");
                 }
-                this.#remoteConfigDone(providedCall, parseError || err);
-                // JSON array can pass    
+                this.#remoteConfigDone(providedCall, parseError || err, parseError ? "Error" : "Success", fullValueUpdate, parseError ? {} : configs);
+                // JSON array can pass
             }, true);
         }
         else {
             this.#log(logLevelEnums.ERROR, "fetch_remote_config_explicit, Remote config requires explicit consent");
-            this.#remoteConfigDone(providedCall, new Error("Remote config requires explicit consent"));
+            this.#remoteConfigDone(providedCall, new Error("Remote config requires explicit consent"), "Error", fullValueUpdate, {});
         }
     }
 
     /**
-     * Ends a remote config download: the callback of the call, then every callback registered with
-     * remoteConfig.registerDownloadCallback, gets the error, if any, and the values
+     * The result that a failed direct request gives to the remote config and A/B testing callbacks: "Error" when the
+     * server answered with an error status, "NetworkIssue" when it could not be reached or did not answer in time
+     * @param {Varies} status - what the request function gives after the failure: the status code of an answer, "timeout" or nothing
+     * @returns {String} "Error" or "NetworkIssue"
+     */
+    #failureResult = (status) => {
+        return typeof status === "number" && status > 0 ? "Error" : "NetworkIssue";
+    };
+
+    /**
+     * Ends a remote config download. The callback of the call gets the error, if any, and all stored values. Then every
+     * callback registered with remoteConfig.registerDownloadCallback gets the result ("Success", "NetworkIssue" or
+     * "Error"), the error message or null, whether the download replaced all values, and the values the download
+     * returned, each as { value, isCurrentUsersData }
      * @param {Function|undefined} providedCall - the callback of the call
      * @param {Error|Boolean|null} error - the error, or a falsy value when the download worked
+     * @param {String} result - "Success", "NetworkIssue" or "Error"
+     * @param {Boolean} fullValueUpdate - true when the download replaced all values, false when it changed only some keys
+     * @param {Object} values - the values the download returned
      */
-    #remoteConfigDone = (providedCall, error) => {
+    #remoteConfigDone = (providedCall, error, result, fullValueUpdate, values) => {
         if (providedCall) {
             this.#log(logLevelEnums.INFO, "fetch_remote_config_explicit, Callback function is provided");
             providedCall(error, this.#remoteConfigs);
         }
+        var downloaded = {};
+        if (values && typeof values === "object" && !Array.isArray(values)) {
+            for (var key in values) {
+                if (Object.prototype.hasOwnProperty.call(values, key)) {
+                    downloaded[key] = { value: values[key], isCurrentUsersData: true };
+                }
+            }
+        }
+        var message = error ? error.message || String(error) : null;
         var registered = this.#rcDownloadCallbacks.slice();
         for (var i = 0; i < registered.length; i++) {
             try {
-                registered[i](error, this.#remoteConfigs);
+                registered[i](result, message, fullValueUpdate, downloaded);
             }
             catch (ex) {
                 this.#log(logLevelEnums.ERROR, "remoteConfig, A registered download callback threw: " + ex);
@@ -5566,7 +5591,8 @@ class CountlyClass {
 
     /**
      * Sends a direct A/B testing request and tells the callback the result: "Success", "NetworkIssue" when the server
-     * could not be reached, or "Error" with a message
+     * could not be reached, or "Error" with a message, also when the server answers with an error or the server's
+     * behavior settings turn networking off
      * @param {String} method - the method of the request
      * @param {Object|null} extra - more parameters of the request
      * @param {Function} callback - gets the result and an error message, or null
@@ -5589,14 +5615,35 @@ class CountlyClass {
             done("Error", "The device ID is temporary or the SDK is in offline mode");
             return;
         }
+        if (!this.#SCNetwork) {
+            this.#log(logLevelEnums.WARNING, "remoteConfig." + method + ", Networking is disabled by the SDK behavior settings");
+            done("Error", "Networking is disabled by the SDK behavior settings");
+            return;
+        }
         var request = { method: method };
         for (var key in extra) {
             request[key] = extra[key];
         }
         this.#prepareRequest(request);
-        this.#makeNetworkRequest(method, this.url + (toApi ? this.#apiPath : this.#readPath), request, (err, params, responseText) => {
+        this.#makeNetworkRequest(method, this.url + (toApi ? this.#apiPath : this.#readPath), request, (err, params, responseText, errorText) => {
             if (err) {
-                done("NetworkIssue", "The server could not be reached");
+                // after a failure the third argument is the status code of an answer, and the fourth its text
+                if (this.#failureResult(responseText) === "NetworkIssue") {
+                    done("NetworkIssue", "The server could not be reached");
+                    return;
+                }
+                var reason = "The server answered with status " + responseText;
+                try {
+                    var failure = JSON.parse(errorText);
+                    if (failure && typeof failure.result === "string") {
+                        reason = failure.result;
+                    }
+                }
+                catch (ex) {
+                    this.#log(logLevelEnums.DEBUG, "remoteConfig." + method + ", The error answer is not JSON: " + ex);
+                }
+                this.#log(logLevelEnums.WARNING, "remoteConfig." + method + ", The server answered with status [" + responseText + "]: [" + errorText + "]");
+                done("Error", reason);
                 return;
             }
             var answer = null;
@@ -7705,8 +7752,11 @@ class CountlyClass {
 
     remoteConfig = {
         /**
-         * Removes the user from the A/B tests of the given keys, or from every A/B test without keys. The request goes
-         * through the request queue. Needs the remote-config consent; omitted while the device ID is temporary
+         * Removes the user from the A/B tests of the given keys, or from every A/B test without keys or with an empty
+         * list. Keys that are not non-empty strings are left out with a warning; when keys are given but none is valid,
+         * for example a string instead of a list, the call is ignored with a warning, so that the user does not leave
+         * every test by mistake. The request goes through the request queue. Needs the remote-config consent; omitted
+         * while the device ID is temporary
          * @param {Array<string>=} keys - the remote config keys of the tests to leave
          */
         exitABTestsForKeys: (keys) => {
@@ -7719,15 +7769,30 @@ class CountlyClass {
                 this.#log(logLevelEnums.WARNING, "remoteConfig.exitABTestsForKeys, The device ID is temporary or the SDK is in offline mode, the call is omitted");
                 return;
             }
+            var validKeys = [];
+            if (keys !== null && typeof keys !== "undefined") {
+                var givenKeys = Array.isArray(keys) ? keys : [keys];
+                validKeys = Array.isArray(keys) ? keys.filter((key) => typeof key === "string" && key.length > 0) : [];
+                if (validKeys.length < givenKeys.length) {
+                    this.#log(logLevelEnums.WARNING, "remoteConfig.exitABTestsForKeys, The keys must be a list of non-empty strings, leaving out the others");
+                    this.#HealthCheck.recordLogCode("w700");
+                }
+                if (givenKeys.length && !validKeys.length) {
+                    this.#log(logLevelEnums.WARNING, "remoteConfig.exitABTestsForKeys, No valid key is given, the call is ignored");
+                    return;
+                }
+            }
             var request = { method: "ab_opt_out" };
-            if (Array.isArray(keys) && keys.length) {
-                request.keys = JSON.stringify(keys);
+            if (validKeys.length) {
+                request.keys = JSON.stringify(validKeys);
             }
             this.#toRequestQueue(request);
         },
         /**
-         * Adds a callback that gets the error, if any, and the values after every remote config download
-         * @param {Function} callback - called with (error, values)
+         * Adds a callback that runs after every remote config download, with the result ("Success", "NetworkIssue" or
+         * "Error"), the error message or null, whether the download replaced all values, and the values the download
+         * returned, each as { value, isCurrentUsersData }
+         * @param {Function} callback - called with (requestResult, error, fullValueUpdate, downloadedValues)
          */
         registerDownloadCallback: (callback) => {
             if (typeof callback !== "function") {
@@ -9437,6 +9502,12 @@ class CountlyClass {
                         var contentMethod = req[arg].replace("content.", "");
                         if (typeof inst.content[contentMethod] === "function") {
                             inst.content[contentMethod].apply(inst, req.slice(arg + 1));
+                        }
+                    }
+                    else if (req[arg].indexOf("remoteConfig.") === 0) {
+                        var remoteConfigMethod = req[arg].replace("remoteConfig.", "");
+                        if (typeof inst.remoteConfig[remoteConfigMethod] === "function") {
+                            inst.remoteConfig[remoteConfigMethod].apply(inst, req.slice(arg + 1));
                         }
                     }
                     else if (req[arg].indexOf("feedback.") === 0) {
