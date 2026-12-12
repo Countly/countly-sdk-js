@@ -18,6 +18,7 @@
     console.error("cleared the storage");
     var domEl = queryExtractor(window.location.search).dom;
     Countly.init({
+      manual_session_control: true,
       app_key: "TEST_APP_KEY",
       url: "https://your.domain.count.ly",
       debug: true,

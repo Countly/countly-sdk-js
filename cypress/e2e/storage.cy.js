@@ -4,6 +4,7 @@ var hp = require("../support/helper");
 
 function initMain(val) {
     Countly.init({
+        manual_session_control: true,
         app_key: "TEST_APP_KEY",
         url: "https://your.domain.count.ly",
         test_mode_eq: true,
@@ -270,6 +271,7 @@ describe("Cookie storage contents", () => {
             // the first requests wait for the client hints before they reach the stored queue
             cy.wait(hp.sWait2).then(() => {
                 Countly.user_details({ name: "Kept across pages" });
+                Countly.userData.save();
                 Countly.halt();
                 initMain("cookie");
                 var kept = Countly._internals.getLocalQueues().requestQ.filter((r) => r.user_details && r.user_details.indexOf("Kept across pages") !== -1);
@@ -282,6 +284,7 @@ describe("Cookie storage contents", () => {
 describe("Saved SDK behavior settings", () => {
     function initWithSettings(extra) {
         Countly.init(Object.assign({
+            manual_session_control: true,
             app_key: "TEST_APP_KEY",
             url: "https://your.domain.count.ly",
             test_mode: true,

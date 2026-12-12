@@ -4,6 +4,7 @@ var hp = require("../support/helper");
 
 function initAndRecord(appKey, lines) {
     Countly.init({
+        manual_session_control: true,
         app_key: appKey,
         url: "https://your.domain.count.ly",
         test_mode: true,
@@ -43,6 +44,7 @@ describe("Init validation", () => {
         hp.haltAndClearStorage(() => {
             var lines = [];
             Countly.init({
+                manual_session_control: true,
                 app_key: hp.appKey,
                 url: "https://your.domain.count.ly///",
                 test_mode: true,

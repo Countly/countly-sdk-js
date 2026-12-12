@@ -173,6 +173,17 @@ var logLineConsent = Object.freeze({
     fetch_remote_config_explicit: featureEnums.REMOTE_CONFIG,
     get_remote_config: featureEnums.REMOTE_CONFIG,
     enrollUserToAb: featureEnums.REMOTE_CONFIG,
+    remoteConfig: featureEnums.REMOTE_CONFIG,
+    "remoteConfig.exitABTestsForKeys": featureEnums.REMOTE_CONFIG,
+    "remoteConfig.registerDownloadCallback": featureEnums.REMOTE_CONFIG,
+    "remoteConfig.clearAll": featureEnums.REMOTE_CONFIG,
+    "remoteConfig.testingEnrollIntoVariant": featureEnums.REMOTE_CONFIG,
+    "remoteConfig.ab_fetch_variants": featureEnums.REMOTE_CONFIG,
+    "remoteConfig.ab_fetch_experiments": featureEnums.REMOTE_CONFIG,
+    "remoteConfig.ab_enroll_variant": featureEnums.REMOTE_CONFIG,
+    ab_fetch_variants: featureEnums.REMOTE_CONFIG,
+    ab_fetch_experiments: featureEnums.REMOTE_CONFIG,
+    ab_enroll_variant: featureEnums.REMOTE_CONFIG,
     enable_push_notifications: featureEnums.PUSH,
     disable_push_notifications: featureEnums.PUSH,
     record_push_action: featureEnums.PUSH,
@@ -392,12 +403,17 @@ var preInitQueuedFunctions = [
     "enrollUserToAb", "recordDirectAttribution", "collect_from_forms", "collect_from_facebook",
     "get_available_feedback_widgets", "getFeedbackWidgetData", "present_feedback_widget", "reportFeedbackWidgetManually",
     "recordRatingWidgetWithID", "content.enterContentZone", "content.refreshContentZone", "content.exitContentZone",
-    "content.setGlobalContentSegmentation", "content.setTheme", "feedback.showNPS", "feedback.showSurvey",
+    "content.setGlobalContentSegmentation", "content.setTheme", "remoteConfig.exitABTestsForKeys",
+    "remoteConfig.registerDownloadCallback", "remoteConfig.removeDownloadCallback", "remoteConfig.clearAll",
+    "remoteConfig.testingDownloadVariantInformation", "remoteConfig.testingDownloadExperimentInformation",
+    "remoteConfig.testingEnrollIntoVariant", "feedback.showNPS", "feedback.showSurvey",
     "feedback.showRating", "userData.set", "userData.set_once", "userData.increment", "userData.increment_by",
     "userData.multiply", "userData.max", "userData.min", "userData.push", "userData.push_unique", "userData.pull",
     "userData.unset", "userData.save", "enable_push_notifications", "disable_push_notifications", "record_push_action",
     "set_push_notification_listener", "enableRatingWidgets", "enable_feedback", "initializeRatingWidgets",
-    "initialize_feedback_popups", "presentRatingWidgetWithID", "show_feedback_popup", "report_conversion", "report_feedback"
+    "initialize_feedback_popups", "presentRatingWidgetWithID", "show_feedback_popup", "report_conversion", "report_feedback",
+    "clear_crash_breadcrumbs", "set_consent", "add_all_consents", "remove_all_consents", "check_all_consents", "set_location",
+    "disable_location_tracking", "add_custom_network_request_headers"
 ];
 
 /**
@@ -414,6 +430,9 @@ var preInitValueFunctions = {
     get_device_id: undefined,
     get_device_id_type: undefined,
     get_remote_config: undefined,
+    "remoteConfig.testingGetAllVariants": undefined,
+    "remoteConfig.testingGetVariantsForKey": null,
+    "remoteConfig.testingGetAllExperimentInfo": undefined,
     cancel_event: false,
     sdk_name: SDK_NAME,
     sdk_version: SDK_VERSION

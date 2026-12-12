@@ -75,10 +75,17 @@ function addPreInitFunctions(countly, keepsCalls) {
             countly.q.push(call);
         });
     });
-    Object.keys(preInitValueFunctions).forEach(function (name) {
-        if (typeof countly[name] !== "function") {
-            countly[name] = markPreInit(function () {
-                return preInitValueFunctions[name];
+    Object.keys(preInitValueFunctions).forEach(function (path) {
+        var parts = path.split(".");
+        var name = parts.pop();
+        var group = parts[0];
+        var owner = countly;
+        if (group) {
+            owner = countly[group] = countly[group] || {};
+        }
+        if (typeof owner[name] !== "function") {
+            owner[name] = markPreInit(function () {
+                return preInitValueFunctions[path];
             });
         }
     });

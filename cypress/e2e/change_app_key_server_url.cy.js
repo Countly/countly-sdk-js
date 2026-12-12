@@ -15,6 +15,7 @@ const URL_B = "https://b.count.ly";
  */
 function initWith(sent, config, answer) {
     Countly.init(Object.assign({
+        manual_session_control: true,
         app_key: KEY_A,
         url: URL_A,
         device_id: "device",
@@ -126,11 +127,13 @@ describe("Changing the server URL and the app key, and the queue operations", ()
                 Countly.add_event({ key: "for_b" });
             });
             cy.window({ timeout: 8000 }).should(() => {
+                // the profile change goes out after the event recorded before it, and before the view end recorded after it
                 expect(queued(sent)).to.deep.equal([
                     URL_A + "/i app_key_a begin_session",
                     URL_A + "/i app_key_a events:view:first page",
+                    URL_A + "/i app_key_a events:for_a",
                     URL_A + "/i app_key_a user_details",
-                    URL_A + "/i app_key_a events:for_a,view_end:first page",
+                    URL_A + "/i app_key_a events:view_end:first page",
                     URL_A + "/i app_key_a end_session",
                     URL_A + "/i app_key_b begin_session",
                     URL_A + "/i app_key_b events:timed,for_b"
@@ -224,8 +227,10 @@ describe("Changing the server URL and the app key, and the queue operations", ()
                 Countly.flush_queues();
                 expect(Countly._internals.getLocalQueues()).to.deep.equal({ eventQ: [], requestQ: [] });
             });
+            cy.wait(1000);
             cy.fetch_local_request_queue(KEY_A).then((rq) => {
-                expect(rq).to.deep.equal([]);
+                // the pending profile change was kept, and the heartbeat saved it
+                expect(rq.map((r) => JSON.parse(r.user_details || "null"))).to.deep.equal([{ custom: { plan: "gold" } }]);
                 Countly.test_mode_rq(false);
                 Countly.end_event("timed");
                 Countly.add_event({ key: "after_the_flush" });
@@ -248,7 +253,7 @@ describe("Changing the server URL and the app key, and the queue operations", ()
             });
             hp.haltAndClearStorage(() => {
                 // without a tab store, as with storage "none", the sent request was taken off the front of the queue
-                Countly.init({ app_key: KEY_A, url: "https://slow.count.ly", device_id: "device", storage: "none", enable_orientation_tracking: false });
+                Countly.init({ manual_session_control: true, app_key: KEY_A, url: "https://slow.count.ly", device_id: "device", storage: "none", enable_orientation_tracking: false });
                 cy.wait(1200).then(() => {
                     Countly.add_event({ key: "first" });
                 });
@@ -338,7 +343,7 @@ describe("Changing the server URL and the app key, and the queue operations", ()
             req.reply({ delay: forA && params.get("method") ? 2000 : 0, statusCode: 200, body: body });
         });
         hp.haltAndClearStorage(() => {
-            Countly.init({ app_key: KEY_A, url: "https://slow.count.ly", device_id: "device", remote_config: true, enable_orientation_tracking: false });
+            Countly.init({ manual_session_control: true, app_key: KEY_A, url: "https://slow.count.ly", device_id: "device", remote_config: true, enable_orientation_tracking: false });
             cy.wait(500).then(() => {
                 Countly.change_app_key(KEY_B);
             });

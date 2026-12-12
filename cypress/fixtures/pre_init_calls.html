@@ -22,6 +22,7 @@
     setTimeout(function () {
       window.initAt = Date.now();
       Countly.init({
+        manual_session_control: true,
         app_key: "PRE_INIT_APP_KEY",
         url: "https://your.domain.count.ly",
         debug: true,
