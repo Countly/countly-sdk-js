@@ -281,8 +281,8 @@ user_details
 "countly-sdk-web".Countly.userData.push: function push(key: string, value: string | number): void;
 "countly-sdk-web".Countly.userData.push_unique: function push_unique(key: string, value: string | number): void;
 "countly-sdk-web".Countly.userData.save: function save(): void;
-"countly-sdk-web".Countly.userData.set: function set(key: string, value: string | number): void;
-"countly-sdk-web".Countly.userData.set_once: function set_once(key: string, value: string | number): void;
+"countly-sdk-web".Countly.userData.set: function set(key: string, value: string | number | boolean): void;
+"countly-sdk-web".Countly.userData.set_once: function set_once(key: string, value: string | number | boolean): void;
 "countly-sdk-web".Countly.userData.unset: function unset(key: string): void;
 "countly-sdk-web".Countly.userData: namespace
 "countly-sdk-web".Countly.user_details: function user_details(user: { name?: string; username?: string; email?: string; organization?: string; phone?: string; picture?: string; gender?: string; byear?: number; custom?: { [key: string]: any; }; }): void;
