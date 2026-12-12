@@ -123,6 +123,7 @@ class CountlyClass {
     #currentViewId;
     #previousViewId;
     #freshUTMTags;
+    #initialUTMTags;
     #sdkName;
     #sdkVersion;
     #shouldSendHC;
@@ -172,6 +173,9 @@ class CountlyClass {
     #limitPictureSize;
     #initialUserProperties = null;
     #storageWriteFailing = false;
+    #rcDownloadCallbacks = [];
+    #abVariants = {};
+    #abExperiments = {};
     #SCEnableContent;
     #SCEnableConsentRequired;
     #SCEnableRefreshContentZone;
@@ -326,6 +330,7 @@ class CountlyClass {
         this.#currentViewId = null; // this is the global variable for tracking the current view's ID. Used in view tracking. Becomes previous view ID at the end.
         this.#previousViewId = null; // this is the global variable for tracking the previous view's ID. Used in view tracking. First view has no previous view ID.
         this.#freshUTMTags = null;
+        this.#initialUTMTags = null;
         this.#shouldSendHC = false;
         this.#hcSent = false;
         this.#log.recordLogCode = (code) => this.#HealthCheck.recordLogCode(code);
@@ -475,7 +480,10 @@ class CountlyClass {
         }
         this.#initTimestamp = getMsTimestamp();
         if (isBrowser) {
-            add_event_listener(window, "pagehide", () => this.#HealthCheck.saveState(true));
+            add_event_listener(window, "pagehide", () => {
+                this.userData.save();
+                this.#HealthCheck.saveState(true);
+            });
             add_event_listener(document, "visibilitychange", () => {
                 if (document.visibilityState === "hidden") {
                     this.#HealthCheck.saveState(true);
@@ -483,6 +491,7 @@ class CountlyClass {
             });
         }
         this.#giveInitialConsents();
+        this.#saveInitialUTMTags();
         if (this.#contentZoneEnabledAtInit) {
             this.#enterContentZoneInternal();
             this.#initContentSent = true;
@@ -570,6 +579,29 @@ class CountlyClass {
             details.custom = custom;
         }
         this.user_details(details);
+        this.userData.save();
+    };
+
+    /**
+     * Records the UTM tags of the page address as user properties at the end of init, after the consent of the init
+     * options: the tags in the address get their values, and the other allowed tags are unset. Without the "users"
+     * consent the calls are ignored, as for the app's own calls
+     */
+    #saveInitialUTMTags = () => {
+        var utms = this.#initialUTMTags;
+        if (!utms) {
+            return;
+        }
+        this.#initialUTMTags = null;
+        for (var tag in this.utm) { // this.utm is a filter for allowed tags
+            if (utms[tag]) {
+                this.userData.set("utm_" + tag, utms[tag]);
+            }
+            else {
+                this.userData.unset("utm_" + tag);
+            }
+        }
+        this.userData.save();
     };
 
     /**
@@ -1844,19 +1876,15 @@ class CountlyClass {
             }
         }
 
-        // as we have assigned the device ID now we can save the tags
+        // the views use the tags from now on; #saveInitialUTMTags records them as user properties at the end of init
         if (hasUTM) {
             this.#freshUTMTags = {};
             for (var tag in this.utm) { // this.utm is a filter for allowed tags
                 if (utms[tag]) { // utms is the tags that were passed in the URL
-                    this.userData.set("utm_" + tag, utms[tag]);
                     this.#freshUTMTags[tag] = utms[tag];
                 }
-                else {
-                    this.userData.unset("utm_" + tag);
-                }
             }
-            this.userData.save();
+            this.#initialUTMTags = utms;
         }
 
         this.#initPushMessageListener();
@@ -2574,6 +2602,7 @@ class CountlyClass {
         this.#currentViewId = null;
         this.#previousViewId = null;
         this.#freshUTMTags = null;
+        this.#initialUTMTags = null;
         this.#generatedRequests = [];
         this.#HealthCheck.resetCounters();
         this.#hcSent = false;
@@ -2644,6 +2673,9 @@ class CountlyClass {
         this.#locationOffByApp = false;
         this.#ltGiven = false;
         this.#initialUserProperties = null;
+        this.#rcDownloadCallbacks = [];
+        this.#abVariants = {};
+        this.#abExperiments = {};
         this.ignore_bots = undefined;
         this.force_post = undefined;
         this.#requestCompressionEnabled = false;
@@ -2930,6 +2962,9 @@ class CountlyClass {
             else {
                 var wasOptedIn = this.#consents[feature].optin === true;
                 this.#consents[feature].optin = false;
+                if (wasOptedIn && feature === featureEnums.USERS && this.#SCEnableConsentRequired) {
+                    this.#dropPendingUserChanges("remove_consent, The users consent was removed");
+                }
                 // this is core feature
                 if (enforceConsentUpdate && wasOptedIn) {
                     this.#updateConsent();
@@ -2976,6 +3011,8 @@ class CountlyClass {
             return;
         }
         this.#log(logLevelEnums.INFO, "enable_offline_mode, Enabling offline mode");
+        // the pending profile changes, and the events recorded before them, stay with the device ID they were made for
+        this.userData.save();
         // clear consents
         this.remove_consent_internal(Countly.features, false);
         this.#offlineMode = true;
@@ -3253,6 +3290,10 @@ class CountlyClass {
             return;
         }
         this.#announceChange(newId, DeviceIdTypeInternalEnums.DEVELOPER_SUPPLIED);
+        if (merge) {
+            // the pending profile changes go out under the ID they were made for, before the merge request
+            this.userData.save();
+        }
         if (!merge) {
             // process async queue before sending events
             this.#processAsyncQueue();
@@ -3263,6 +3304,7 @@ class CountlyClass {
             // save the previous user's pending profile changes while the ID and consents are still theirs, and never give them to the next user
             this.userData.save(true);
             this.#customData = {};
+            this.#pendingStandard = {};
             // end current session
             if (this.#endSession(null, true)) {
                 this.#HealthCheck.recordUsage("sessions", "end:a");
@@ -4807,7 +4849,9 @@ class CountlyClass {
     };
 
     /**
-    * Provide information about user
+    * Provide information about user. The details wait with the other pending user property changes and go out with
+    * userData.save or the next automatic save: the heartbeat, an event, a session request, a device ID change, the
+    * user property cache limit or leaving the page
     * @param {Object} user - Countly {@link UserDetails} object
     * @param {string=} user.name - user's full name
     * @param {string=} user.username - user's username or nickname
@@ -4822,11 +4866,6 @@ class CountlyClass {
     user_details = (user) => {
         this.#log(logLevelEnums.INFO, "user_details, Trying to add user details: ", user);
         if (this.check_consent(featureEnums.USERS)) {
-            // process async queue before sending events
-            this.#processAsyncQueue();
-            // flush events to event queue to prevent a drill issue
-            this.#sendEventsForced();
-            this.#log(logLevelEnums.INFO, "user_details, flushed the event queue");
             for (var prop in user) {
                 if (prop !=="custom") {
                     if (!this.#isUserPropertyAllowed(prop)) {
@@ -4846,11 +4885,19 @@ class CountlyClass {
             user.byear = truncateSingleValue(user.byear, this.#SCLimitValueSize , "user_details", this.#log, "w202");
             user.custom = this.#filterUserCustomProperties(user.custom);
             user.custom = truncateObject(user.custom, this.#SCLimitKeyLength, this.#SCLimitValueSize , this.#SCLimitSegmentationValues, "user_details", this.#log);
-            var props = ["name", "username", "email", "organization", "phone", "picture", "gender", "byear", "custom"];
-            this.userData.save(); // ensure user data (and events) is saved before sending user details
-            var details = createNewObjectFromProperties(user, props);
-            this.#toRequestQueue({ user_details: JSON.stringify(details) });
-            this.#handleJourneyTrigger(contentTriggerKeys.USER_PROPERTIES, null, null, this.#sentUserProperties(details));
+            var props = ["name", "username", "email", "organization", "phone", "picture", "gender", "byear"];
+            for (var i = 0; i < props.length; i++) {
+                if (typeof user[props[i]] !== "undefined") {
+                    this.#pendingStandard[props[i]] = user[props[i]];
+                }
+            }
+            for (var customKey in user.custom) {
+                if (Object.prototype.hasOwnProperty.call(user.custom, customKey)) {
+                    this.#queueCustomValue(customKey, user.custom[customKey]);
+                }
+            }
+            this.#log(logLevelEnums.INFO, "user_details, The user details wait for userData.save or the next automatic save");
+            this.#saveFullUserPropertyCache();
         }
     };
 
@@ -4867,6 +4914,7 @@ class CountlyClass {
     *  - addToSet, creates an array property, if property does not exist, and adds unique value to array, only if it does not yet exist in array
     ************************* */
     #customData = {};
+    #pendingStandard = {};
     #change_custom_property = (key, value, mod) => {
         if (this.check_consent(featureEnums.USERS)) {
             if (!this.#isUserPropertyAllowed(key)) {
@@ -4878,28 +4926,118 @@ class CountlyClass {
                 return;
             }
             value = safeValue;
-            if (!this.#customData[key]) {
-                this.#customData[key] = {};
-            }
-            if (mod === "$push" || mod === "$pull" || mod === "$addToSet") {
-                if (!this.#customData[key][mod]) {
-                    this.#customData[key][mod] = [];
+            var pending = this.#customData[key];
+            if (typeof pending !== "undefined") {
+                if (this.#pendingModifier(pending) === mod && this.#combineModifier(pending, mod, value)) {
+                    return;
                 }
-                this.#customData[key][mod].push(value);
+                this.#log(logLevelEnums.DEBUG, "[userData] change_custom_property, [" + key + "] has a different pending change, saving the pending changes first");
+                this.userData.save();
             }
-            else {
-                this.#customData[key][mod] = value;
-            }
+            this.#customData[key] = {};
+            this.#customData[key][mod] = mod === "$push" || mod === "$pull" || mod === "$addToSet" ? [value] : value;
             this.#saveFullUserPropertyCache();
         }
     };
 
     /**
-     * Saves the pending changes of the user's custom properties once there are as many as the user property cache limit
-     * ("upcl") allows, without waiting for userData.save
+     * The modifier of a pending custom property change, such as "$inc", or null for a plain value
+     * @param {Varies} pending - the pending change of a key
+     * @returns {String|null} the modifier
+     */
+    #pendingModifier = (pending) => {
+        if (pending && typeof pending === "object" && !Array.isArray(pending)) {
+            var keys = Object.keys(pending);
+            if (keys.length === 1 && keys[0].charAt(0) === "$") {
+                return keys[0];
+            }
+        }
+        return null;
+    };
+
+    /**
+     * Combines a modifier with the pending change of the same modifier: increments add up, multiplications multiply,
+     * $max keeps the highest value and $min the lowest, $setOnce keeps the first value, and $push, $addToSet and $pull
+     * collect the values in call order
+     * @param {Object} pending - the pending change, changed in place
+     * @param {String} mod - the modifier
+     * @param {Varies} value - the new value
+     * @returns {Boolean} false when the values can not be combined, so the pending change is saved first
+     */
+    #combineModifier = (pending, mod, value) => {
+        var current = pending[mod];
+        if (mod === "$push" || mod === "$pull" || mod === "$addToSet") {
+            if (!Array.isArray(current)) {
+                return false;
+            }
+            current.push(value);
+            return true;
+        }
+        if (mod === "$setOnce") {
+            return true;
+        }
+        if (typeof current !== "number" || typeof value !== "number") {
+            return false;
+        }
+        if (mod === "$inc") {
+            pending[mod] = current + value;
+        }
+        else if (mod === "$mul") {
+            pending[mod] = current * value;
+        }
+        else if (mod === "$max") {
+            pending[mod] = Math.max(current, value);
+        }
+        else if (mod === "$min") {
+            pending[mod] = Math.min(current, value);
+        }
+        else {
+            return false;
+        }
+        return true;
+    };
+
+    /**
+     * Queues a value for a custom property, as userData.set does: it replaces a pending value of the key, and a pending
+     * modifier of the key is saved first, as the server takes one change per property in a request
+     * @param {String} key - the custom property
+     * @param {Varies} value - the value
+     */
+    #queueCustomValue = (key, value) => {
+        var pending = this.#customData[key];
+        if (typeof pending !== "undefined" && this.#pendingModifier(pending) !== null) {
+            this.userData.save();
+        }
+        this.#customData[key] = value;
+    };
+
+    /**
+     * Whether user details or custom property changes wait to be saved
+     * @returns {Boolean} true when there are pending changes
+     */
+    #hasPendingUserChanges = () => {
+        return Object.keys(this.#customData).length > 0 || Object.keys(this.#pendingStandard).length > 0;
+    };
+
+    /**
+     * Drops the pending user details and custom property changes without a request, as the "users" consent is missing
+     * @param {String} reason - the start of the log line
+     */
+    #dropPendingUserChanges = (reason) => {
+        if (!this.#hasPendingUserChanges()) {
+            return;
+        }
+        this.#log(logLevelEnums.INFO, reason + ", so the pending user property changes are dropped");
+        this.#customData = {};
+        this.#pendingStandard = {};
+    };
+
+    /**
+     * Saves the pending user details and custom property changes once there are as many as the user property cache
+     * limit ("upcl") allows, without waiting for userData.save
      */
     #saveFullUserPropertyCache = () => {
-        if (Object.keys(this.#customData).length >= this.#SCUserPropertyCacheLimit) {
+        if (Object.keys(this.#customData).length + Object.keys(this.#pendingStandard).length >= this.#SCUserPropertyCacheLimit) {
             this.#log(logLevelEnums.DEBUG, "[userData] The pending user property changes reached the cache limit (upcl) of [" + this.#SCUserPropertyCacheLimit + "], saving them");
             this.userData.save();
         }
@@ -4928,6 +5066,9 @@ class CountlyClass {
         * */
         set: (key, value) => {
             this.#log(logLevelEnums.INFO, "[userData] set, Setting user's custom property value: [" + value + "] under the key: [" + key + "]");
+            if (!this.check_consent(featureEnums.USERS)) {
+                return;
+            }
             var safeValue = makeJsonSafe(value, "userData set", this.#log);
             if (typeof safeValue === "undefined" && typeof value !== "undefined") {
                 return;
@@ -4939,7 +5080,7 @@ class CountlyClass {
                 this.#log(logLevelEnums.DEBUG, "[userData] set, User property filtered by behavior settings: [" + key + "]");
                 return;
             }
-            this.#customData[key] = value;
+            this.#queueCustomValue(key, value);
             this.#saveFullUserPropertyCache();
         },
         /**
@@ -4949,11 +5090,14 @@ class CountlyClass {
         * */
         unset: (key) => {
             this.#log(logLevelEnums.INFO, "[userData] unset, Resetting user's custom property with key: [" + key + "] ");
+            if (!this.check_consent(featureEnums.USERS)) {
+                return;
+            }
             if (!this.#isUserPropertyAllowed(key)) {
                 this.#log(logLevelEnums.DEBUG, "[userData] unset, User property filtered by behavior settings: [" + key + "]");
                 return;
             }
-            this.#customData[key] = "";
+            this.#queueCustomValue(key, "");
             this.#saveFullUserPropertyCache();
         },
         /**
@@ -5074,7 +5218,11 @@ class CountlyClass {
         * */
         save: (forEvents) => {
             this.#log(logLevelEnums.INFO, "[userData] save, Saving changes to user's custom property. forEvents:[" + forEvents + "]");
-            if (!this.check_consent(featureEnums.USERS) || Object.keys(this.#customData).length === 0) { 
+            if (!this.check_consent(featureEnums.USERS)) {
+                this.#dropPendingUserChanges("[userData] save, The users consent is not given");
+                return;
+            }
+            if (!this.#hasPendingUserChanges()) {
                 return;
             }
 
@@ -5088,19 +5236,23 @@ class CountlyClass {
                 finally {
                     this.#isProcessingAsyncFromUserDataSave = false;
                 }
-
-                // flush events to request queue
-                this.#sendEventsForced();
             }
+            // the events recorded before the profile changes go out before them
+            this.#sendEventsForced();
 
-            this.#customData = this.#filterUserCustomProperties(this.#customData);
-            if (Object.keys(this.#customData).length === 0) {
+            var custom = this.#filterUserCustomProperties(this.#customData);
+            var details = this.#pendingStandard;
+            this.#customData = {};
+            this.#pendingStandard = {};
+            if (Object.keys(custom).length) {
+                details.custom = custom;
+            }
+            if (Object.keys(details).length === 0) {
                 return;
             }
-            this.#log(logLevelEnums.INFO, "[userData] save, will send the following custom data to server: [" + JSON.stringify(this.#customData) + "]");
-            var sentProperties = this.#sentUserProperties({ custom: this.#customData });
-            this.#toRequestQueue({ user_details: JSON.stringify({ custom: this.#customData }) });
-            this.#customData = {};
+            this.#log(logLevelEnums.INFO, "[userData] save, will send the following user details to server: [" + JSON.stringify(details) + "]");
+            var sentProperties = this.#sentUserProperties(details);
+            this.#toRequestQueue({ user_details: JSON.stringify(details) });
             this.#handleJourneyTrigger(contentTriggerKeys.USER_PROPERTIES, null, null, sentProperties);
         }
     };
@@ -5334,28 +5486,23 @@ class CountlyClass {
         if (this.check_consent(featureEnums.SESSIONS)) {
             request.metrics = JSON.stringify(this.#getMetrics());
         }
+        var fullValueUpdate = !request.keys && !request.omit_keys;
         if (this.check_consent(featureEnums.REMOTE_CONFIG)) {
             if (!this.#SCNetwork) {
                 this.#log(logLevelEnums.WARNING, "fetch_remote_config_explicit, Networking is disabled by the SDK behavior settings");
-                if (providedCall) {
-                    providedCall(new Error("Networking is disabled by the SDK behavior settings"), this.#remoteConfigs);
-                }
+                this.#remoteConfigDone(providedCall, new Error("Networking is disabled by the SDK behavior settings"), "Error", fullValueUpdate, {});
                 return;
             }
             this.#prepareRequest(request);
             this.#makeNetworkRequest("fetch_remote_config_explicit", this.url + this.#readPath, request, (err, params, responseText) => {
                 if (err) {
-                    // error has been logged by the request function
-                    if (providedCall) {
-                        providedCall(new Error("Remote config could not be fetched"), this.#remoteConfigs);
-                    }
+                    // error has been logged by the request function; after a failure the third argument is the status code of an answer
+                    this.#remoteConfigDone(providedCall, new Error("Remote config could not be fetched"), this.#failureResult(responseText), fullValueUpdate, {});
                     return;
                 }
                 if (request.app_key !== this.app_key) {
                     this.#log(logLevelEnums.DEBUG, "fetch_remote_config_explicit, Ignoring the answer for a previous app key");
-                    if (providedCall) {
-                        providedCall(new Error("Remote config was fetched for a previous app key"), this.#remoteConfigs);
-                    }
+                    this.#remoteConfigDone(providedCall, new Error("Remote config was fetched for a previous app key"), "Error", fullValueUpdate, {});
                     return;
                 }
                 var parseError = false;
@@ -5377,20 +5524,143 @@ class CountlyClass {
                     this.#log(logLevelEnums.DEBUG, "fetch_remote_config_explicit, Had an issue while parsing the response: " + ex);
                     parseError = new Error("Remote config answer could not be read");
                 }
-                if (providedCall) {
-                    this.#log(logLevelEnums.INFO, "fetch_remote_config_explicit, Callback function is provided");
-                    providedCall(parseError || err, this.#remoteConfigs);
-                }
-                // JSON array can pass    
+                this.#remoteConfigDone(providedCall, parseError || err, parseError ? "Error" : "Success", fullValueUpdate, parseError ? {} : configs);
+                // JSON array can pass
             }, true);
         }
         else {
             this.#log(logLevelEnums.ERROR, "fetch_remote_config_explicit, Remote config requires explicit consent");
-            if (providedCall) {
-                providedCall(new Error("Remote config requires explicit consent"), this.#remoteConfigs);
-            }
+            this.#remoteConfigDone(providedCall, new Error("Remote config requires explicit consent"), "Error", fullValueUpdate, {});
         }
     }
+
+    /**
+     * The result that a failed direct request gives to the remote config and A/B testing callbacks: "Error" when the
+     * server answered with an error status, "NetworkIssue" when it could not be reached or did not answer in time
+     * @param {Varies} status - what the request function gives after the failure: the status code of an answer, "timeout" or nothing
+     * @returns {String} "Error" or "NetworkIssue"
+     */
+    #failureResult = (status) => {
+        return typeof status === "number" && status > 0 ? "Error" : "NetworkIssue";
+    };
+
+    /**
+     * Ends a remote config download. The callback of the call gets the error, if any, and all stored values. Then every
+     * callback registered with remoteConfig.registerDownloadCallback gets the result ("Success", "NetworkIssue" or
+     * "Error"), the error message or null, whether the download replaced all values, and the values the download
+     * returned, each as { value, isCurrentUsersData }
+     * @param {Function|undefined} providedCall - the callback of the call
+     * @param {Error|Boolean|null} error - the error, or a falsy value when the download worked
+     * @param {String} result - "Success", "NetworkIssue" or "Error"
+     * @param {Boolean} fullValueUpdate - true when the download replaced all values, false when it changed only some keys
+     * @param {Object} values - the values the download returned
+     */
+    #remoteConfigDone = (providedCall, error, result, fullValueUpdate, values) => {
+        if (providedCall) {
+            this.#log(logLevelEnums.INFO, "fetch_remote_config_explicit, Callback function is provided");
+            providedCall(error, this.#remoteConfigs);
+        }
+        var downloaded = {};
+        if (values && typeof values === "object" && !Array.isArray(values)) {
+            for (var key in values) {
+                if (Object.prototype.hasOwnProperty.call(values, key)) {
+                    downloaded[key] = { value: values[key], isCurrentUsersData: true };
+                }
+            }
+        }
+        var message = error ? error.message || String(error) : null;
+        var registered = this.#rcDownloadCallbacks.slice();
+        for (var i = 0; i < registered.length; i++) {
+            try {
+                registered[i](result, message, fullValueUpdate, downloaded);
+            }
+            catch (ex) {
+                this.#log(logLevelEnums.ERROR, "remoteConfig, A registered download callback threw: " + ex);
+            }
+        }
+    };
+
+    /**
+     * Whether the A/B testing calls are omitted now: in offline mode, while the device ID is temporary or unknown, or
+     * while the request queue still holds requests with the temporary ID
+     * @returns {Boolean} true when the calls are omitted
+     */
+    #abTestingBlocked = () => {
+        return this.#offlineMode || !this.device_id || this.device_id === "[CLY]_temp_id" || this.#requestQueue.some((request) => request && request.device_id === "[CLY]_temp_id");
+    };
+
+    /**
+     * Sends a direct A/B testing request and tells the callback the result: "Success", "NetworkIssue" when the server
+     * could not be reached, or "Error" with a message, also when the server answers with an error or the server's
+     * behavior settings turn networking off
+     * @param {String} method - the method of the request
+     * @param {Object|null} extra - more parameters of the request
+     * @param {Function} callback - gets the result and an error message, or null
+     * @param {Function} apply - takes the parsed answer and gives false when it can not be used
+     * @param {Boolean} toApi - true to send it to /i instead of /o/sdk
+     */
+    #abTestingRequest = (method, extra, callback, apply, toApi) => {
+        var done = (result, error) => {
+            if (typeof callback === "function") {
+                callback(result, error);
+            }
+        };
+        if (!this.check_consent(featureEnums.REMOTE_CONFIG)) {
+            this.#log(logLevelEnums.WARNING, "remoteConfig." + method + ", The remote-config consent is not given");
+            done("Error", "The remote-config consent is not given");
+            return;
+        }
+        if (this.#abTestingBlocked()) {
+            this.#log(logLevelEnums.WARNING, "remoteConfig." + method + ", The device ID is temporary or the SDK is in offline mode, the call is omitted");
+            done("Error", "The device ID is temporary or the SDK is in offline mode");
+            return;
+        }
+        if (!this.#SCNetwork) {
+            this.#log(logLevelEnums.WARNING, "remoteConfig." + method + ", Networking is disabled by the SDK behavior settings");
+            done("Error", "Networking is disabled by the SDK behavior settings");
+            return;
+        }
+        var request = { method: method };
+        for (var key in extra) {
+            request[key] = extra[key];
+        }
+        this.#prepareRequest(request);
+        this.#makeNetworkRequest(method, this.url + (toApi ? this.#apiPath : this.#readPath), request, (err, params, responseText, errorText) => {
+            if (err) {
+                // after a failure the third argument is the status code of an answer, and the fourth its text
+                if (this.#failureResult(responseText) === "NetworkIssue") {
+                    done("NetworkIssue", "The server could not be reached");
+                    return;
+                }
+                var reason = "The server answered with status " + responseText;
+                try {
+                    var failure = JSON.parse(errorText);
+                    if (failure && typeof failure.result === "string") {
+                        reason = failure.result;
+                    }
+                }
+                catch (ex) {
+                    this.#log(logLevelEnums.DEBUG, "remoteConfig." + method + ", The error answer is not JSON: " + ex);
+                }
+                this.#log(logLevelEnums.WARNING, "remoteConfig." + method + ", The server answered with status [" + responseText + "]: [" + errorText + "]");
+                done("Error", reason);
+                return;
+            }
+            var answer = null;
+            try {
+                answer = JSON.parse(responseText);
+            }
+            catch (ex) {
+                this.#log(logLevelEnums.DEBUG, "remoteConfig." + method + ", The answer is not JSON: " + ex);
+            }
+            if (!apply(answer)) {
+                this.#log(logLevelEnums.WARNING, "remoteConfig." + method + ", The server's answer could not be used: [" + responseText + "]");
+                done("Error", "The server's answer could not be used");
+                return;
+            }
+            done("Success", null);
+        }, true);
+    };
 
     /**
     * AB testing key provider, opts the user in for the selected keys
@@ -7480,6 +7750,177 @@ class CountlyClass {
         },
     };
 
+    remoteConfig = {
+        /**
+         * Removes the user from the A/B tests of the given keys, or from every A/B test without keys or with an empty
+         * list. Keys that are not non-empty strings are left out with a warning; when keys are given but none is valid,
+         * for example a string instead of a list, the call is ignored with a warning, so that the user does not leave
+         * every test by mistake. The request goes through the request queue. Needs the remote-config consent; omitted
+         * while the device ID is temporary
+         * @param {Array<string>=} keys - the remote config keys of the tests to leave
+         */
+        exitABTestsForKeys: (keys) => {
+            this.#log(logLevelEnums.INFO, "remoteConfig.exitABTestsForKeys, Leaving the A/B tests of the keys:[" + keys + "]");
+            if (!this.check_consent(featureEnums.REMOTE_CONFIG)) {
+                this.#log(logLevelEnums.WARNING, "remoteConfig.exitABTestsForKeys, The remote-config consent is not given");
+                return;
+            }
+            if (this.#abTestingBlocked()) {
+                this.#log(logLevelEnums.WARNING, "remoteConfig.exitABTestsForKeys, The device ID is temporary or the SDK is in offline mode, the call is omitted");
+                return;
+            }
+            var validKeys = [];
+            if (keys !== null && typeof keys !== "undefined") {
+                var givenKeys = Array.isArray(keys) ? keys : [keys];
+                validKeys = Array.isArray(keys) ? keys.filter((key) => typeof key === "string" && key.length > 0) : [];
+                if (validKeys.length < givenKeys.length) {
+                    this.#log(logLevelEnums.WARNING, "remoteConfig.exitABTestsForKeys, The keys must be a list of non-empty strings, leaving out the others");
+                    this.#HealthCheck.recordLogCode("w700");
+                }
+                if (givenKeys.length && !validKeys.length) {
+                    this.#log(logLevelEnums.WARNING, "remoteConfig.exitABTestsForKeys, No valid key is given, the call is ignored");
+                    return;
+                }
+            }
+            var request = { method: "ab_opt_out" };
+            if (validKeys.length) {
+                request.keys = JSON.stringify(validKeys);
+            }
+            this.#toRequestQueue(request);
+        },
+        /**
+         * Adds a callback that runs after every remote config download, with the result ("Success", "NetworkIssue" or
+         * "Error"), the error message or null, whether the download replaced all values, and the values the download
+         * returned, each as { value, isCurrentUsersData }
+         * @param {Function} callback - called with (requestResult, error, fullValueUpdate, downloadedValues)
+         */
+        registerDownloadCallback: (callback) => {
+            if (typeof callback !== "function") {
+                this.#log(logLevelEnums.WARNING, "remoteConfig.registerDownloadCallback, The callback must be a function");
+                this.#HealthCheck.recordLogCode("w700");
+                return;
+            }
+            if (this.#rcDownloadCallbacks.indexOf(callback) === -1) {
+                this.#rcDownloadCallbacks.push(callback);
+            }
+        },
+        /**
+         * Removes a callback added with registerDownloadCallback
+         * @param {Function} callback - the callback to remove
+         */
+        removeDownloadCallback: (callback) => {
+            var index = this.#rcDownloadCallbacks.indexOf(callback);
+            if (index !== -1) {
+                this.#rcDownloadCallbacks.splice(index, 1);
+            }
+        },
+        /**
+         * Deletes all stored remote config values
+         */
+        clearAll: () => {
+            this.#log(logLevelEnums.INFO, "remoteConfig.clearAll, Deleting the stored remote config values");
+            this.#remoteConfigs = {};
+            this.#storeIfInitApp("cly_remote_configs", this.#remoteConfigs);
+        },
+        /**
+         * Downloads the variants of all running A/B tests, which replace the stored ones. Sent right away, not through the
+         * request queue
+         * @param {Function=} callback - called with ("Success" | "NetworkIssue" | "Error", error message or null)
+         */
+        testingDownloadVariantInformation: (callback) => {
+            this.#abTestingRequest("ab_fetch_variants", null, callback, (answer) => {
+                if (!answer || typeof answer !== "object" || Array.isArray(answer)) {
+                    return false;
+                }
+                var variants = {};
+                for (var key in answer) {
+                    if (Array.isArray(answer[key])) {
+                        variants[key] = answer[key].map((variant) => variant && variant.name).filter((name) => typeof name === "string");
+                    }
+                }
+                this.#abVariants = variants;
+                return true;
+            });
+        },
+        /**
+         * Downloads information about all running A/B tests, including the user's variant in each, which replaces the
+         * stored information. Sent right away, not through the request queue
+         * @param {Function=} callback - called with ("Success" | "NetworkIssue" | "Error", error message or null)
+         */
+        testingDownloadExperimentInformation: (callback) => {
+            this.#abTestingRequest("ab_fetch_experiments", null, callback, (answer) => {
+                if (!Array.isArray(answer)) {
+                    return false;
+                }
+                var experiments = {};
+                answer.forEach((experiment) => {
+                    if (experiment && typeof experiment.id === "string") {
+                        experiments[experiment.id] = {
+                            experimentID: experiment.id,
+                            experimentName: experiment.name,
+                            experimentDescription: experiment.description,
+                            currentVariant: typeof experiment.currentVariant === "string" ? experiment.currentVariant : null,
+                            variants: experiment.variants && typeof experiment.variants === "object" ? experiment.variants : {}
+                        };
+                    }
+                });
+                this.#abExperiments = experiments;
+                return true;
+            });
+        },
+        /**
+         * Puts the user into a variant of the A/B test of a key, for testing. Sent right away to /i. On success the stored
+         * remote config values no longer match the variant, so they are deleted, and downloaded again when the
+         * remote_config init option downloads them by itself
+         * @param {string} key - the remote config key of the test
+         * @param {string} variant - the variant name
+         * @param {Function=} callback - called with ("Success" | "NetworkIssue" | "Error", error message or null)
+         */
+        testingEnrollIntoVariant: (key, variant, callback) => {
+            if (typeof key !== "string" || !key || typeof variant !== "string" || !variant) {
+                this.#log(logLevelEnums.WARNING, "remoteConfig.testingEnrollIntoVariant, The key and the variant must be non-empty strings");
+                this.#HealthCheck.recordLogCode("w700");
+                if (typeof callback === "function") {
+                    callback("Error", "The key and the variant must be non-empty strings");
+                }
+                return;
+            }
+            this.#abTestingRequest("ab_enroll_variant", { key: key, variant: variant }, callback, (answer) => {
+                if (!answer || answer.result !== "Success") {
+                    return false;
+                }
+                this.#remoteConfigs = {};
+                this.#storeIfInitApp("cly_remote_configs", this.#remoteConfigs);
+                if (this.remote_config) {
+                    this.fetch_remote_config(this.remote_config);
+                }
+                return true;
+            }, true);
+        },
+        /**
+         * The downloaded variants
+         * @returns {Object} the variant names by remote config key
+         */
+        testingGetAllVariants: () => {
+            return JSON.parse(JSON.stringify(this.#abVariants));
+        },
+        /**
+         * The downloaded variants of one remote config key
+         * @param {string} key - the remote config key
+         * @returns {Array<string>|null} the variant names, or null when none were downloaded for the key
+         */
+        testingGetVariantsForKey: (key) => {
+            return Object.prototype.hasOwnProperty.call(this.#abVariants, key) ? this.#abVariants[key].slice() : null;
+        },
+        /**
+         * The downloaded experiment information
+         * @returns {Object} the experiments by experiment ID
+         */
+        testingGetAllExperimentInfo: () => {
+            return JSON.parse(JSON.stringify(this.#abExperiments));
+        }
+    };
+
     /**
      * Keep the segmentation recorded with every content and feedback widget event, in place of the one kept before.
      * Values other than strings, numbers, booleans and lists of those are left out, as are the keys the server and
@@ -8661,6 +9102,11 @@ class CountlyClass {
 
         this.#HealthCheck.saveState(false);
 
+        // the heartbeat saves the pending profile changes, after the events recorded before them
+        if (this.#hasPendingUserChanges()) {
+            this.userData.save();
+        }
+
         // process event queue
         if (this.#eventQueue.length > 0 && !this.test_mode_eq) {
             if (this.#eventQueue.length <= this.#SCSizeEventBatch) {
@@ -9056,6 +9502,12 @@ class CountlyClass {
                         var contentMethod = req[arg].replace("content.", "");
                         if (typeof inst.content[contentMethod] === "function") {
                             inst.content[contentMethod].apply(inst, req.slice(arg + 1));
+                        }
+                    }
+                    else if (req[arg].indexOf("remoteConfig.") === 0) {
+                        var remoteConfigMethod = req[arg].replace("remoteConfig.", "");
+                        if (typeof inst.remoteConfig[remoteConfigMethod] === "function") {
+                            inst.remoteConfig[remoteConfigMethod].apply(inst, req.slice(arg + 1));
                         }
                     }
                     else if (req[arg].indexOf("feedback.") === 0) {
@@ -10935,6 +11387,7 @@ class CountlyClass {
     #listenForTabChanges = () => {
         add_event_listener(window, "onpagehide" in window ? "pagehide" : "unload", () => {
             this.#processScrollView();
+            this.userData.save();
             this.#handOver();
         });
         add_event_listener(window, "pageshow", (event) => {
