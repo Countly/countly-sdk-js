@@ -367,7 +367,9 @@ declare module "countly-sdk-web" {
      * Replaces the location values: a value that is not given clears the stored one, and a call with at least one value
      * turns location back on after disable_location_tracking. While a session runs, or no session can begin, the values
      * go in a request of their own right away; otherwise they go with the next begin_session. A value in a wrong form is
-     * not used, with a warning. Ignored while the server's behavior settings turn location tracking off.
+     * not used, with a warning. Ignored while the server's behavior settings turn location tracking off. Called before
+     * init, it runs after the automatic session began, so the first begin_session does not carry the values; the
+     * country_code, city, location and ip_address init options do.
      * @param {string | null} [country_code] - country of the user, a two-letter ISO 3166-1 code in upper case, for example "DE"
      * @param {string | null} [city] - city of the user, given together with its country
      * @param {string | null} [gps_coordinates] - latitude and longitude in decimal degrees, separated by a comma, for example "52.52,13.40"
@@ -379,6 +381,8 @@ declare module "countly-sdk-web" {
      * Turns location off until set_location is called with a value: clears the location values and sends a location erase
      * request (location=), unless the server's behavior settings keep location tracking on (lt). Applies whether or not the
      * location consent is given. Kept for this page only; the disable_location init option turns location off from init.
+     * Called before init, it runs after the automatic session began, and the server ignores a separate erase request for
+     * that session, so use the disable_location init option to keep the location out of the first begin_session.
      */
     function disable_location_tracking(): void;
 
@@ -420,8 +424,9 @@ declare module "countly-sdk-web" {
     /**
      * Adds HTTP headers to every request sent from now on, also to the requests that already wait in the queue, for example
      * to rotate a token. A header with the name of an earlier one, also one of the headers init option, replaces its value.
-     * A header with an invalid name, or a value that is not text on one line, is left out with a warning. Header values are
-     * never logged. Kept in memory only: on each page, call it again after init.
+     * A header with an invalid name, or a value that a browser does not send (not text on one line, or with a character
+     * above U+00FF), is left out with a warning. Header values are never logged. Kept in memory only: on each page, call
+     * it again after init.
      * @param {Record<string, string>} headers - header names and their text values
      */
     function add_custom_network_request_headers(headers: Record<string, string>): void;

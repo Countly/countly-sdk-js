@@ -198,6 +198,26 @@ describe("Location after init (set_location, disable_location_tracking)", () => 
         });
     });
 
+    it("counts w770 in the health check when city and country code are not given together", () => {
+        hp.haltAndClearStorage(() => {
+            var sent = [];
+            Countly.init({
+                manual_session_control: true,
+                app_key: hp.appKey,
+                url: "https://example.count.ly",
+                fake_request_handler: (req) => {
+                    sent.push(req.params);
+                    return { status: 200, responseText: "{\"result\":\"Success\"}" };
+                }
+            });
+            Countly.set_location(null, "Berlin");
+            cy.wait(1500).then(() => {
+                var check = sent.filter((p) => p.hc).map((p) => JSON.parse(p.hc))[0];
+                expect(check.lc).to.have.property("w770", 1);
+            });
+        });
+    });
+
     it("disable_location_tracking clears the values and sends a location erase request, and set_location with a value turns location back on", () => {
         hp.haltAndClearStorage(() => {
             initLogging([], { country_code: "DE", city: "Berlin" });
@@ -331,19 +351,22 @@ describe("Request headers after init (add_custom_network_request_headers)", () =
             cy.then(() => {
                 initSending(lines);
                 Countly.add_custom_network_request_headers({});
-                Countly.add_custom_network_request_headers({ "X-Token": "secret-value", "X-Number": 5, "X-Lines": "one\ntwo", "Bad Name": "value" });
+                Countly.add_custom_network_request_headers({ "X-Token": "secret-value", "X-Number": 5, "X-Lines": "one\ntwo", "X-Wide": "令牌", "Bad Name": "value" });
                 Countly.begin_session();
             });
             cy.wait(2500).then(() => {
                 expect(logged(lines, "warning", "add_custom_network_request_headers, The headers must be")).to.equal(true);
                 expect(logged(lines, "warning", "add_custom_network_request_headers, The value of header:[X-Number]")).to.equal(true);
                 expect(logged(lines, "warning", "add_custom_network_request_headers, The value of header:[X-Lines]")).to.equal(true);
+                expect(logged(lines, "warning", "add_custom_network_request_headers, The value of header:[X-Wide]")).to.equal(true);
                 expect(logged(lines, "warning", "add_custom_network_request_headers, The header name:[Bad Name]")).to.equal(true);
                 expect(lines.some((line) => line.indexOf("secret-value") !== -1)).to.equal(false);
                 var begin = sentWith(seen, "begin_session=1");
+                expect(begin, "the requests still go out").to.not.equal(undefined);
                 expect(begin.headers["x-token"]).to.equal("secret-value");
                 expect(begin.headers).to.not.have.property("x-number");
                 expect(begin.headers).to.not.have.property("x-lines");
+                expect(begin.headers).to.not.have.property("x-wide");
             });
         });
     });
