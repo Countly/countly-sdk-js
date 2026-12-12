@@ -371,11 +371,10 @@ describe("Sessions around a device ID change without merge", () => {
         });
     });
 
-    it("starts a session for the new ID when sessions are tracked automatically, also after the session was ended", () => {
+    it("starts a session for the new ID when sessions are tracked automatically", () => {
         hp.haltAndClearStorage(() => {
             initWithDeveloperId();
             Countly.track_sessions();
-            Countly.end_session();
             Countly.change_id("new ID", false);
             cy.wait(500).then(() => {
                 var begins = Countly._internals.getLocalQueues().requestQ.filter((r) => r.begin_session);

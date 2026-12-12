@@ -83,7 +83,8 @@ declare module "countly-sdk-web" {
       /**
        * Leaves the sessions to begin_session, session_duration and end_session instead of tracking them automatically
        * from init; track_sessions still turns automatic tracking on. While the sessions are automatic, those three calls
-       * are ignored with a warning. (default: false)
+       * are ignored with a warning, and the session begins at the end of init, before the calls made before init run.
+       * (default: false)
        */
       manual_session_control?: boolean;
       /** Milliseconds between the SDK's checks for what to send. (default: 500) */
@@ -470,20 +471,23 @@ declare module "countly-sdk-web" {
     function set_push_notification_listener(listener: ((event: PushNotificationEvent) => void) | null): void;
 
     /**
-     * Start session
+     * Start session. Ignored with a warning while the sessions are tracked automatically, which is the default; the
+     * manual_session_control init option leaves the sessions to this call, session_duration and end_session
      * @param {boolean} noHeartBeat - true if you don't want to use internal heartbeat to manage session
      * @param {boolean} force - force begin session request even if session cookie is enabled
      */
     function begin_session(noHeartBeat: boolean, force: boolean): void;
 
     /**
-     * Report session duration
+     * Report session duration. Ignored with a warning while the sessions are tracked automatically, which is the
+     * default; see manual_session_control
      * @param {number} sec - amount of seconds to report for current session
      */
     function session_duration(sec: number): void;
 
     /**
-     * End current session
+     * End current session. Ignored with a warning while the sessions are tracked automatically, which is the default;
+     * see manual_session_control. A device ID change without merge ends the automatic session, for example on logout
      * @param {number} sec - amount of seconds to report for current session, before ending it
      * @param {boolean} force - force end session request even if session cookie is enabled
      */
