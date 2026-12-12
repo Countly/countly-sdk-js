@@ -589,9 +589,9 @@ declare module "countly-sdk-web" {
       /**
        * Sets user's custom property value
        * @param {string} key - name of the property to attach to user
-       * @param {string|number} value - value to store under provided property
+       * @param {string|number|boolean} value - value to store under provided property
        */
-      function set(key: string, value: string | number): void;
+      function set(key: string, value: string | number | boolean): void;
 
       /**
        * Unset/deletes user's custom property
@@ -602,9 +602,9 @@ declare module "countly-sdk-web" {
       /**
        * Sets user's custom property value only if it was not set before
        * @param {string} key - name of the property to attach to user
-       * @param {string|number} value - value to store under provided property
+       * @param {string|number|boolean} value - value to store under provided property
        */
-      function set_once(key: string, value: string | number): void;
+      function set_once(key: string, value: string | number | boolean): void;
 
       /**
        * Increment value under the key of this user's custom properties by one

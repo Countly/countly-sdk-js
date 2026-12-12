@@ -36,6 +36,7 @@
 * Improved the health check log codes: a second `init` for the same app key (`w110`), each request dropped for its age (`w330`, now logged as a warning), a failing storage write (`e501`, once per run of failures), a stored queue that can not be read and is reset (`e503`), an error text cut to the stack trace limits (`w205`, now logged as a warning) and a page view call that automatic view tracking ignores (`w740`). The views that automatic view tracking starts are counted as `start:a`.
 
 * Mitigated an issue where the TypeScript definitions required the `merge` argument of `change_id`, which is optional.
+* Mitigated an issue where the TypeScript definitions of `userData.set` and `userData.set_once` refused a boolean value, which the SDK accepts and sends.
 * Mitigated an issue where health check counters restarted even when it was not delivered, and what was counted while it was on its way was lost when it was.
 * Mitigated an issue where a journey trigger event (`jte`) recorded while another request was on its way did not ask for content until the content zone timer, when the regular sending delivered the event first.
 * Mitigated an issue where, after `halt`, recording an event listed in the journey trigger events (`jte`) threw an error until the SDK was initialized again.
