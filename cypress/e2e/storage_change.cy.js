@@ -5,6 +5,7 @@ import { triggerStorageChange } from "../support/integration_helper";
 
 function initMain(val) {
     Countly.init({
+        manual_session_control: true,
         app_key: "TEST_APP_KEY",
         url: "https://your.domain.count.ly",
         device_id: 0, // provide number
@@ -47,6 +48,7 @@ describe("Multi tab storage change test", () => {
             id = Countly.get_device_id();
             expect(id).to.equal("12345678901234567890123456789012345678901234567890123456789012345678901234567890");
             Countly.user_details(userDetailObj);
+            Countly.userData.save();
             cy.fetch_local_request_queue().then((rq) => {
                 expect(rq.length).to.equal(1);
                 cy.check_user_details(rq[0], userDetailObj);
@@ -77,6 +79,7 @@ describe("Multi tab storage change test", () => {
     it("Check in multi instance scenarions device ID assigned correctly", () => {
         hp.haltAndClearStorage(() => {
             let firstIns = Countly.init({
+                manual_session_control: true,
                 app_key: "YOUR_APP_KEY1",
                 url: "https://your.domain.count.ly",
                 device_id: 0,
@@ -86,6 +89,7 @@ describe("Multi tab storage change test", () => {
                 storage: "localstorage"
             });
             let secondIns = Countly.init({
+                manual_session_control: true,
                 app_key: "YOUR_APP_KEY2",
                 url: "https://your.domain.count.ly",
                 device_id: -1,
@@ -110,12 +114,14 @@ describe("Multi tab storage change test", () => {
 
             // Check ID in request queue is set correctly for the correct instance
             firstIns.user_details(userDetailObj);
+            firstIns.userData.save();
             cy.fetch_local_request_queue("YOUR_APP_KEY1").then((rq) => {
                 expect(rq.length).to.equal(1);
                 cy.check_user_details(rq[0], userDetailObj, undefined, "YOUR_APP_KEY1");
                 expect(rq[0].device_id).to.equal("12345678901234567890123456789012345678901234567890123456789012345678901234567890");
             });
             secondIns.user_details(userDetailObj);
+            secondIns.userData.save();
             cy.fetch_local_request_queue("YOUR_APP_KEY2").then((rq) => {
                 expect(rq.length).to.equal(1);
                 cy.check_user_details(rq[0], userDetailObj, undefined, "YOUR_APP_KEY2");

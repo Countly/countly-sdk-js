@@ -4,6 +4,7 @@ var hp = require("../support/helper");
 
 function initMain() {
     Countly.init({
+        manual_session_control: true,
         app_key: "TEST_APP_KEY",
         url: "https://your.domain.count.ly",
         test_mode: true
@@ -38,6 +39,7 @@ describe("Crashes tests ", () => {
         hp.haltAndClearStorage(() => {
             var lines = [];
             Countly.init({
+                manual_session_control: true,
                 app_key: "TEST_APP_KEY",
                 url: "https://your.domain.count.ly",
                 test_mode: true,
@@ -180,6 +182,7 @@ describe("Crashes from errors given to the SDK", () => {
     it("Sends a crash as the crash filter changes it, and drops it when the filter returns nothing", () => {
         hp.haltAndClearStorage(() => {
             Countly.init({
+                manual_session_control: true,
                 app_key: "TEST_APP_KEY",
                 url: "https://your.domain.count.ly",
                 test_mode: true,

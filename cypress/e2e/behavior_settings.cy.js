@@ -4,6 +4,7 @@ var hp = require("../support/helper");
 
 function initWithBehavior(settings) {
     Countly.init({
+        manual_session_control: true,
         app_key: hp.appKey,
         url: "https://example.count.ly",
         debug: true,
@@ -81,6 +82,7 @@ describe("Behavior settings filters", () => {
     it("event and segmentation filters leave the content's own events alone", () => {
         hp.haltAndClearStorage(() => {
             Countly.init({
+                manual_session_control: true,
                 app_key: hp.appKey,
                 url: "https://your.domain.count.ly",
                 debug: true,
@@ -277,6 +279,7 @@ describe("Journey trigger behavior settings", () => {
             
             Countly.noHeartBeat = true;
             Countly.init({
+                manual_session_control: true,
                 app_key: hp.appKey,
                 url: "https://test.count.ly",
                 debug: true,
@@ -318,6 +321,7 @@ describe("Journey trigger behavior settings", () => {
             
             Countly.noHeartBeat = true;
             Countly.init({
+                manual_session_control: true,
                 app_key: hp.appKey,
                 url: "https://test.count.ly",
                 debug: true,
@@ -372,6 +376,7 @@ describe("Journey trigger behavior settings", () => {
             
             Countly.noHeartBeat = true;
             Countly.init({
+                manual_session_control: true,
                 app_key: hp.appKey,
                 url: "https://test.count.ly",
                 debug: true,
@@ -417,6 +422,7 @@ describe("Journey trigger behavior settings", () => {
             
             Countly.noHeartBeat = true;
             Countly.init({
+                manual_session_control: true,
                 app_key: hp.appKey,
                 url: "https://test.count.ly",
                 debug: true,
@@ -456,6 +462,7 @@ describe("Journey trigger behavior settings", () => {
             
             Countly.noHeartBeat = true;
             Countly.init({
+                manual_session_control: true,
                 app_key: hp.appKey,
                 url: "https://test.count.ly",
                 debug: true,
@@ -498,6 +505,7 @@ describe("Journey trigger behavior settings", () => {
             
             Countly.noHeartBeat = true;
             Countly.init({
+                manual_session_control: true,
                 app_key: hp.appKey,
                 url: "https://test.count.ly",
                 debug: true,
@@ -542,6 +550,7 @@ describe("Journey trigger behavior settings", () => {
             
             Countly.noHeartBeat = true;
             Countly.init({
+                manual_session_control: true,
                 app_key: hp.appKey,
                 url: "https://test.count.ly",
                 debug: true,
@@ -594,6 +603,7 @@ describe("Journey trigger behavior settings", () => {
             
             Countly.noHeartBeat = true;
             Countly.init({
+                manual_session_control: true,
                 app_key: hp.appKey,
                 url: "https://test.count.ly",
                 debug: true,
@@ -653,6 +663,7 @@ describe("Drop old request time (dort)", () => {
      */
     function initSending(sent, settings) {
         Countly.init({
+            manual_session_control: true,
             app_key: hp.appKey,
             url: "https://example.count.ly",
             device_id: "visitor",
@@ -700,6 +711,7 @@ describe("Drop old request time (dort)", () => {
 describe("Behavior settings values", () => {
     function initLogging(lines, options) {
         Countly.init(Object.assign({
+            manual_session_control: true,
             app_key: hp.appKey,
             url: "https://example.count.ly",
             test_mode: true,
@@ -714,6 +726,7 @@ describe("Behavior settings values", () => {
             initLogging(lines, { queue_size: 3, behavior_settings: { c: { rqs: 0, lkl: 0, scui: 2 } } });
             for (var step = 1; step <= 5; step++) {
                 Countly.user_details({ custom: { step: step } });
+                Countly.userData.save();
             }
             Countly.add_event({ key: "a_key_with_some_length", count: 1 });
             cy.wait(1000).then(() => {
@@ -740,6 +753,7 @@ describe("Behavior settings values", () => {
 describe("Automatic sessions, automatic crash reporting and the user property cache limit", () => {
     function initLogging(lines, options) {
         Countly.init(Object.assign({
+            manual_session_control: true,
             app_key: hp.appKey,
             url: "https://example.count.ly",
             test_mode: true,
@@ -764,7 +778,7 @@ describe("Automatic sessions, automatic crash reporting and the user property ca
         });
         cy.intercept("https://test.count.ly/i*", { statusCode: 200, body: { result: "Success" } });
         cy.then(() => {
-            Countly.init({ app_key: hp.appKey, url: "https://test.count.ly", test_mode: true, behavior_settings: settings });
+            Countly.init({ manual_session_control: true, app_key: hp.appKey, url: "https://test.count.ly", test_mode: true, behavior_settings: settings });
             Countly.track_sessions();
         });
     }
@@ -848,6 +862,8 @@ describe("Automatic sessions, automatic crash reporting and the user property ca
     it("upcl saves the pending user property changes once there are that many", () => {
         hp.haltAndClearStorage(() => {
             var lines = [];
+            // without the heartbeat, which saves pending changes too, only the cache limit saves them
+            Countly.noHeartBeat = true;
             initLogging(lines, { behavior_settings: { c: { upcl: 2 } } });
             Countly.userData.set("first", 1);
             cy.wait(1500).then(() => {
@@ -864,6 +880,7 @@ describe("Automatic sessions, automatic crash reporting and the user property ca
     it("upcl below 1 is ignored with a warning, and the default of 100 applies", () => {
         hp.haltAndClearStorage(() => {
             var lines = [];
+            Countly.noHeartBeat = true;
             initLogging(lines, { behavior_settings: { c: { upcl: 0 } } });
             Countly.userData.set("first", 1);
             Countly.userData.set("second", 2);

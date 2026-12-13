@@ -14,6 +14,7 @@ const limits = {
 
 function initMain() {
     Countly.init({
+        manual_session_control: true,
         app_key: "TEST_APP_KEY",
         url: "https://your.domain.count.ly",
         test_mode_eq: true,
@@ -84,6 +85,24 @@ const customProperties = {
     pull: ["gender", "III Fernando Valdez"]
 };
 
+/**
+ * The custom property requests that the customProperties changes make, merged into one request: a different modifier
+ * for a key with a pending one saves the pending changes first, so "byear" and "gender" go out in six requests
+ * @param {Array} rq - the request queue
+ * @returns {Object} the first request, with the custom properties of all of them
+ */
+function mergedCustomRequest(rq) {
+    expect(rq.length, "one request per different change of a key, in call order").to.equal(6);
+    var custom = {};
+    rq.forEach((req) => {
+        var part = JSON.parse(req.user_details).custom;
+        Object.keys(part).forEach((key) => {
+            custom[key] = part[key] && typeof part[key] === "object" ? Object.assign(custom[key] || {}, part[key]) : part[key];
+        });
+    });
+    return Object.assign({}, rq[0], { user_details: JSON.stringify({ custom: custom }) });
+}
+
 describe("Internal limit tests ", () => {
     it("Checks if custom event limits works", () => {
         hp.haltAndClearStorage(() => {
@@ -150,8 +169,7 @@ describe("Internal limit tests ", () => {
             Countly.userData.pull(customProperties.pull[0], customProperties.pull[1]); // remove value from array under property with key as name
             Countly.userData.save();
             cy.fetch_local_request_queue().then((rq) => {
-                expect(rq.length).to.equal(1);
-                cy.check_custom_properties_limit(rq[0], customProperties, limits);
+                cy.check_custom_properties_limit(mergedCustomRequest(rq), customProperties, limits);
             });
         });
     });
@@ -166,6 +184,7 @@ const userDetailJson = JSON.stringify(userDetail);
  */
 function initWithServerLimits() {
     Countly.init({
+        manual_session_control: true,
         app_key: "TEST_APP_KEY",
         url: "https://your.domain.count.ly",
         test_mode_eq: true,
@@ -233,8 +252,7 @@ describe("Internal limit tests with the limits from the SDK behavior settings", 
             Countly.userData.pull(customProperties.pull[0], customProperties.pull[1]);
             Countly.userData.save();
             cy.fetch_local_request_queue().then((rq) => {
-                expect(rq.length).to.equal(1);
-                cy.check_custom_properties_limit(rq[0], customProperties, limits);
+                cy.check_custom_properties_limit(mergedCustomRequest(rq), customProperties, limits);
             });
         });
     });
@@ -245,6 +263,7 @@ describe("Developer limits below 1", () => {
         hp.haltAndClearStorage(() => {
             var lines = [];
             Countly.init({
+                manual_session_control: true,
                 app_key: "TEST_APP_KEY",
                 url: "https://your.domain.count.ly",
                 test_mode_eq: true,

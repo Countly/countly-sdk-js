@@ -89,6 +89,7 @@ var hp = require("../support/helper");
 
 function initMain(deviceId, offline, searchQuery, clear) {
     Countly.init({
+        manual_session_control: true,
         app_key: hp.appKey,
         url: "https://d.count.ly",
         device_id: deviceId,
@@ -2058,7 +2059,7 @@ describe("Requests queued under a temporary device ID", () => {
         return Countly._internals.getLocalQueues().requestQ.filter((r) => r.events && r.events.indexOf("while_temporary") !== -1);
     }
     function initWithoutSending(deviceId, clear) {
-        Countly.init({ app_key: "TEST_APP_KEY", url: "https://d.count.ly", device_id: deviceId, clear_stored_id: clear, test_mode: true, debug: true, getSearchQuery: () => "" });
+        Countly.init({ manual_session_control: true, app_key: "TEST_APP_KEY", url: "https://d.count.ly", device_id: deviceId, clear_stored_id: clear, test_mode: true, debug: true, getSearchQuery: () => "" });
     }
 
     it("are sent with the device ID the SDK starts with", () => {

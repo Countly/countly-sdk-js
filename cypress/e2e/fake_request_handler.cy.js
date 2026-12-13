@@ -12,6 +12,7 @@ describe("Fake request handler", () => {
             var capturedRequests = [];
             
             Countly.init({
+                manual_session_control: true,
                 app_key: hp.appKey,
                 url: "https://test.count.ly",
                 debug: true,
@@ -47,6 +48,7 @@ describe("Fake request handler", () => {
             var requestCount = 0;
             
             Countly.init({
+                manual_session_control: true,
                 app_key: hp.appKey,
                 url: "https://test.count.ly",
                 debug: true,
@@ -71,6 +73,7 @@ describe("Fake request handler", () => {
             var capturedRequests = [];
             
             Countly.init({
+                manual_session_control: true,
                 app_key: hp.appKey,
                 url: "https://test.count.ly",
                 debug: true,
@@ -101,6 +104,7 @@ describe("Fake request handler", () => {
     it("returns default success when handler returns undefined", () => {
         hp.haltAndClearStorage(() => {
             Countly.init({
+                manual_session_control: true,
                 app_key: hp.appKey,
                 url: "https://test.count.ly",
                 debug: true,
@@ -124,6 +128,7 @@ describe("Fake request handler", () => {
             var capturedRequests = [];
             
             Countly.init({
+                manual_session_control: true,
                 app_key: hp.appKey,
                 url: "https://test.count.ly",
                 debug: true,
@@ -157,6 +162,7 @@ describe("Fake request handler", () => {
             });
             
             Countly.init({
+                manual_session_control: true,
                 app_key: hp.appKey,
                 url: "https://test.count.ly",
                 debug: true,
@@ -186,6 +192,7 @@ describe("Fake request handler", () => {
             var lastRequest = null;
             
             Countly.init({
+                manual_session_control: true,
                 app_key: hp.appKey,
                 url: "https://test.count.ly",
                 debug: true,

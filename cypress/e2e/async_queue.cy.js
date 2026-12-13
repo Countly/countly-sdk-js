@@ -4,6 +4,7 @@ var hp = require("../support/helper.js");
 
 function initMain(clear) {
     Countly.init({
+        manual_session_control: true,
         app_key: "TEST_APP_KEY",
         url: "https://your.domain.count.ly",
         debug: true,
@@ -163,8 +164,9 @@ describe("Test Countly.q related methods and processes", () => {
                 // Check that events are still in .q
                 expect(Countly.q.length).to.equal(4);
 
-                // Trigger processAsyncQueue by adding user details
+                // Trigger processAsyncQueue by saving user details
                 Countly.user_details({name: "test_user"});
+                Countly.userData.save();
 
                 // Check that the .q is empty
                 expect(Countly.q.length).to.equal(0);
@@ -331,6 +333,7 @@ describe("Test Countly.q related methods and processes", () => {
             var kept = Countly.q;
             kept.push(["add_event", event(1)]);
             Countly.init({
+                manual_session_control: true,
                 app_key: "TEST_APP_KEY",
                 url: "https://your.domain.count.ly",
                 fake_request_handler: (req) => {

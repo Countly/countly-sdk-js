@@ -5,6 +5,7 @@ var hp = require("../support/helper");
 
 function initMain() {
     Countly.init({
+        manual_session_control: true,
         app_key: "TEST_APP_KEY",
         url: "https://your.domain.count.ly",
         use_session_cookie: false,
@@ -31,7 +32,7 @@ describe("Time the page spends in the background", () => {
             Countly.track_sessions();
             hidePage();
             cy.wait(3000).then(() => {
-                Countly.end_session();
+                window.dispatchEvent(new Event("beforeunload"));
                 var ends = Countly._internals.getLocalQueues().requestQ.filter((r) => r.end_session);
                 expect(ends.length).to.equal(1);
                 expect(ends[0].session_duration).to.be.below(2);

@@ -70,6 +70,8 @@ describe("Calls made before init", () => {
 
     [
         { consent: "before", events: ["early", "after_init"], session: true },
+        { consent: "before-all", events: ["early", "after_init"], session: true },
+        { consent: "before-set", events: ["early", "after_init"], session: true },
         { consent: "right-after", events: ["early", "after_init"], session: true },
         { consent: "later", events: ["later"], session: true },
         { consent: "never", events: [], session: false }

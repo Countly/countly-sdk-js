@@ -23,7 +23,6 @@ Example on collecting user information from submitted forms
             url: COUNTLY_SERVER_KEY, //your server goes here
 			debug: true
 		});
-		Countly.begin_session();
 		//gather user information automatically
 		const form = document.getElementById('test_form');
 		Countly.collect_from_forms(form, true);

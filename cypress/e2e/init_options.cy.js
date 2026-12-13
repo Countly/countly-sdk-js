@@ -9,6 +9,7 @@ var hp = require("../support/helper");
  */
 function initLogging(lines, options) {
     Countly.init(Object.assign({
+        manual_session_control: true,
         app_key: hp.appKey,
         url: "https://example.count.ly",
         test_mode: true,
@@ -37,6 +38,7 @@ describe("Maximum request age (request_drop_age_hours)", () => {
 
     function initSending(sent, lines, options) {
         Countly.init(Object.assign({
+            manual_session_control: true,
             app_key: hp.appKey,
             url: "https://example.count.ly",
             device_id: "visitor",

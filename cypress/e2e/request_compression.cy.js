@@ -56,6 +56,7 @@ function serve(server, behavior) {
 
 function initWith(extra) {
     Countly.init(Object.assign({
+        manual_session_control: true,
         app_key: "TEST_APP_KEY",
         url: SERVER,
         device_id: "gzip-device",

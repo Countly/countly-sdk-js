@@ -4,6 +4,7 @@ var hp = require("../support/helper");
 
 function initMulti(appKey, searchQuery, utmStuff) {
     Countly.init({
+        manual_session_control: true,
         app_key: appKey,
         url: "https://your.domain.count.ly",
         test_mode: true,
@@ -15,7 +16,44 @@ function initMulti(appKey, searchQuery, utmStuff) {
     });
 }
 
+/**
+ * Starts the SDK with consent required and the given search query
+ * @param {Array|undefined} consents - the consents init option
+ */
+function initWithConsent(consents) {
+    Countly.init({
+        app_key: "TEST_APP_KEY",
+        url: "https://your.domain.count.ly",
+        test_mode: true,
+        test_mode_eq: true,
+        require_consent: true,
+        consents: consents,
+        getSearchQuery: function() {
+            return "?utm_source=hehe";
+        }
+    });
+}
+
 describe("UTM tests ", () => {
+    it("records the tags at init with the users consent of the consents init option", () => {
+        hp.haltAndClearStorage(() => {
+            initWithConsent(["users"]);
+            cy.fetch_local_request_queue().then((rq) => {
+                const details = rq.filter((req) => req.user_details);
+                expect(details).to.have.length(1);
+                hp.validateDefaultUtmTags(JSON.parse(details[0].user_details).custom, "hehe", "", "", "", "");
+            });
+        });
+    });
+    it("ignores the tags at init without the users consent", () => {
+        hp.haltAndClearStorage(() => {
+            initWithConsent(undefined);
+            Countly.add_consent("users");
+            cy.fetch_local_request_queue().then((rq) => {
+                expect(rq.filter((req) => req.user_details)).to.have.length(0);
+            });
+        });
+    });
     it("Checks if a single default utm tag works", () => {
         hp.haltAndClearStorage(() => {
             initMulti("TEST_APP_KEY", "?utm_source=hehe", undefined);

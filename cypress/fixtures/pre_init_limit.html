@@ -13,6 +13,7 @@
       window.logs = [];
       window.localStorage.clear();
       Countly.init({
+        manual_session_control: true,
         app_key: "PRE_INIT_LIMIT_APP_KEY",
         url: "https://your.domain.count.ly",
         test_mode: true,

@@ -4,6 +4,7 @@ var hp = require("../support/helper");
 
 function initWithUrl(url) {
     Countly.init({
+        manual_session_control: true,
         app_key: "TEST_APP_KEY",
         url: url,
         test_mode: true,
@@ -35,6 +36,7 @@ describe("Feedback widget URL values", () => {
     it("reach the widget page unchanged, whatever characters they hold", () => {
         hp.haltAndClearStorage(() => {
             Countly.init({
+                manual_session_control: true,
                 app_key: "TEST_APP_KEY",
                 url: "https://your.domain.count.ly",
                 device_id: "john+test@mail.com&x#y 100%",
@@ -54,6 +56,7 @@ describe("Feedback widget URL values", () => {
     it("reach the older rating widget page unchanged, whatever characters they hold", () => {
         hp.haltAndClearStorage(() => {
             Countly.init({
+                manual_session_control: true,
                 app_key: "TEST_APP_KEY",
                 url: "https://your.domain.count.ly",
                 device_id: "john+test@mail.com&x#y 100%",

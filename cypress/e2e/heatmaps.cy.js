@@ -192,7 +192,7 @@ describe("Browser heatmap tests, page hide and overlay", () => {
         const overlay = { token: "token_from_hash", purpose: "heatmap", url: "https://your.domain.count.ly", app_key: hp.appKey };
         hp.haltAndClearStorage(() => {
             window.location.hash = "#cly:" + JSON.stringify(overlay);
-            Countly.init({ app_key: hp.appKey, url: "https://your.domain.count.ly", test_mode: true });
+            Countly.init({ manual_session_control: true, app_key: hp.appKey, url: "https://your.domain.count.ly", test_mode: true });
             const storedToken = window.localStorage.getItem(hp.appKey + "/cly_old_token");
             history.replaceState(null, "", window.location.pathname + window.location.search);
             expect(storedToken).to.equal("token_from_hash");
