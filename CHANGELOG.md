@@ -54,6 +54,7 @@
 * Mitigated an issue where a server config update interval (`scui`) below 4 hours was raised to 4 hours.
 * Mitigated an issue where a `content_zone_timer_interval` below 15 was raised to 15 instead of being ignored with a warning.
 * Mitigated an issue where calling `track_sessions` more than once counted the visitor's inactivity more than once a minute, so the session time stopped counting early.
+* Mitigated an issue where an NPS, survey or rating result waited in the event queue for the next batch. Recording one now moves the event queue into a request right away, as a push action already did, so the server can stop offering an answered widget.
 * Mitigated an issue where pending user property changes saved together with a session request or an event went out before the events recorded before them.
 * Mitigated an issue where a limit option below 1, such as `max_key_length: 0`, was used as given. It is now ignored with a warning and the default applies.
 * Mitigated an issue where the event queue had no upper limit while its events were not sent: once it holds 1,000 events, they are moved into a request, also when `max_events` is higher. No event is dropped.

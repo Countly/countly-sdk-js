@@ -405,3 +405,46 @@ describe("Rating validation", () => {
         });
     });
 });
+
+describe("Feedback results go out right away", () => {
+    /**
+     * Starts the SDK without a heartbeat, so that only an immediate flush moves events into a request
+     */
+    function initWithoutHeartbeat() {
+        Countly.noHeartBeat = true;
+        Countly.init({ app_key: "TEST_APP_KEY", url: "https://your.domain.count.ly", test_mode: true });
+    }
+
+    function eventKeysInRequests() {
+        return hp.waitingQueues().requestQ.filter((r) => r.events).reduce((all, r) => all.concat(JSON.parse(r.events).map((e) => e.key)), []);
+    }
+
+    [
+        ["a rating", () => Countly.recordRatingWidgetWithID(ratingMaker("123", 4)), "[CLY]_star_rating"],
+        ["an NPS answer", () => Countly.reportFeedbackWidgetManually(CountlyFeedbackWidgetMaker("123", "nps"), CountlyWidgetData, widgetResponseMakerNpsRating(9)), "[CLY]_nps"],
+        ["a survey answer", () => Countly.reportFeedbackWidgetManually(CountlyFeedbackWidgetMaker("123", "survey"), CountlyWidgetData, widgetResponseMakerSurvey("a", "b", "c", "d")), "[CLY]_survey"]
+    ].forEach(([what, record, key]) => {
+        it("moves the event queue into a request right after " + what, () => {
+            hp.haltAndClearStorage(() => {
+                initWithoutHeartbeat();
+                Countly.add_event({ key: "recorded_before" });
+                record();
+                cy.wait(1500).then(() => {
+                    expect(eventKeysInRequests()).to.deep.equal(["recorded_before", key]);
+                    expect(hp.waitingQueues().eventQ).to.have.length(0);
+                });
+            });
+        });
+    });
+
+    it("keeps other events in the queue", () => {
+        hp.haltAndClearStorage(() => {
+            initWithoutHeartbeat();
+            Countly.add_event({ key: "ordinary" });
+            cy.wait(1500).then(() => {
+                expect(eventKeysInRequests()).to.deep.equal([]);
+                expect(hp.waitingQueues().eventQ.map((e) => e.key)).to.deep.equal(["ordinary"]);
+            });
+        });
+    });
+});
