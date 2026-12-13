@@ -1873,7 +1873,7 @@ class CountlyClass {
         }
 
         // Store the device ID and device ID type
-        this.#setValueInStorage("cly_id", this.device_id);
+        this.#setDeviceIdInStorage(this.device_id);
         this.#setValueInStorage("cly_id_type", this.#deviceIdType);
         if (this.device_id !== "[CLY]_temp_id") {
             this.#giveTemporaryIdRequestsToCurrentId();
@@ -3199,7 +3199,7 @@ class CountlyClass {
         if (device_id && this.device_id !== device_id) {
             this.device_id = device_id;
             this.#deviceIdType = DeviceIdTypeInternalEnums.DEVELOPER_SUPPLIED;
-            this.#setValueInStorage("cly_id", this.device_id);
+            this.#setDeviceIdInStorage(this.device_id);
             this.#setValueInStorage("cly_id_type", DeviceIdTypeInternalEnums.DEVELOPER_SUPPLIED);
             this.#log(logLevelEnums.INFO, "disable_offline_mode, Changing id to: " + this.device_id);
         }
@@ -3210,7 +3210,7 @@ class CountlyClass {
             }
             if (this.device_id !== this.#getValueFromStorage("cly_id")) {
                 this.#deviceIdType = DeviceIdTypeInternalEnums.SDK_GENERATED;
-                this.#setValueInStorage("cly_id", this.device_id);
+                this.#setDeviceIdInStorage(this.device_id);
                 this.#setValueInStorage("cly_id_type", DeviceIdTypeInternalEnums.SDK_GENERATED);
             }
         }
@@ -3507,7 +3507,7 @@ class CountlyClass {
         this.device_id = newId;
         this.device_id = this.device_id;
         this.#deviceIdType = DeviceIdTypeInternalEnums.DEVELOPER_SUPPLIED;
-        this.#setValueInStorage("cly_id", this.device_id);
+        this.#setDeviceIdInStorage(this.device_id);
         this.#setValueInStorage("cly_id_type", DeviceIdTypeInternalEnums.DEVELOPER_SUPPLIED);
         this.#log(logLevelEnums.INFO, "change_id, Changing ID from:[" + oldId + "] to [" + newId + "]");
         var mergeQueued = false;
@@ -11150,52 +11150,86 @@ class CountlyClass {
      *  @param {Boolean} useRawKey - if true, raw key will be used without any prefix
     */
     #setValueInStorage = (key, value, useLocalStorage, useRawKey) => {
-        // check if we should use storage options at all
-        if (this.storage === "none" || (typeof this.storage !== "object" && !isBrowser)) {
-            this.#log(logLevelEnums.DEBUG, "Storage is disabled. Value with key: " + key + " won't be stored");
+        if (this.#storageDisabled(key) || typeof value === "undefined" || value === null) {
             return;
         }
-
-        // apply namespace
-        if (!useRawKey) {
-            key = this.#storageAppKey + "/" + key;
-            if (this.namespace) {
-                key = stripTrailingSlash(this.namespace) + "/" + key;
-            }
-        }
-
+        var storageKey = useRawKey ? key : this.#storageKey(key);
+        var text;
         try {
-            if (typeof value !== "undefined" && value !== null) {
-                // the device ID is read back as it is stored, so it is stored without serialize
-                var stored = key.endsWith("cly_id") ? value : this.serialize(value);
-                // use dev provided storage if available
-                if (typeof this.storage === "object" && typeof this.storage.setItem === "function") {
-                    this.storage.setItem(key, stored);
-                    this.#storageWriteFailing = false;
-                    return;
-                }
-                
+            text = this.serialize(value);
+        }
+        catch (error) {
+            this.#storageWriteFailed(storageKey, error);
+            return;
+        }
+        this.#writeToStorage(storageKey, text, useLocalStorage);
+    }
+
+    /**
+     *  Stores the device ID as it is, without serialize, as the SDK reads it back without deserialize
+     *  @param {String} deviceId - the device ID
+     */
+    #setDeviceIdInStorage = (deviceId) => {
+        if (this.#storageDisabled("cly_id") || typeof deviceId === "undefined" || deviceId === null) {
+            return;
+        }
+        this.#writeToStorage(this.#storageKey("cly_id"), deviceId);
+    }
+
+    /**
+     *  Whether storage is turned off: with storage "none", or outside a page without a storage object of the developer's
+     *  @param {String} key - storage key, for the log
+     *  @returns {Boolean} true when nothing is stored
+     */
+    #storageDisabled = (key) => {
+        if (this.storage === "none" || (typeof this.storage !== "object" && !isBrowser)) {
+            this.#log(logLevelEnums.DEBUG, "Storage is disabled. Value with key: " + key + " won't be stored");
+            return true;
+        }
+        return false;
+    }
+
+    /**
+     *  Writes text to the storage object of the developer, to localStorage or to a cookie
+     *  @param {String} key - the full storage key
+     *  @param {String} text - what to store
+     *  @param {Boolean} [useLocalStorage] - if false, will fallback to storing as cookies
+     */
+    #writeToStorage = (key, text, useLocalStorage) => {
+        try {
+            if (typeof this.storage === "object" && typeof this.storage.setItem === "function") {
+                this.storage.setItem(key, text);
+            }
+            else {
                 // developer set values takes priority
                 if (useLocalStorage === undefined) {
                     useLocalStorage = this.#lsSupport;
                 }
-                
-                // Set the store
                 if (useLocalStorage) { // Native support
-                    localStorage.setItem(key, stored);
+                    localStorage.setItem(key, text);
                 }
                 else if (this.storage !== "localstorage") { // Use Cookie
-                    this.#createCookie(key, stored, 30);
+                    this.#createCookie(key, text, 30);
                 }
-                this.#storageWriteFailing = false;
             }
-        } catch (error) {
-            // counted once for a run of failed writes: each heartbeat writes again and would count the same failure
-            if (!this.#storageWriteFailing) {
-                this.#storageWriteFailing = true;
-                this.#log(logLevelEnums.ERROR, "storage, Storing [" + key + "] failed, the SDK keeps working in memory: " + error);
-                this.#HealthCheck.recordLogCode("e501");
-            }
+            this.#storageWriteFailing = false;
+        }
+        catch (error) {
+            this.#storageWriteFailed(key, error);
+        }
+    }
+
+    /**
+     *  Logs and counts a failed storage write
+     *  @param {String} key - the full storage key
+     *  @param {*} error - why the write failed
+     */
+    #storageWriteFailed = (key, error) => {
+        // counted once for a run of failed writes: each heartbeat writes again and would count the same failure
+        if (!this.#storageWriteFailing) {
+            this.#storageWriteFailing = true;
+            this.#log(logLevelEnums.ERROR, "storage, Storing [" + key + "] failed, the SDK keeps working in memory: " + error);
+            this.#HealthCheck.recordLogCode("e501");
         }
     }
 
@@ -11250,7 +11284,7 @@ class CountlyClass {
     #migrate = () => {
         if (this.#getValueFromStorage(this.namespace + "cly_id", false, true)) {
             // old data exists, we should migrate it
-            this.#setValueInStorage("cly_id", this.#getValueFromStorage(this.namespace + "cly_id", false, true));
+            this.#setDeviceIdInStorage(this.#getValueFromStorage(this.namespace + "cly_id", false, true));
             this.#setValueInStorage("cly_id_type", this.#getValueFromStorage(this.namespace + "cly_id_type", false, true));
             this.#setValueInStorage("cly_event", this.#getValueFromStorage(this.namespace + "cly_event", false, true));
             this.#setValueInStorage("cly_session", this.#getValueFromStorage(this.namespace + "cly_session", false, true));
