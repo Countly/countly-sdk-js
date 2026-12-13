@@ -13,6 +13,13 @@ Countly.start_event('checkout');
 Countly.track_pageview('/home', ['^/admin'], { source: 'test' });
 Countly.user_details({ name: 'Jane', custom: { tier: 'gold' } });
 Countly.userData.set('plan', 'pro');
+Countly.userData.set('signed_in', true);
+Countly.userData.set_once('first_visit', false);
+Countly.userData.push('flags', true);
+Countly.userData.push_unique('flags', false);
+Countly.userData.pull('flags', true);
+// @ts-expect-error a custom property value is a string, number or boolean
+Countly.userData.set('profile', { tier: 'gold' });
 Countly.userData.increment('visits');
 Countly.userData.save();
 Countly.add_consent(['sessions', 'events']);
