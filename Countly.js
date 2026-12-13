@@ -56,7 +56,7 @@ Countly.init = function (conf) {
  * applies to every call it made before init. Countly.q stays the same array, as a tag that pushes to it may keep it.
  */
 function runQueuedConsentCalls() {
-    var consentCalls = ["group_features", "add_consent", "remove_consent"];
+    var consentCalls = ["group_features", "add_consent", "remove_consent", "set_consent", "add_all_consents", "remove_all_consents"];
     var others = [];
     Countly.q.splice(0, Countly.q.length).forEach(function (call) {
         var name = typeof call === "function" ? call.clyName : Array.isArray(call) && call[0];

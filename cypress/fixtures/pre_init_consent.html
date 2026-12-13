@@ -1,4 +1,5 @@
 <!-- Used in pre-init tests: calls made before init on a page that requires consent. ?consent=before gives it before init,
+     ?consent=before-all with add_all_consents and ?consent=before-set with set_consent before init,
      ?consent=init in the consents init option, ?consent=init-all with give_all_consents, ?consent=right-after right after
      init, ?consent=later a second after init, ?consent=never not at all. ?required=0 does not require consent -->
 <html>
@@ -25,6 +26,12 @@
     window.localStorage.clear();
     if (consent === "before") {
       Countly.add_consent(["sessions", "events"]);
+    }
+    if (consent === "before-all") {
+      Countly.add_all_consents();
+    }
+    if (consent === "before-set") {
+      Countly.set_consent(["sessions", "events"], true);
     }
     Countly.track_sessions();
     Countly.add_event({ key: "early", count: 1 });
