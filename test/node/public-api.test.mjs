@@ -27,6 +27,7 @@ const NOT_QUEUED = [
     "init",
     // a queued call cannot give back what these return
     "check_consent", "check_any_consent", "get_device_id", "get_device_id_type", "get_remote_config", "sdk_name", "sdk_version", "cancel_event",
+    "remoteConfig.testingGetAllVariants", "remoteConfig.testingGetVariantsForKey", "remoteConfig.testingGetAllExperimentInfo",
     // functions the SDK calls, which a site sets rather than calls
     "getViewName", "getViewUrl", "getSearchQuery"
 ].concat(DEPRECATED, INTERNAL);
