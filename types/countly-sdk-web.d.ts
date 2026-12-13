@@ -9,16 +9,23 @@ declare module "countly-sdk-web" {
       /** Address of your Countly server, such as "https://example.count.ly". */
       url: string;
 
-      /** Your own ID for this device or user. Without it, the SDK makes one and keeps it. */
-      device_id?: string;
+      /**
+       * Your own ID for this device or user. Without it, the SDK makes one and keeps it. A device ID kept from an earlier
+       * visit wins over it unless clear_stored_id is set, and so does one in the page address (cly_device_id). A number is
+       * used as text, and null is the same as no value.
+       */
+      device_id?: string | number | null;
       /** Forgets the device ID kept from an earlier visit, so the one given here, or a new one, is used. (default: false) */
       clear_stored_id?: boolean;
-      /** Starts without a device ID: requests wait until disable_offline_mode gives one. (default: false) */
+      /**
+       * Starts without a device ID: requests wait until disable_offline_mode gives one. Ignored when a device ID kept from
+       * an earlier visit, one in the page address or device_id is used. (default: false)
+       */
       offline_mode?: boolean;
       /** Version of your app. (default: "0.0") */
       app_version?: string;
       /** Device details to send instead of the ones the SDK detects, such as _os or _app_version. (default: {}) */
-      metrics?: Record<string, string>;
+      metrics?: Record<string, string | number>;
       /** Country of the visitor, as a two-letter code. */
       country_code?: string | null;
       /** City of the visitor. */
@@ -124,10 +131,14 @@ declare module "countly-sdk-web" {
       storage?: "default" | "localstorage" | "cookie" | "none" | { getItem(key: string): unknown; setItem(key: string, value: unknown): void; removeItem(key: string): void };
       /** Prefix of the keys the SDK stores, so that several setups on one site keep their data apart. (default: "") */
       namespace?: string;
-      /** Turns a value the SDK stores into text. (default: JSON.stringify) */
+      /** Turns a value the SDK stores into text. (default: JSON.stringify for objects, other values as they are) */
       serialize?: (value: unknown) => string;
-      /** Turns stored text back into a value. (default: JSON.parse) */
-      deserialize?: (text: string) => unknown;
+      /**
+       * Turns a stored value back into the value the SDK stored: usually the text serialize made, null when nothing is
+       * stored under the key, or what a custom storage object gives back. (default: JSON.parse, which keeps a value it
+       * cannot parse as it is)
+       */
+      deserialize?: (stored: unknown) => unknown;
 
       /** The longest an event key, segmentation key or other name can be; longer ones are cut. (default: 128) */
       max_key_length?: number;
@@ -162,13 +173,16 @@ declare module "countly-sdk-web" {
       /** Gives the address views and heatmaps tell the page by. (default: the page path) */
       getViewUrl?: () => string;
       /** Gives the search query of the page, which is not recorded with the view. (default: the page's query string) */
-      getSearchQuery?: () => string;
+      getSearchQuery?: () => string | undefined;
       /** Adds the site's domain to every view, to tell sites apart in one app. (default: true) */
       track_domains?: boolean;
       /** Records the orientation of the device and its changes. (default: true) */
       enable_orientation_tracking?: boolean;
-      /** Which UTM tags of the address the visitor arrived with the SDK records. (default: all of them) */
-      utm?: { source?: boolean; medium?: boolean; campaign?: boolean; term?: boolean; content?: boolean };
+      /**
+       * Which UTM tags of the address the visitor arrived with the SDK records; another key adds a tag of your own, as
+       * utm_<key> in the address. (default: source, medium, campaign, term and content)
+       */
+      utm?: { source?: boolean; medium?: boolean; campaign?: boolean; term?: boolean; content?: boolean; [tag: string]: boolean | undefined };
       /** Other Countly addresses this site may show heatmaps from; the server's is always allowed. (default: []) */
       heatmap_whitelist?: string[];
 
@@ -183,10 +197,10 @@ declare module "countly-sdk-web" {
       content_whitelist?: string[];
       /** Seconds between a content zone's checks for new content, a whole number of at least 15; other values are ignored with a warning. (default: 30) */
       content_zone_timer_interval?: number;
-      /** Theme of the content the SDK shows. (default: the page's theme) */
-      content_theme?: "light" | "dark" | null;
-      /** Segmentation sent with every content request. */
-      global_content_segmentation?: Record<string, unknown> | null;
+      /** Theme of the content the SDK shows, or false for no theme at all. (default: the page's theme) */
+      content_theme?: "light" | "dark" | false | null;
+      /** Segmentation recorded with every content and feedback widget event, as content.setGlobalContentSegmentation sets it. */
+      global_content_segmentation?: { [key: string]: string | number | boolean | Array<string | number | boolean> } | null;
       /**
        * Stops the SDK from asking for the content triggers (jt) of the server's journeys, and ignores them; the journey
        * trigger events (jte) then apply. (default: false)
@@ -196,9 +210,15 @@ declare module "countly-sdk-web" {
       /** Changes a crash report before it is recorded; returning nothing drops it. */
       crash_filter_callback?: ((crash: Record<string, unknown>) => Record<string, unknown> | null | undefined) | null;
 
-      /** Behavior settings to use until the server's arrive. (default: {}) */
-      behavior_settings?: Record<string, unknown>;
-      /** Uses the behavior settings given here and does not fetch the server's. (default: false) */
+      /**
+       * Behavior settings to use until the server's arrive, in the form the server sends them, with the settings in c.
+       * Used only while no settings from an earlier visit are stored. (default: {})
+       */
+      behavior_settings?: { v?: number; t?: number; c?: Record<string, unknown>; jt?: unknown };
+      /**
+       * Uses the behavior settings given here and does not fetch the server's. Settings stored on an earlier visit still
+       * win over behavior_settings. (default: false)
+       */
       disable_sdk_behavior_settings_updates?: boolean;
       /** Sends no health check to the server. (default: false) */
       disable_health_check?: boolean;
@@ -224,8 +244,8 @@ declare module "countly-sdk-web" {
       /** Called with a PushNotificationEvent when a notification is received, clicked or closed. Same as set_push_notification_listener. */
       push_notification_listener?: ((event: PushNotificationEvent) => void) | null;
 
-      /** Functions the SDK calls once init is done. (default: []) */
-      onload?: (() => void)[];
+      /** Functions the SDK calls with the new instance during init, before the calls made before init run. (default: []) */
+      onload?: ((countly: CountlyInstance) => void)[];
       /** Name the SDK reports, for an SDK built on this one. */
       sdk_name?: string;
       /** Version the SDK reports, for an SDK built on this one. */
@@ -244,10 +264,15 @@ declare module "countly-sdk-web" {
     /**
      * Initializes the SDK and exposes it to the window object. In a page or a web worker, the calls made before it wait
      * and run once it is done.
-     * @param {InitConfig} config - the options; only app_key and url are required. For more about them, see
+     * @param {InitConfig} [config] - the options; only app_key and url are required. For more about them, see
      * https://support.count.ly/hc/en-us/articles/360037441932-Web-analytics-JavaScript#h_01HABTQ439HZN7Y6A6F07Y6G0K
+     * @returns {CountlyInstance|undefined} the instance of the app key, also when an earlier init made it; undefined
+     * while loadAPMScriptsAsync makes init wait for the APM scripts
      */
-    function init(config: InitConfig): void;
+    function init(config?: InitConfig): CountlyInstance | undefined;
+
+    /** An initialized instance of the SDK, as init returns it and Countly.i keeps it by app key. */
+    type CountlyInstance = Omit<typeof Countly, "init" | "q" | "features" | "i" | "loadAPMScriptsAsync" | "customSourceBoomerang" | "customSourceCountlyBoomerang">;
 
     /**
      * Modify feature groups for consent management. Allows you to group multiple features under one feature group
@@ -268,7 +293,7 @@ declare module "countly-sdk-web" {
 
     /**
      * Check if consent is given for specific feature (either core feature of from custom feature group)
-     * @param {string} feature - name of the feature, possible values, "sessions","events","views","scrolls","clicks","forms","crashes","attribution","users" or custom provided through {@link Countly.group_features}
+     * @param {string} feature - name of the feature: "sessions", "events", "views", "scrolls", "clicks", "forms", "crashes", "attribution", "users", "star-rating", "location", "apm", "feedback", "remote-config", "push" or "content", or a group made with {@link Countly.group_features}
      * @returns {Boolean} true if consent was given for the feature or false if it was not
      */
     function check_consent(feature: string): boolean;
@@ -304,17 +329,34 @@ declare module "countly-sdk-web" {
      */
     let q: any[];
 
+    /** The features consent can be given for, in alphabetical order. */
+    const features: string[];
+
+    /** The initialized instances by app key, undefined until the first init; the SDK has started once it is set. */
+    let i: { [appKey: string]: CountlyInstance } | undefined;
+
+    /** Set it to true before init to load the APM scripts first: init then waits for them and returns undefined. */
+    let loadAPMScriptsAsync: boolean | undefined;
+
+    /** With loadAPMScriptsAsync: the address to load the boomerang script from, instead of the Countly CDN. */
+    let customSourceBoomerang: string | undefined;
+
+    /** With loadAPMScriptsAsync: the address to load Countly's boomerang plugin from, instead of the Countly CDN. */
+    let customSourceCountlyBoomerang: string | undefined;
+
     /**
      * Checks and return the current device id type
-     * @returns {DeviceIdType|number} a number that indicates the device id type (or -1 if not set)
+     * @returns {DeviceIdType|number|undefined} a number that indicates the device id type, -1 when the type is not
+     * known, or undefined before init
      */
-    function get_device_id_type(): DeviceIdType;
+    function get_device_id_type(): DeviceIdType | -1 | undefined;
 
     /**
      * Gives the current device id (of the CountlyClass instance)
-     * @returns {string} device id
+     * @returns {string|undefined} device id; undefined before init, after an init that found no app key, and for a
+     * visitor the SDK does not record, such as a bot or an opted-out visitor
      */
-    function get_device_id(): string;
+    function get_device_id(): string | undefined;
 
     /**
      * Returns the SDK version string currently in use
@@ -387,23 +429,27 @@ declare module "countly-sdk-web" {
     function disable_location_tracking(): void;
 
     /**
-     * Enable offline mode, which disables data tracking and temporarily changes the device ID.
+     * Enable offline mode: the SDK keeps recording, but holds the requests under a temporary device ID until
+     * disable_offline_mode gives them a device ID.
      */
     function enable_offline_mode(): void;
 
     /**
-     * Disable offline mode, re-enabling data tracking and potentially changing the device ID.
-     * @param {string} [device_id] - Optional new device ID to use when disabling offline mode. If not provided, a new ID will be generated.
+     * Disable offline mode: the held requests get the device ID and are sent.
+     * @param {string} [device_id] - Optional new device ID to use when disabling offline mode. If not provided, the stored
+     * device ID is used, or a new one is generated when none is stored.
      */
     function disable_offline_mode(device_id?: string): void;
 
     /**
      * Opts in user for tracking, if complies with other user ignore rules like bot useragent and prefetch settings
+     * @deprecated use the consent functions, such as add_consent, instead
      */
     function opt_in(): void;
 
     /**
      * Opts out user of any metric tracking, and takes Countly's push subscription off the browser
+     * @deprecated use the consent functions, such as remove_consent, instead
      */
     function opt_out(): void;
 
@@ -529,10 +575,10 @@ declare module "countly-sdk-web" {
     /**
      * Start session. Ignored with a warning while the sessions are tracked automatically, which is the default; the
      * manual_session_control init option leaves the sessions to this call, session_duration and end_session
-     * @param {boolean} noHeartBeat - true if you don't want to use internal heartbeat to manage session
-     * @param {boolean} force - force begin session request even if session cookie is enabled
+     * @param {boolean} [noHeartBeat] - true if you don't want to use internal heartbeat to manage session
+     * @param {boolean} [force] - force begin session request even if session cookie is enabled
      */
-    function begin_session(noHeartBeat: boolean, force: boolean): void;
+    function begin_session(noHeartBeat?: boolean, force?: boolean): void;
 
     /**
      * Report session duration. Ignored with a warning while the sessions are tracked automatically, which is the
@@ -544,10 +590,11 @@ declare module "countly-sdk-web" {
     /**
      * End current session. Ignored with a warning while the sessions are tracked automatically, which is the default;
      * see manual_session_control. A device ID change without merge ends the automatic session, for example on logout
-     * @param {number} sec - amount of seconds to report for current session, before ending it
-     * @param {boolean} force - force end session request even if session cookie is enabled
+     * @param {number|null} [sec] - amount of seconds to report for current session, before ending it; by default the
+     * seconds since the last session update
+     * @param {boolean} [force] - force end session request even if session cookie is enabled
      */
-    function end_session(sec: number, force: boolean): void;
+    function end_session(sec?: number | null, force?: boolean): void;
 
     /**
      * USING set_id INSTEAD IS RECOMMENDED
@@ -711,23 +758,23 @@ declare module "countly-sdk-web" {
       /**
        * Add value to array under the key of this user's custom properties. If property is not an array, it will be converted to array
        * @param {string} key - name of the property to attach to user
-       * @param {string|number} value - value which to add to array
+       * @param {string|number|boolean} value - value which to add to array
        */
-      function push(key: string, value: string | number): void;
+      function push(key: string, value: string | number | boolean): void;
 
       /**
        * Add value to array under the key of this user's custom properties, storing only unique values. If property is not an array, it will be converted to array
        * @param {string} key - name of the property to attach to user
-       * @param {string|number} value - value which to add to array
+       * @param {string|number|boolean} value - value which to add to array
        */
-      function push_unique(key: string, value: string | number): void;
+      function push_unique(key: string, value: string | number | boolean): void;
 
       /**
        * Remove value from array under the key of this user's custom properties
        * @param {string} key - name of the property
-       * @param {string|number} value - value which to remove from array
+       * @param {string|number|boolean} value - value which to remove from array
        */
-      function pull(key: string, value: string | number): void;
+      function pull(key: string, value: string | number | boolean): void;
 
       /**
        * Save changes made to user's custom properties object and the pending user_details, and send them to server in
@@ -748,7 +795,7 @@ declare module "countly-sdk-web" {
      * @param {string} trace.name - url or view of the trace
      * @param {number} trace.stz - start timestamp
      * @param {number} trace.etz - end timestamp
-     * @param {Object} trace.app_metrics - key/value metrics like duration, to report with trace where value is number
+     * @param {Object} trace.apm_metrics - key/value metrics like duration, to report with trace where value is number
      * @param {Object} [trace.apm_attr] - object profiling attributes (not yet supported)
      */
     function report_trace(trace: {
@@ -756,7 +803,7 @@ declare module "countly-sdk-web" {
       name: string;
       stz: number;
       etz: number;
-      app_metrics: { [key: string]: number };
+      apm_metrics: { [key: string]: number };
       apm_attr?: { [key: string]: any };
     }): void;
 
@@ -770,18 +817,18 @@ declare module "countly-sdk-web" {
 
     /**
      * Log an exception that you caught through try and catch block and handled yourself and just want to report it to server
-     * @param {Object} err - error exception object provided in catch block
+     * @param {*} err - error exception object provided in catch block, or any other value thrown
      * @param {Object} [segments] - additional key-value pairs you want to provide with error report, like versions of libraries used, etc.
      */
-    function log_error(err: Object, segments?: Object): void;
+    function log_error(err: unknown, segments?: Object): void;
 
     /**
      * Record and report error, this is were tracked errors are modified and send to the request queue
-     * @param {Error} err - Error object
-     * @param {Boolean} nonfatal - nonfatal if true and false if fatal
+     * @param {*} err - Error object, or any other value thrown
+     * @param {Boolean} [nonfatal] - nonfatal if true, fatal if false or not given
      * @param {Object} [segments] - custom crash segments
      */
-    function recordError(err: Error, nonfatal: boolean, segments?: Object): void;
+    function recordError(err: unknown, nonfatal?: boolean, segments?: Object): void;
 
     /**
      * Add new line in the log of breadcrumbs of what user did, will be included together with error report
@@ -796,29 +843,41 @@ declare module "countly-sdk-web" {
     function clear_crash_breadcrumbs(): void;
 
     /**
+     * Fetch all remote config values from the server
+     * @param {Function} [callback] - Callback to notify with first param error and second param remote config object
+     */
+    function fetch_remote_config(callback?: (error: any, config: any) => void): void;
+    /**
+     * Fetch remote config from the server
+     * @param {string[]} [keys] - Array of keys to fetch, if not provided will fetch all keys
+     * @param {Function} [callback] - Callback to notify with first param error and second param remote config object
+     */
+    function fetch_remote_config(keys: string[] | null | undefined, callback?: (error: any, config: any) => void): void;
+    /**
      * Fetch remote config from the server
      * @param {string[]} [keys] - Array of keys to fetch, if not provided will fetch all keys
      * @param {string[]} [omit_keys] - Array of keys to omit, if provided will fetch all keys except provided ones
      * @param {Function} [callback] - Callback to notify with first param error and second param remote config object
      */
-    function fetch_remote_config(
-      keys?: string[],
-      omit_keys?: string[],
-      callback?: (error: any, config: any) => void
-    ): void;
+    function fetch_remote_config(keys: string[] | null | undefined, omit_keys: string[] | null | undefined, callback?: (error: any, config: any) => void): void;
 
     /**
      * AB testing key provider, opts the user in for the selected keys
-     * @param {string[]} [keys] - Array of keys opt in FOR
+     * @param {string[]} keys - Array of keys opt in FOR; a call without keys is ignored with a warning
      */
-    function enrollUserToAb(keys?: string[]): void;
+    function enrollUserToAb(keys: string[]): void;
 
     /**
-     * Gets remote config object (all key/value pairs) or specific value for provided key from the storage
-     * @param {string} [key] - if provided, will return value for key, or return whole object
-     * @returns {object} remote configs
+     * Gets the remote config object (all key/value pairs) from the storage
+     * @returns {Object|undefined} remote configs; undefined before init
      */
-    function get_remote_config(key?: string): object;
+    function get_remote_config(): Record<string, unknown> | undefined;
+    /**
+     * Gets the value of a remote config key from the storage
+     * @param {string} key - the remote config key
+     * @returns {*} the value, or undefined when the key has none and before init
+     */
+    function get_remote_config(key: string): unknown;
 
     /**
      * Track user sessions automatically, including time user spent on your website. The SDK does this from init unless
@@ -832,58 +891,60 @@ declare module "countly-sdk-web" {
     /**
      * Track page views user visits
      * @param {string} [page] - optional name of the page, by default uses current url path
-     * @param {string[]} [ignoreList] - optional array of strings or regexps to test for the url/view name to ignore and not report
+     * @param {Array<string|RegExp>} [ignoreList] - optional array of strings or regexps to test for the url/view name to ignore and not report
      * @param {object} [viewSegments] - optional key value object with segments to report with the view
      */
-    function track_pageview(
-      page?: string,
-      ignoreList?: string[],
-      viewSegments?: object
-    ): void;
+    function track_pageview(page?: string | null, ignoreList?: (string | RegExp)[] | null, viewSegments?: object | null): void;
+    /**
+     * Track a view of the current url path, unless the ignore list matches it
+     * @param {Array<string|RegExp>} ignoreList - array of strings or regexps to test for the url/view name to ignore and not report
+     */
+    function track_pageview(ignoreList: (string | RegExp)[]): void;
 
     /**
      * Track page views user visits. Alias of {@link track_pageview} method for compatibility with NodeJS SDK
      * @param {string} [page] - optional name of the page, by default uses current url path
-     * @param {string[]} [ignoreList] - optional array of strings or regexps to test for the url/view name to ignore and not report
+     * @param {Array<string|RegExp>} [ignoreList] - optional array of strings or regexps to test for the url/view name to ignore and not report
      * @param {object} [segments] - optional view segments to track with the view
      */
-    function track_view(
-      page?: string,
-      ignoreList?: string[],
-      segments?: object
-    ): void;
+    function track_view(page?: string | null, ignoreList?: (string | RegExp)[] | null, segments?: object | null): void;
+    /**
+     * Track a view of the current url path, unless the ignore list matches it. Alias of {@link track_pageview}
+     * @param {Array<string|RegExp>} ignoreList - array of strings or regexps to test for the url/view name to ignore and not report
+     */
+    function track_view(ignoreList: (string | RegExp)[]): void;
 
     /**
      * Track all clicks on this page
-     * @param {Object} [parent] - DOM object whose children to track, by default it is document body
+     * @param {EventTarget} [parent] - DOM object whose children to track, by default it is the document
      */
-    function track_clicks(parent?: Object): void;
+    function track_clicks(parent?: EventTarget | null): void;
 
     /**
      * Track all scrolls on this page
-     * @param {Object} [parent] - DOM object whose children to track, by default it is document body
+     * @param {EventTarget} [parent] - DOM object to listen to scrolls on, by default it is the window
      */
-    function track_scrolls(parent?: Object): void;
+    function track_scrolls(parent?: EventTarget | null): void;
 
     /**
      * Generate custom event for all links that were clicked on this page
-     * @param {Object} [parent] - DOM object whose children to track, by default it is document body
+     * @param {EventTarget} [parent] - DOM object whose children to track, by default it is the document
      */
-    function track_links(parent?: Object): void;
+    function track_links(parent?: EventTarget | null): void;
 
     /**
      * Generate custom event for all forms that were submitted on this page
-     * @param {Object} [parent] - DOM object whose children to track, by default it is document body
+     * @param {Document|Element} [parent] - DOM object whose children to track, by default it is the document
      * @param {boolean} [trackHidden] - provide true to also track hidden inputs, default false
      */
-    function track_forms(parent?: Object, trackHidden?: boolean): void;
+    function track_forms(parent?: Document | Element | null, trackHidden?: boolean): void;
 
     /**
      * Collect possible user data from submitted forms. Add cly_user_ignore class to ignore inputs in forms or cly_user_{key} to collect data from this input as specified key, as cly_user_username to save collected value from this input as username property. If no class is provided, Countly SDK will try to determine type of information automatically.
-     * @param {Object} [parent] - DOM object whose children to track, by default it is document body
+     * @param {Document|Element} [parent] - DOM object whose children to track, by default it is the document
      * @param {boolean} [useCustom=false] - submit collected data as custom user properties, by default collects as main user properties
      */
-    function collect_from_forms(parent?: Object, useCustom?: boolean): void;
+    function collect_from_forms(parent?: Document | Element | null, useCustom?: boolean): void;
 
     /**
      * Collect information about user from Facebook, if your website integrates Facebook SDK. Call this method after Facebook SDK is loaded and user is authenticated.
@@ -938,7 +999,7 @@ declare module "countly-sdk-web" {
      * @param {Object} ratingWidget - object with rating widget properties
      * @param {string} ratingWidget.widget_id - id of the widget in the dashboard
      * @param {boolean} [ratingWidget.contactMe] - did user give consent to contact him
-     * @param {string} [ratingWidget.platform] - user's platform (will be filled if not provided)
+     * @param {string} [ratingWidget.platform] - user's platform
      * @param {string} [ratingWidget.app_version] - app's app version (will be filled if not provided)
      * @param {number} ratingWidget.rating - user's rating from 1 to 5
      * @param {string} [ratingWidget.email] - user's email
@@ -956,9 +1017,9 @@ declare module "countly-sdk-web" {
 
     /**
      * Feedback interface with convenience methods for feedback widgets:
-     * - showNPS([nameIDorTag]) - shows an NPS widget by name, id, or tag, or a random one if not provided
-     * - showSurvey([nameIDorTag]) - shows a Survey widget by name, id, or tag, or a random one if not provided
-     * - showRating([nameIDorTag]) - shows a Rating widget by name, id, or tag, or a random one if not provided
+     * - showNPS([nameIDorTag]) - shows an NPS widget by name, id, or tag, or the first NPS widget if not provided
+     * - showSurvey([nameIDorTag]) - shows a Survey widget by name, id, or tag, or the first Survey widget if not provided
+     * - showRating([nameIDorTag]) - shows a Rating widget by name, id, or tag, or the first Rating widget if not provided
      */
     const feedback: Feedback;
     interface Feedback {
@@ -1097,27 +1158,27 @@ declare module "countly-sdk-web" {
        */
       testingEnrollIntoVariant(key: string, variant: string, callback?: (result: ABTestingResult, error: string | null) => void): void;
       /**
-       * The downloaded variant names, by remote config key
+       * The downloaded variant names, by remote config key; undefined before init
        */
-      testingGetAllVariants(): { [key: string]: string[] };
+      testingGetAllVariants(): { [key: string]: string[] } | undefined;
       /**
        * The downloaded variant names of one remote config key, or null when none were downloaded for it
        * @param {string} key - the remote config key
        */
       testingGetVariantsForKey(key: string): string[] | null;
       /**
-       * The downloaded experiment information, by experiment ID
+       * The downloaded experiment information, by experiment ID; undefined before init
        */
-      testingGetAllExperimentInfo(): { [experimentID: string]: ExperimentInformation };
+      testingGetAllExperimentInfo(): { [experimentID: string]: ExperimentInformation } | undefined;
     }
     /**
      * This function retrieves all associated widget information (IDs, type, name etc in an array/list of objects) of your app
-     * @param {Function} callback - Callback function with two parameters, 1st for returned list, 2nd for error
+     * @param {Function} callback - Callback function with two parameters, 1st for returned list (null on an error), 2nd for error
      * @returns {void}
      */
     function get_available_feedback_widgets(
       callback: (
-        widgets: Array<{ _id: string; type: string; name: string }>,
+        widgets: Array<{ _id: string; type: string; name: string }> | null,
         error: Error | null
       ) => void
     ): void;
@@ -1127,46 +1188,49 @@ declare module "countly-sdk-web" {
      * @param {Object} CountlyFeedbackWidget - Widget object, retrieved from 'get_available_feedback_widgets'
      * @param {string} CountlyFeedbackWidget._id - The unique identifier of the widget
      * @param {string} CountlyFeedbackWidget.type - The type of the widget (nps, survey, rating)
-     * @param {string} CountlyFeedbackWidget.name - The name of the widget
-     * @param {Function} callback - Callback function with two parameters, 1st for returned widget data, 2nd for error
+     * @param {string} [CountlyFeedbackWidget.name] - The name of the widget
+     * @param {Function} callback - Callback function with two parameters, 1st for returned widget data (null on an error), 2nd for error
      * @returns {void}
      */
     function getFeedbackWidgetData(
-      CountlyFeedbackWidget: { _id: string; type: string; name: string },
-      callback: (widgetData: Object, error: Error | null) => void
+      CountlyFeedbackWidget: { _id: string; type: string; name?: string },
+      callback: (widgetData: { [key: string]: any } | null, error: Error | null) => void
     ): void;
 
     /**
      * Present the feedback widget in webview
      * @param {Object} presentableFeedback - Current presentable feedback
-     * @param {string} [id] - DOM id to append the feedback widget (optional, in case not used pass undefined)
-     * @param {string} [className] - Class name to append the feedback widget (optional, in case not used pass undefined)
+     * @param {string|null} [id] - DOM id to append the feedback widget (optional, in case not used pass undefined or null)
+     * @param {string|null} [className] - Class name to append the feedback widget (optional, in case not used pass undefined or null)
      * @param {Object} [feedbackWidgetSegmentation] - Segmentation object to be passed to the feedback widget, which the global content segmentation is added behind (optional)
      */
     function present_feedback_widget(
       presentableFeedback: object,
-      id?: string,
-      className?: string,
-      feedbackWidgetSegmentation?: object
+      id?: string | null,
+      className?: string | null,
+      feedbackWidgetSegmentation?: object | null
     ): void;
 
     /**
-     * Overwrite a way to retrieve view name
+     * Gives the view name, "web_worker" in a web worker. To use your own, set it before init or give the getViewName init
+     * option: init takes the function once.
      * @return {string} view name
      */
     function getViewName(): string;
 
     /**
-     * Overwrite a way to retrieve view url
+     * Gives the view url, "web_worker" in a web worker. To use your own, set it before init or give the getViewUrl init
+     * option: init takes the function once.
      * @return {string} view url
      */
     function getViewUrl(): string;
 
     /**
-     * Overwrite a way to get search query
-     * @return {string} search query
+     * Gives the search query, undefined in a web worker. To use your own, set it before init or give the getSearchQuery
+     * init option: init takes the function once.
+     * @return {string|undefined} search query
      */
-    function getSearchQuery(): string;
+    function getSearchQuery(): string | undefined;
   }
 
   export default Countly;
