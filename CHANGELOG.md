@@ -153,6 +153,10 @@ you switch packages, and what you should expect to behave differently.
   global `Countly` also when it is imported from npm. Two copies of the SDK on
   one page, for example the script tag and a bundle, share one `Countly`, and
   a storage change from another tab is handled once.
+- **`disable_location`** (default `false`) starts with location tracking off:
+  the first session request carries an empty `location` and none of
+  `country_code`, `city` and `ip_address`, until the server's behavior
+  settings turn location tracking on (`lt`). Modern API: `disableLocation`.
 
 ### Behaviour differences (legacy `Countly.*` API)
 

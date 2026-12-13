@@ -20,7 +20,7 @@ export const LEGACY_CONFIG_KEYS = Object.freeze([
   'test_mode', 'test_mode_eq', 'test_mode_time', 'offline_mode', 'fake_request_handler',
   'session_update', 'use_session_cookie', 'session_cookie_timeout', 'inactivity_time', 'fail_timeout',
   'clear_stored_id', 'ignore_bots', 'ignore_visitor', 'ignore_prefetch', 'ignore_referrers', 'track_domains', 'track_form_values',
-  'country_code', 'city', 'ip_address', 'salt', 'utm',
+  'country_code', 'city', 'ip_address', 'disable_location', 'salt', 'utm',
   'serialize', 'deserialize', 'getSearchQuery', 'getViewName', 'getViewUrl',
 ]);
 

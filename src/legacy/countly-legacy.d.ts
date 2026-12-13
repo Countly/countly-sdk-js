@@ -27,6 +27,12 @@ declare namespace Countly {
     city?: string | null;
     /** IP address of the visitor, to find their location from. */
     ip_address?: string | null;
+    /**
+     * Starts with location turned off: no request carries the location values, and begin_session and the location
+     * erase request carry an empty location, until the server's behavior settings turn location tracking on (lt).
+     * (default: false)
+     */
+    disable_location?: boolean;
 
     /** Prints the SDK's logs in the browser console. (default: false) */
     debug?: boolean;

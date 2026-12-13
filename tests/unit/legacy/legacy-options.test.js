@@ -76,4 +76,25 @@ describe('legacy session and domain options', () => {
     expect(Number(localStorage.getItem(`${APP}/cly_session`))).toBe(Math.floor(NOW / 1000) + 30 * 60);
     expect(logs.filter(([level, msg]) => level === 'warn' && /sessionCookieTimeout|inactivity/.test(msg))).toHaveLength(2);
   });
+
+  it('disable_location starts with location off: begin_session carries the empty location and no location values', async () => {
+    const instance = init({ disable_location: true, country_code: 'DE', city: 'Berlin' });
+    await instance.ready;
+    Countly.begin_session();
+    await vi.advanceTimersByTimeAsync(10);
+    const begin = requests().find((r) => r.begin_session !== undefined);
+    expect(begin.location).toBe('');
+    expect(begin).not.toHaveProperty('country_code');
+    expect(begin).not.toHaveProperty('city');
+  });
+
+  it('without disable_location the location values go with begin_session', async () => {
+    const instance = init({ country_code: 'DE', city: 'Berlin' });
+    await instance.ready;
+    Countly.begin_session();
+    await vi.advanceTimersByTimeAsync(10);
+    const begin = requests().find((r) => r.begin_session !== undefined);
+    expect(begin.country_code).toBe('DE');
+    expect(begin.city).toBe('Berlin');
+  });
 });
