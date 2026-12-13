@@ -270,6 +270,7 @@ describe("Cookie storage contents", () => {
             // the first requests wait for the client hints before they reach the stored queue
             cy.wait(hp.sWait2).then(() => {
                 Countly.user_details({ name: "Kept across pages" });
+                Countly.userData.save();
                 Countly.halt();
                 initMain("cookie");
                 var kept = Countly._internals.getLocalQueues().requestQ.filter((r) => r.user_details && r.user_details.indexOf("Kept across pages") !== -1);

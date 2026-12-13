@@ -714,6 +714,7 @@ describe("Behavior settings values", () => {
             initLogging(lines, { queue_size: 3, behavior_settings: { c: { rqs: 0, lkl: 0, scui: 2 } } });
             for (var step = 1; step <= 5; step++) {
                 Countly.user_details({ custom: { step: step } });
+                Countly.userData.save();
             }
             Countly.add_event({ key: "a_key_with_some_length", count: 1 });
             cy.wait(1000).then(() => {
@@ -848,6 +849,8 @@ describe("Automatic sessions, automatic crash reporting and the user property ca
     it("upcl saves the pending user property changes once there are that many", () => {
         hp.haltAndClearStorage(() => {
             var lines = [];
+            // without the heartbeat, which saves pending changes too, only the cache limit saves them
+            Countly.noHeartBeat = true;
             initLogging(lines, { behavior_settings: { c: { upcl: 2 } } });
             Countly.userData.set("first", 1);
             cy.wait(1500).then(() => {
@@ -864,6 +867,7 @@ describe("Automatic sessions, automatic crash reporting and the user property ca
     it("upcl below 1 is ignored with a warning, and the default of 100 applies", () => {
         hp.haltAndClearStorage(() => {
             var lines = [];
+            Countly.noHeartBeat = true;
             initLogging(lines, { behavior_settings: { c: { upcl: 0 } } });
             Countly.userData.set("first", 1);
             Countly.userData.set("second", 2);

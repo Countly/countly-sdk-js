@@ -34,6 +34,8 @@ function formSubmitSegmentation() {
 }
 
 function collectedUserDetails() {
+    // the collected details wait with the other profile changes until they are saved
+    Countly.userData.save();
     var requests = Countly._internals.getLocalQueues().requestQ.filter((r) => r.user_details);
     expect(requests.length, "user details were collected").to.be.greaterThan(0);
     return JSON.parse(requests[requests.length - 1].user_details);

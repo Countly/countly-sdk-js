@@ -715,6 +715,7 @@ describe("Requests that change how the server treats what follows", () => {
                 sent.length = 0;
                 Countly.add_event({ key: "before_the_change", count: 1 });
                 Countly.user_details({ custom: { plan: "pro" } });
+                Countly.userData.save();
             });
             cy.wait(1000).then(() => {
                 expect(sent).to.deep.equal(["events", "profile"]);
@@ -762,7 +763,9 @@ describe("Requests that change how the server treats what follows", () => {
             cy.wait(1500).then(() => {
                 sent.length = 0;
                 Countly.user_details({ custom: { step: "one" } });
+                Countly.userData.save();
                 Countly.user_details({ custom: { step: "two" } });
+                Countly.userData.save();
             });
             cy.wait(2500).then(() => {
                 expect(sent).to.deep.equal(["profile", "profile"]);
@@ -947,6 +950,7 @@ describe("Device ID and profile changes with several tabs", () => {
                 sent.length = 0;
                 Countly.add_event({ key: "after_the_change", count: 1 });
                 Countly.user_details({ custom: { plan: "pro" } });
+                Countly.userData.save();
             });
             cy.wait(1000).then(() => {
                 expect(sent, "while the changing tab sends what was left before its change").to.deep.equal([]);
@@ -1015,6 +1019,7 @@ describe("Device ID and profile changes with several tabs", () => {
                 expect(Countly.get_device_id()).to.equal("this tab user");
                 sent.length = 0;
                 Countly.user_details({ custom: { plan: "pro" } });
+                Countly.userData.save();
             });
             cy.wait(1200).then(() => {
                 expect(sent, "no pause for a profile change").to.include("profile for this tab user");
@@ -1029,6 +1034,7 @@ describe("Device ID and profile changes with several tabs", () => {
             cy.wait(1500).then(() => {
                 sent.length = 0;
                 Countly.user_details({ custom: { plan: "pro" } });
+                Countly.userData.save();
                 expect(shared("cly_handover"), "the other tabs are told").to.have.property("at");
                 triggerStorageChange(hp.appKey + "/cly_queue", JSON.stringify([{ app_key: hp.appKey, device_id: "this tab user", t: 0, timestamp: Date.now(), events: JSON.stringify([{ key: "other_tab_before", count: 1 }]) }]));
             });

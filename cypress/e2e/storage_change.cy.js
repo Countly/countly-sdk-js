@@ -47,6 +47,7 @@ describe("Multi tab storage change test", () => {
             id = Countly.get_device_id();
             expect(id).to.equal("12345678901234567890123456789012345678901234567890123456789012345678901234567890");
             Countly.user_details(userDetailObj);
+            Countly.userData.save();
             cy.fetch_local_request_queue().then((rq) => {
                 expect(rq.length).to.equal(1);
                 cy.check_user_details(rq[0], userDetailObj);
@@ -110,12 +111,14 @@ describe("Multi tab storage change test", () => {
 
             // Check ID in request queue is set correctly for the correct instance
             firstIns.user_details(userDetailObj);
+            firstIns.userData.save();
             cy.fetch_local_request_queue("YOUR_APP_KEY1").then((rq) => {
                 expect(rq.length).to.equal(1);
                 cy.check_user_details(rq[0], userDetailObj, undefined, "YOUR_APP_KEY1");
                 expect(rq[0].device_id).to.equal("12345678901234567890123456789012345678901234567890123456789012345678901234567890");
             });
             secondIns.user_details(userDetailObj);
+            secondIns.userData.save();
             cy.fetch_local_request_queue("YOUR_APP_KEY2").then((rq) => {
                 expect(rq.length).to.equal(1);
                 cy.check_user_details(rq[0], userDetailObj, undefined, "YOUR_APP_KEY2");
