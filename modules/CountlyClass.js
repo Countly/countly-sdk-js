@@ -505,6 +505,16 @@ class CountlyClass {
     };
 
     /**
+     * Whether a [CLY]_star_rating event that the app records itself may be recorded: the star-rating consent or the
+     * feedback consent allows it, as the rating widget of the feedback widgets records it too. The legacy rating calls
+     * need the star-rating consent
+     * @returns {Boolean} true when either consent is given
+     */
+    #hasRatingConsent = () => {
+        return this.check_consent(featureEnums.STAR_RATING) || this.check_consent(featureEnums.FEEDBACK);
+    };
+
+    /**
      * Tells whether a stored queue can not be read: anything stored that is not a list. The caller resets it, and the
      * health check counts e503
      * @param {Varies} stored - the stored value
@@ -2512,6 +2522,10 @@ class CountlyClass {
             this.#consentTimer = null;
         }
         this.#consentTimer = sdkSetTimeout(() => {
+            if (!this.#SCEnableConsentRequired) {
+                this.#log(logLevelEnums.DEBUG, "Consent is not required, so no consent update request is sent");
+                return;
+            }
             var consentMessage = {};
             for (var i = 0; i < Countly.features.length; i++) {
                 if (this.#consents[Countly.features[i]].optin === true) {
@@ -2966,6 +2980,10 @@ class CountlyClass {
                 if (wasOptedIn && feature === featureEnums.USERS && this.#SCEnableConsentRequired) {
                     this.#dropPendingUserChanges("remove_consent, The users consent was removed");
                 }
+                if (wasOptedIn && feature === featureEnums.EVENTS && this.#SCEnableConsentRequired && Object.keys(this.#timedEvents).length) {
+                    this.#log(logLevelEnums.INFO, "remove_consent, The events consent was removed, so the running timed events are cleared");
+                    this.#timedEvents = {};
+                }
                 // this is core feature
                 if (enforceConsentUpdate && wasOptedIn) {
                     this.#updateConsent();
@@ -3401,7 +3419,7 @@ class CountlyClass {
                 respectiveConsent = this.check_consent(featureEnums.FEEDBACK);
                 break;
             case internalEventKeyEnums.STAR_RATING:
-                respectiveConsent = this.check_consent(featureEnums.STAR_RATING);
+                respectiveConsent = this.#hasRatingConsent();
                 break;
             case internalEventKeyEnums.VIEW:
                 respectiveConsent = this.check_consent(featureEnums.VIEWS);
@@ -4735,6 +4753,10 @@ class CountlyClass {
         if (!key || typeof key !== "string") {
             this.#log(logLevelEnums.WARNING, "start_event, you have to provide a valid string key instead of: [" + key + "]");
             this.#HealthCheck.recordLogCode("w700", "events");
+            return;
+        }
+        if (!this.check_consent(featureEnums.EVENTS)) {
+            this.#log(logLevelEnums.DEBUG, "start_event, The events consent is not given, so the timed event does not start");
             return;
         }
         this.#log(logLevelEnums.INFO, "start_event, Starting timed event with key: [" + key + "]");

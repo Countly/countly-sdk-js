@@ -86,7 +86,7 @@ describe("SDK Behavior test", () => {
                 cy.fetch_local_request_queue().then((rq) => {
                     cy.log("Request Queue: " + JSON.stringify(rq));
                     sentReqList(10, ["server_config", "[healthCheck]", "enrollUserToAb", "fetch_remote_config_explicit", "send_request_queue", "get_available_feedback_widgets,"]);
-                    queues(0, 16);
+                    queues(0, 15);
                 });
             });
         });
@@ -104,7 +104,7 @@ describe("SDK Behavior test", () => {
                 cy.fetch_local_request_queue().then((rq) => {
                     cy.log("Request Queue: " + JSON.stringify(rq));
                     sentReqList(2, ["server_config"]);
-                    queues(0, 16);
+                    queues(0, 15);
                 });
             });
         });
@@ -363,7 +363,7 @@ describe("SDK Behavior Sync Disable tests", () => {
                     cy.log("Request Queue: " + JSON.stringify(rq));
                     // Should have integration methods but no server_config
                     sentReqList(8, ["[healthCheck]", "enrollUserToAb", "fetch_remote_config_explicit", "send_request_queue", "get_available_feedback_widgets,"], ["server_config"]);
-                    queues(0, 16);
+                    queues(0, 15);
                 });
             });
         });
@@ -388,7 +388,7 @@ describe("SDK Behavior Sync Disable tests", () => {
                     cy.log("Request Queue: " + JSON.stringify(rq));
                     // Should have no server_config even with behavior_settings
                     sentReqList(0, [], ["server_config"]);
-                    queues(0, 16);
+                    queues(0, 15);
                 });
             });
         });
