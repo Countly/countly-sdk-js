@@ -422,6 +422,15 @@ var preInitQueuedFunctions = [
 var preInitCallLimit = 1000;
 
 /**
+ * The SDK's public functions that give a promise, with the flag of the result their promise gives when a call made
+ * before init does not run
+ */
+var preInitPromiseResults = {
+    enable_push_notifications: "subscribed",
+    disable_push_notifications: "unsubscribed"
+};
+
+/**
  * The SDK's public functions that return a value, with the value they return before init
  */
 var preInitValueFunctions = {
@@ -438,4 +447,4 @@ var preInitValueFunctions = {
     sdk_version: SDK_VERSION
 };
 
-export { CDN, DeviceIdTypeInternalEnums, SDK_NAME, SDK_VERSION, configurationDefaultValues, contentReservedSegmentationKeys, contentReservedSegmentationPrefix, contentTriggerGaps, contentTriggerKeys, featureEnums, featureList, healthCheckCounterEnum, internalEventKeyEnums, internalEventKeyEnumsArray, logGatheringDefaultValues, logLevelEnums, logLevelToListenerName, logLevelToWireChar, logLineConsent, preInitCallLimit, preInitQueuedFunctions, preInitValueFunctions, pushConstants, pushMessageTypes, pushStorageKeys, pushWorkerParams, requestCompressionValues, tabHandoverTimes, urlParseRE };
+export { CDN, DeviceIdTypeInternalEnums, SDK_NAME, SDK_VERSION, configurationDefaultValues, contentReservedSegmentationKeys, contentReservedSegmentationPrefix, contentTriggerGaps, contentTriggerKeys, featureEnums, featureList, healthCheckCounterEnum, internalEventKeyEnums, internalEventKeyEnumsArray, logGatheringDefaultValues, logLevelEnums, logLevelToListenerName, logLevelToWireChar, logLineConsent, preInitCallLimit, preInitPromiseResults, preInitQueuedFunctions, preInitValueFunctions, pushConstants, pushMessageTypes, pushStorageKeys, pushWorkerParams, requestCompressionValues, tabHandoverTimes, urlParseRE };

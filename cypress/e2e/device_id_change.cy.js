@@ -130,6 +130,21 @@ describe("Device ID change tests ", ()=>{
             }, undefined, true);
         });
     });
+    it("Gives the device ID that disable_offline_mode makes after an init in offline mode the SDK generated type", ()=>{
+        hp.haltAndClearStorage(() => {
+            initMain(true);
+            expect(Countly.get_device_id_type(), "the type in offline mode").to.equal(Countly.DeviceIdType.TEMPORARY_ID);
+            Countly.disable_offline_mode();
+            expect(Countly.get_device_id_type(), "the type of the generated device ID").to.equal(Countly.DeviceIdType.SDK_GENERATED);
+            Countly.add_event(eventObj("after offline mode"));
+            cy.wait(500);
+            cy.fetch_local_request_queue().then((rq) => {
+                var last = rq[rq.length - 1];
+                expect(last.device_id.length, "a generated device ID").to.equal(36);
+                expect(last.t, "the device ID type the request carries").to.equal(1);
+            });
+        });
+    });
     it("Check init time temp mode with merge change_id", ()=>{
         hp.haltAndClearStorage(() => {
             initMain(true); // init in offline mode

@@ -343,3 +343,52 @@ describe("Storage left by older SDK versions", () => {
         });
     });
 });
+
+describe("Custom serialize and deserialize", () => {
+    var encoding = {
+        serialize: (value) => "x" + JSON.stringify(value),
+        deserialize: (stored) => (typeof stored === "string" && stored.charAt(0) === "x" ? JSON.parse(stored.slice(1)) : null)
+    };
+    function initEncoded(extra) {
+        Countly.init(Object.assign({
+            manual_session_control: true,
+            app_key: "TEST_APP_KEY",
+            url: "https://your.domain.count.ly",
+            test_mode: true,
+            test_mode_eq: true,
+            debug: true
+        }, encoding, extra));
+    }
+
+    it("Writes values to a custom storage object through serialize and reads them back, with the device ID as it is", () => {
+        hp.haltAndClearStorage(() => {
+            var stored = {};
+            var storage = {
+                getItem: (k) => (Object.prototype.hasOwnProperty.call(stored, k) ? stored[k] : null),
+                setItem: (k, v) => { stored[k] = v; },
+                removeItem: (k) => { delete stored[k]; }
+            };
+            initEncoded({ storage: storage });
+            Countly._internals.setValueInStorage("cly_test", { a: 1 });
+            expect(stored["TEST_APP_KEY/cly_test"], "the stored value").to.equal("x{\"a\":1}");
+            expect(Countly._internals.getValueFromStorage("cly_test"), "the value read back").to.deep.equal({ a: 1 });
+            var id = Countly.get_device_id();
+            expect(stored["TEST_APP_KEY/cly_id"], "the stored device ID").to.equal(id);
+            Countly.halt();
+            initEncoded({ storage: storage });
+            expect(Countly.get_device_id(), "the device ID on the next page").to.equal(id);
+            expect(Countly.get_device_id_type(), "its type on the next page").to.equal(Countly.DeviceIdType.SDK_GENERATED);
+        });
+    });
+
+    it("Keeps the device ID in localStorage as it is, so it stays the same on the next page", () => {
+        hp.haltAndClearStorage(() => {
+            initEncoded({});
+            var id = Countly.get_device_id();
+            expect(localStorage.getItem("TEST_APP_KEY/cly_id"), "the stored device ID").to.equal(id);
+            Countly.halt();
+            initEncoded({});
+            expect(Countly.get_device_id(), "the device ID on the next page").to.equal(id);
+        });
+    });
+});

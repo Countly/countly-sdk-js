@@ -1,5 +1,6 @@
 <!-- Used in pre-init tests: a page that calls the SDK many times and never initializes it; with ?init=1 it initializes it
-     afterwards and keeps what the SDK logs in window.logs -->
+     afterwards and keeps what the SDK logs in window.logs; with ?push=1 it then calls enable_push_notifications and keeps
+     what its promise gives in window.ignoredPush -->
 <html>
 <head>
   <script type='module'>
@@ -9,6 +10,12 @@
       Countly.add_log("breadcrumb " + i);
     }
     window.waitingCalls = Countly.q.length;
+    if (new URLSearchParams(window.location.search).get("push") === "1") {
+      var pushResult = Countly.enable_push_notifications();
+      if (pushResult && typeof pushResult.then === "function") {
+        pushResult.then(function (result) { window.ignoredPush = result; });
+      }
+    }
     if (new URLSearchParams(window.location.search).get("init") === "1") {
       window.logs = [];
       window.localStorage.clear();
