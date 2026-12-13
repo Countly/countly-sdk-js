@@ -4,6 +4,7 @@ var hp = require("../support/helper");
 
 function init(appKey, searchQuery, utmStuff) {
     Countly.init({
+        manual_session_control: true,
         app_key: appKey,
         url: "https://your.domain.count.ly",
         test_mode: true,
@@ -165,6 +166,7 @@ describe("View with utm and referrer tests ", () => {
         hp.haltAndClearStorage(() => {
             // default (original) init with no custom tags and default query
             var C1 = Countly.init({
+                manual_session_control: true,
                 app_key: "TEST_APP_KEY",
                 url: "https://your.domain.count.ly",
                 test_mode: true,
@@ -178,6 +180,7 @@ describe("View with utm and referrer tests ", () => {
 
             // utm object provided with appropriate query
             var C2 = Countly.init({
+                manual_session_control: true,
                 app_key: "Countly_2",
                 url: "https://your.domain.count.ly",
                 test_mode: true,
@@ -281,6 +284,7 @@ describe("isReferrerUsable tests", () => {
     it("should return false if the referrer is in the ignore list", () => {
         hp.haltAndClearStorage(() => {
             Countly.init({
+                manual_session_control: true,
                 app_key: "TEST_APP_KEY",
                 url: "https://your.domain.count.ly",
                 ignore_referrers: ["http://example.com"]

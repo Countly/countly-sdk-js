@@ -219,7 +219,7 @@ function events(omitList) {
 */
 function testNormalFlowInt(rq, viewName, countlyAppKey) {
     cy.log(JSON.stringify(rq));
-    expect(rq.length).to.equal(15);
+    expect(rq.length).to.equal(14);
     const idType = rq[0].t;
     const id = rq[0].device_id;
 
@@ -255,7 +255,7 @@ function testNormalFlowInt(rq, viewName, countlyAppKey) {
     const sixthRequest = JSON.parse(rq[5].crash);
     expect(sixthRequest._error).to.equal("stack");
 
-    // 7
+    // 7: track_sessions begins the session, so the begin_session, session_duration and end_session calls after it are ignored
     expect(rq[6].begin_session).to.equal(1);
 
     // 8
@@ -264,33 +264,31 @@ function testNormalFlowInt(rq, viewName, countlyAppKey) {
     cy.check_event(eighthRequest[0], { key: "[CLY]_orientation" }, undefined, "");
     cy.check_view_event(eighthRequest[1], viewName, undefined, false);
 
-    // 9 - Session duration check
-    expect(rq[8].session_duration).to.equal(30);
-    
-    // 10 - End session duration check, begin and end can fall on either side of a clock second
-    expect(rq[9].session_duration).to.be.within(0, 1);
-    
-    // 11 - View event end
-    const eleventhRequest = JSON.parse(rq[10].events);
-    expect(eleventhRequest.length).to.equal(1);
-    cy.check_view_event(eleventhRequest[0], viewName, 0, false);
-    
-    // 12 - Device ID change
-    expect(rq[11].old_device_id).to.equal(id);
-    expect(rq[11].device_id).to.equal("new-device-id");
-    
-    // 13 - New session with custom device ID
-    expect(rq[12].begin_session).to.equal(1);
-    expect(rq[12].device_id).to.equal("custom-device-id");
-    
-    // 14 - 15: each star rating event moves the event queue into a request right away
+    // 9 - Device ID change with merge
+    expect(rq[8].old_device_id).to.equal(id);
+    expect(rq[8].device_id).to.equal("new-device-id");
+
+    // 10 - View event end, before the session ends
+    const tenthRequest = JSON.parse(rq[9].events);
+    expect(tenthRequest.length).to.equal(1);
+    cy.check_view_event(tenthRequest[0], viewName, 0, false);
+
+    // 11 - set_id ends the automatic session, begin and end can fall on either side of a clock second
+    expect(rq[10].end_session).to.equal(1);
+    expect(rq[10].session_duration).to.be.within(0, 1);
+
+    // 12 - New session with custom device ID
+    expect(rq[11].begin_session).to.equal(1);
+    expect(rq[11].device_id).to.equal("custom-device-id");
+
+    // 13 - 14: each star rating event moves the event queue into a request right away
+    const thirteenthRequest = JSON.parse(rq[12].events);
+    expect(thirteenthRequest.length).to.equal(2);
+    cy.check_event(thirteenthRequest[0], { key: "[CLY]_orientation" }, undefined, true);
+    cy.check_event(thirteenthRequest[1], { key: "[CLY]_star_rating", segmentation: { widget_id: "test-id", rating: 5 } }, undefined, true);
     const fourteenthRequest = JSON.parse(rq[13].events);
-    expect(fourteenthRequest.length).to.equal(2);
-    cy.check_event(fourteenthRequest[0], { key: "[CLY]_orientation" }, undefined, true);
-    cy.check_event(fourteenthRequest[1], { key: "[CLY]_star_rating", segmentation: { widget_id: "test-id", rating: 5 } }, undefined, true);
-    const fifteenthRequest = JSON.parse(rq[14].events);
-    expect(fifteenthRequest.length).to.equal(1);
-    cy.check_event(fifteenthRequest[0], { key: "[CLY]_star_rating", segmentation: { widget_id: "test-id", rating: 5 } }, undefined, true);
+    expect(fourteenthRequest.length).to.equal(1);
+    cy.check_event(fourteenthRequest[0], { key: "[CLY]_star_rating", segmentation: { widget_id: "test-id", rating: 5 } }, undefined, true);
 
     // each request should have same device id, device id type and app key
     rq.forEach((element, index) => {
@@ -303,10 +301,10 @@ function testNormalFlowInt(rq, viewName, countlyAppKey) {
         expect(element.timestamp).to.be.ok;
         
         // Device ID and type checks (accounting for ID changes)
-        if (index < 11) {
+        if (index < 8) {
             expect(element.device_id).to.equal(id);
             expect(element.t).to.equal(idType);
-        } else if (index === 11) {
+        } else if (index < 11) {
             expect(element.device_id).to.equal("new-device-id");
             expect(element.t).to.equal(0);
         } else {

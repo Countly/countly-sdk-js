@@ -9,6 +9,7 @@ var contentAnswer = JSON.stringify({ html: "https://your.domain.count.ly/_extern
 function initWithContent(hasContent) {
     var counts = { content: 0 };
     Countly.init({
+        manual_session_control: true,
         app_key: "TEST_APP_KEY",
         url: "https://your.domain.count.ly",
         debug: true,
@@ -192,6 +193,7 @@ describe("Journey content", () => {
         var counts = { content: 0 };
         hp.haltAndClearStorage(() => {
             Countly.init({
+                manual_session_control: true,
                 app_key: "TEST_APP_KEY",
                 url: "https://your.domain.count.ly",
                 debug: true,
@@ -225,6 +227,7 @@ describe("Journey content", () => {
         var counts = { content: 0 };
         hp.haltAndClearStorage(() => {
             Countly.init({
+                manual_session_control: true,
                 app_key: "TEST_APP_KEY",
                 url: "https://your.domain.count.ly",
                 debug: true,
@@ -253,6 +256,7 @@ describe("Journey content", () => {
         var sentKeys = [];
         hp.haltAndClearStorage(() => {
             Countly.init({
+                manual_session_control: true,
                 app_key: "TEST_APP_KEY",
                 url: "https://your.domain.count.ly",
                 debug: true,
@@ -298,6 +302,7 @@ describe("Journey content", () => {
         var failedOnce = false;
         hp.haltAndClearStorage(() => {
             Countly.init({
+                manual_session_control: true,
                 app_key: "TEST_APP_KEY",
                 url: "https://your.domain.count.ly",
                 debug: true,

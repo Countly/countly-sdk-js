@@ -11,7 +11,7 @@ function initKeeping(heartbeat) {
     if (!heartbeat) {
         Countly.noHeartBeat = true;
     }
-    Countly.init({ app_key: hp.appKey, url: "https://example.count.ly", test_mode: true });
+    Countly.init({ manual_session_control: true, app_key: hp.appKey, url: "https://example.count.ly", test_mode: true });
 }
 
 /**

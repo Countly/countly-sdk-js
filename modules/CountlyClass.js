@@ -744,8 +744,9 @@ class CountlyClass {
 
     /**
      * Turns automatic session tracking on or off: the server's behavior settings decide while they contain "ast", the
-     * app's track_sessions call otherwise. Turning it off ends the automatic session, after which the app's own session
-     * calls drive the sessions. Until init ends it only keeps the choice
+     * app's choice otherwise, which is on unless the manual_session_control init option is set, and which track_sessions
+     * turns on. Turning it off ends the automatic session, after which the app's own session calls drive the sessions.
+     * Until init ends it only keeps the choice
      */
     #syncAutomaticSessions = () => {
         if (!isBrowser || !this.#autoSessionReady || this.#halted) {
@@ -755,7 +756,7 @@ class CountlyClass {
         if (on === this.#autoSessionTracking) {
             return;
         }
-        this.#log(logLevelEnums.INFO, "server_config, Automatic session tracking turns " + (on ? "on" : "off") + ", behavior settings ast:[" + this.#serverAutoSessions + "], track_sessions called:[" + this.#developerAutoSessions + "]");
+        this.#log(logLevelEnums.INFO, "server_config, Automatic session tracking turns " + (on ? "on" : "off") + ", behavior settings ast:[" + this.#serverAutoSessions + "], the app's choice:[" + this.#developerAutoSessions + "]");
         if (on) {
             this.#startAutomaticSessions();
         }
@@ -1324,6 +1325,7 @@ class CountlyClass {
         this.#failTimeoutAmount = getConfig("fail_timeout", ob, configurationDefaultValues.FAIL_TIMEOUT_AMOUNT);
         this.#inactivityTime = getConfig("inactivity_time", ob, configurationDefaultValues.INACTIVITY_TIME);
         this.#useSessionCookie = getConfig("use_session_cookie", ob, true);
+        this.#developerAutoSessions = getConfig("manual_session_control", ob, false) !== true;
         this.#sessionCookieTimeout = getConfig("session_cookie_timeout", ob, configurationDefaultValues.SESSION_COOKIE_TIMEOUT);
         this.#offlineMode = getConfig("offline_mode", ob, false);
         this.#sdkName = getConfig("sdk_name", ob, SDK_NAME);
@@ -3093,12 +3095,18 @@ class CountlyClass {
     };
 
     /**
-    * Start session
+    * Start session. Ignored with a warning while the sessions are tracked automatically, which is the default; the
+    * manual_session_control init option leaves the sessions to this call, session_duration and end_session
     * @param {boolean} noHeartBeat - true if you don't want to use internal heartbeat to manage session
     * @param {bool} force - force begin session request even if session cookie is enabled
     */
     begin_session = (noHeartBeat, force) => {
         this.#HealthCheck.recordUsage("sessions", "begin");
+        if (this.#autoSessionTracking) {
+            this.#log(logLevelEnums.WARNING, "begin_session, Automatic session tracking is on, so this call is ignored; manual_session_control leaves the sessions to the app");
+            this.#HealthCheck.recordLogCode("w740", "sessions");
+            return;
+        }
         if (this.#sessionStarted && this.#SCTrackingSession && this.check_consent(featureEnums.SESSIONS)) {
             this.#log(logLevelEnums.WARNING, "begin_session, A session is already running, this call will be ignored");
             this.#HealthCheck.recordLogCode("w760", "sessions");
@@ -3177,11 +3185,17 @@ class CountlyClass {
     };
 
     /**
-    * Report session duration
+    * Report session duration. Ignored with a warning while the sessions are tracked automatically, which is the
+    * default; see manual_session_control
     * @param {int} sec - amount of seconds to report for current session
     */
     session_duration = (sec) => {
         this.#HealthCheck.recordUsage("sessions", "update");
+        if (this.#autoSessionTracking) {
+            this.#log(logLevelEnums.WARNING, "session_duration, Automatic session tracking is on, so this call is ignored; manual_session_control leaves the sessions to the app");
+            this.#HealthCheck.recordLogCode("w740", "sessions");
+            return;
+        }
         if (!this.#sessionStarted && this.#SCTrackingSession && this.check_consent(featureEnums.SESSIONS)) {
             this.#log(logLevelEnums.WARNING, "session_duration, No session was started, this call will be ignored");
             this.#HealthCheck.recordLogCode("w760", "sessions");
@@ -3218,12 +3232,18 @@ class CountlyClass {
     };
 
     /**
-    * End current session
+    * End current session. Ignored with a warning while the sessions are tracked automatically, which is the default;
+    * see manual_session_control. A device ID change without merge ends the automatic session, for example on logout
     * @param {int} sec - amount of seconds to report for current session, before ending it
     * @param {bool} force - force end session request even if session cookie is enabled
     */
     end_session = (sec, force) => {
         this.#HealthCheck.recordUsage("sessions", "end");
+        if (this.#autoSessionTracking) {
+            this.#log(logLevelEnums.WARNING, "end_session, Automatic session tracking is on, so this call is ignored; manual_session_control leaves the sessions to the app");
+            this.#HealthCheck.recordLogCode("w740", "sessions");
+            return;
+        }
         if (!this.#sessionStarted && this.#SCTrackingSession && this.check_consent(featureEnums.SESSIONS)) {
             this.#log(logLevelEnums.WARNING, "end_session, No session was started, this call will be ignored");
             this.#HealthCheck.recordLogCode("w760", "sessions");

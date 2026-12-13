@@ -57,6 +57,7 @@ function common_rating_check(param, num) {
 
 function initMain() {
     Countly.init({
+        manual_session_control: true,
         app_key: "TEST_APP_KEY",
         url: "https://your.domain.count.ly",
         test_mode_eq: true,
@@ -276,6 +277,7 @@ describe("Manual widget reporting that records nothing", () => {
     it("Records nothing without the feedback consent", () => {
         hp.haltAndClearStorage(() => {
             Countly.init({
+                manual_session_control: true,
                 app_key: "TEST_APP_KEY",
                 url: "https://your.domain.count.ly",
                 test_mode_eq: true,
@@ -301,6 +303,7 @@ describe("Feedback widget data", () => {
      */
     function initAnswering(sent, answer, options) {
         Countly.init(Object.assign({
+            manual_session_control: true,
             app_key: "TEST_APP_KEY",
             url: "https://your.domain.count.ly",
             app_version: "2.1.0",
@@ -412,7 +415,7 @@ describe("Feedback results go out right away", () => {
      */
     function initWithoutHeartbeat() {
         Countly.noHeartBeat = true;
-        Countly.init({ app_key: "TEST_APP_KEY", url: "https://your.domain.count.ly", test_mode: true });
+        Countly.init({ manual_session_control: true, app_key: "TEST_APP_KEY", url: "https://your.domain.count.ly", test_mode: true });
     }
 
     function eventKeysInRequests() {

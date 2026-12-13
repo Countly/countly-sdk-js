@@ -9,6 +9,7 @@
     var params = new URLSearchParams(window.location.search);
     var consent = params.get("consent");
     var config = {
+      manual_session_control: true,
       app_key: "PRE_INIT_CONSENT_APP_KEY",
       url: "https://your.domain.count.ly",
       debug: true,

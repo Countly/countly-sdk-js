@@ -14,6 +14,7 @@ const eventObj = {
 
 function initMain() {
     Countly.init({
+        manual_session_control: true,
         app_key: "TEST_APP_KEY",
         url: "https://your.domain.count.ly",
         session_update: 3,
@@ -82,6 +83,7 @@ describe("Session tests ", () => {
                 return inRequests + waiting.eventQ.filter((e) => e.key === "[CLY]_orientation").length;
             };
             Countly.init({
+                manual_session_control: true,
                 app_key: "TEST_APP_KEY",
                 url: "https://your.domain.count.ly",
                 device_id: "first user",

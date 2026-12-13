@@ -173,6 +173,7 @@ user_details
 "countly-sdk-web".Countly.InitConfig.ip_address: ip_address?: string | null;
 "countly-sdk-web".Countly.InitConfig.location: location?: string | null;
 "countly-sdk-web".Countly.InitConfig.log_listener: log_listener?: ((message: string, level: "error" | "warning" | "info" | "debug" | "verbose") => void) | null;
+"countly-sdk-web".Countly.InitConfig.manual_session_control: manual_session_control?: boolean;
 "countly-sdk-web".Countly.InitConfig.max_breadcrumb_count: max_breadcrumb_count?: number;
 "countly-sdk-web".Countly.InitConfig.max_events: max_events?: number;
 "countly-sdk-web".Countly.InitConfig.max_key_length: max_key_length?: number;

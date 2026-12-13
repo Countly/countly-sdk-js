@@ -4,6 +4,7 @@ var hp = require("../support/helper");
 
 function initMulti(appKey, searchQuery, utmStuff) {
     Countly.init({
+        manual_session_control: true,
         app_key: appKey,
         url: "https://your.domain.count.ly",
         test_mode: true,

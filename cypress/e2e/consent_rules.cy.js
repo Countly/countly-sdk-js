@@ -7,7 +7,7 @@ var hp = require("../support/helper");
  * @param {Object} options - more init options
  */
 function initKeeping(options) {
-    Countly.init(Object.assign({ app_key: hp.appKey, url: "https://example.count.ly", test_mode: true, test_mode_eq: true }, options));
+    Countly.init(Object.assign({ manual_session_control: true, app_key: hp.appKey, url: "https://example.count.ly", test_mode: true, test_mode_eq: true }, options));
 }
 
 function waiting(check) {
