@@ -585,9 +585,9 @@ declare namespace Countly {
     /**
      * Sets user's custom property value
      * @param {string} key - name of the property to attach to user
-     * @param {string|number} value - value to store under provided property
+     * @param {string|number|boolean} value - value to store under provided property
      */
-    function set(key: string, value: string | number): void;
+    function set(key: string, value: string | number | boolean): void;
 
     /**
      * Unset/deletes user's custom property
@@ -598,9 +598,9 @@ declare namespace Countly {
     /**
      * Sets user's custom property value only if it was not set before
      * @param {string} key - name of the property to attach to user
-     * @param {string|number} value - value to store under provided property
+     * @param {string|number|boolean} value - value to store under provided property
      */
-    function set_once(key: string, value: string | number): void;
+    function set_once(key: string, value: string | number | boolean): void;
 
     /**
      * Increment value under the key of this user's custom properties by one
@@ -639,23 +639,23 @@ declare namespace Countly {
     /**
      * Add value to array under the key of this user's custom properties. If property is not an array, it will be converted to array
      * @param {string} key - name of the property to attach to user
-     * @param {string|number} value - value which to add to array
+     * @param {string|number|boolean} value - value which to add to array
      */
-    function push(key: string, value: string | number): void;
+    function push(key: string, value: string | number | boolean): void;
 
     /**
      * Add value to array under the key of this user's custom properties, storing only unique values. If property is not an array, it will be converted to array
      * @param {string} key - name of the property to attach to user
-     * @param {string|number} value - value which to add to array
+     * @param {string|number|boolean} value - value which to add to array
      */
-    function push_unique(key: string, value: string | number): void;
+    function push_unique(key: string, value: string | number | boolean): void;
 
     /**
      * Remove value from array under the key of this user's custom properties
      * @param {string} key - name of the property
-     * @param {string|number} value - value which to remove from array
+     * @param {string|number|boolean} value - value which to remove from array
      */
-    function pull(key: string, value: string | number): void;
+    function pull(key: string, value: string | number | boolean): void;
 
     /**
      * Save changes made to user's custom properties object and send them to server

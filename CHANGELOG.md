@@ -148,7 +148,8 @@ you switch packages, and what you should expect to behave differently.
 - **Typed init options:** the TypeScript definitions type every legacy init
   option in `Countly.InitConfig`, with its meaning and default. A misspelled
   option or a value of the wrong type in `init` does not compile. The `merge`
-  argument of `change_id` is optional.
+  argument of `change_id` is optional, and `userData.set`, `set_once`, `push`,
+  `push_unique` and `pull` take a boolean value too.
 - **One `Countly` per page:** in a page or a web worker the SDK sets the
   global `Countly` also when it is imported from npm. Two copies of the SDK on
   one page, for example the script tag and a bundle, share one `Countly`, and
