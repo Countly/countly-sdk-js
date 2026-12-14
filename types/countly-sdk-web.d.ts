@@ -126,7 +126,8 @@ declare module "countly-sdk-web" {
       enable_request_compression?: boolean;
       /**
        * Where the SDK keeps its data: "localstorage", "cookie", "none" (memory only, gone with the page), "default"
-       * (localStorage, or cookies where it is missing), or your own object with getItem, setItem and removeItem. (default: "default")
+       * (localStorage, or cookies where it is missing), or your own object with getItem, setItem and removeItem, which gets
+       * the values serialize makes and the device ID as it is. (default: "default")
        */
       storage?: "default" | "localstorage" | "cookie" | "none" | { getItem(key: string): unknown; setItem(key: string, value: unknown): void; removeItem(key: string): void };
       /** Prefix of the keys the SDK stores, so that several setups on one site keep their data apart. (default: "") */
@@ -508,7 +509,8 @@ declare module "countly-sdk-web" {
      * Enable web push notifications: asks for notification permission, registers the Countly service worker,
      * subscribes with the configured VAPID public key and registers the subscription with the server.
      * Call it directly from a user gesture (a click handler), not through Countly.q — Firefox and Safari
-     * refuse the permission prompt otherwise. Idempotent; re-subscribes when the VAPID key changed.
+     * refuse the permission prompt otherwise. Idempotent; re-subscribes when the VAPID key changed. Called before init,
+     * it gives a promise that settles once the call runs at the end of init, outside the click.
      * @param {object} [opts] - per-call overrides: push_vapid_public_key, push_service_worker_path, push_service_worker_scope, push_service_worker_registration
      * @return {Promise<{subscribed: boolean, endpoint?: string, reason?: string, error?: string}>} reason is one of "unsupported", "no_consent", "missing_vapid_key", "invalid_vapid_key", "denied", "default", "service_worker_conflict", "service_worker_redundant", "service_worker_missing", "timeout", "subscription_conflict", "disabled", "error"
      */
@@ -522,7 +524,8 @@ declare module "countly-sdk-web" {
     /**
      * Disable web push notifications: unsubscribes in the browser and blacklists the token on the server.
      * Remembered across page loads, so the automatic re-registration never undoes it; only another
-     * enable_push_notifications call subscribes again. Not gated on consent.
+     * enable_push_notifications call subscribes again. Not gated on consent. Called before init, it gives a promise that
+     * settles once the call runs at the end of init.
      * @param {object} [opts] - per-call override: push_service_worker_scope
      * @return {Promise<{unsubscribed: boolean, reason?: string, error?: string}>}
      */

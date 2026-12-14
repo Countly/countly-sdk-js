@@ -173,6 +173,35 @@ describe("Internal limit tests ", () => {
             });
         });
     });
+    it("Applies the key and segmentation limits to the name and the metrics of a performance trace", () => {
+        hp.haltAndClearStorage(() => {
+            initMain();
+            Countly.report_trace({
+                type: "device",
+                name: "a very long trace name",
+                stz: 1000,
+                etz: 2000,
+                apm_metrics: { "first long metric": 1, "second long metric": 2, "third long metric": 3, "fourth long metric": 4 }
+            });
+            cy.fetch_local_request_queue().then((rq) => {
+                var traces = rq.filter((req) => req.apm).map((req) => JSON.parse(req.apm));
+                expect(traces.length, "trace requests").to.equal(1);
+                expect(traces[0].name, "the trace name, cut to the key limit").to.equal("a very l");
+                expect(traces[0].apm_metrics, "the metrics, cut to the segmentation and key limits").to.deep.equal({ "first lo": 1, "second l": 2, "third lo": 3 });
+            });
+        });
+    });
+    it("Applies the stack trace line limit and line length limit also to an error text shorter than both together", () => {
+        hp.haltAndClearStorage(() => {
+            initMain();
+            Countly.log_error("1\n2\n3\n4\n5");
+            Countly.log_error("abcdefghijklmnopqrstu");
+            cy.fetch_local_request_queue().then((rq) => {
+                var errors = rq.filter((req) => req.crash).map((req) => JSON.parse(req.crash)._error);
+                expect(errors, "the error texts, cut to 3 lines and to 10 characters a line").to.deep.equal(["1\n2\n3", "abcdefghij"]);
+            });
+        });
+    });
 });
 
 // taken before any test runs: the SDK truncates the event and user details objects it is given, in place
