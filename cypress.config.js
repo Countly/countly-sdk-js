@@ -1,5 +1,7 @@
 import { defineConfig } from "cypress";
 import { createRequire } from "module";
+import { bundleTasks } from "./cypress/plugins/otel_bundle.js";
+import { otlpTasks } from "./cypress/plugins/otlp_server.js";
 
 const require = createRequire(import.meta.url);
 
@@ -52,6 +54,8 @@ export default defineConfig({
       let responseDelay = 0;
       let requests = [];
 
+      on('task', otlpTasks());
+      on('task', bundleTasks());
       on('task', {
         startServer() {
           return new Promise((resolve) => {

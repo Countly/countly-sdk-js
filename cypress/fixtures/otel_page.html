@@ -1,0 +1,13 @@
+<!-- Used in the tests of the OpenTelemetry build: a page that loads its bundle as a script and starts it with the server
+     and the otel option of its query string. Violations of a content security policy are collected from the start -->
+<html>
+<head>
+  <script src="otel_page_start.js"></script>
+  <script src="../../dist/countly_otel_umd.js"></script>
+  <script src="otel_page_init.js"></script>
+</head>
+<body>
+  <h1>A page with telemetry</h1>
+  <button id="buy" data-secret="not for telemetry">Buy the thing of Ann</button>
+</body>
+</html>
