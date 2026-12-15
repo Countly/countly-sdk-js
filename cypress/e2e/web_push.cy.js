@@ -1902,7 +1902,22 @@ describe("Web push tests", () => {
         });
     });
 
-    it("Keeps the token with the user when offline mode ends under the same ID", () => {
+    it("Takes the token away from the user when offline mode starts after init, before anyone else signs in", () => {
+        hp.haltAndClearStorage(() => {
+            initMain({ push_vapid_public_key: VAPID_KEY });
+            enablePush();
+            cy.then(() => {
+                Countly.enable_offline_mode();
+            });
+            cy.wait(hp.sWait);
+            tokenRequests((requests) => {
+                var forLeavingUser = requests.filter((r) => r.device_id === "web push tester").map((r) => (r.web_token === "BLACKLISTED" ? "BLACKLISTED" : "token"));
+                expect(forLeavingUser, "the token requests of the user who left").to.deep.equal(["token", "BLACKLISTED"]);
+            });
+        });
+    });
+
+    it("Registers the token again for the user when offline mode ends under the same ID", () => {
         hp.haltAndClearStorage(() => {
             initMain({ push_vapid_public_key: VAPID_KEY });
             enablePush();
@@ -1911,7 +1926,12 @@ describe("Web push tests", () => {
                 Countly.disable_offline_mode("web push tester");
             });
             cy.wait(hp.sWait);
-            expectTokenRequestCount(1);
+            tokenRequests((requests) => {
+                expect(requests.length).to.equal(3);
+                expect(requests[1]).to.include({ device_id: "web push tester", web_token: "BLACKLISTED" });
+                expect(requests[2].device_id).to.equal("web push tester");
+                expect(requests[2].web_token).to.not.equal("BLACKLISTED");
+            });
         });
     });
 

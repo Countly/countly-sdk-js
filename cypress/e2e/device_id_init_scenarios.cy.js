@@ -160,15 +160,20 @@ function checkStoredReqQueueAfterIDChange(changedID, changedIDType, afterOffline
     }
 
     expect(queues.eventQ.length).to.eq(0);
+    // entering offline mode after init works like a device ID change without merge: the events of the user who leaves
+    // and the end of their session go out under their device ID first, 3 requests more than offline mode from init
     var expectedL = 6;
     if (afterOffline) {
-        expectedL = 3; // basic after offline tests where entering offline mode should not trigger session end and getting out of offline mode should not trigger session begin (default 6 with those)
+        expectedL = 3; // offline mode from init: leaving it begins no session (default 6 with those)
     }
     if (afterOffline == 2) {
-        expectedL = 7; // offline mode with change id
+        expectedL = 10; // offline mode after init with change id
     }
     if (afterOffline == 3) {
-        expectedL = 4; // offline mode with change id
+        expectedL = 7; // offline mode with change id
+    }
+    if (afterOffline == 4) {
+        expectedL = 6; // offline mode after init
     }
 
     expect(queues.requestQ.length).to.eq(expectedL);
@@ -517,7 +522,7 @@ describe("Device Id tests during first init", ()=>{
                     checkEachDirectReqForIDandT(afterInitDeviceId, afterInitDeviceIdType, false, true);
 
                     // after ID events
-                    checkStoredReqQueueAfterIDChange(changedID, changedIDType, true); // no end and begin session in offline mode => device id change scenario
+                    checkStoredReqQueueAfterIDChange(changedID, changedIDType, 4); // entering offline mode after init ends the session of the user who leaves
                 });
             });
         });
@@ -593,7 +598,7 @@ describe("Device Id tests during first init", ()=>{
                     checkEachDirectReqForIDandT(afterInitDeviceId, afterInitDeviceIdType, false, true);
 
                     // after ID events
-                    checkStoredReqQueueAfterIDChange(changedID, changedIDType, true);
+                    checkStoredReqQueueAfterIDChange(changedID, changedIDType, 4); // entering offline mode after init ends the session of the user who leaves
                 });
             });
         });
@@ -745,7 +750,7 @@ describe("Device Id tests during first init", ()=>{
                     checkEachDirectReqForIDandT(afterInitDeviceId, DeviceIdTypeInternalEnumsTest.URL_PROVIDED, false, true);
 
                     // after ID events
-                    checkStoredReqQueueAfterIDChange(changedID, changedIDType, true);
+                    checkStoredReqQueueAfterIDChange(changedID, changedIDType, 4); // entering offline mode after init ends the session of the user who leaves
                 });
             });
         });
@@ -1814,7 +1819,7 @@ describe("Device Id tests during first init", ()=>{
                     checkEachDirectReqForIDandT(afterInitDeviceId, afterInitDeviceIdType, false, true);
 
                     // after ID events
-                    checkStoredReqQueueAfterIDChange(changedID, changedIDType, true); // no end and begin session in offline mode => device id change scenario
+                    checkStoredReqQueueAfterIDChange(changedID, changedIDType, 4); // entering offline mode after init ends the session of the user who leaves
                 });
             });
         });
@@ -1890,7 +1895,7 @@ describe("Device Id tests during first init", ()=>{
                     checkEachDirectReqForIDandT(afterInitDeviceId, afterInitDeviceIdType, false, true);
 
                     // after ID events
-                    checkStoredReqQueueAfterIDChange(changedID, changedIDType, true);
+                    checkStoredReqQueueAfterIDChange(changedID, changedIDType, 4); // entering offline mode after init ends the session of the user who leaves
                 });
             });
         });
@@ -2042,7 +2047,7 @@ describe("Device Id tests during first init", ()=>{
                     checkEachDirectReqForIDandT(afterInitDeviceId, DeviceIdTypeInternalEnumsTest.URL_PROVIDED, false, true);
 
                     // after ID events
-                    checkStoredReqQueueAfterIDChange(changedID, changedIDType, true);
+                    checkStoredReqQueueAfterIDChange(changedID, changedIDType, 4); // entering offline mode after init ends the session of the user who leaves
                 });
             });
         });

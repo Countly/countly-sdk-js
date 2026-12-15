@@ -64,6 +64,9 @@
 * Mitigated an issue where the size limits did not apply to the metrics of `report_trace`.
 * Mitigated an issue where an error text that was short in total kept more lines, or longer lines, than the stack trace limits allow.
 * Mitigated an issue where, after an init with `offline_mode`, the device ID that `disable_offline_mode` made was sent as a temporary ID until the next page load.
+* Mitigated an issue where offline mode started with `enable_offline_mode` ended at the next page load, so what was recorded meanwhile went to the previous user. It now lasts until it is ended, also in the site's other tabs, and `disable_offline_mode` without an ID returns to the device ID from before.
+* Mitigated an issue where `enable_offline_mode` kept the session, the view and the push token of the user who left. It now closes them, as a device ID change without merge does.
+* Mitigated an issue where remote config downloads, A/B test enrollments, content requests and feedback widgets went out in offline mode under the temporary device ID.
 * Mitigated an issue where the callbacks of `get_available_feedback_widgets` and `getFeedbackWidgetData` got `true` instead of an `Error` when the request failed, and did not run in offline mode, while the SDK behavior settings turned networking off, or for a widget without a known type.
 * Mitigated an issue where, with a custom storage object, the SDK stored values without `serialize` but read them through `deserialize`, so a custom `serialize` and `deserialize`, such as an encryption, did not work with it.
 * Mitigated an issue where, with a custom `serialize`, the device ID was stored encoded but read back as stored, so it could change on the next page.

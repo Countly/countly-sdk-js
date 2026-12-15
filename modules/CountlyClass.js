@@ -1627,6 +1627,7 @@ class CountlyClass {
             this.#log(logLevelEnums.INFO, "initialize, Clearing the device ID storage");
             this.#removeValueFromStorage("cly_id");
             this.#removeValueFromStorage("cly_id_type");
+            this.#removeValueFromStorage("cly_id_before_offline");
             this.#removeValueFromStorage("cly_session");
             tempIdModeWasEnabled = false;
         }
@@ -1877,6 +1878,10 @@ class CountlyClass {
         this.#setValueInStorage("cly_id_type", this.#deviceIdType);
         if (this.device_id !== "[CLY]_temp_id") {
             this.#giveTemporaryIdRequestsToCurrentId();
+            this.#removeValueFromStorage("cly_id_before_offline");
+        }
+        else {
+            this.#idBeforeOfflineMode = this.#readIdBeforeOfflineMode();
         }
 
         if (idBeforeClear && idBeforeClear.id !== this.device_id) {
@@ -3165,25 +3170,39 @@ class CountlyClass {
         }
     };
 
+    /**
+     *  Enter offline mode after init, as a device ID change without merge to the placeholder ID: what the current user
+     *  recorded goes out under their device ID once offline mode ends, their session ends and their push token is taken
+     *  back. The placeholder is stored, so the next page load stays in offline mode, and the current device ID and type
+     *  are stored for disable_offline_mode
+     */
     enable_offline_mode = () => {
         if (this.#offlineMode) {
             this.#log(logLevelEnums.WARNING, "enable_offline_mode, Countly is already in offline mode.");
             return;
         }
         this.#log(logLevelEnums.INFO, "enable_offline_mode, Enabling offline mode");
-        // the pending profile changes, and the events recorded before them, stay with the device ID they were made for
-        this.userData.save();
-        // clear consents
-        this.remove_consent_internal(Countly.features, false);
+        this.#announceChange("[CLY]_temp_id", DeviceIdTypeInternalEnums.TEMPORARY_ID);
+        this.#leaveCurrentUser();
+        var pushWasInUse = this.#isPushConfigured();
         this.#offlineMode = true;
-        this.#exitContentZoneInternal();
-        this.#contentZoneWanted = false;
         this.#idBeforeOfflineMode = { id: this.device_id, type: this.#deviceIdType };
+        this.#setValueInStorage("cly_id_before_offline", this.#idBeforeOfflineMode);
         this.device_id = "[CLY]_temp_id";
         this.#deviceIdType = DeviceIdTypeInternalEnums.TEMPORARY_ID;
-        this.#syncPushWorkerConfig();
+        this.#setDeviceIdInStorage(this.device_id);
+        this.#setValueInStorage("cly_id_type", this.#deviceIdType);
+        this.#removePushRecord(pushStorageKeys.endpoint);
+        this.#forgetPushMerges();
+        this.#syncPushWorkerConfig(pushWasInUse);
     };
 
+    /**
+     *  Leave offline mode with the given device ID, or without one with the device ID and type from before offline mode,
+     *  or with a generated one when offline mode started at init. The requests recorded in offline mode get that ID. When
+     *  offline mode started after init, the user now in use gets the push registration a new user gets
+     *  @param {String} [device_id] - the device ID to use from now on
+     */
     disable_offline_mode = (device_id) => {
         if (!this.#offlineMode) {
             this.#log(logLevelEnums.WARNING, "disable_offline_mode, Countly was not in offline mode.");
@@ -3191,33 +3210,28 @@ class CountlyClass {
         }
         this.#log(logLevelEnums.INFO, "disable_offline_mode, Disabling offline mode");
         this.#offlineMode = false;
-        var leavingUser = (device_id && this.#idBeforeOfflineMode && this.#idBeforeOfflineMode.id !== device_id) ? this.#idBeforeOfflineMode : null;
+        var idBefore = this.#idBeforeOfflineMode;
         this.#idBeforeOfflineMode = null;
-        if (leavingUser) {
-            this.#releasePushTokenOfLeavingUser(leavingUser);
-        }
-        if (device_id && this.device_id !== device_id) {
+        this.#removeValueFromStorage("cly_id_before_offline");
+        if (device_id && device_id !== "[CLY]_temp_id") {
             this.device_id = device_id;
             this.#deviceIdType = DeviceIdTypeInternalEnums.DEVELOPER_SUPPLIED;
-            this.#setDeviceIdInStorage(this.device_id);
-            this.#setValueInStorage("cly_id_type", DeviceIdTypeInternalEnums.DEVELOPER_SUPPLIED);
-            this.#log(logLevelEnums.INFO, "disable_offline_mode, Changing id to: " + this.device_id);
+        }
+        else if (idBefore) {
+            this.device_id = idBefore.id;
+            this.#deviceIdType = idBefore.type;
         }
         else {
-            this.device_id = this.#getStoredIdOrGenerateId();
-            if (this.device_id === "[CLY]_temp_id") {
-                this.device_id = generateUUID();
-            }
-            if (this.device_id !== this.#getValueFromStorage("cly_id")) {
-                this.#deviceIdType = DeviceIdTypeInternalEnums.SDK_GENERATED;
-                this.#setDeviceIdInStorage(this.device_id);
-                this.#setValueInStorage("cly_id_type", DeviceIdTypeInternalEnums.SDK_GENERATED);
-            }
+            this.device_id = generateUUID();
+            this.#deviceIdType = DeviceIdTypeInternalEnums.SDK_GENERATED;
         }
+        this.#setDeviceIdInStorage(this.device_id);
+        this.#setValueInStorage("cly_id_type", this.#deviceIdType);
+        this.#log(logLevelEnums.INFO, "disable_offline_mode, Changing id to: " + this.device_id);
         this.#announceChange(this.device_id, this.#deviceIdType);
         this.#takeBackWhenSendable(false);
         this.#giveTemporaryIdRequestsToCurrentId();
-        if (leavingUser) {
+        if (idBefore) {
             this.#handlePushOnDeviceIdChange(false);
         }
         else {
@@ -3474,34 +3488,7 @@ class CountlyClass {
             this.userData.save();
         }
         if (!merge) {
-            // process async queue before sending events
-            this.#processAsyncQueue();
-            // the last view's duration belongs to the previous user, so it goes out with their events, session or not
-            this.#reportViewDuration();
-            // empty event queue
-            this.#sendEventsForced();
-            // save the previous user's pending profile changes while the ID and consents are still theirs, and never give them to the next user
-            this.userData.save(true);
-            this.#customData = {};
-            this.#pendingStandard = {};
-            // end current session
-            if (this.#endSession(null, true)) {
-                this.#HealthCheck.recordUsage("sessions", "end:a");
-            }
-            // the previous user's session cookie must not let the next user continue that session
-            this.#removeValueFromStorage("cly_session");
-            // clear timed events
-            this.#timedEvents = {};
-            // clear all consents
-            this.remove_consent_internal(Countly.features, false);
-            // a content zone entered for the previous user is not entered again for the next one, and their content is closed
-            if (this.#contentZoneWanted) {
-                this.#contentZoneExited = true;
-            }
-            this.#contentZoneWanted = false;
-            this.#exitContentZoneInternal();
-            this.#closeContentFrame();
-            this.#releasePushTokenOfLeavingUser();
+            this.#leaveCurrentUser();
         }
         var oldId = this.device_id;
         this.device_id = newId;
@@ -3544,6 +3531,42 @@ class CountlyClass {
                 this.fetch_remote_config(this.remote_config);
             }
         }
+    };
+
+    /**
+     *  Close what belongs to the user who leaves with a device ID change without merge, or with offline mode that starts
+     *  after init: their view, events and pending profile changes go out under their device ID, their session ends,
+     *  their timed events, consents and content zone state are cleared, and their push token is taken back
+     */
+    #leaveCurrentUser = () => {
+        // process async queue before sending events
+        this.#processAsyncQueue();
+        // the last view's duration belongs to the previous user, so it goes out with their events, session or not
+        this.#reportViewDuration();
+        // empty event queue
+        this.#sendEventsForced();
+        // save the previous user's pending profile changes while the ID and consents are still theirs, and never give them to the next user
+        this.userData.save(true);
+        this.#customData = {};
+        this.#pendingStandard = {};
+        // end current session
+        if (this.#endSession(null, true)) {
+            this.#HealthCheck.recordUsage("sessions", "end:a");
+        }
+        // the previous user's session cookie must not let the next user continue that session
+        this.#removeValueFromStorage("cly_session");
+        // clear timed events
+        this.#timedEvents = {};
+        // clear all consents
+        this.remove_consent_internal(Countly.features, false);
+        // a content zone entered for the previous user is not entered again for the next one, and their content is closed
+        if (this.#contentZoneWanted) {
+            this.#contentZoneExited = true;
+        }
+        this.#contentZoneWanted = false;
+        this.#exitContentZoneInternal();
+        this.#closeContentFrame();
+        this.#releasePushTokenOfLeavingUser();
     };
 
     /**
@@ -5721,6 +5744,11 @@ class CountlyClass {
         }
         var fullValueUpdate = !request.keys && !request.omit_keys;
         if (this.check_consent(featureEnums.REMOTE_CONFIG)) {
+            if (this.#serverCallsOmitted()) {
+                this.#log(logLevelEnums.WARNING, "fetch_remote_config_explicit, The device ID is temporary or the SDK is in offline mode, the call is omitted");
+                this.#remoteConfigDone(providedCall, new Error("The device ID is temporary or the SDK is in offline mode"), "Error", fullValueUpdate, {});
+                return;
+            }
             if (!this.#SCNetwork) {
                 this.#log(logLevelEnums.WARNING, "fetch_remote_config_explicit, Networking is disabled by the SDK behavior settings");
                 this.#remoteConfigDone(providedCall, new Error("Networking is disabled by the SDK behavior settings"), "Error", fullValueUpdate, {});
@@ -5814,11 +5842,12 @@ class CountlyClass {
     };
 
     /**
-     * Whether the A/B testing calls are omitted now: in offline mode, while the device ID is temporary or unknown, or
-     * while the request queue still holds requests with the temporary ID
+     * Whether the calls that need the server's answer, such as remote config, A/B testing, content and feedback widgets,
+     * are omitted now: in offline mode, while the device ID is temporary or unknown, or while the request queue still
+     * holds requests with the temporary ID, as the server would create a user for the placeholder ID
      * @returns {Boolean} true when the calls are omitted
      */
-    #abTestingBlocked = () => {
+    #serverCallsOmitted = () => {
         return this.#offlineMode || !this.device_id || this.device_id === "[CLY]_temp_id" || this.#requestQueue.some((request) => request && request.device_id === "[CLY]_temp_id");
     };
 
@@ -5843,7 +5872,7 @@ class CountlyClass {
             done("Error", "The remote-config consent is not given");
             return;
         }
-        if (this.#abTestingBlocked()) {
+        if (this.#serverCallsOmitted()) {
             this.#log(logLevelEnums.WARNING, "remoteConfig." + method + ", The device ID is temporary or the SDK is in offline mode, the call is omitted");
             done("Error", "The device ID is temporary or the SDK is in offline mode");
             return;
@@ -5904,6 +5933,10 @@ class CountlyClass {
         if (!keys || !Array.isArray(keys) || keys.length === 0) {
             this.#log(logLevelEnums.WARNING, "enrollUserToAb, No keys provided");
             this.#HealthCheck.recordLogCode("w700");
+            return;
+        }
+        if (this.#serverCallsOmitted()) {
+            this.#log(logLevelEnums.WARNING, "enrollUserToAb, The device ID is temporary or the SDK is in offline mode, the call is omitted");
             return;
         }
         var request = {
@@ -7398,6 +7431,10 @@ class CountlyClass {
         if (!this.check_consent(featureEnums.FEEDBACK)) {
             return;
         }
+        if (this.#serverCallsOmitted()) {
+            this.#log(logLevelEnums.WARNING, "present_feedback_widget, The device ID is temporary or the SDK is in offline mode, the widget is not presented");
+            return;
+        }
 
         if (!presentableFeedback
             || (typeof presentableFeedback !== "object")
@@ -8022,7 +8059,7 @@ class CountlyClass {
                 this.#log(logLevelEnums.WARNING, "remoteConfig.exitABTestsForKeys, The remote-config consent is not given");
                 return;
             }
-            if (this.#abTestingBlocked()) {
+            if (this.#serverCallsOmitted()) {
                 this.#log(logLevelEnums.WARNING, "remoteConfig.exitABTestsForKeys, The device ID is temporary or the SDK is in offline mode, the call is omitted");
                 return;
             }
@@ -8459,6 +8496,11 @@ class CountlyClass {
         }
         if (this.#contentZoneExited) {
             this.#log(logLevelEnums.DEBUG, "sendContentRequest, The content zone was exited, no content until it is entered again");
+            finalizeContentRequest(false);
+            return;
+        }
+        if (this.#serverCallsOmitted()) {
+            this.#log(logLevelEnums.DEBUG, "sendContentRequest, The device ID is temporary or the SDK is in offline mode, no content until it ends");
             finalizeContentRequest(false);
             return;
         }
@@ -9812,6 +9854,18 @@ class CountlyClass {
     }
 
     /**
+     *  The device ID and type stored when offline mode started after init, which disable_offline_mode returns to
+     *  @returns {?Object} { id, type }, or null when none is stored
+     */
+    #readIdBeforeOfflineMode = () => {
+        var stored = this.#getValueFromStorage("cly_id_before_offline");
+        if (!stored || typeof stored.id !== "string" || !stored.id || stored.id === "[CLY]_temp_id") {
+            return null;
+        }
+        return { id: stored.id, type: typeof stored.type === "number" ? stored.type : DeviceIdTypeInternalEnums.DEVELOPER_SUPPLIED };
+    }
+
+    /**
      *  Check if value is in UUID format
      *  @memberof Countly._internals
      * @param {string} providedId -  Id to check
@@ -10434,7 +10488,9 @@ class CountlyClass {
     }
 
     /**
-     *  Decides to use which type of request method
+     *  Decides to use which type of request method. A request outside the queue that carries the temporary device ID of
+     *  offline mode is not sent, as the server would create a user for that placeholder; the queue holds such requests
+     *  until offline mode ends and they get the real device ID
      *  @memberof Countly._internals
      *  @param {String} functionName - Name of the function making the request for more detailed logging
      *  @param {String} url - URL where to make request
@@ -10447,6 +10503,13 @@ class CountlyClass {
         // a visitor ignored at init has no device ID, and the server would store "undefined" as a user
         if (params && Object.prototype.hasOwnProperty.call(params, "device_id") && (typeof params.device_id === "undefined" || params.device_id === null || params.device_id === "")) {
             this.#log(logLevelEnums.WARNING, functionName + " Not sending a request without a device ID");
+            if (typeof callback === "function") {
+                callback(true, params);
+            }
+            return;
+        }
+        if (params && params.device_id === "[CLY]_temp_id" && functionName !== "send_request_queue" && functionName !== "journey_trigger_send_request") {
+            this.#log(logLevelEnums.WARNING, functionName + " Not sending a request with the temporary device ID of offline mode");
             if (typeof callback === "function") {
                 callback(true, params);
             }
@@ -11544,11 +11607,35 @@ class CountlyClass {
         }
         this.#leaveForChangingTab();
         if (signal && typeof signal.id === "string" && signal.id !== this.device_id) {
-            this.device_id = signal.id;
-            if (typeof signal.t === "number") {
-                this.#deviceIdType = signal.t;
-            }
+            this.#followDeviceIdOfOtherTab(signal.id, signal.t);
             this.#pauseForOtherTab();
+        }
+    };
+
+    /**
+     *  Take the device ID another tab changed to. The placeholder of offline mode puts this tab in offline mode too, so it
+     *  sends nothing under the placeholder, and a real ID ends offline mode and gets what this tab recorded meanwhile
+     *  @param {String} newId - the device ID of the other tab
+     *  @param {Number} [newType] - the type of that device ID
+     */
+    #followDeviceIdOfOtherTab = (newId, newType) => {
+        if (newId === "[CLY]_temp_id") {
+            if (!this.#offlineMode) {
+                this.#offlineMode = true;
+                this.#idBeforeOfflineMode = this.#readIdBeforeOfflineMode();
+            }
+            this.#deviceIdType = DeviceIdTypeInternalEnums.TEMPORARY_ID;
+        }
+        else if (newId && this.#offlineMode) {
+            this.#offlineMode = false;
+            this.#idBeforeOfflineMode = null;
+        }
+        this.device_id = newId;
+        if (typeof newType === "number") {
+            this.#deviceIdType = newType;
+        }
+        if (newId && !this.#offlineMode) {
+            this.#giveTemporaryIdRequestsToCurrentId();
         }
     };
 
@@ -11770,7 +11857,7 @@ class CountlyClass {
                     this.#leaveForChangingTab();
                     this.#pauseForOtherTab();
                 }
-                this.device_id = newValue;
+                this.#followDeviceIdOfOtherTab(newValue);
                 break;
             case "cly_handover":
                 this.#onOtherTabChange(newValue);
