@@ -115,6 +115,7 @@ class CountlyClass {
     #startTime;
     #lsSupport;
     #firstView;
+    #viewStartClaimedBeforeSession;
     #deviceIdType;
     #isScrollRegistryOpen;
     #scrollRegistryTopPosition;
@@ -327,6 +328,7 @@ class CountlyClass {
         this.#startTime = getTimestamp();
         this.#lsSupport = true;
         this.#firstView = null;
+        this.#viewStartClaimedBeforeSession = false;
         this.#deviceIdType = DeviceIdTypeInternalEnums.SDK_GENERATED;
         this.#isScrollRegistryOpen = false;
         this.#scrollRegistryTopPosition = 0;
@@ -2625,6 +2627,7 @@ class CountlyClass {
         this.#startTime = getTimestamp();
         this.#lsSupport = true;
         this.#firstView = null;
+        this.#viewStartClaimedBeforeSession = false;
         this.#deviceIdType = DeviceIdTypeInternalEnums.SDK_GENERATED;
         this.#isScrollRegistryOpen = false;
         this.#scrollRegistryTopPosition = 0;
@@ -3368,9 +3371,8 @@ class CountlyClass {
                 this.#log(logLevelEnums.VERBOSE, "begin_session, Session state, forced: [" + force + "], useSessionCookie: [" + this.#useSessionCookie + "], seconds to expire: [" + (expire - this.#lastBeat) + "], expired: [" + (parseInt(expire) <= getTimestamp()) + "] ");
                 if (force || !this.#useSessionCookie || !expire || parseInt(expire) <= getTimestamp()) {
                     this.#log(logLevelEnums.INFO, "begin_session, Session started");
-                    if (this.#firstView === null) {
-                        this.#firstView = true;
-                    }
+                    this.#firstView = !this.#viewStartClaimedBeforeSession;
+                    this.#viewStartClaimedBeforeSession = false;
                     var req = {};
                     req.begin_session = 1;
                     req.metrics = JSON.stringify(this.#getMetrics());
@@ -6160,18 +6162,21 @@ class CountlyClass {
         }
 
         if (this.#useSessionCookie) {
-            if (!this.#sessionStarted) {
-                // tracking view was called before tracking session, so we check expiration ourselves
-                var expire = this.#getValueFromStorage("cly_session");
-                if (!expire || parseInt(expire) <= getTimestamp()) {
+            if (this.#sessionStarted) {
+                // tracking views called after tracking session, so we can rely on tracking session decision
+                if (this.#firstView) {
                     this.#firstView = false;
                     segments.start = 1;
                 }
             }
-            // tracking views called after tracking session, so we can rely on tracking session decision
-            else if (this.#firstView) {
-                this.#firstView = false;
-                segments.start = 1;
+            else if (this.#firstView === null && this.#autoSessionTracking && this.#SCTrackingSession && this.check_consent(featureEnums.SESSIONS)) {
+                // tracking view was called before tracking session, so we check expiration ourselves
+                var expire = this.#getValueFromStorage("cly_session");
+                if (!expire || parseInt(expire) <= getTimestamp()) {
+                    this.#firstView = false;
+                    this.#viewStartClaimedBeforeSession = true;
+                    segments.start = 1;
+                }
             }
         }
         // if we are not using session cookie, there is no session state between refreshes
