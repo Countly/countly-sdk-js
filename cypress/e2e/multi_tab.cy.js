@@ -605,6 +605,28 @@ describe("Leaving a tab", () => {
         });
     });
 
+    it("enters offline mode with another tab, sends nothing under the placeholder, and leaves it with the ID that ends it", () => {
+        var sent = [];
+        hp.haltAndClearStorage(() => {
+            initRecording(sent);
+            cy.wait(500).then(() => {
+                triggerStorageChange(hp.appKey + "/cly_handover", JSON.stringify({ at: Date.now(), id: "[CLY]_temp_id", t: 2 }));
+                expect(Countly.get_device_id_type(), "the type in this tab").to.equal(Countly.DeviceIdType.TEMPORARY_ID);
+                Countly.add_event({ key: "while_other_tab_offline", count: 1 });
+            });
+            cy.wait(3000).then(() => {
+                expect(sent.filter((p) => p.device_id === "[CLY]_temp_id"), "sent under the placeholder").to.deep.equal([]);
+                triggerStorageChange(hp.appKey + "/cly_handover", JSON.stringify({ at: Date.now(), id: "signed in", t: 0 }));
+                expect(Countly.get_device_id(), "the device ID in this tab").to.equal("signed in");
+                expect(Countly.get_device_id_type(), "its type in this tab").to.equal(Countly.DeviceIdType.DEVELOPER_SUPPLIED);
+                Countly.add_event({ key: "after_offline_mode", count: 1 });
+            });
+            cy.wait(3500).then(() => {
+                expect(sent.filter((p) => requestsWithEvent([p], "after_offline_mode")).map((p) => p.device_id), "sent after offline mode").to.deep.equal(["signed in"]);
+            });
+        });
+    });
+
     it("sends nothing for a visitor who opted out", () => {
         var sent = [];
         hp.haltAndClearStorage(() => {
