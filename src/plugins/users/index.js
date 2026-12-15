@@ -322,8 +322,9 @@ export function users(opts = {}) {
       };
 
       /**
-       * Drop null values with a warning and turn empty strings into JSON
-       * null, which deletes the property on the server.
+       * Drop undefined values with a warning and turn null values and empty
+       * strings into JSON null, which deletes the property on the server, as
+       * in the web SDK.
        * @param {Record<string, any>} details
        * @returns {Record<string, any>}
        */
@@ -333,24 +334,28 @@ export function users(opts = {}) {
           if (k === 'custom' && v && typeof v === 'object' && !Array.isArray(v)) {
             const custom = {};
             for (const [ck, cv] of Object.entries(v)) {
-              if (cv === null || cv === undefined) {
-                ctx.logger.warn(`setProperties, value of custom property:[${ck}] is null; ignored`);
+              if (cv === undefined) {
+                ctx.logger.warn(`setProperties, value of custom property:[${ck}] is undefined; ignored`);
                 ctx.logger.code('w700');
                 continue;
               }
-              if (pendingModifier(cv) === null && !isSegmentationValue(cv)) {
+              if (cv !== null && pendingModifier(cv) === null && !isSegmentationValue(cv)) {
                 ctx.logger.warn(`setProperties, value of custom property:[${ck}] is not a string, number or boolean; ignored`);
                 ctx.logger.code('w700');
                 continue;
               }
-              custom[ck] = cv === '' ? null : cv;
+              custom[ck] = cv === '' || cv === null ? null : cv;
             }
             out.custom = custom;
             continue;
           }
-          if (v === null || v === undefined) {
-            ctx.logger.warn(`setProperties, value of property:[${k}] is null; ignored`);
+          if (v === undefined) {
+            ctx.logger.warn(`setProperties, value of property:[${k}] is undefined; ignored`);
             ctx.logger.code('w700');
+            continue;
+          }
+          if (v === null || v === '') {
+            out[k] = null;
             continue;
           }
           if (k === 'byear') {
@@ -368,7 +373,7 @@ export function users(opts = {}) {
             ctx.logger.code('w700');
             continue;
           }
-          out[k] = v === '' ? null : v;
+          out[k] = v;
         }
         return out;
       };
@@ -566,25 +571,27 @@ export function users(opts = {}) {
         /**
          * Shortcut for `set({ custom: { [key]: value } })`. No operator
          * wrapping — value is written verbatim (after lkl/lvs truncation).
+         * A null value deletes the property, as an empty string does.
          * @param {string} key
          * @param {any} value
          */
         setProperty(key, value) {
           if (typeof key !== 'string' || !key.length) return;
-          if (value === null || value === undefined) {
-            ctx.logger.warn(`setProperty, value of custom property:[${key}] is null; ignored`);
+          if (value === undefined) {
+            ctx.logger.warn(`setProperty, value of custom property:[${key}] is undefined; ignored`);
             ctx.logger.code('w700');
             return;
           }
-          if (!isSegmentationValue(value)) {
+          const given = value === null ? '' : value;
+          if (!isSegmentationValue(given)) {
             ctx.logger.warn(`setProperty, value of custom property:[${key}] is not a string, number or boolean; ignored`);
             ctx.logger.code('w700');
             return;
           }
           if (ignoredBy('setProperty')) return;
-          if (pending) { accumulate(key, null, value, false); return; }
+          if (pending) { accumulate(key, null, given, false); return; }
           if (gated()) return;
-          const filtered = applyKeyFilters({ custom: truncateOpCustom({ [key]: value }) });
+          const filtered = applyKeyFilters({ custom: truncateOpCustom({ [key]: given }) });
           if (!filtered.custom || Object.keys(filtered.custom).length === 0) return;
           sendUserDetails(filtered);
         },
