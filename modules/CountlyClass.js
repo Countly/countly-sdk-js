@@ -4114,7 +4114,7 @@ class CountlyClass {
                 this.#HealthCheck.recordLogCode("w700");
             }
             // a browser refuses a value with a line break, a NUL or a character above U+00FF, and then sends no request at all
-            else if (typeof headers[name] !== "string" || /[\0\r\nĀ-￿]/.test(headers[name])) {
+            else if (typeof headers[name] !== "string" || /[\0\r\n\u0100-\uffff]/.test(headers[name])) {
                 this.#log(logLevelEnums.WARNING, "add_custom_network_request_headers, The value of header:[" + name + "] must be text on one line without characters above U+00FF, leaving it out");
                 this.#HealthCheck.recordLogCode("w700");
             }
