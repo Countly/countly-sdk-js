@@ -80,6 +80,7 @@
 * Mitigated an issue where a modifier call, such as `increment` or `push`, for a custom property with an unsaved value from `set` threw an error, and a modifier call after an unsaved `unset` replaced the deletion, so the property stayed.
 * Mitigated an issue where two different modifier calls for one custom property before a save, such as `push` and then `pull`, went out in one request that the server could not apply, so all profile changes of that request were lost.
 * Mitigated an issue where `userData.set` and `userData.unset`, which also record the UTM tags at init, worked without the "users" consent, so their values were sent once it was given. Pending changes are now also dropped when the consent is removed. The UTM tags get the consent of the `consents` init option.
+* Mitigated an issue where a null value given to `userData.set`, the other `userData` calls or `user_details` deleted the stored property on the server. It is now ignored with a warning, as `userData.unset` deletes a property, and `byear` takes only a whole number.
 
 ## 26.8.1
 

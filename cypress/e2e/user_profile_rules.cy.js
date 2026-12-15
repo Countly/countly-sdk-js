@@ -193,3 +193,33 @@ describe("User profile changes wait for save and are combined", () => {
         });
     });
 });
+
+describe("Values that user profile changes ignore", () => {
+    it("ignores a null value with a warning instead of sending it, so the stored value stays", () => {
+        hp.haltAndClearStorage(() => {
+            initKeeping(false);
+            Countly.userData.set("plan", null);
+            Countly.userData.set_once("first_seen", null);
+            Countly.userData.push("tags", null);
+            Countly.user_details({ name: null, email: "jane@example.com", custom: { team: null, role: "admin" } });
+            Countly.userData.save();
+            afterQueue((details) => {
+                expect(details).to.deep.equal([{ email: "jane@example.com", custom: { role: "admin" } }]);
+            });
+        });
+    });
+
+    it("takes byear as a whole number, also given as text, and ignores other values with a warning", () => {
+        hp.haltAndClearStorage(() => {
+            initKeeping(false);
+            Countly.user_details({ byear: "1990" });
+            Countly.userData.save();
+            Countly.user_details({ byear: "nineteen" });
+            Countly.user_details({ byear: 1990.5 });
+            Countly.userData.save();
+            afterQueue((details) => {
+                expect(details).to.deep.equal([{ byear: 1990 }]);
+            });
+        });
+    });
+});

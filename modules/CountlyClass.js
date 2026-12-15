@@ -5094,6 +5094,31 @@ class CountlyClass {
                         this.#log(logLevelEnums.DEBUG, "user_details, User property filtered by behavior settings: [" + prop + "]");
                         delete user[prop];
                     }
+                    else if (user[prop] === null) {
+                        this.#log(logLevelEnums.WARNING, "user_details, The value for [" + prop + "] is null, ignoring it");
+                        this.#HealthCheck.recordLogCode("w700");
+                        delete user[prop];
+                    }
+                }
+            }
+            if (typeof user.byear !== "undefined") {
+                var birthYear = typeof user.byear === "string" && /^\d+$/.test(user.byear) ? Number(user.byear) : user.byear;
+                if (typeof birthYear === "number" && Math.floor(birthYear) === birthYear) {
+                    user.byear = birthYear;
+                }
+                else {
+                    this.#log(logLevelEnums.WARNING, "user_details, byear must be a whole number, ignoring it: [" + user.byear + "]");
+                    this.#HealthCheck.recordLogCode("w700");
+                    delete user.byear;
+                }
+            }
+            if (user.custom && typeof user.custom === "object") {
+                for (var nullKey in user.custom) {
+                    if (Object.prototype.hasOwnProperty.call(user.custom, nullKey) && user.custom[nullKey] === null) {
+                        this.#log(logLevelEnums.WARNING, "user_details, The value for custom property [" + nullKey + "] is null, ignoring it");
+                        this.#HealthCheck.recordLogCode("w700");
+                        delete user.custom[nullKey];
+                    }
                 }
             }
             // truncating user values and custom object key value pairs
@@ -5139,6 +5164,11 @@ class CountlyClass {
     #pendingStandard = {};
     #change_custom_property = (key, value, mod) => {
         if (this.check_consent(featureEnums.USERS)) {
+            if (value === null || typeof value === "undefined") {
+                this.#log(logLevelEnums.WARNING, "[userData] change_custom_property, The value for [" + key + "] is null, ignoring the call");
+                this.#HealthCheck.recordLogCode("w700");
+                return;
+            }
             if (!this.#isUserPropertyAllowed(key)) {
                 this.#log(logLevelEnums.DEBUG, "[userData] change_custom_property, User property filtered by behavior settings: [" + key + "]");
                 return;
@@ -5289,6 +5319,11 @@ class CountlyClass {
         set: (key, value) => {
             this.#log(logLevelEnums.INFO, "[userData] set, Setting user's custom property value: [" + value + "] under the key: [" + key + "]");
             if (!this.check_consent(featureEnums.USERS)) {
+                return;
+            }
+            if (value === null || typeof value === "undefined") {
+                this.#log(logLevelEnums.WARNING, "[userData] set, The value for [" + key + "] is null, ignoring the call; userData.unset deletes a property");
+                this.#HealthCheck.recordLogCode("w700");
                 return;
             }
             var safeValue = makeJsonSafe(value, "userData set", this.#log);
