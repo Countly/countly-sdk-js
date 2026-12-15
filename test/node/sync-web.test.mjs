@@ -1,7 +1,10 @@
 // The rewrites that turn this repository's files into countly-sdk-web's.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { toWebBundle, toWebTest, toWebFixture, toWebWorker, toWebChangelog, withLockVersion, withReleasedWorker, leftovers, sdkModulesUsed, moduleImports } from "../../scripts/sync-web/rewrite.mjs";
+import { readdirSync, readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
+import { dirname, join } from "node:path";
+import { toWebBundle, toWebTest, toWebFixture, toWebWorker, toWebChangelog, withLockVersion, withReleasedWorker, isOtelFile, leftovers, sdkModulesUsed, moduleImports } from "../../scripts/sync-web/rewrite.mjs";
 
 test("a spec loads the bundle and the copies of the SDK modules it reads", () => {
     const spec = [
@@ -100,4 +103,15 @@ test("references to this repository's layout are found", () => {
 
 test("the sibling imports of a module are listed", () => {
     assert.deepEqual(moduleImports("import { isBrowser } from \"./Platform.js\";\nimport { a } from './Constants.js';\n"), ["Platform.js", "Constants.js"]);
+});
+
+test("the test files that need the OpenTelemetry build, and no others, stay out of countly-sdk-web", () => {
+    const root = join(dirname(fileURLToPath(import.meta.url)), "..", "..");
+    const needsOtel = /Countly\.otel|countly_otel_|otel_helper|otel_page_/;
+    for (const folder of ["cypress/e2e", "cypress/support", "cypress/fixtures", "test_workers"]) {
+        const names = readdirSync(join(root, folder)).filter((name) => /\.(js|html)$/.test(name));
+        const needing = names.filter((name) => needsOtel.test(name) || needsOtel.test(readFileSync(join(root, folder, name), "utf8")));
+        assert.deepEqual(names.filter(isOtelFile), needing, folder);
+        assert.ok(needing.length > 0, folder + " has such a file");
+    }
 });
