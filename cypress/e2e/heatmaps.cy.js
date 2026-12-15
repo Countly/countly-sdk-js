@@ -175,6 +175,24 @@ describe("Browser heatmap tests, clicks", () => {
     });
 });
 describe("Browser heatmap tests, page hide and overlay", () => {
+    it("Records a single-page app's scroll depth under the address and size of the page that was scrolled, after the app moved to the next page", () => {
+        cy.visit("./cypress/fixtures/scroll_spa_route.html");
+        cy.scrollTo(0, 1500);
+        cy.wait(300);
+        cy.window().then((win) => {
+            win.goToShortPage();
+        });
+        // the heartbeat moves the events into a request, which waits up to a second for the user agent client hints
+        cy.wait(2500);
+        cy.fetch_local_request_queue(hp.appKey).then((rq) => {
+            const events = rq.filter((req) => req.events).flatMap((req) => JSON.parse(req.events));
+            const scrolls = events.filter((event) => event.key === "[CLY]_action" && event.segmentation.type === "scroll");
+            expect(scrolls.length).to.equal(1);
+            expect(scrolls[0].segmentation.view).to.equal("/cypress/fixtures/scroll_spa_route.html");
+            expect(scrolls[0].segmentation.height).to.be.at.least(4000);
+            expect(scrolls[0].segmentation.y).to.be.at.least(1500);
+        });
+    });
     it("Records the scroll depth when the page is hidden, as phone browsers often fire no beforeunload", () => {
         cy.visit("./cypress/fixtures/scroll_test.html");
         cy.scrollTo("bottom");
