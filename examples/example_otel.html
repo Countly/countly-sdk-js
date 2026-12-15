@@ -1,0 +1,125 @@
+<html>
+
+<head>
+    <!-- Page styling here -->
+    <link rel='stylesheet' type='text/css' href='./style/style.css'>
+
+    <!-- The OpenTelemetry build of the SDK. "npm run build" makes it, so run that first. It replaces the SDK's other
+         bundles: a page loads one of them -->
+    <script type='text/javascript' src='../dist/countly_otel_umd.js'></script>
+
+    <!--Countly script-->
+    <script type='text/javascript'>
+        const COUNTLY_SERVER_KEY = "https://your.server.ly"; // your server goes here
+        const COUNTLY_APP_KEY = "YOUR_APP_KEY";
+
+        if (COUNTLY_APP_KEY === "YOUR_APP_KEY" || COUNTLY_SERVER_KEY === "https://your.server.ly") {
+            console.warn("Please do not use default set of app key and server url")
+        }
+
+        Countly.init({
+            app_key: COUNTLY_APP_KEY,
+            url: COUNTLY_SERVER_KEY,
+            debug: true,
+            // telemetry is recorded once the visitor gives the "apm" consent
+            require_consent: true,
+            otel: {
+                resourceAttributes: {
+                    "service.name": "example-shop",
+                    "deployment.environment.name": "development"
+                },
+                // page loads, requests, web vitals, errors and more, without a call of the app
+                autoInstrument: {
+                    userInteractions: true
+                }
+            }
+        });
+
+        function giveConsent() {
+            Countly.add_consent("apm");
+            showState();
+        }
+
+        function removeConsent() {
+            Countly.remove_consent("apm");
+            showState();
+        }
+
+        function showState() {
+            document.getElementById("state").textContent = Countly.otel.isActive() ? "Telemetry is recorded" : "Telemetry is not recorded";
+        }
+
+        // a span with a part of its own, an event and a log record
+        function checkout() {
+            var span = Countly.otel.startSpan("checkout", { attributes: { "cart.size": 3 } });
+            var payment = Countly.otel.startSpan("payment", { parent: span, kind: "client" });
+            setTimeout(function () {
+                payment.setStatus("ok").end();
+                span.addEvent("paid", { method: "card" });
+                Countly.otel.emitLog("Order placed", { severity: "info", span: span });
+                span.end();
+            }, 300);
+        }
+
+        // a span that fails
+        function failingCheckout() {
+            var span = Countly.otel.startSpan("checkout");
+            try {
+                throw new RangeError("The cart is empty");
+            }
+            catch (error) {
+                span.recordException(error);
+            }
+            span.end();
+        }
+
+        function recordMetrics() {
+            Countly.otel.recordMetric("cart.size", 3, { unit: "{item}" });
+            Countly.otel.recordMetric("cart.added", 1, { type: "counter", attributes: { category: "books" } });
+        }
+
+        // recorded by itself as a span
+        function makeRequest() {
+            fetch(window.location.href);
+        }
+
+        // recorded by itself as a log record
+        function throwError() {
+            setTimeout(function () {
+                throw new Error("An error nobody caught");
+            }, 0);
+        }
+
+        // recorded by itself as a span
+        function changeRoute() {
+            history.pushState({}, "", "#/cart/" + Date.now());
+        }
+    </script>
+</head>
+
+<body onload="showState()">
+    <!-- Header, banner etc. Top part of your site  -->
+    <div id="header">
+        <h1>Telemetry with OpenTelemetry</h1>
+        <img id="logo" src="./images/logo.png">
+    </div>
+
+    <center>
+        <p id="state"></p>
+        <input type="button" onclick="giveConsent()" value="Give consent">
+        <input type="button" onclick="removeConsent()" value="Remove consent">
+        <br /><br />
+        <input type="button" onclick="checkout()" value="Record a span">
+        <input type="button" onclick="failingCheckout()" value="Record a failing span">
+        <input type="button" onclick="recordMetrics()" value="Record metrics">
+        <br /><br />
+        <input type="button" onclick="makeRequest()" value="Make a request">
+        <input type="button" onclick="changeRoute()" value="Change the route">
+        <input type="button" onclick="throwError()" value="Throw an error">
+        <br /><br />
+        <input type="button" onclick="Countly.otel.flush()" value="Send now">
+        <p><a href='https://countly.com/'>Countly</a></p>
+    </center>
+</body>
+
+</html>
