@@ -347,3 +347,38 @@ describe("Views on the ignore list", () => {
         });
     });
 });
+
+describe("The first view flag of a session (start)", () => {
+    // the view starts in the queues, as "name" or "name start" when the view carries the flag
+    function viewStarts() {
+        var queues = hp.waitingQueues();
+        var events = queues.requestQ.filter((r) => r.events).flatMap((r) => JSON.parse(r.events)).concat(queues.eventQ);
+        return events.filter((e) => e.key === "[CLY]_view" && e.segmentation && e.segmentation.visit).map((e) => e.segmentation.name + (e.segmentation.start ? " start" : ""));
+    }
+
+    it("gives no view the flag while no session runs", () => {
+        hp.haltAndClearStorage(() => {
+            initMain();
+            Countly.track_view("first page");
+            Countly.track_view("second page");
+            cy.wait(1500).then(() => {
+                expect(viewStarts()).to.deep.equal(["first page", "second page"]);
+            });
+        });
+    });
+
+    it("gives the first view of each session the flag, also of a session that begins in the same page", () => {
+        hp.haltAndClearStorage(() => {
+            Countly.init({ app_key: "TEST_APP_KEY", url: "https://your.domain.count.ly", test_mode: true, test_mode_eq: true });
+            cy.wait(500).then(() => {
+                Countly.track_view("first page");
+                Countly.track_view("second page");
+                Countly.change_id("next user", false);
+                Countly.track_view("third page");
+            });
+            cy.wait(1500).then(() => {
+                expect(viewStarts()).to.deep.equal(["first page start", "second page", "third page start"]);
+            });
+        });
+    });
+});

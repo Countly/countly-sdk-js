@@ -68,6 +68,7 @@
 * Mitigated an issue where, with a custom storage object, the SDK stored values without `serialize` but read them through `deserialize`, so a custom `serialize` and `deserialize`, such as an encryption, did not work with it.
 * Mitigated an issue where, with a custom `serialize`, the device ID was stored encoded but read back as stored, so it could change on the next page.
 * Mitigated an issue where calling `track_sessions` more than once counted the visitor's inactivity more than once a minute, so the session time stopped counting early.
+* Mitigated an issue where every view recorded while no session ran was marked as the first view of a session (`start`), and a session that began later in the same page, for example after a device ID change, gave none of its views that mark.
 * Mitigated an issue where `start_event` started a timed event without the events consent, so that the event was recorded once consent was given later.
 * Mitigated an issue where a `[CLY]_star_rating` event that the app records itself needed the star-rating consent only. The feedback consent, which covers the rating widget, now allows it too; the legacy rating calls still need the star-rating consent.
 * Mitigated an issue where a timed event kept running after the events consent was removed, so it was recorded with its full time once the consent was given again.
