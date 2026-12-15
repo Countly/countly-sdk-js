@@ -55,6 +55,16 @@ describe("Log listener", () => {
             ]);
         });
     });
+    it("names the request headers given at init without their values", () => {
+        hp.haltAndClearStorage(() => {
+            var lines = [];
+            initWithListener(function(message) {
+                lines.push(message);
+            }, null, { headers: { "X-Token": "secret-token-value", "X-Tenant": "tenant-value-42" } });
+            expect(lines).to.include("[Countly] initialize, header override:[X-Token, X-Tenant]");
+            expect(lines.filter((line) => line.indexOf("secret-token-value") !== -1 || line.indexOf("tenant-value-42") !== -1)).to.deep.equal([]);
+        });
+    });
     it("receives the printed line without its level prefix while debug is on", () => {
         hp.haltAndClearStorage(() => {
             var lines = [];
