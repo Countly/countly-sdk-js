@@ -226,6 +226,39 @@ describe("Countly.otel and the device ID", () => {
         });
     });
 
+    it("Keeps what was recorded offline with the ID that ended offline mode, when the ID changes right after", () => {
+        startOtel({}, { device_id: undefined, offline_mode: true }, () => {
+            Countly.otel.startSpan("offline").end();
+            Countly.otel.recordMetric("offline.metric", 1);
+            Countly.disable_offline_mode("first-user");
+            Countly.change_id("second-user", false);
+            Countly.otel.startSpan("after").end();
+            Countly.otel.flush();
+            waitForRecords("traces", 2).then((spans) => {
+                expect(owners(spans, (span) => span.name)).to.deep.equal([["offline", "first-user"], ["after", "second-user"]]);
+            });
+            waitForRecords("metrics", 1).then((points) => {
+                expect(owners(points, (point) => point.name)).to.deep.equal([["offline.metric", "first-user"]]);
+            });
+        });
+    });
+
+    it("Holds what is recorded while the SDK has no device ID, and gives it the next one", () => {
+        startOtel({}, {}, () => {
+            const instance = Countly.i[APP_KEY];
+            instance.device_id = null;
+            Countly.otel.startSpan("without an ID").end();
+            cy.wrap(Countly.otel.flush()).then(() => cy.task("otlpRequests")).then((requests) => {
+                expect(requestsOf(requests, "traces").length, "requests without an ID").to.equal(0);
+                instance.device_id = "next-device";
+                return Countly.otel.flush();
+            });
+            waitForRecords("traces", 1).then((spans) => {
+                expect(owners(spans, (span) => span.name)).to.deep.equal([["without an ID", "next-device"]]);
+            });
+        });
+    });
+
     it("Follows a change of the app key and of the server URL", () => {
         startOtel({}, null, () => {
             Countly.otel.startSpan("first app").end();

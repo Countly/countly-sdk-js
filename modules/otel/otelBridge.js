@@ -405,11 +405,11 @@ OtelBridge.prototype._maySend = function () {
 
 /**
  * Tells whether the server can be reached now: its behavior settings allow requests, the SDK is not in offline mode and
- * the browser is online
+ * has a device ID, and the browser is online
  * @returns {boolean} true when it can
  */
 OtelBridge.prototype._canReach = function () {
-    if (this._settings.networking === false || this._hasTemporaryId() || (typeof navigator !== "undefined" && navigator.onLine === false)) {
+    if (this._settings.networking === false || this._hasTemporaryId() || !this.instance.device_id || (typeof navigator !== "undefined" && navigator.onLine === false)) {
         return false;
     }
     this._giveDeviceId();
@@ -432,10 +432,8 @@ OtelBridge.prototype._hasTemporaryId = function () {
  */
 OtelBridge.prototype._current = function () {
     var appKey = this.instance.app_key;
-    var deviceId = this._hasTemporaryId() ? null : this.instance.device_id;
-    if (deviceId !== null) {
-        this._giveDeviceId();
-    }
+    var deviceId = this._hasTemporaryId() ? null : this.instance.device_id || null;
+    this._giveDeviceId();
     var signals = this._signals;
     if (signals && signals.appKey === appKey && signals.deviceId === deviceId) {
         return signals;
@@ -451,10 +449,13 @@ OtelBridge.prototype._current = function () {
 };
 
 /**
- * Gives what was recorded in offline mode the device ID the SDK has since it left that mode
+ * Gives what was recorded in offline mode the device ID the SDK has since it left that mode, and waits while it has none
  */
 OtelBridge.prototype._giveDeviceId = function () {
     var deviceId = this.instance.device_id;
+    if (!deviceId || this._hasTemporaryId()) {
+        return;
+    }
     this._withoutId.forEach(function (signals) {
         signals.deviceId = deviceId;
         signals.resource.attributes[attributeNames.DEVICE_ID] = String(deviceId);
@@ -531,14 +532,17 @@ OtelBridge.prototype._resourceAttributes = function (deviceId) {
 };
 
 /**
- * Follows what happens to the Countly instance: a consent that is removed or given, and its end
+ * Follows what happens to the Countly instance: a consent that is removed or given, the end of offline mode, a change of
+ * the device ID, and its end
  */
 OtelBridge.prototype._followInstance = function () {
     var self = this;
     var instance = this.instance;
-    var follow = function (name, then) {
+    var nothing = function () {};
+    var follow = function (name, then, before) {
         var original = instance[name];
         var wrapped = function () {
+            (before || nothing).apply(null, arguments);
             var result = original.apply(instance, arguments);
             then.apply(null, arguments);
             return result;
@@ -577,6 +581,12 @@ OtelBridge.prototype._followInstance = function () {
     follow("add_consent", function () {
         self._instrument();
     });
+    // what was recorded offline belongs to the ID that ends offline mode, not to one that follows it
+    var giveDeviceId = function () {
+        self._giveDeviceId();
+    };
+    follow("disable_offline_mode", giveDeviceId);
+    follow("change_id", nothing, giveDeviceId);
     follow("halt", function () {
         self.stop();
     });
