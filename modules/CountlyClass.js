@@ -7264,17 +7264,17 @@ class CountlyClass {
                 return;
             }
 
-            // Find the first widget of the specified type, or match by name, id, or tag if provided
-            let widget = feedbackWidgetArray.find(w => w.type === widgetType);
+            const ofType = feedbackWidgetArray.filter(w => w && w.type === widgetType);
+            let widget = ofType[0];
             if (nameIDorTag && typeof nameIDorTag === 'string') {
-                const matchedWidget = feedbackWidgetArray.find(w =>
-                    w.type === widgetType &&
-                    (w.name === nameIDorTag || w._id === nameIDorTag || w.tg.includes(nameIDorTag))
-                );
-                if (matchedWidget) {
-                    widget = matchedWidget;
-                    this.#log(logLevelEnums.VERBOSE, `showWidget, Found ${widgetType} widget by name, id, or tag: [${JSON.stringify(matchedWidget)}]`);
+                widget = ofType.find(w => w._id === nameIDorTag) ||
+                    ofType.find(w => w.name === nameIDorTag) ||
+                    ofType.find(w => Array.isArray(w.tg) && w.tg.includes(nameIDorTag));
+                if (!widget) {
+                    this.#log(logLevelEnums.WARNING, `showWidget, No ${widgetType} widget matches the name, ID or tag: [${nameIDorTag}]`);
+                    return;
                 }
+                this.#log(logLevelEnums.VERBOSE, `showWidget, Found ${widgetType} widget by name, id, or tag: [${JSON.stringify(widget)}]`);
             }
 
             if (!widget) {
@@ -7286,9 +7286,9 @@ class CountlyClass {
     };
     /**
   * Feedback interface with convenience methods for feedback widgets:
-  * - showNPS([String nameIDorTag]) - shows an NPS widget by name, id or tag, or a random one if not provided
-  * - showSurvey([String nameIDorTag]) - shows a Survey widget by name, id or tag, or a random one if not provided
-  * - showRating([String nameIDorTag]) - shows a Rating widget by name, id or tag, or a random one if not provided
+  * - showNPS([String nameIDorTag]) - shows the NPS widget with that id, else that name, else that tag, and none when nothing matches; the first one when nothing is given
+  * - showSurvey([String nameIDorTag]) - shows the Survey widget with that id, else that name, else that tag, and none when nothing matches; the first one when nothing is given
+  * - showRating([String nameIDorTag]) - shows the Rating widget with that id, else that name, else that tag, and none when nothing matches; the first one when nothing is given
   */
     feedback = {
         /**
