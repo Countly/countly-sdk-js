@@ -149,6 +149,31 @@ describe('browser scrolls plugin — autoAttach + track(parent)', () => {
     expect(seg.view).toBe('/spa/route');
   });
 
+  it('records a single-page app scroll under the address and size of the page that was scrolled, after the app moved on', async () => {
+    let route = '/tall-page';
+    const html = document.documentElement;
+    Object.defineProperty(html, 'scrollHeight', { configurable: true, get: () => 4000 });
+    try {
+      const client = createTestClient({ getViewUrl: () => route }).use(events()).use(views()).use(scrolls());
+      await client.ready;
+
+      client.views.startAutoStoppedView('A');
+      window.dispatchEvent(new Event('scroll'));
+      // the router changes the address and shows the next page before the app records its view
+      route = '/short-page';
+      Object.defineProperty(html, 'scrollHeight', { configurable: true, get: () => 500 });
+      client.views.startAutoStoppedView('B');
+      await client.flush();
+
+      const scroll = inspectRequests(client.config.transport).sent
+        .flatMap(r => r.payload.events).find(e => e.key === '[CLY]_action');
+      expect(scroll.segmentation.view).toBe('/tall-page');
+      expect(scroll.segmentation.height).toBe(4000);
+    } finally {
+      delete html.scrollHeight;
+    }
+  });
+
   it('does NOT double-flush when a view closes during unload (terminal flush owns the final scroll)', async () => {
     // Repro of the legacy heatmaps multi-page regression: track_sessions ends the
     // session on unload → view-close → VIEW_ENDED. Without the unloading guard,

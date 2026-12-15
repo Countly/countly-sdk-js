@@ -12,8 +12,11 @@
  * `width`/`height` are full-document dims (legacy getDocWidth/getDocHeight),
  * `y` = deepest scrollTop + viewportHeight (legacy getViewportHeight, the min
  * of body/documentElement client+offset heights and window.innerHeight),
- * `view` = location.pathname, `domain` = location.hostname (track_domains
- * default true).
+ * `view` = location.pathname (or the configured getViewUrl), `domain` =
+ * location.hostname (track_domains default true). `view`, `width` and
+ * `height` belong to the page that was scrolled: they are kept from when
+ * recording started for it, so a single-page app's next route, already shown
+ * when the view ends, does not take them over.
  *
  * Gates:
  *   - consent bucket: 'scrolls' (dedicated bucket)
@@ -66,9 +69,18 @@ export function scrolls(opts = {}) {
       };
 
       let maxDepth = 0;
+      let page = null;
       let emitted = false;
       let tracking = false;
       let unloading = false;
+
+      /**
+       * Start recording for the page shown now, with its address and size, so that its scroll depth is recorded for it
+       * also when a single-page app has already moved to the next page when the view ends.
+       */
+      const openPage = () => {
+        page = { view: resolveViewUrl(), width: getDocWidth(), height: getDocHeight() };
+      };
 
       const readScrollTop = () => {
         const doc = typeof document !== 'undefined' ? document : null;
@@ -81,15 +93,26 @@ export function scrolls(opts = {}) {
       const onScroll = () => {
         const top = readScrollTop();
         if (top > maxDepth) maxDepth = top;
+        if (page) {
+          page.width = Math.max(page.width, getDocWidth());
+          page.height = Math.max(page.height, getDocHeight());
+        }
       };
 
+      /**
+       * Queue the scroll depth of the page recording started for, with its address and size. While that page is still
+       * shown, its current size counts too, as content can load after the last scroll.
+       */
       const pushScroll = () => {
+        const current = resolveViewUrl();
+        const shown = page || { view: current, width: 0, height: 0 };
+        const samePage = shown.view === current;
         const segmentation = {
           type: 'scroll',
           y: maxDepth + getViewportHeight(),
-          width: getDocWidth(),
-          height: getDocHeight(),
-          view: resolveViewUrl(),
+          width: samePage ? Math.max(shown.width, getDocWidth()) : shown.width,
+          height: samePage ? Math.max(shown.height, getDocHeight()) : shown.height,
+          view: shown.view,
           ...(client.config.trackDomains !== false ? { domain: getDomain() } : {}),
         };
         ctx.events.push(ctx.request.formatEvent(
@@ -108,9 +131,9 @@ export function scrolls(opts = {}) {
 
       const flushOnViewChange = () => {
         if (unloading) return;
-        if (gated()) return;
-        pushScroll();
+        if (!gated()) pushScroll();
         maxDepth = 0;
+        openPage();
       };
 
       const unloadWin = (typeof window !== 'undefined') ? window : target;
@@ -131,6 +154,7 @@ export function scrolls(opts = {}) {
           return;
         }
         tracking = true;
+        openPage();
         sdkAddListener(tnode, 'scroll', onScroll);
         sdkAddListener(tnode, 'pagehide', emit);
         sdkAddListener(tnode, 'beforeunload', emit);
