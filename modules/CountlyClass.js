@@ -1644,7 +1644,8 @@ class CountlyClass {
         this.#log(logLevelEnums.DEBUG, "initialize, require_consent is enabled:[" + this.#SCEnableConsentRequired + "]");
         try {
             this.#log(logLevelEnums.DEBUG, "initialize, metric override:[" + JSON.stringify(this.metrics) + "]");
-            this.#log(logLevelEnums.DEBUG, "initialize, header override:[" + JSON.stringify(this.headers) + "]");
+            var headerNames = this.headers && typeof this.headers === "object" ? Object.keys(this.headers) : [];
+            this.#log(logLevelEnums.DEBUG, "initialize, header override:[" + headerNames.join(", ") + "]");
             // empty array is truthy and so would be printed if provided
             this.#log(logLevelEnums.DEBUG, "initialize, number of onload callbacks provided:[" + this.onload.length + "]");
             // if the utm object is different to default utm object print it here
