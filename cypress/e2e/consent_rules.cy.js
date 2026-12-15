@@ -94,3 +94,63 @@ describe("Consent rules", () => {
         });
     });
 });
+
+describe("Reactions to a removed consent", () => {
+    it("ends the running session when the sessions consent is removed", () => {
+        hp.haltAndClearStorage(() => {
+            initKeeping({ require_consent: true, consents: ["sessions"] });
+            Countly.begin_session();
+            cy.wait(500).then(() => {
+                Countly.remove_consent("sessions");
+            });
+            waiting((queues) => {
+                expect(queues.requestQ.filter((r) => r.end_session).length, "end_session requests").to.equal(1);
+            });
+        });
+    });
+
+    it("ends the running view, with its duration, when the views consent is removed", () => {
+        hp.haltAndClearStorage(() => {
+            initKeeping({ require_consent: true, consents: ["views"] });
+            Countly.track_view("page shown before the removal");
+            cy.wait(500).then(() => {
+                Countly.remove_consent("views");
+            });
+            waiting((queues) => {
+                var ended = queues.eventQ.filter((e) => e.key === "[CLY]_view" && typeof e.dur !== "undefined");
+                expect(ended.map((e) => e.segmentation.name), "the ended view").to.deep.equal(["page shown before the removal"]);
+            });
+        });
+    });
+
+    it("clears the breadcrumbs and the location, and sends a location erase request, so they do not go out after consent comes back", () => {
+        hp.haltAndClearStorage(() => {
+            initKeeping({ require_consent: true, consents: ["crashes", "location"], country_code: "tr", city: "Istanbul" });
+            Countly.add_log("breadcrumb before the removal");
+            Countly.remove_consent(["crashes", "location"]);
+            Countly.add_consent(["crashes", "location"]);
+            Countly.log_error(new Error("after the consent came back"));
+            waiting((queues) => {
+                var crashes = queues.requestQ.filter((r) => r.crash).map((r) => JSON.parse(r.crash));
+                expect(crashes.length, "crash reports").to.equal(1);
+                expect(crashes[0]._logs || "", "the breadcrumbs of the crash").to.not.contain("breadcrumb before the removal");
+                expect(queues.requestQ.filter((r) => r.location === "").length, "location erase requests").to.equal(1);
+                expect(queues.requestQ.filter((r) => r.country_code === "tr" || r.city === "Istanbul").length, "requests with the old location").to.equal(0);
+            });
+        });
+    });
+
+    it("closes a feedback widget on the page when the feedback consent is removed", () => {
+        hp.haltAndClearStorage(() => {
+            document.querySelectorAll("[id^='countly-surveys-wrapper']").forEach((element) => element.remove());
+            initKeeping({ require_consent: true, consents: ["feedback"] });
+            Countly.present_feedback_widget({ _id: "aaaaaaaaaaaaaaaaaaaaaaa1", type: "nps", name: "NPS" });
+            cy.wait(500).then(() => {
+                var wrapper = document.getElementById("countly-surveys-wrapper-aaaaaaaaaaaaaaaaaaaaaaa1");
+                expect(wrapper.style.display, "the widget before the removal").to.equal("block");
+                Countly.remove_consent("feedback");
+                expect(wrapper.style.display, "the widget after the removal").to.equal("none");
+            });
+        });
+    });
+});

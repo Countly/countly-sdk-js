@@ -3099,6 +3099,8 @@ class CountlyClass {
 
     /**
     * Remove consent for specific feature, meaning, user opted out to track that data (either core feature of from custom feature group)
+    * While consent is required, the features react to the removal: the running session and view end first, while the
+    * consent still lets their end go out, and then what the feature kept is cleared (see #reactToRemovedConsent)
     * @param {string|array} feature - name of the feature, possible values, "sessions","events","views","scrolls","clicks","forms","crashes","attribution","users", etc or custom provided through {@link Countly.group_features}
     * @param {Boolean} enforceConsentUpdate - regulates if a request will be sent to the server or not. If true, removing consents will send a request to the server and if false, consents will be removed without a request 
     */
@@ -3117,7 +3119,17 @@ class CountlyClass {
             }
             else {
                 var wasOptedIn = this.#consents[feature].optin === true;
+                if (wasOptedIn && this.#SCEnableConsentRequired && feature === featureEnums.SESSIONS && this.#endSession(null, true)) {
+                    this.#HealthCheck.recordUsage("sessions", "end:a");
+                    this.#removeValueFromStorage("cly_session");
+                }
+                if (wasOptedIn && this.#SCEnableConsentRequired && feature === featureEnums.VIEWS) {
+                    this.#reportViewDuration();
+                }
                 this.#consents[feature].optin = false;
+                if (wasOptedIn && this.#SCEnableConsentRequired) {
+                    this.#reactToRemovedConsent(feature, enforceConsentUpdate);
+                }
                 if (wasOptedIn && feature === featureEnums.USERS && this.#SCEnableConsentRequired) {
                     this.#dropPendingUserChanges("remove_consent, The users consent was removed");
                 }
@@ -3145,6 +3157,34 @@ class CountlyClass {
         else {
             this.#log(logLevelEnums.WARNING, "remove_consent, No feature available for [" + feature + "]");
             this.#HealthCheck.recordLogCode("w402");
+        }
+    };
+
+    /**
+     *  Clear what a feature kept for the visitor once its consent is removed: the crash breadcrumbs, the location values,
+     *  with a location erase request unless the removal is silent, as at a device ID change without merge, and the
+     *  feedback widgets on the page, which are closed without a "closed" result
+     *  @param {String} feature - the feature whose consent was removed
+     *  @param {Boolean} sendRequests - false for a silent removal, which sends nothing
+     */
+    #reactToRemovedConsent = (feature, sendRequests) => {
+        if (feature === featureEnums.CRASHES) {
+            this.#crashLogs = [];
+        }
+        else if (feature === featureEnums.LOCATION) {
+            this.country_code = null;
+            this.city = null;
+            this.ip_address = null;
+            this.#gpsCoordinates = null;
+            if (sendRequests) {
+                this.#toRequestQueue({ location: "" });
+            }
+        }
+        else if (feature === featureEnums.FEEDBACK && isBrowser) {
+            var shown = document.querySelectorAll("[id^='countly-surveys-wrapper-'], [id^='countly-ratings-wrapper-'], #csbg");
+            for (var i = 0; i < shown.length; i++) {
+                shown[i].style.display = "none";
+            }
         }
     };
 
