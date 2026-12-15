@@ -135,6 +135,7 @@ class CountlyClass {
     #contentZoneWanted;
     #contentZoneExited = false;
     #contentZoneTimer;
+    #contentLoadTimer;
     #contentZoneEntryTimer;
     #contentMessageListener;
     #contentResizeListener;
@@ -340,6 +341,7 @@ class CountlyClass {
         this.#inContentZone = false;
         this.#contentZoneWanted = false;
         this.#contentZoneTimer = null;
+        this.#contentLoadTimer = null;
         this.#contentZoneEntryTimer = null;
         this.#contentMessageListener = null;
         this.#contentResizeListener = null;
@@ -8625,10 +8627,37 @@ class CountlyClass {
             iframe.style.height = dimensionToUse.h + "px";
             iframe.style.border = "none";
             iframe.style.zIndex = "999999";
+            iframe.style.visibility = "hidden";
+            this.#watchContentLoad(iframe);
             document.body.appendChild(iframe);
         } catch (error) {
             this.#log(logLevelEnums.ERROR, "displayContent, Error while creating iframe for the content: " + error);
         }
+    };
+
+    /**
+     *  Keep the content hidden until its page has loaded, and close it when the page has not loaded within 60 seconds,
+     *  so that a page that never arrives does not hold the content zone; closing it lets content fetching go on
+     *  @param {HTMLIFrameElement} iframe - the content iframe, before it is added to the page
+     */
+    #watchContentLoad = (iframe) => {
+        sdkClearTimeout(this.#contentLoadTimer);
+        this.#contentLoadTimer = sdkSetTimeout(() => {
+            this.#contentLoadTimer = null;
+            if (document.getElementById(this.#contentIframeID) !== iframe) {
+                return;
+            }
+            this.#log(logLevelEnums.WARNING, "displayContent, The content page did not load within 60 seconds, closing the content");
+            this.#closeContentFrame();
+        }, 60000);
+        add_event_listener(iframe, "load", () => {
+            if (document.getElementById(this.#contentIframeID) !== iframe) {
+                return;
+            }
+            sdkClearTimeout(this.#contentLoadTimer);
+            this.#contentLoadTimer = null;
+            iframe.style.visibility = "";
+        });
     };
 
     #interpretContentMessage = (messageEvent) => {
@@ -8737,6 +8766,8 @@ class CountlyClass {
     };
 
     #closeContentFrame = () => {
+        sdkClearTimeout(this.#contentLoadTimer);
+        this.#contentLoadTimer = null;
         this.#removeContentListeners();
         if (!isBrowser) {
             return;
