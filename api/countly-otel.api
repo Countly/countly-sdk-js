@@ -1,0 +1,76 @@
+// The public API the OpenTelemetry build (Countly.otel.js) adds to the SDK. CI fails when they no longer match.
+// npm run api:update writes it. A change here needs a CHANGELOG.md line that tells integrators what changed.
+
+// Functions of an initialized SDK
+otel.emitLog
+otel.flush
+otel.isActive
+otel.recordMetric
+otel.reportTrace
+otel.startSpan
+
+// Declarations in the TypeScript definitions
+AttributeValue: export type AttributeValue = string | number | boolean | Date | null | undefined | AttributeValue[] | { [key: string]: AttributeValue; };
+Attributes: export type Attributes = { [name: string]: AttributeValue; };
+AutoInstrumentConfig.captureErrors: captureErrors?: boolean;
+AutoInstrumentConfig.deviceMetrics: deviceMetrics?: boolean;
+AutoInstrumentConfig.documentLoad: documentLoad?: boolean;
+AutoInstrumentConfig.instrumentFetch: instrumentFetch?: boolean;
+AutoInstrumentConfig.instrumentXhr: instrumentXhr?: boolean;
+AutoInstrumentConfig.longTasks: longTasks?: boolean;
+AutoInstrumentConfig.propagateTargets: propagateTargets?: Array<string | RegExp>;
+AutoInstrumentConfig.propagateTraceHeaders: propagateTraceHeaders?: boolean;
+AutoInstrumentConfig.resourceTiming: resourceTiming?: boolean;
+AutoInstrumentConfig.spaNavigation: spaNavigation?: boolean;
+AutoInstrumentConfig.userInteractions: userInteractions?: boolean;
+AutoInstrumentConfig.webVitals: webVitals?: boolean;
+AutoInstrumentConfig: export interface AutoInstrumentConfig { }
+CountlyWithTelemetry: declare const CountlyWithTelemetry: Omit<typeof Countly, "init"> & { init(config?: InitConfig): (Countly.CountlyInstance & { otel: Telemetry; }) | undefined; otel: Telemetry; };
+ImportDeclaration: import Countly from "countly-sdk-web";
+InitConfig.otel: otel?: boolean | OtelConfig;
+InitConfig: export interface InitConfig extends Countly.InitConfig { }
+LogOptions.attributes: attributes?: Attributes;
+LogOptions.severity: severity?: "trace" | "debug" | "info" | "warn" | "error" | "fatal";
+LogOptions.severityNumber: severityNumber?: number;
+LogOptions.span: span?: Span;
+LogOptions: export interface LogOptions { }
+MetricOptions.attributes: attributes?: Attributes;
+MetricOptions.description: description?: string;
+MetricOptions.type: type?: "gauge" | "counter";
+MetricOptions.unit: unit?: string;
+MetricOptions: export interface MetricOptions { }
+OtelConfig.attributeCountLimit: attributeCountLimit?: number;
+OtelConfig.attributeValueLengthLimit: attributeValueLengthLimit?: number;
+OtelConfig.autoInstrument: autoInstrument?: boolean | AutoInstrumentConfig;
+OtelConfig.enabled: enabled?: boolean;
+OtelConfig.endpoint: endpoint?: string;
+OtelConfig.headers: headers?: Record<string, string>;
+OtelConfig.maxBatchSize: maxBatchSize?: number;
+OtelConfig.maxQueueSize: maxQueueSize?: number;
+OtelConfig.resourceAttributes: resourceAttributes?: Attributes;
+OtelConfig.sampleRate: sampleRate?: number;
+OtelConfig.scheduledDelayMillis: scheduledDelayMillis?: number;
+OtelConfig: export interface OtelConfig { }
+Span.addEvent: addEvent(name: string, attributes?: Attributes, timeMs?: number): Span;
+Span.end: end(endTimeMs?: number): void;
+Span.recordException: recordException(error: unknown): Span;
+Span.setAttribute: setAttribute(key: string, value: AttributeValue): Span;
+Span.setAttributes: setAttributes(attributes: Attributes): Span;
+Span.setStatus: setStatus(code: "unset" | "ok" | "error", message?: string): Span;
+Span.traceparent: traceparent(): string;
+Span: export interface Span { }
+SpanOptions.attributes: attributes?: Attributes;
+SpanOptions.kind: kind?: "internal" | "server" | "client" | "producer" | "consumer";
+SpanOptions.parent: parent?: Span;
+SpanOptions.parentSpanId: parentSpanId?: string;
+SpanOptions.startTimeMs: startTimeMs?: number;
+SpanOptions.traceId: traceId?: string;
+SpanOptions: export interface SpanOptions { }
+Telemetry.emitLog: emitLog(body: string | number | boolean | Error | AttributeValue[] | { [key: string]: AttributeValue; }, options?: LogOptions): void;
+Telemetry.flush: flush(): Promise<void>;
+Telemetry.isActive: isActive(): boolean;
+Telemetry.recordMetric: recordMetric(name: string, value: number, options?: MetricOptions): void;
+Telemetry.reportTrace: reportTrace(trace: Parameters<typeof Countly.report_trace>[0], parent?: { traceId: string; parentSpanId: string; }): void;
+Telemetry.startSpan: startSpan(name: string, options?: SpanOptions): Span;
+Telemetry: export interface Telemetry { }
+default: export default CountlyWithTelemetry;
