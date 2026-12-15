@@ -118,6 +118,9 @@ class CountlyClass {
     #deviceIdType;
     #isScrollRegistryOpen;
     #scrollRegistryTopPosition;
+    #scrollRegistryView;
+    #scrollRegistryWidth;
+    #scrollRegistryHeight;
     #trackingScrolls;
     #previousCustomEventId;
     #currentViewId;
@@ -327,6 +330,9 @@ class CountlyClass {
         this.#deviceIdType = DeviceIdTypeInternalEnums.SDK_GENERATED;
         this.#isScrollRegistryOpen = false;
         this.#scrollRegistryTopPosition = 0;
+        this.#scrollRegistryView = null;
+        this.#scrollRegistryWidth = 0;
+        this.#scrollRegistryHeight = 0;
         this.#trackingScrolls = false;
         this.#previousCustomEventId = "";
         this.#currentViewId = null; // this is the global variable for tracking the current view's ID. Used in view tracking. Becomes previous view ID at the end.
@@ -2617,6 +2623,9 @@ class CountlyClass {
         this.#deviceIdType = DeviceIdTypeInternalEnums.SDK_GENERATED;
         this.#isScrollRegistryOpen = false;
         this.#scrollRegistryTopPosition = 0;
+        this.#scrollRegistryView = null;
+        this.#scrollRegistryWidth = 0;
+        this.#scrollRegistryHeight = 0;
         this.#trackingScrolls = false;
         this.#previousCustomEventId = "";
         this.#currentViewId = null;
@@ -6063,8 +6072,7 @@ class CountlyClass {
         if (this.#lastView && this.#trackingScrolls) {
             this.#log(logLevelEnums.DEBUG, "track_pageview, Scroll registry triggered");
             this.#processScrollView(); // for single page site's view change
-            this.#isScrollRegistryOpen = true;
-            this.#scrollRegistryTopPosition = 0;
+            this.#openScrollRegistry();
         }
         this.#reportViewDuration();
         this.#previousViewId = this.#currentViewId;
@@ -6277,7 +6285,9 @@ class CountlyClass {
             this.#log(logLevelEnums.INFO, "track_scrolls, Tracking the specified children");
         }
         parent = parent || window;
-        this.#isScrollRegistryOpen = true;
+        if (!this.#isScrollRegistryOpen) {
+            this.#openScrollRegistry();
+        }
         this.#trackingScrolls = true;
 
         add_event_listener(parent, "scroll", this.#processScroll);
@@ -11018,10 +11028,25 @@ class CountlyClass {
             return;
         }
         this.#scrollRegistryTopPosition = Math.max(this.#scrollRegistryTopPosition, window.scrollY, document.body.scrollTop, document.documentElement.scrollTop);
+        this.#scrollRegistryWidth = Math.max(this.#scrollRegistryWidth, getDocWidth());
+        this.#scrollRegistryHeight = Math.max(this.#scrollRegistryHeight, getDocHeight());
     }
 
     /**
-     *  Process scroll data
+     *  Start recording the scroll depth of the page shown now, with its address and size, so that the depth is recorded
+     *  for this page also when a single-page app has already moved to the next page by the time it is recorded
+     */
+    #openScrollRegistry = () => {
+        this.#isScrollRegistryOpen = true;
+        this.#scrollRegistryTopPosition = 0;
+        this.#scrollRegistryView = this.getViewUrl();
+        this.#scrollRegistryWidth = getDocWidth();
+        this.#scrollRegistryHeight = getDocHeight();
+    }
+
+    /**
+     *  Process scroll data: the deepest scroll position of the page the scroll registry was opened for, with that page's
+     *  address and size. While the same page is still shown, its current size counts too, as content can load later
      *  @memberof Countly._internals
      */
     #processScrollView = () => {
@@ -11031,8 +11056,13 @@ class CountlyClass {
         }
         if (this.#isScrollRegistryOpen) {
             this.#isScrollRegistryOpen = false;
-            var height = getDocHeight();
-            var width = getDocWidth();
+            var view = this.#scrollRegistryView || this.getViewUrl();
+            var height = this.#scrollRegistryHeight;
+            var width = this.#scrollRegistryWidth;
+            if (view === this.getViewUrl()) {
+                height = Math.max(height, getDocHeight());
+                width = Math.max(width, getDocWidth());
+            }
 
             var viewportHeight = getViewportHeight();
 
@@ -11042,7 +11072,7 @@ class CountlyClass {
                     y: this.#scrollRegistryTopPosition + viewportHeight,
                     width: width,
                     height: height,
-                    view: this.getViewUrl()
+                    view: view
                 };
                 // truncate new segment
                 segments = truncateObject(segments, this.#SCLimitKeyLength, this.#SCLimitValueSize , this.#SCLimitSegmentationValues, "processScrollView", this.#log);
