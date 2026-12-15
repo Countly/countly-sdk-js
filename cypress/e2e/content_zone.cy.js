@@ -337,3 +337,42 @@ describe("Journey content", () => {
         });
     });
 });
+
+describe("Waiting for the content page", () => {
+    afterEach(() => {
+        document.querySelectorAll("#cly-content-iframe").forEach((frame) => frame.remove());
+    });
+
+    it("keeps the content hidden until its page has loaded", () => {
+        cy.intercept("https://your.domain.count.ly/_external/content*", (req) => {
+            req.reply({ delay: 3000, statusCode: 200, headers: { "content-type": "text/html" }, body: "<html><body>content</body></html>" });
+        });
+        hp.haltAndClearStorage(() => {
+            initWithContent(() => true);
+            Countly.content.enterContentZone();
+            hp.waitForContentZone(() => !!contentFrame(), "the content is added").then(() => {
+                expect(contentFrame().style.visibility, "while its page loads").to.equal("hidden");
+            });
+            cy.window({ timeout: hp.lWait }).should(() => {
+                expect(contentFrame().style.visibility, "once its page has loaded").to.equal("");
+            });
+        });
+    });
+
+    it("closes content whose page has not loaded within 60 seconds", () => {
+        cy.intercept("https://your.domain.count.ly/_external/content*", (req) => {
+            req.reply({ delay: 120000, statusCode: 200, headers: { "content-type": "text/html" }, body: "<html><body>late</body></html>" });
+        });
+        // the 60 second limit is shortened to 1 second for the test
+        const setTimeoutBefore = window.setTimeout;
+        cy.stub(window, "setTimeout").callsFake((callback, delay, ...rest) => setTimeoutBefore(callback, delay === 60000 ? 1000 : delay, ...rest));
+        hp.haltAndClearStorage(() => {
+            initWithContent(() => true);
+            Countly.content.enterContentZone();
+            hp.waitForContentZone(() => !!contentFrame(), "the content is added");
+            cy.wait(2000).then(() => {
+                expect(contentFrame(), "the content of the page that did not load").to.equal(null);
+            });
+        });
+    });
+});
