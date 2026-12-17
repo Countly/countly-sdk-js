@@ -89,6 +89,19 @@ describe("The OpenTelemetry bundle on a page", () => {
         });
     });
 
+    it("Files each web vital under the page that loaded, also when the visitor has moved on inside the app", () => {
+        openPage("otel_page.html", { autoInstrument: Object.assign({}, nothing, { webVitals: true }) }, (win) => {
+            cy.get("#buy").click();
+            cy.wrap(null).then(() => win.history.pushState({}, "", "/moved/on"));
+        });
+        leavePage();
+        waitForRecords("metrics", (points) => points.some((point) => point.name === "browser.web_vital.lcp")).then((points) => {
+            const paths = points.filter((point) => point.name.indexOf("browser.web_vital.") === 0).map((point) => point.attributes["url.path"]);
+            expect(paths.length).to.be.at.least(3);
+            paths.forEach((path) => expect(path).to.contain("otel_page.html"));
+        });
+    });
+
     it("Records nothing automatically without autoInstrument, and then changes no function of the page", () => {
         openPage("otel_page.html", {}, (win) => {
             expect([win.setTimeout === win.before.setTimeout, win.EventTarget.prototype.addEventListener === win.before.addEventListener, win.Promise === win.before.Promise, win.fetch === win.before.fetch, win.XMLHttpRequest.prototype.open === win.before.open, win.history.pushState === win.before.pushState]).to.deep.equal([true, true, true, true, true, true]);

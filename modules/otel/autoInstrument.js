@@ -291,17 +291,32 @@ function recordResources(bridge) {
 }
 
 /**
+ * The page a web vital is about. Its value is final only once the visitor interacts or leaves, and a single-page app
+ * may show another page by then.
+ * @param {Object} vital - the value from the web vitals library
+ * @returns {Object} the attribute with the page's path
+ */
+function vitalAttributes(vital) {
+    var attributes = pageAttributes();
+    // a page that comes back from the browser's cache shows what it showed when it was left, not what it loaded with
+    var loaded = vital.navigationType !== "back-forward-cache" && vital.navigationURL ? absoluteUrl(vital.navigationURL) : null;
+    if (loaded) {
+        attributes[attributeNames.URL_PATH] = loaded.pathname;
+    }
+    attributes[attributeNames.VITAL_RATING] = vital.rating;
+    return attributes;
+}
+
+/**
  * Records the web vitals as gauges, each when its value for the page is final
  * @param {Object} bridge - the telemetry of a Countly instance
  * @returns {Function} stops recording
  */
 function recordWebVitals(bridge) {
     var onVital = function (vital) {
-        var attributes = pageAttributes();
-        attributes[attributeNames.VITAL_RATING] = vital.rating;
         bridge.recordMetric(metricNames.VITAL + vital.name.toLowerCase(), vital.value, {
             unit: vital.name === "CLS" ? "1" : "ms",
-            attributes: attributes
+            attributes: vitalAttributes(vital)
         });
     };
     if (!vitalListeners) {
