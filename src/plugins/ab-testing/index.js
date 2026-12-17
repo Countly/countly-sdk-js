@@ -153,12 +153,25 @@ export function abTesting(opts = {}) {
 
         /**
          * Remove the user from the A/B tests of the given keys, or from every
-         * test when no key is given. The request is queued.
+         * test when no key or an empty list is given. When keys are given but
+         * none of them is valid, the call is ignored with a warning, so that a
+         * mistake does not take the user out of every test. The request is
+         * queued.
          * @param {string[]} [keys]
          */
         exitABTestsForKeys(keys) {
-          ctx.logger.info(`exitABTestsForKeys, exiting A/B tests for keys:[${Array.isArray(keys) ? keys.join(', ') : 'all'}]`);
+          const given = keys !== null && keys !== undefined && !(Array.isArray(keys) && keys.length === 0);
+          ctx.logger.info(`exitABTestsForKeys, exiting A/B tests for keys:[${given ? String(keys) : 'all'}]`);
+          if (given && !Array.isArray(keys)) {
+            ctx.logger.warn(`exitABTestsForKeys, no valid key is given, the call is ignored: the keys must be a list of strings:[${String(keys)}]`);
+            ctx.logger.code('w700');
+            return;
+          }
           const valid = validKeys('exitABTestsForKeys', keys);
+          if (given && !valid.length) {
+            ctx.logger.warn('exitABTestsForKeys, no valid key is given, the call is ignored');
+            return;
+          }
           const fields = { method: 'ab_opt_out' };
           if (valid.length) fields.keys = JSON.stringify(valid);
           queueRequest('exitABTestsForKeys', '/i', fields);
