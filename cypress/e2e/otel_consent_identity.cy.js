@@ -140,6 +140,16 @@ describe("Countly.otel and the apm consent", () => {
         });
     });
 
+    it("Follows the server's behavior settings also where the SDK stores nothing", () => {
+        startOtel({}, { storage: "none", behavior_settings: { c: { tracking: false } } }, () => {
+            expect(Countly.otel.isActive()).to.equal(false);
+            Countly.otel.startSpan("a").end();
+            cy.wrap(Countly.otel.flush()).then(() => cy.task("otlpRequests")).then((requests) => {
+                expect(requestsOf(requests, "traces").length).to.equal(0);
+            });
+        });
+    });
+
     it("Sends nothing while the server's behavior settings turn networking off", () => {
         startOtel({}, { behavior_settings: { c: { networking: false } } }, () => {
             expect(Countly.otel.isActive()).to.equal(true);

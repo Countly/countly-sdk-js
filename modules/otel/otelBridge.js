@@ -246,7 +246,6 @@ function OtelBridge(instance, given) {
     this._earlier = [];
     this._withoutId = [];
     this._consentPeriod = 0;
-    this._settings = {};
     this._stopInstrumentation = null;
     this._stops = [];
     this._stopped = false;
@@ -280,7 +279,6 @@ function OtelBridge(instance, given) {
         return;
     }
     running.push(this);
-    this._readSettings();
     this._followInstance();
     this._followPage();
     this._instrument();
@@ -370,14 +368,12 @@ OtelBridge.prototype.isSdkRequest = function (href) {
 };
 
 /**
- * Reads the server's behavior settings that decide over all tracking and all requests of the SDK. As for the SDK
- * itself, a setting stays as it is until an answer of the server has another value for it.
+ * The server's behavior settings that decide over all tracking and all requests of the SDK, as the SDK holds them, also
+ * where it stores nothing
+ * @returns {Object} tracking and networking, each false when the server turned it off
  */
-OtelBridge.prototype._readSettings = function () {
-    var stored = this.instance._internals.getValueFromStorage("cly_config");
-    if (stored && typeof stored === "object") {
-        Object.assign(this._settings, stored.c);
-    }
+OtelBridge.prototype._switches = function () {
+    return this.instance._internals.getServerSwitches();
 };
 
 /**
@@ -387,7 +383,7 @@ OtelBridge.prototype._readSettings = function () {
  */
 OtelBridge.prototype.isActive = function () {
     var instance = this.instance;
-    return this.config.enabled && !this._stopped && !!instance.app_key && !instance.ignore_visitor && this._settings.tracking !== false && instance.check_consent(featureEnums.APM) === true;
+    return this.config.enabled && !this._stopped && !!instance.app_key && !instance.ignore_visitor && this._switches().tracking !== false && instance.check_consent(featureEnums.APM) === true;
 };
 
 /**
@@ -395,7 +391,6 @@ OtelBridge.prototype.isActive = function () {
  * @returns {boolean} true when it may
  */
 OtelBridge.prototype._maySend = function () {
-    this._readSettings();
     if (!this.isActive()) {
         this._discard(false);
         return false;
@@ -409,7 +404,7 @@ OtelBridge.prototype._maySend = function () {
  * @returns {boolean} true when it can
  */
 OtelBridge.prototype._canReach = function () {
-    if (this._settings.networking === false || this._hasTemporaryId() || !this.instance.device_id || (typeof navigator !== "undefined" && navigator.onLine === false)) {
+    if (this._switches().networking === false || this._hasTemporaryId() || !this.instance.device_id || (typeof navigator !== "undefined" && navigator.onLine === false)) {
         return false;
     }
     this._giveDeviceId();
