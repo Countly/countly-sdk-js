@@ -100,13 +100,17 @@ function redactText(text) {
 }
 
 /**
- * Cuts a text to a length
+ * Cuts a text to a length. Half of a character that takes two places, such as an emoji, is replaced, also when the app
+ * gave the text like that: a server may be unable to read the whole request for it.
  * @param {string} text - the text
  * @param {number} limit - the most characters it may keep
  * @returns {string} the text, shortened when it is longer
  */
 function cut(text, limit) {
-    return text.length > limit ? text.slice(0, limit) : text;
+    var short = text.length > limit ? text.slice(0, limit) : text;
+    return short.replace(/[\ud800-\udbff][\udc00-\udfff]|[\ud800-\udfff]/g, function (character) {
+        return character.length === 2 ? character : "\ufffd";
+    });
 }
 
 /**

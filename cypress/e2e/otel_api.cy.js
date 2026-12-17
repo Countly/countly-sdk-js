@@ -521,6 +521,24 @@ describe("Countly.otel, limits and secrets", () => {
         });
     });
 
+    it("Never sends half of an emoji, neither from a long text it cuts nor from the app", () => {
+        startOtel({ attributeValueLengthLimit: 4 }, null, () => {
+            Countly.otel.startSpan("abc\ud83d\ude80", { attributes: { cut: "abc\ud83d\ude80", whole: "ab\ud83d\ude80", given: "a\udc00b" } }).end();
+            Countly.otel.emitLog("x".repeat(16383) + "\ud83d\ude80");
+            Countly.otel.flush();
+            waitForRecords("traces", 1).then((spans) => {
+                expect(spans[0].name).to.equal("abc\ufffd");
+                expect(spans[0].attributes).to.deep.equal({ cut: "abc\ufffd", whole: "ab\ud83d\ude80", given: "a\ufffdb" });
+            });
+            waitForRecords("logs", 1).then((lines) => {
+                expect(lines[0].body.slice(-2)).to.equal("x\ufffd");
+            });
+            cy.task("otlpRequests").then((requests) => {
+                expect(requests.filter((request) => /\\ud[89a-f]/i.test(request.body)).length, "requests with half a character").to.equal(0);
+            });
+        });
+    });
+
     it("Loses only the attribute it cannot read, also inside an object", () => {
         startOtel({}, null, () => {
             const unreadable = () => {
