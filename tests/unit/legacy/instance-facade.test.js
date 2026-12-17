@@ -113,7 +113,7 @@ describe('restored legacy signatures', () => {
     const Countly = shim({ buildClient: (init) => buildFull({ ...init, transport }) });
     const inst = Countly.init({ app_key: 'K', url: 'https://t', test_mode: true });
     await inst.ready;
-    const fetchSpy = vi.spyOn(inst.remoteConfig, 'fetch');
+    const fetchSpy = vi.spyOn(inst.client.remoteConfig, 'fetch');
     const cb = vi.fn();
     Countly.fetch_remote_config(['a'], ['b'], cb);
     expect(fetchSpy).toHaveBeenCalledWith({ keys: ['a'], omit_keys: ['b'] }, expect.any(Function));
@@ -126,7 +126,7 @@ describe('restored legacy signatures', () => {
     const Countly = shim({ buildClient: buildFull });
     const inst = Countly.init({ app_key: 'K', url: 'https://t', test_mode: true });
     await inst.ready;
-    const fetchSpy = vi.spyOn(inst.remoteConfig, 'fetch').mockImplementation((args, onDone) => { onDone('Success', null, true, {}); return Promise.resolve({}); });
+    const fetchSpy = vi.spyOn(inst.client.remoteConfig, 'fetch').mockImplementation((args, onDone) => { onDone('Success', null, true, {}); return Promise.resolve({}); });
     const cb1 = vi.fn(); const cb2 = vi.fn();
     Countly.fetch_remote_config(cb1);
     Countly.fetch_remote_config(['k'], cb2);

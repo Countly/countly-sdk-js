@@ -341,6 +341,62 @@ declare namespace Countly {
   function remove_consent(feature: string | string[]): void;
 
   /**
+   * Gives consent for the given features with true and removes it with false, as add_consent and remove_consent do.
+   * A consent value that is not true or false is ignored with a warning.
+   * @param {string | string[]} feature - name of the feature or feature group, or an array of them
+   * @param {boolean} given - true to give the consent, false to remove it
+   */
+  function set_consent(feature: string | string[], given: boolean): void;
+
+  /**
+   * Gives consent for every feature, as add_consent does.
+   */
+  function add_all_consents(): void;
+
+  /**
+   * Removes consent for every feature, as remove_consent does.
+   */
+  function remove_all_consents(): void;
+
+  /**
+   * Logs whether consent is required and whether each feature may collect data. It changes nothing.
+   */
+  function check_all_consents(): void;
+
+  /**
+   * Replaces the location values: a value that is not given clears the stored one, and a call with at least one value
+   * turns location back on after disable_location_tracking. While a session runs, or no session can begin, the values
+   * go in a request of their own right away; otherwise they go with the next begin_session. A value in a wrong form is
+   * not used, with a warning. Ignored while the server's behavior settings turn location tracking off. Called before
+   * init, it runs after the automatic session began, so the first begin_session does not carry the values; the
+   * country_code, city, location and ip_address init options do.
+   * @param {string | null} [country_code] - country of the user, a two-letter ISO 3166-1 code in upper case, for example "DE"
+   * @param {string | null} [city] - city of the user, given together with its country
+   * @param {string | null} [gps_coordinates] - latitude and longitude in decimal degrees, separated by a comma, for example "52.52,13.40"
+   * @param {string | null} [ip_address] - IPv4 or IPv6 address of the user
+   */
+  function set_location(country_code?: string | null, city?: string | null, gps_coordinates?: string | null, ip_address?: string | null): void;
+
+  /**
+   * Turns location off until set_location is called with a value: clears the location values and sends a location erase
+   * request (location=), unless the server's behavior settings keep location tracking on (lt). Applies whether or not the
+   * location consent is given. Kept for this page only; the disable_location init option turns location off from init.
+   * Called before init, it runs after the automatic session began, and the server ignores a separate erase request for
+   * that session, so use the disable_location init option to keep the location out of the first begin_session.
+   */
+  function disable_location_tracking(): void;
+
+  /**
+   * Adds HTTP headers to every request sent from now on, also to the requests that already wait in the queue, for example
+   * to rotate a token. A header with the name of an earlier one, also one of the headers init option, replaces its value.
+   * A header with an invalid name, or a value that a browser does not send (not text on one line, or with a character
+   * above U+00FF), is left out with a warning. Header values are never logged. Kept in memory only: on each page, call
+   * it again after init.
+   * @param {Record<string, string>} headers - header names and their text values
+   */
+  function add_custom_network_request_headers(headers: Record<string, string>): void;
+
+  /**
    * Enable offline mode, which disables data tracking and temporarily changes the device ID.
    */
   function enable_offline_mode(): void;
@@ -702,6 +758,12 @@ declare namespace Countly {
   function add_log(record: string): void;
 
   /**
+   * Removes the breadcrumbs recorded so far, so that the next error report starts with an empty trail, for example after
+   * a logout. Does nothing when there are no breadcrumbs.
+   */
+  function clear_crash_breadcrumbs(): void;
+
+  /**
    * Fetch remote config from the server
    * @param {string[]} [keys] - Array of keys to fetch, if not provided will fetch all keys
    * @param {string[]} [omit_keys] - Array of keys to omit, if provided will fetch all keys except provided ones
@@ -916,6 +978,96 @@ declare namespace Countly {
      * @param {"dark"|"light"|false|null} theme - the theme, false to tell them no theme at all, or null to follow the page again
      */
     setTheme(theme: "dark" | "light" | false | null): void;
+  }
+
+  /**
+   * Remote config and A/B testing tools:
+   * - exitABTestsForKeys(keys) - removes the user from the A/B tests of the keys, or from every A/B test without keys
+   * - registerDownloadCallback(callback) / removeDownloadCallback(callback) - callbacks for every remote config download
+   * - clearAll() - deletes the stored remote config values
+   * - testingDownloadVariantInformation, testingDownloadExperimentInformation, testingEnrollIntoVariant,
+   *   testingGetAllVariants, testingGetVariantsForKey, testingGetAllExperimentInfo - A/B testing helpers for testing
+   */
+  const remoteConfig: RemoteConfig;
+  /** The result an A/B testing call or a remote config download gives its callback */
+  type ABTestingResult = "Success" | "NetworkIssue" | "Error";
+  /** A remote config value, as the download callbacks get it */
+  interface RCData {
+    value: unknown;
+    /** Whether the value was downloaded for the current user */
+    isCurrentUsersData: boolean;
+  }
+  /**
+   * A callback registered with registerDownloadCallback: the result, the error message or null, whether the download
+   * replaced all values, and the values the download returned
+   */
+  type RCDownloadCallback = (requestResult: ABTestingResult, error: string | null, fullValueUpdate: boolean, downloadedValues: { [key: string]: RCData }) => void;
+  /** A running A/B test, as testingDownloadExperimentInformation downloads it */
+  interface ExperimentInformation {
+    experimentID: string;
+    experimentName: string;
+    experimentDescription: string;
+    /** The user's variant, or null when the user is not enrolled */
+    currentVariant: string | null;
+    /** The remote config values each variant sets, by variant name */
+    variants: { [variant: string]: { [key: string]: unknown } };
+  }
+  interface RemoteConfig {
+    /**
+     * Removes the user from the A/B tests of the given keys, or from every A/B test without keys or with an empty
+     * list. Keys that are not non-empty strings are left out with a warning; when keys are given but none is valid,
+     * the call is ignored with a warning. The request goes through the request queue. Needs the remote-config
+     * consent; omitted while the device ID is temporary.
+     * @param {string[]} [keys] - the remote config keys of the tests to leave
+     */
+    exitABTestsForKeys(keys?: string[]): void;
+    /**
+     * Adds a callback that runs after every remote config download, with the result, the error message or null,
+     * whether the download replaced all values, and the values the download returned
+     * @param {Function} callback - called with (requestResult, error, fullValueUpdate, downloadedValues)
+     */
+    registerDownloadCallback(callback: RCDownloadCallback): void;
+    /**
+     * Removes a callback added with registerDownloadCallback
+     * @param {Function} callback - the callback to remove
+     */
+    removeDownloadCallback(callback: RCDownloadCallback): void;
+    /**
+     * Deletes all stored remote config values
+     */
+    clearAll(): void;
+    /**
+     * Downloads the variants of all running A/B tests, which replace the stored ones. Sent right away.
+     * @param {Function} [callback] - called with the result and an error message, or null
+     */
+    testingDownloadVariantInformation(callback?: (result: ABTestingResult, error: string | null) => void): void;
+    /**
+     * Downloads information about all running A/B tests, including the user's variant in each. Sent right away.
+     * @param {Function} [callback] - called with the result and an error message, or null
+     */
+    testingDownloadExperimentInformation(callback?: (result: ABTestingResult, error: string | null) => void): void;
+    /**
+     * Puts the user into a variant of the A/B test of a key, for testing. Sent right away. On success the stored
+     * remote config values are deleted, as they no longer match the variant, and downloaded again when the
+     * remote_config init option downloads them by itself.
+     * @param {string} key - the remote config key of the test
+     * @param {string} variant - the variant name
+     * @param {Function} [callback] - called with the result and an error message, or null
+     */
+    testingEnrollIntoVariant(key: string, variant: string, callback?: (result: ABTestingResult, error: string | null) => void): void;
+    /**
+     * The downloaded variant names, by remote config key; undefined before init
+     */
+    testingGetAllVariants(): { [key: string]: string[] } | undefined;
+    /**
+     * The downloaded variant names of one remote config key, or null when none were downloaded for it
+     * @param {string} key - the remote config key
+     */
+    testingGetVariantsForKey(key: string): string[] | null;
+    /**
+     * The downloaded experiment information, by experiment ID; undefined before init
+     */
+    testingGetAllExperimentInfo(): { [experimentID: string]: ExperimentInformation } | undefined;
   }
   /**
    * This function retrieves all associated widget information (IDs, type, name etc in an array/list of objects) of your app
