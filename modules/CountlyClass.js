@@ -10528,7 +10528,9 @@ class CountlyClass {
     }
 
     /**
-     * Drop the oldest buffered lines beyond the buffer cap, counting the loss, and move full batches into the request queue.
+     * Keep the buffered lines within the line and character caps and move full batches into the request queue. Over the
+     * character cap, a gather that can send moves what it holds into the request queue as smaller batches; otherwise the
+     * oldest lines go. Dropped lines are counted.
      */
     #settleLogBuffer = () => {
         var buffer = this.#logBuffer;
@@ -10539,7 +10541,19 @@ class CountlyClass {
             this.#logBufferDropped += overflow;
         }
         // provisional lines have no gather id to be attributed to yet, so they wait, and so do lines while the SDK stands in for another user
-        while (!this.#standingInForAnotherUser && this.#SCLogGathering.decided && this.#logBuffer.length >= this.#SCLogGathering.batchSize) {
+        var canSend = !this.#standingInForAnotherUser && this.#SCLogGathering.decided;
+        while (canSend && this.#logBuffer.length && this.#logBufferChars() > logGatheringDefaultValues.MAX_BUFFERED_CHARS) {
+            var held = this.#logBuffer.length;
+            this.#flushLogBuffer();
+            if (this.#logBuffer.length >= held) {
+                break;
+            }
+        }
+        while (this.#logBuffer.length && this.#logBufferChars() > logGatheringDefaultValues.MAX_BUFFERED_CHARS) {
+            this.#logBuffer.shift();
+            this.#logBufferDropped++;
+        }
+        while (canSend && this.#logBuffer.length >= this.#SCLogGathering.batchSize) {
             var before = this.#logBuffer.length;
             this.#flushLogBuffer();
             if (this.#logBuffer.length >= before) {
@@ -10549,7 +10563,20 @@ class CountlyClass {
     }
 
     /**
-     * Move one batch of gathered log lines into the request queue. A batch the queue refuses goes back to the front of the buffer.
+     * The number of characters the buffered log lines hold
+     * @returns {Number} the characters of all buffered messages
+     */
+    #logBufferChars = () => {
+        var chars = 0;
+        for (var i = 0; i < this.#logBuffer.length; i++) {
+            chars += this.#logBuffer[i].m.length;
+        }
+        return chars;
+    };
+
+    /**
+     * Move one batch of gathered log lines into the request queue: at most the batch size, and at most the character cap
+     * of the buffer. A batch the queue refuses goes back to the front of the buffer.
      */
     #flushLogBuffer = () => {
         var state = this.#SCLogGathering;
@@ -10559,7 +10586,13 @@ class CountlyClass {
         }
         this.#logCaptureInProgress = true;
         try {
-            var batch = buffer.splice(0, state.batchSize);
+            var count = 0;
+            var chars = 0;
+            while (count < buffer.length && count < state.batchSize && (count === 0 || chars + buffer[count].m.length <= logGatheringDefaultValues.MAX_BUFFERED_CHARS)) {
+                chars += buffer[count].m.length;
+                count++;
+            }
+            var batch = buffer.splice(0, count);
             var dropped = this.#logBufferDropped;
             this.#logBufferDropped = 0;
             this.#lastLogFlushTime = Date.now();

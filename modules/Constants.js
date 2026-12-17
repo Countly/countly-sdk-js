@@ -113,6 +113,8 @@ var logGatheringDefaultValues = {
     MIN_BATCH_SIZE: 10,
     // buffer cap while undecided, and so also the largest batch the server may ask for
     MAX_BUFFERED_LINES: 500,
+    // a line can be 4,096 characters long, so the buffer and each batch also hold at most this many characters (128 KB)
+    MAX_BUFFERED_CHARS: 131072,
     // milliseconds between time based flushes, checked on the heartbeat
     FLUSH_INTERVAL: 60000,
     MAX_MESSAGE_LENGTH: 4096,
