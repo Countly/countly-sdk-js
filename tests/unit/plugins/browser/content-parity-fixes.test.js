@@ -50,6 +50,14 @@ async function displayContent(extraCfg = {}, responses = [ok()]) {
   return { client, transport, iframe };
 }
 
+describe('content placement (guide § Content Zone: an overlay on the current screen)', () => {
+  it('fixes the content to the screen, so it stays where the server places it when the page is scrolled', async () => {
+    const { iframe } = await displayContent();
+    expect(iframe).not.toBeNull();
+    expect(iframe.style.position).toBe('fixed');
+  });
+});
+
 describe('content parity — viewport-preferring resolution/orientation', () => {
   it('positions the initial iframe from the VIEWPORT orientation (portrait) not raw screen', async () => {
     setViewport(500, 900); // portrait viewport; screen stays landscape 1024x768
