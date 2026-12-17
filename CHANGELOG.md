@@ -27,6 +27,7 @@
 * Added support for content triggers (`jt`), which the SDK asks for in its behavior settings request (`jt=1`) and the server fills from the app's journeys and campaigns, also while behavior settings are off: while the app is in the content zone (`enterContentZone` or the `ecz` setting), when the SDK records a listed event, the start or the end of a view with a listed name, a new session, a listed user property or any user property change (as the server lists them), an error or a consent change, it sends what it holds right away and asks for content, without waiting for the content zone timer.
 * Added support for the journey trigger views (`jtv`) of the behavior settings: while the server sends no content triggers, the start and the end of a view whose whole name the list has send the queue right away and ask for content, like the journey trigger events.
 * Added `disable_auto_content_triggers` init option, which stops the SDK from asking for the content triggers (`jt`) and ignores them (default `false`). The journey trigger events (`jte`) then apply.
+* Added support for the compact layout of the NPS widget: the SDK tells the widget page that it supports it (`cm` in the `custom` parameter of the widget address). With a server that supports it, an NPS widget in a window 480 px wide or narrower, such as a phone or a narrow embedded panel, shows its score buttons in two rows and fits its height to its content, so its Next button stays visible.
 * Improved internal logging.
 * Improved health check send count. It is now sent once per visit, when a new session begins, and once per page load only on pages that track no session.
 * Added the ID of the previous custom event (`peid`) to every custom event, so that the server can follow the order of a visitor's custom events.
@@ -49,14 +50,17 @@
 * Mitigated an issue where the TypeScript definitions accepted calls the SDK can not use: `report_trace` with `app_metrics`, which the SDK dropped because it reads `apm_metrics`, `enrollUserToAb` without keys, which did nothing, and a `parent` of `track_clicks`, `track_scrolls`, `track_links`, `track_forms` or `collect_from_forms` that is not a DOM node, which threw an error.
 * Mitigated an issue where health check counters restarted even when it was not delivered, and what was counted while it was on its way was lost when it was.
 * Mitigated an issue where a journey trigger event (`jte`) recorded while another request was on its way did not ask for content until the content zone timer, when the regular sending delivered the event first.
+* Mitigated an issue where content was shown while its page was still loading, and a page that never loaded stayed on the site and stopped further content. Content now appears once its page has loaded, and it is closed when its page has not loaded within 60 seconds.
 * Mitigated an issue where, after `halt`, recording an event listed in the journey trigger events (`jte`) threw an error until the SDK was initialized again.
 * Mitigated an issue where two copies of the SDK on one page that share one Countly, as the script tag and a bundle do, handled each storage change from another tab twice.
 * Mitigated an issue where the heatmap overlay did not open when the dashboard passed its data in the page address (`#cly:`).
 * Mitigated an issue where the scroll depth of a page could be lost on phones, whose browsers often leave a page without `beforeunload`.
+* Mitigated an issue where, in a single-page app, the scroll depth of a page was recorded under the address and the size of the page that the app moved to.
 * Mitigated an issue where a request the server answered with an empty `result` was sent again.
 * Mitigated an issue where the request queue kept one request more than `queue_size`, and a queue far over a lowered limit shrank by only one request at a time.
 * Mitigated an issue where the remaining request count (`rr`) sent with a request was one too high.
 * Mitigated an issue where a rating or NPS score that was not a whole number in its range was rounded or moved into the range and recorded, instead of being ignored with a warning.
+* Mitigated an issue where `feedback.showNPS`, `showSurvey` and `showRating` could show another widget than the one named: another widget of the type when nothing matched, or a name or tag match before the ID match. A widget without tags no longer stops the search.
 * Mitigated an issue where an event recorded with a negative count kept it, instead of counting once, and a negative duration was sent as given.
 * Mitigated an issue where only one trailing `/` was removed from the server URL given at init.
 * Mitigated an issue where an SDK behavior setting with an invalid value, for example a request queue size of 0, was used as given, instead of being ignored with a warning in favor of the init option or the default.
@@ -65,17 +69,23 @@
 * Mitigated an issue where the size limits did not apply to the metrics of `report_trace`.
 * Mitigated an issue where an error text that was short in total kept more lines, or longer lines, than the stack trace limits allow.
 * Mitigated an issue where, after an init with `offline_mode`, the device ID that `disable_offline_mode` made was sent as a temporary ID until the next page load.
+* Mitigated an issue where offline mode started with `enable_offline_mode` ended at the next page load, so what was recorded meanwhile went to the previous user. It now lasts until it is ended, also in the site's other tabs, and `disable_offline_mode` without an ID returns to the device ID from before.
+* Mitigated an issue where `enable_offline_mode` kept the session, the view and the push token of the user who left. It now closes them, as a device ID change without merge does.
+* Mitigated an issue where remote config downloads, A/B test enrollments, content requests and feedback widgets went out in offline mode under the temporary device ID.
 * Mitigated an issue where the callbacks of `get_available_feedback_widgets` and `getFeedbackWidgetData` got `true` instead of an `Error` when the request failed, and did not run in offline mode, while the SDK behavior settings turned networking off, or for a widget without a known type.
 * Mitigated an issue where, with a custom storage object, the SDK stored values without `serialize` but read them through `deserialize`, so a custom `serialize` and `deserialize`, such as an encryption, did not work with it.
 * Mitigated an issue where, with a custom `serialize`, the device ID was stored encoded but read back as stored, so it could change on the next page.
 * Mitigated an issue where calling `track_sessions` more than once counted the visitor's inactivity more than once a minute, so the session time stopped counting early.
+* Mitigated an issue where every view recorded while no session ran was marked as the first view of a session (`start`), and a session that began later in the same page, for example after a device ID change, gave none of its views that mark.
 * Mitigated an issue where `start_event` started a timed event without the events consent, so that the event was recorded once consent was given later.
 * Mitigated an issue where a `[CLY]_star_rating` event that the app records itself needed the star-rating consent only. The feedback consent, which covers the rating widget, now allows it too; the legacy rating calls still need the star-rating consent.
 * Mitigated an issue where a timed event kept running after the events consent was removed, so it was recorded with its full time once the consent was given again.
 * Mitigated an issue where consent changes were sent to the server while consent was not required.
+* Mitigated an issue where removing a consent left what the feature held: the running session and view did not end, a feedback widget stayed open, and the crash breadcrumbs and the location stayed and went out again once the consent came back. Removing the location consent now also sends a location erase request.
 * Mitigated an issue where an NPS, survey or rating result waited in the event queue for the next batch. Recording one now moves the event queue into a request right away, as a push action already did, so the server can stop offering an answered widget.
 * Mitigated an issue where pending user property changes saved together with a session request or an event went out before the events recorded before them.
 * Mitigated an issue where a limit option below 1, such as `max_key_length: 0`, was used as given. It is now ignored with a warning and the default applies.
+* Mitigated an issue where the debug log showed the values of the request headers given at init. It now shows only their names.
 * Mitigated an issue where the event queue had no upper limit while its events were not sent: once it holds 1,000 events, they are moved into a request, also when `max_events` is higher. No event is dropped.
 * Mitigated an issue where a backoff started only when the server's answer took longer than `bom_at` in whole seconds and less than the accepted share of the queue was left. It now starts at `bom_at`, measured in milliseconds, and at the accepted share.
 * Mitigated an issue where a modifier call, such as `increment` or `push`, for a custom property with an unsaved value from `set` threw an error, and a modifier call after an unsaved `unset` replaced the deletion, so the property stayed.

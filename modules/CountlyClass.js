@@ -115,9 +115,13 @@ class CountlyClass {
     #startTime;
     #lsSupport;
     #firstView;
+    #viewStartClaimedBeforeSession;
     #deviceIdType;
     #isScrollRegistryOpen;
     #scrollRegistryTopPosition;
+    #scrollRegistryView;
+    #scrollRegistryWidth;
+    #scrollRegistryHeight;
     #trackingScrolls;
     #previousCustomEventId;
     #currentViewId;
@@ -135,6 +139,7 @@ class CountlyClass {
     #contentZoneWanted;
     #contentZoneExited = false;
     #contentZoneTimer;
+    #contentLoadTimer;
     #contentZoneEntryTimer;
     #contentMessageListener;
     #contentResizeListener;
@@ -323,9 +328,13 @@ class CountlyClass {
         this.#startTime = getTimestamp();
         this.#lsSupport = true;
         this.#firstView = null;
+        this.#viewStartClaimedBeforeSession = false;
         this.#deviceIdType = DeviceIdTypeInternalEnums.SDK_GENERATED;
         this.#isScrollRegistryOpen = false;
         this.#scrollRegistryTopPosition = 0;
+        this.#scrollRegistryView = null;
+        this.#scrollRegistryWidth = 0;
+        this.#scrollRegistryHeight = 0;
         this.#trackingScrolls = false;
         this.#previousCustomEventId = "";
         this.#currentViewId = null; // this is the global variable for tracking the current view's ID. Used in view tracking. Becomes previous view ID at the end.
@@ -340,6 +349,7 @@ class CountlyClass {
         this.#inContentZone = false;
         this.#contentZoneWanted = false;
         this.#contentZoneTimer = null;
+        this.#contentLoadTimer = null;
         this.#contentZoneEntryTimer = null;
         this.#contentMessageListener = null;
         this.#contentResizeListener = null;
@@ -1627,6 +1637,7 @@ class CountlyClass {
             this.#log(logLevelEnums.INFO, "initialize, Clearing the device ID storage");
             this.#removeValueFromStorage("cly_id");
             this.#removeValueFromStorage("cly_id_type");
+            this.#removeValueFromStorage("cly_id_before_offline");
             this.#removeValueFromStorage("cly_session");
             tempIdModeWasEnabled = false;
         }
@@ -1644,7 +1655,8 @@ class CountlyClass {
         this.#log(logLevelEnums.DEBUG, "initialize, require_consent is enabled:[" + this.#SCEnableConsentRequired + "]");
         try {
             this.#log(logLevelEnums.DEBUG, "initialize, metric override:[" + JSON.stringify(this.metrics) + "]");
-            this.#log(logLevelEnums.DEBUG, "initialize, header override:[" + JSON.stringify(this.headers) + "]");
+            var headerNames = this.headers && typeof this.headers === "object" ? Object.keys(this.headers) : [];
+            this.#log(logLevelEnums.DEBUG, "initialize, header override:[" + headerNames.join(", ") + "]");
             // empty array is truthy and so would be printed if provided
             this.#log(logLevelEnums.DEBUG, "initialize, number of onload callbacks provided:[" + this.onload.length + "]");
             // if the utm object is different to default utm object print it here
@@ -1877,6 +1889,10 @@ class CountlyClass {
         this.#setValueInStorage("cly_id_type", this.#deviceIdType);
         if (this.device_id !== "[CLY]_temp_id") {
             this.#giveTemporaryIdRequestsToCurrentId();
+            this.#removeValueFromStorage("cly_id_before_offline");
+        }
+        else {
+            this.#idBeforeOfflineMode = this.#readIdBeforeOfflineMode();
         }
 
         if (idBeforeClear && idBeforeClear.id !== this.device_id) {
@@ -2611,9 +2627,13 @@ class CountlyClass {
         this.#startTime = getTimestamp();
         this.#lsSupport = true;
         this.#firstView = null;
+        this.#viewStartClaimedBeforeSession = false;
         this.#deviceIdType = DeviceIdTypeInternalEnums.SDK_GENERATED;
         this.#isScrollRegistryOpen = false;
         this.#scrollRegistryTopPosition = 0;
+        this.#scrollRegistryView = null;
+        this.#scrollRegistryWidth = 0;
+        this.#scrollRegistryHeight = 0;
         this.#trackingScrolls = false;
         this.#previousCustomEventId = "";
         this.#currentViewId = null;
@@ -3099,6 +3119,8 @@ class CountlyClass {
 
     /**
     * Remove consent for specific feature, meaning, user opted out to track that data (either core feature of from custom feature group)
+    * While consent is required, the features react to the removal: the running session and view end first, while the
+    * consent still lets their end go out, and then what the feature kept is cleared (see #reactToRemovedConsent)
     * @param {string|array} feature - name of the feature, possible values, "sessions","events","views","scrolls","clicks","forms","crashes","attribution","users", etc or custom provided through {@link Countly.group_features}
     * @param {Boolean} enforceConsentUpdate - regulates if a request will be sent to the server or not. If true, removing consents will send a request to the server and if false, consents will be removed without a request 
     */
@@ -3117,7 +3139,17 @@ class CountlyClass {
             }
             else {
                 var wasOptedIn = this.#consents[feature].optin === true;
+                if (wasOptedIn && this.#SCEnableConsentRequired && feature === featureEnums.SESSIONS && this.#endSession(null, true)) {
+                    this.#HealthCheck.recordUsage("sessions", "end:a");
+                    this.#removeValueFromStorage("cly_session");
+                }
+                if (wasOptedIn && this.#SCEnableConsentRequired && feature === featureEnums.VIEWS) {
+                    this.#reportViewDuration();
+                }
                 this.#consents[feature].optin = false;
+                if (wasOptedIn && this.#SCEnableConsentRequired) {
+                    this.#reactToRemovedConsent(feature, enforceConsentUpdate);
+                }
                 if (wasOptedIn && feature === featureEnums.USERS && this.#SCEnableConsentRequired) {
                     this.#dropPendingUserChanges("remove_consent, The users consent was removed");
                 }
@@ -3149,6 +3181,34 @@ class CountlyClass {
     };
 
     /**
+     *  Clear what a feature kept for the visitor once its consent is removed: the crash breadcrumbs, the location values,
+     *  with a location erase request unless the removal is silent, as at a device ID change without merge, and the
+     *  feedback widgets on the page, which are closed without a "closed" result
+     *  @param {String} feature - the feature whose consent was removed
+     *  @param {Boolean} sendRequests - false for a silent removal, which sends nothing
+     */
+    #reactToRemovedConsent = (feature, sendRequests) => {
+        if (feature === featureEnums.CRASHES) {
+            this.#crashLogs = [];
+        }
+        else if (feature === featureEnums.LOCATION) {
+            this.country_code = null;
+            this.city = null;
+            this.ip_address = null;
+            this.#gpsCoordinates = null;
+            if (sendRequests) {
+                this.#toRequestQueue({ location: "" });
+            }
+        }
+        else if (feature === featureEnums.FEEDBACK && isBrowser) {
+            var shown = document.querySelectorAll("[id^='countly-surveys-wrapper-'], [id^='countly-ratings-wrapper-'], #csbg");
+            for (var i = 0; i < shown.length; i++) {
+                shown[i].style.display = "none";
+            }
+        }
+    };
+
+    /**
      *  Moves the requests queued under the temporary device ID to the current device ID
      */
     #giveTemporaryIdRequestsToCurrentId = () => {
@@ -3165,25 +3225,39 @@ class CountlyClass {
         }
     };
 
+    /**
+     *  Enter offline mode after init, as a device ID change without merge to the placeholder ID: what the current user
+     *  recorded goes out under their device ID once offline mode ends, their session ends and their push token is taken
+     *  back. The placeholder is stored, so the next page load stays in offline mode, and the current device ID and type
+     *  are stored for disable_offline_mode
+     */
     enable_offline_mode = () => {
         if (this.#offlineMode) {
             this.#log(logLevelEnums.WARNING, "enable_offline_mode, Countly is already in offline mode.");
             return;
         }
         this.#log(logLevelEnums.INFO, "enable_offline_mode, Enabling offline mode");
-        // the pending profile changes, and the events recorded before them, stay with the device ID they were made for
-        this.userData.save();
-        // clear consents
-        this.remove_consent_internal(Countly.features, false);
+        this.#announceChange("[CLY]_temp_id", DeviceIdTypeInternalEnums.TEMPORARY_ID);
+        this.#leaveCurrentUser();
+        var pushWasInUse = this.#isPushConfigured();
         this.#offlineMode = true;
-        this.#exitContentZoneInternal();
-        this.#contentZoneWanted = false;
         this.#idBeforeOfflineMode = { id: this.device_id, type: this.#deviceIdType };
+        this.#setValueInStorage("cly_id_before_offline", this.#idBeforeOfflineMode);
         this.device_id = "[CLY]_temp_id";
         this.#deviceIdType = DeviceIdTypeInternalEnums.TEMPORARY_ID;
-        this.#syncPushWorkerConfig();
+        this.#setDeviceIdInStorage(this.device_id);
+        this.#setValueInStorage("cly_id_type", this.#deviceIdType);
+        this.#removePushRecord(pushStorageKeys.endpoint);
+        this.#forgetPushMerges();
+        this.#syncPushWorkerConfig(pushWasInUse);
     };
 
+    /**
+     *  Leave offline mode with the given device ID, or without one with the device ID and type from before offline mode,
+     *  or with a generated one when offline mode started at init. The requests recorded in offline mode get that ID. When
+     *  offline mode started after init, the user now in use gets the push registration a new user gets
+     *  @param {String} [device_id] - the device ID to use from now on
+     */
     disable_offline_mode = (device_id) => {
         if (!this.#offlineMode) {
             this.#log(logLevelEnums.WARNING, "disable_offline_mode, Countly was not in offline mode.");
@@ -3191,33 +3265,28 @@ class CountlyClass {
         }
         this.#log(logLevelEnums.INFO, "disable_offline_mode, Disabling offline mode");
         this.#offlineMode = false;
-        var leavingUser = (device_id && this.#idBeforeOfflineMode && this.#idBeforeOfflineMode.id !== device_id) ? this.#idBeforeOfflineMode : null;
+        var idBefore = this.#idBeforeOfflineMode;
         this.#idBeforeOfflineMode = null;
-        if (leavingUser) {
-            this.#releasePushTokenOfLeavingUser(leavingUser);
-        }
-        if (device_id && this.device_id !== device_id) {
+        this.#removeValueFromStorage("cly_id_before_offline");
+        if (device_id && device_id !== "[CLY]_temp_id") {
             this.device_id = device_id;
             this.#deviceIdType = DeviceIdTypeInternalEnums.DEVELOPER_SUPPLIED;
-            this.#setDeviceIdInStorage(this.device_id);
-            this.#setValueInStorage("cly_id_type", DeviceIdTypeInternalEnums.DEVELOPER_SUPPLIED);
-            this.#log(logLevelEnums.INFO, "disable_offline_mode, Changing id to: " + this.device_id);
+        }
+        else if (idBefore) {
+            this.device_id = idBefore.id;
+            this.#deviceIdType = idBefore.type;
         }
         else {
-            this.device_id = this.#getStoredIdOrGenerateId();
-            if (this.device_id === "[CLY]_temp_id") {
-                this.device_id = generateUUID();
-            }
-            if (this.device_id !== this.#getValueFromStorage("cly_id")) {
-                this.#deviceIdType = DeviceIdTypeInternalEnums.SDK_GENERATED;
-                this.#setDeviceIdInStorage(this.device_id);
-                this.#setValueInStorage("cly_id_type", DeviceIdTypeInternalEnums.SDK_GENERATED);
-            }
+            this.device_id = generateUUID();
+            this.#deviceIdType = DeviceIdTypeInternalEnums.SDK_GENERATED;
         }
+        this.#setDeviceIdInStorage(this.device_id);
+        this.#setValueInStorage("cly_id_type", this.#deviceIdType);
+        this.#log(logLevelEnums.INFO, "disable_offline_mode, Changing id to: " + this.device_id);
         this.#announceChange(this.device_id, this.#deviceIdType);
         this.#takeBackWhenSendable(false);
         this.#giveTemporaryIdRequestsToCurrentId();
-        if (leavingUser) {
+        if (idBefore) {
             this.#handlePushOnDeviceIdChange(false);
         }
         else {
@@ -3302,9 +3371,8 @@ class CountlyClass {
                 this.#log(logLevelEnums.VERBOSE, "begin_session, Session state, forced: [" + force + "], useSessionCookie: [" + this.#useSessionCookie + "], seconds to expire: [" + (expire - this.#lastBeat) + "], expired: [" + (parseInt(expire) <= getTimestamp()) + "] ");
                 if (force || !this.#useSessionCookie || !expire || parseInt(expire) <= getTimestamp()) {
                     this.#log(logLevelEnums.INFO, "begin_session, Session started");
-                    if (this.#firstView === null) {
-                        this.#firstView = true;
-                    }
+                    this.#firstView = !this.#viewStartClaimedBeforeSession;
+                    this.#viewStartClaimedBeforeSession = false;
                     var req = {};
                     req.begin_session = 1;
                     req.metrics = JSON.stringify(this.#getMetrics());
@@ -3474,34 +3542,7 @@ class CountlyClass {
             this.userData.save();
         }
         if (!merge) {
-            // process async queue before sending events
-            this.#processAsyncQueue();
-            // the last view's duration belongs to the previous user, so it goes out with their events, session or not
-            this.#reportViewDuration();
-            // empty event queue
-            this.#sendEventsForced();
-            // save the previous user's pending profile changes while the ID and consents are still theirs, and never give them to the next user
-            this.userData.save(true);
-            this.#customData = {};
-            this.#pendingStandard = {};
-            // end current session
-            if (this.#endSession(null, true)) {
-                this.#HealthCheck.recordUsage("sessions", "end:a");
-            }
-            // the previous user's session cookie must not let the next user continue that session
-            this.#removeValueFromStorage("cly_session");
-            // clear timed events
-            this.#timedEvents = {};
-            // clear all consents
-            this.remove_consent_internal(Countly.features, false);
-            // a content zone entered for the previous user is not entered again for the next one, and their content is closed
-            if (this.#contentZoneWanted) {
-                this.#contentZoneExited = true;
-            }
-            this.#contentZoneWanted = false;
-            this.#exitContentZoneInternal();
-            this.#closeContentFrame();
-            this.#releasePushTokenOfLeavingUser();
+            this.#leaveCurrentUser();
         }
         var oldId = this.device_id;
         this.device_id = newId;
@@ -3544,6 +3585,42 @@ class CountlyClass {
                 this.fetch_remote_config(this.remote_config);
             }
         }
+    };
+
+    /**
+     *  Close what belongs to the user who leaves with a device ID change without merge, or with offline mode that starts
+     *  after init: their view, events and pending profile changes go out under their device ID, their session ends,
+     *  their timed events, consents and content zone state are cleared, and their push token is taken back
+     */
+    #leaveCurrentUser = () => {
+        // process async queue before sending events
+        this.#processAsyncQueue();
+        // the last view's duration belongs to the previous user, so it goes out with their events, session or not
+        this.#reportViewDuration();
+        // empty event queue
+        this.#sendEventsForced();
+        // save the previous user's pending profile changes while the ID and consents are still theirs, and never give them to the next user
+        this.userData.save(true);
+        this.#customData = {};
+        this.#pendingStandard = {};
+        // end current session
+        if (this.#endSession(null, true)) {
+            this.#HealthCheck.recordUsage("sessions", "end:a");
+        }
+        // the previous user's session cookie must not let the next user continue that session
+        this.#removeValueFromStorage("cly_session");
+        // clear timed events
+        this.#timedEvents = {};
+        // clear all consents
+        this.remove_consent_internal(Countly.features, false);
+        // a content zone entered for the previous user is not entered again for the next one, and their content is closed
+        if (this.#contentZoneWanted) {
+            this.#contentZoneExited = true;
+        }
+        this.#contentZoneWanted = false;
+        this.#exitContentZoneInternal();
+        this.#closeContentFrame();
+        this.#releasePushTokenOfLeavingUser();
     };
 
     /**
@@ -4114,7 +4191,7 @@ class CountlyClass {
                 this.#HealthCheck.recordLogCode("w700");
             }
             // a browser refuses a value with a line break, a NUL or a character above U+00FF, and then sends no request at all
-            else if (typeof headers[name] !== "string" || /[\0\r\nĀ-￿]/.test(headers[name])) {
+            else if (typeof headers[name] !== "string" || /[\0\r\n\u0100-\uffff]/.test(headers[name])) {
                 this.#log(logLevelEnums.WARNING, "add_custom_network_request_headers, The value of header:[" + name + "] must be text on one line without characters above U+00FF, leaving it out");
                 this.#HealthCheck.recordLogCode("w700");
             }
@@ -5721,6 +5798,11 @@ class CountlyClass {
         }
         var fullValueUpdate = !request.keys && !request.omit_keys;
         if (this.check_consent(featureEnums.REMOTE_CONFIG)) {
+            if (this.#serverCallsOmitted()) {
+                this.#log(logLevelEnums.WARNING, "fetch_remote_config_explicit, The device ID is temporary or the SDK is in offline mode, the call is omitted");
+                this.#remoteConfigDone(providedCall, new Error("The device ID is temporary or the SDK is in offline mode"), "Error", fullValueUpdate, {});
+                return;
+            }
             if (!this.#SCNetwork) {
                 this.#log(logLevelEnums.WARNING, "fetch_remote_config_explicit, Networking is disabled by the SDK behavior settings");
                 this.#remoteConfigDone(providedCall, new Error("Networking is disabled by the SDK behavior settings"), "Error", fullValueUpdate, {});
@@ -5814,11 +5896,12 @@ class CountlyClass {
     };
 
     /**
-     * Whether the A/B testing calls are omitted now: in offline mode, while the device ID is temporary or unknown, or
-     * while the request queue still holds requests with the temporary ID
+     * Whether the calls that need the server's answer, such as remote config, A/B testing, content and feedback widgets,
+     * are omitted now: in offline mode, while the device ID is temporary or unknown, or while the request queue still
+     * holds requests with the temporary ID, as the server would create a user for the placeholder ID
      * @returns {Boolean} true when the calls are omitted
      */
-    #abTestingBlocked = () => {
+    #serverCallsOmitted = () => {
         return this.#offlineMode || !this.device_id || this.device_id === "[CLY]_temp_id" || this.#requestQueue.some((request) => request && request.device_id === "[CLY]_temp_id");
     };
 
@@ -5843,7 +5926,7 @@ class CountlyClass {
             done("Error", "The remote-config consent is not given");
             return;
         }
-        if (this.#abTestingBlocked()) {
+        if (this.#serverCallsOmitted()) {
             this.#log(logLevelEnums.WARNING, "remoteConfig." + method + ", The device ID is temporary or the SDK is in offline mode, the call is omitted");
             done("Error", "The device ID is temporary or the SDK is in offline mode");
             return;
@@ -5904,6 +5987,10 @@ class CountlyClass {
         if (!keys || !Array.isArray(keys) || keys.length === 0) {
             this.#log(logLevelEnums.WARNING, "enrollUserToAb, No keys provided");
             this.#HealthCheck.recordLogCode("w700");
+            return;
+        }
+        if (this.#serverCallsOmitted()) {
+            this.#log(logLevelEnums.WARNING, "enrollUserToAb, The device ID is temporary or the SDK is in offline mode, the call is omitted");
             return;
         }
         var request = {
@@ -6020,8 +6107,7 @@ class CountlyClass {
         if (this.#lastView && this.#trackingScrolls) {
             this.#log(logLevelEnums.DEBUG, "track_pageview, Scroll registry triggered");
             this.#processScrollView(); // for single page site's view change
-            this.#isScrollRegistryOpen = true;
-            this.#scrollRegistryTopPosition = 0;
+            this.#openScrollRegistry();
         }
         this.#reportViewDuration();
         this.#previousViewId = this.#currentViewId;
@@ -6076,18 +6162,21 @@ class CountlyClass {
         }
 
         if (this.#useSessionCookie) {
-            if (!this.#sessionStarted) {
-                // tracking view was called before tracking session, so we check expiration ourselves
-                var expire = this.#getValueFromStorage("cly_session");
-                if (!expire || parseInt(expire) <= getTimestamp()) {
+            if (this.#sessionStarted) {
+                // tracking views called after tracking session, so we can rely on tracking session decision
+                if (this.#firstView) {
                     this.#firstView = false;
                     segments.start = 1;
                 }
             }
-            // tracking views called after tracking session, so we can rely on tracking session decision
-            else if (this.#firstView) {
-                this.#firstView = false;
-                segments.start = 1;
+            else if (this.#firstView === null && this.#autoSessionTracking && this.#SCTrackingSession && this.check_consent(featureEnums.SESSIONS)) {
+                // tracking view was called before tracking session, so we check expiration ourselves
+                var expire = this.#getValueFromStorage("cly_session");
+                if (!expire || parseInt(expire) <= getTimestamp()) {
+                    this.#firstView = false;
+                    this.#viewStartClaimedBeforeSession = true;
+                    segments.start = 1;
+                }
             }
         }
         // if we are not using session cookie, there is no session state between refreshes
@@ -6234,7 +6323,9 @@ class CountlyClass {
             this.#log(logLevelEnums.INFO, "track_scrolls, Tracking the specified children");
         }
         parent = parent || window;
-        this.#isScrollRegistryOpen = true;
+        if (!this.#isScrollRegistryOpen) {
+            this.#openScrollRegistry();
+        }
         this.#trackingScrolls = true;
 
         add_event_listener(parent, "scroll", this.#processScroll);
@@ -7173,17 +7264,17 @@ class CountlyClass {
                 return;
             }
 
-            // Find the first widget of the specified type, or match by name, id, or tag if provided
-            let widget = feedbackWidgetArray.find(w => w.type === widgetType);
+            const ofType = feedbackWidgetArray.filter(w => w && w.type === widgetType);
+            let widget = ofType[0];
             if (nameIDorTag && typeof nameIDorTag === 'string') {
-                const matchedWidget = feedbackWidgetArray.find(w =>
-                    w.type === widgetType &&
-                    (w.name === nameIDorTag || w._id === nameIDorTag || w.tg.includes(nameIDorTag))
-                );
-                if (matchedWidget) {
-                    widget = matchedWidget;
-                    this.#log(logLevelEnums.VERBOSE, `showWidget, Found ${widgetType} widget by name, id, or tag: [${JSON.stringify(matchedWidget)}]`);
+                widget = ofType.find(w => w._id === nameIDorTag) ||
+                    ofType.find(w => w.name === nameIDorTag) ||
+                    ofType.find(w => Array.isArray(w.tg) && w.tg.includes(nameIDorTag));
+                if (!widget) {
+                    this.#log(logLevelEnums.WARNING, `showWidget, No ${widgetType} widget matches the name, ID or tag: [${nameIDorTag}]`);
+                    return;
                 }
+                this.#log(logLevelEnums.VERBOSE, `showWidget, Found ${widgetType} widget by name, id, or tag: [${JSON.stringify(widget)}]`);
             }
 
             if (!widget) {
@@ -7195,9 +7286,9 @@ class CountlyClass {
     };
     /**
   * Feedback interface with convenience methods for feedback widgets:
-  * - showNPS([String nameIDorTag]) - shows an NPS widget by name, id or tag, or a random one if not provided
-  * - showSurvey([String nameIDorTag]) - shows a Survey widget by name, id or tag, or a random one if not provided
-  * - showRating([String nameIDorTag]) - shows a Rating widget by name, id or tag, or a random one if not provided
+  * - showNPS([String nameIDorTag]) - shows the NPS widget with that id, else that name, else that tag, and none when nothing matches; the first one when nothing is given
+  * - showSurvey([String nameIDorTag]) - shows the Survey widget with that id, else that name, else that tag, and none when nothing matches; the first one when nothing is given
+  * - showRating([String nameIDorTag]) - shows the Rating widget with that id, else that name, else that tag, and none when nothing matches; the first one when nothing is given
   */
     feedback = {
         /**
@@ -7398,6 +7489,10 @@ class CountlyClass {
         if (!this.check_consent(featureEnums.FEEDBACK)) {
             return;
         }
+        if (this.#serverCallsOmitted()) {
+            this.#log(logLevelEnums.WARNING, "present_feedback_widget, The device ID is temporary or the SDK is in offline mode, the widget is not presented");
+            return;
+        }
 
         if (!presentableFeedback
             || (typeof presentableFeedback !== "object")
@@ -7464,6 +7559,7 @@ class CountlyClass {
             url += "&sdk_version=" + encodeURIComponent(this.#sdkVersion);
             var customObjectToSendWithTheWidget = {};
             customObjectToSendWithTheWidget.tc = 1; // indicates SDK supports opening links from the widget in a new tab
+            customObjectToSendWithTheWidget.cm = 1; // indicates SDK supports the compact widget layout for small windows
             var widgetSegmentation = this.#withGlobalContentSegmentation(feedbackWidgetSegmentation);
             if (Object.keys(widgetSegmentation).length) {
                 customObjectToSendWithTheWidget.sg = widgetSegmentation;
@@ -8022,7 +8118,7 @@ class CountlyClass {
                 this.#log(logLevelEnums.WARNING, "remoteConfig.exitABTestsForKeys, The remote-config consent is not given");
                 return;
             }
-            if (this.#abTestingBlocked()) {
+            if (this.#serverCallsOmitted()) {
                 this.#log(logLevelEnums.WARNING, "remoteConfig.exitABTestsForKeys, The device ID is temporary or the SDK is in offline mode, the call is omitted");
                 return;
             }
@@ -8462,6 +8558,11 @@ class CountlyClass {
             finalizeContentRequest(false);
             return;
         }
+        if (this.#serverCallsOmitted()) {
+            this.#log(logLevelEnums.DEBUG, "sendContentRequest, The device ID is temporary or the SDK is in offline mode, no content until it ends");
+            finalizeContentRequest(false);
+            return;
+        }
         var params = this.#prepareContentRequest();
         this.#makeNetworkRequest("sendContentRequest,", this.url + this.#contentEndPoint, params, (e, param, resp) => {
             if (e) {
@@ -8584,10 +8685,37 @@ class CountlyClass {
             iframe.style.height = dimensionToUse.h + "px";
             iframe.style.border = "none";
             iframe.style.zIndex = "999999";
+            iframe.style.visibility = "hidden";
+            this.#watchContentLoad(iframe);
             document.body.appendChild(iframe);
         } catch (error) {
             this.#log(logLevelEnums.ERROR, "displayContent, Error while creating iframe for the content: " + error);
         }
+    };
+
+    /**
+     *  Keep the content hidden until its page has loaded, and close it when the page has not loaded within 60 seconds,
+     *  so that a page that never arrives does not hold the content zone; closing it lets content fetching go on
+     *  @param {HTMLIFrameElement} iframe - the content iframe, before it is added to the page
+     */
+    #watchContentLoad = (iframe) => {
+        sdkClearTimeout(this.#contentLoadTimer);
+        this.#contentLoadTimer = sdkSetTimeout(() => {
+            this.#contentLoadTimer = null;
+            if (document.getElementById(this.#contentIframeID) !== iframe) {
+                return;
+            }
+            this.#log(logLevelEnums.WARNING, "displayContent, The content page did not load within 60 seconds, closing the content");
+            this.#closeContentFrame();
+        }, 60000);
+        add_event_listener(iframe, "load", () => {
+            if (document.getElementById(this.#contentIframeID) !== iframe) {
+                return;
+            }
+            sdkClearTimeout(this.#contentLoadTimer);
+            this.#contentLoadTimer = null;
+            iframe.style.visibility = "";
+        });
     };
 
     #interpretContentMessage = (messageEvent) => {
@@ -8696,6 +8824,8 @@ class CountlyClass {
     };
 
     #closeContentFrame = () => {
+        sdkClearTimeout(this.#contentLoadTimer);
+        this.#contentLoadTimer = null;
         this.#removeContentListeners();
         if (!isBrowser) {
             return;
@@ -9812,6 +9942,18 @@ class CountlyClass {
     }
 
     /**
+     *  The device ID and type stored when offline mode started after init, which disable_offline_mode returns to
+     *  @returns {?Object} { id, type }, or null when none is stored
+     */
+    #readIdBeforeOfflineMode = () => {
+        var stored = this.#getValueFromStorage("cly_id_before_offline");
+        if (!stored || typeof stored.id !== "string" || !stored.id || stored.id === "[CLY]_temp_id") {
+            return null;
+        }
+        return { id: stored.id, type: typeof stored.type === "number" ? stored.type : DeviceIdTypeInternalEnums.DEVELOPER_SUPPLIED };
+    }
+
+    /**
      *  Check if value is in UUID format
      *  @memberof Countly._internals
      * @param {string} providedId -  Id to check
@@ -10434,7 +10576,9 @@ class CountlyClass {
     }
 
     /**
-     *  Decides to use which type of request method
+     *  Decides to use which type of request method. A request outside the queue that carries the temporary device ID of
+     *  offline mode is not sent, as the server would create a user for that placeholder; the queue holds such requests
+     *  until offline mode ends and they get the real device ID
      *  @memberof Countly._internals
      *  @param {String} functionName - Name of the function making the request for more detailed logging
      *  @param {String} url - URL where to make request
@@ -10447,6 +10591,13 @@ class CountlyClass {
         // a visitor ignored at init has no device ID, and the server would store "undefined" as a user
         if (params && Object.prototype.hasOwnProperty.call(params, "device_id") && (typeof params.device_id === "undefined" || params.device_id === null || params.device_id === "")) {
             this.#log(logLevelEnums.WARNING, functionName + " Not sending a request without a device ID");
+            if (typeof callback === "function") {
+                callback(true, params);
+            }
+            return;
+        }
+        if (params && params.device_id === "[CLY]_temp_id" && functionName !== "send_request_queue" && functionName !== "journey_trigger_send_request") {
+            this.#log(logLevelEnums.WARNING, functionName + " Not sending a request with the temporary device ID of offline mode");
             if (typeof callback === "function") {
                 callback(true, params);
             }
@@ -10946,10 +11097,25 @@ class CountlyClass {
             return;
         }
         this.#scrollRegistryTopPosition = Math.max(this.#scrollRegistryTopPosition, window.scrollY, document.body.scrollTop, document.documentElement.scrollTop);
+        this.#scrollRegistryWidth = Math.max(this.#scrollRegistryWidth, getDocWidth());
+        this.#scrollRegistryHeight = Math.max(this.#scrollRegistryHeight, getDocHeight());
     }
 
     /**
-     *  Process scroll data
+     *  Start recording the scroll depth of the page shown now, with its address and size, so that the depth is recorded
+     *  for this page also when a single-page app has already moved to the next page by the time it is recorded
+     */
+    #openScrollRegistry = () => {
+        this.#isScrollRegistryOpen = true;
+        this.#scrollRegistryTopPosition = 0;
+        this.#scrollRegistryView = this.getViewUrl();
+        this.#scrollRegistryWidth = getDocWidth();
+        this.#scrollRegistryHeight = getDocHeight();
+    }
+
+    /**
+     *  Process scroll data: the deepest scroll position of the page the scroll registry was opened for, with that page's
+     *  address and size. While the same page is still shown, its current size counts too, as content can load later
      *  @memberof Countly._internals
      */
     #processScrollView = () => {
@@ -10959,8 +11125,13 @@ class CountlyClass {
         }
         if (this.#isScrollRegistryOpen) {
             this.#isScrollRegistryOpen = false;
-            var height = getDocHeight();
-            var width = getDocWidth();
+            var view = this.#scrollRegistryView || this.getViewUrl();
+            var height = this.#scrollRegistryHeight;
+            var width = this.#scrollRegistryWidth;
+            if (view === this.getViewUrl()) {
+                height = Math.max(height, getDocHeight());
+                width = Math.max(width, getDocWidth());
+            }
 
             var viewportHeight = getViewportHeight();
 
@@ -10970,7 +11141,7 @@ class CountlyClass {
                     y: this.#scrollRegistryTopPosition + viewportHeight,
                     width: width,
                     height: height,
-                    view: this.getViewUrl()
+                    view: view
                 };
                 // truncate new segment
                 segments = truncateObject(segments, this.#SCLimitKeyLength, this.#SCLimitValueSize , this.#SCLimitSegmentationValues, "processScrollView", this.#log);
@@ -11544,11 +11715,35 @@ class CountlyClass {
         }
         this.#leaveForChangingTab();
         if (signal && typeof signal.id === "string" && signal.id !== this.device_id) {
-            this.device_id = signal.id;
-            if (typeof signal.t === "number") {
-                this.#deviceIdType = signal.t;
-            }
+            this.#followDeviceIdOfOtherTab(signal.id, signal.t);
             this.#pauseForOtherTab();
+        }
+    };
+
+    /**
+     *  Take the device ID another tab changed to. The placeholder of offline mode puts this tab in offline mode too, so it
+     *  sends nothing under the placeholder, and a real ID ends offline mode and gets what this tab recorded meanwhile
+     *  @param {String} newId - the device ID of the other tab
+     *  @param {Number} [newType] - the type of that device ID
+     */
+    #followDeviceIdOfOtherTab = (newId, newType) => {
+        if (newId === "[CLY]_temp_id") {
+            if (!this.#offlineMode) {
+                this.#offlineMode = true;
+                this.#idBeforeOfflineMode = this.#readIdBeforeOfflineMode();
+            }
+            this.#deviceIdType = DeviceIdTypeInternalEnums.TEMPORARY_ID;
+        }
+        else if (newId && this.#offlineMode) {
+            this.#offlineMode = false;
+            this.#idBeforeOfflineMode = null;
+        }
+        this.device_id = newId;
+        if (typeof newType === "number") {
+            this.#deviceIdType = newType;
+        }
+        if (newId && !this.#offlineMode) {
+            this.#giveTemporaryIdRequestsToCurrentId();
         }
     };
 
@@ -11770,7 +11965,7 @@ class CountlyClass {
                     this.#leaveForChangingTab();
                     this.#pauseForOtherTab();
                 }
-                this.device_id = newValue;
+                this.#followDeviceIdOfOtherTab(newValue);
                 break;
             case "cly_handover":
                 this.#onOtherTabChange(newValue);
