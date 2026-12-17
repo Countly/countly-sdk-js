@@ -618,11 +618,14 @@ OtelBridge.prototype._followPage = function () {
 };
 
 /**
- * Starts the automatic recording the app asked for, once telemetry may be recorded
+ * Starts the automatic recording the app asked for, once the visitor consents to telemetry. It also starts while the
+ * server has tracking turned off: what it sees is recorded only while telemetry is active, so recording begins as soon
+ * as the server turns tracking on.
  */
 OtelBridge.prototype._instrument = function () {
     var self = this;
-    if (!this.config.instrument || this._stopInstrumentation || !this.isActive()) {
+    var instance = this.instance;
+    if (!this.config.instrument || this._stopInstrumentation || this._stopped || instance.ignore_visitor || instance.check_consent(featureEnums.APM) !== true) {
         return;
     }
     this._stopInstrumentation = startInstrumentation(this, this.config.instrument, function (name, error) {

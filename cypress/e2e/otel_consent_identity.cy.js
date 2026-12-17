@@ -150,6 +150,20 @@ describe("Countly.otel and the apm consent", () => {
         });
     });
 
+    it("Begins the automatic recording when the server turns tracking on again", () => {
+        startOtel({ autoInstrument: { documentLoad: false, webVitals: false, deviceMetrics: false } }, { behavior_settings: { c: { tracking: false } } }, (server) => {
+            const request = (path) => fetch(server + path).then((response) => response.text());
+            cy.wrap(null).then(() => request("/off")).then(() => {
+                Countly._internals.onStorageChange("cly_config", JSON.stringify({ c: { tracking: true } }));
+                expect(Countly.otel.isActive()).to.equal(true);
+                return request("/on");
+            }).then(() => Countly.otel.flush());
+            waitForRecords("traces", 1).then((spans) => {
+                expect(spans.map((span) => span.name)).to.deep.equal(["GET /on"]);
+            });
+        });
+    });
+
     it("Sends nothing while the server's behavior settings turn networking off", () => {
         startOtel({}, { behavior_settings: { c: { networking: false } } }, () => {
             expect(Countly.otel.isActive()).to.equal(true);
