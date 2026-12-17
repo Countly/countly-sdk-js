@@ -65,7 +65,7 @@ export interface OtelConfig {
   maxQueueSize?: number;
   /** The most records in one request. (default: 512) */
   maxBatchSize?: number;
-  /** The longest a record waits before it is sent, in milliseconds, at least 1000. (default: 5000) */
+  /** The longest a record waits before it is sent, in milliseconds, from 1000 to 86400000, a day. (default: 5000) */
   scheduledDelayMillis?: number;
   /** The most attributes a record keeps. (default: 128) */
   attributeCountLimit?: number;

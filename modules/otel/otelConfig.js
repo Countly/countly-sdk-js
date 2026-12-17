@@ -12,7 +12,8 @@ var HEADER_NAME = /^[!#$%&'*+.^_`|~0-9A-Za-z-]+$/;
 var numberOptions = {
     maxQueueSize: { value: 2048, min: 1 },
     maxBatchSize: { value: 512, min: 1 },
-    scheduledDelayMillis: { value: 5000, min: 1000 },
+    // a timer of the browser holds 24 days at most and fires at once for more
+    scheduledDelayMillis: { value: 5000, min: 1000, max: 24 * 60 * 60 * 1000 },
     attributeCountLimit: { value: 128, min: 1 },
     attributeValueLengthLimit: { value: 1024, min: 1 }
 };
@@ -191,12 +192,13 @@ function readOtelConfig(given, log) {
         warn("sampleRate must be a number from 0 to 1, using:[1]");
     }
     Object.keys(numberOptions).forEach(function (name) {
-        config[name] = numberOptions[name].value;
-        if (isWholeNumberFrom(options[name], numberOptions[name].min)) {
+        var range = numberOptions[name];
+        config[name] = range.value;
+        if (isWholeNumberFrom(options[name], range.min) && !(options[name] > range.max)) {
             config[name] = options[name];
         }
         else if (typeof options[name] !== "undefined") {
-            warn(name + " must be a whole number of at least " + numberOptions[name].min + ", using:[" + config[name] + "]");
+            warn(name + " must be a whole number of at least " + range.min + (range.max ? " and at most " + range.max : "") + ", using:[" + config[name] + "]");
         }
     });
     config.headers = readHeaders(options.headers, warn);
