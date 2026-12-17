@@ -181,8 +181,10 @@ export function createLegacyInstance(client, deps = {}) {
       client.sessions?.begin({ force: force === true, autoExtend: !noHeartBeat });
     },
     /**
-     * End the session with end_session. The legacy arguments stay accepted;
-     * `force` is no longer needed, because an explicit end always ends.
+     * End the session with end_session. Ignored with a warning while the
+     * sessions are automatic (after track_sessions or with the server setting
+     * ast). The legacy arguments stay accepted; `force` is no longer needed,
+     * because an explicit end always ends.
      * @param {number} [sec] - seconds to report instead of the measured time
      */
     end_session(sec) {

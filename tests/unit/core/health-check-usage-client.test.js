@@ -55,9 +55,11 @@ describe('method usage (guide § Health Checks, method usage)', () => {
     await vi.advanceTimersByTimeAsync(61_000);
     run.client.sessions.begin();
     run.client.sessions.update();
+    run.client.sessions.end();
     const { fu, lc } = await counted(run);
-    expect(fu.sessions).toMatchObject({ 'begin:a': 1, 'update:a': 1, begin: 1, update: 1 });
-    expect(lc).toMatchObject({ w740: 2 });
+    expect(fu.sessions).toMatchObject({ 'begin:a': 1, 'update:a': 1, begin: 1, update: 1, end: 1 });
+    expect(fu.sessions['end:a']).toBeUndefined();
+    expect(lc).toMatchObject({ w740: 3 });
   });
 
   it('events count record once per app call, start, end and cancel; not the events the SDK records itself', async () => {
