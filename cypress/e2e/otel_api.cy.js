@@ -558,8 +558,32 @@ describe("Countly.otel, limits and secrets", () => {
         });
     });
 
+    it("Takes secrets out of the URLs in error messages, stack traces and a status, and keeps the line numbers", () => {
+        startOtel({}, null, () => {
+            const error = new TypeError("Failed to fetch https://ann:secret@shop.example.com/a?token=abc");
+            error.stack = "TypeError: Failed\n    at pay (https://shop.example.com/reset?token=abc:12:34)\n    at https://shop.example.com/a.js:5:6";
+            Countly.otel.startSpan("a").recordException(error).end();
+            Countly.otel.startSpan("b").setStatus("error", "GET /a?reset_token=abc&page=2 failed").end();
+            Countly.otel.emitLog(error);
+            Countly.otel.emitLog("what the app writes itself stays: /a?token=kept");
+            Countly.otel.flush();
+            const message = "Failed to fetch https://REDACTED@shop.example.com/a?token=REDACTED";
+            const stack = "TypeError: Failed\n    at pay (https://shop.example.com/reset?token=REDACTED:12:34)\n    at https://shop.example.com/a.js:5:6";
+            waitForRecords("traces", 2).then((spans) => {
+                expect(spans[0].events[0].attributes).to.deep.equal({ "exception.type": "TypeError", "exception.message": message, "exception.stacktrace": stack });
+                expect(spans[0].status.message).to.equal(message);
+                expect(spans[1].status.message).to.equal("GET /a?reset_token=REDACTED&page=2 failed");
+            });
+            waitForRecords("logs", 2).then((lines) => {
+                expect(lines.map((line) => line.body)).to.deep.equal([message, "what the app writes itself stays: /a?token=kept"]);
+                expect(lines[0].attributes["exception.stacktrace"]).to.equal(stack);
+            });
+        });
+    });
+
     it("Takes secrets out of the URL attributes of every signal", () => {
         const urls = {
+            "/a?api_token=abc&x-api-key=abc&access_key=abc&csrf_token=abc&monkey=1": "/a?api_token=REDACTED&x-api-key=REDACTED&access_key=REDACTED&csrf_token=REDACTED&monkey=1",
             "https://shop.example.com/a?token=abc&page=2": "https://shop.example.com/a?token=REDACTED&page=2",
             "https://ann:secret@shop.example.com/": "https://REDACTED@shop.example.com/",
             "https://shop.example.com/#access_token=abc&state=1": "https://shop.example.com/#access_token=REDACTED&state=1",
@@ -574,7 +598,7 @@ describe("Countly.otel, limits and secrets", () => {
             Countly.otel.emitLog("l", { attributes: { "url.query": "password=abc&a=1", note: "token=kept" } });
             Countly.otel.recordMetric("m", 1, { attributes: { "http.target": "/a?sig=abc" } });
             Countly.otel.flush();
-            waitForRecords("traces", 6).then((spans) => {
+            waitForRecords("traces", 7).then((spans) => {
                 expect(spans.map((span) => span.attributes["url.full"])).to.deep.equal(Object.values(urls));
                 expect(spans.map((span) => span.events[0].attributes["http.url"])).to.deep.equal(Object.values(urls));
             });

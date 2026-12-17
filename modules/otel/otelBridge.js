@@ -10,7 +10,7 @@ import { ParentBasedSampler, TraceIdRatioBasedSampler, TracerProvider } from "@o
 import { DeviceIdTypeInternalEnums, featureEnums, logLevelEnums, SDK_VERSION } from "../Constants.js";
 import { Countly, isBrowser } from "../Platform.js";
 import { getZoneJsOriginal } from "../Utils.js";
-import { LONG_TEXT_LIMIT, cleanAttributes, cleanValue, cut, exceptionAttributes, show, toHrTime } from "./attributes.js";
+import { LONG_TEXT_LIMIT, cleanAttributes, cleanValue, cut, exceptionAttributes, redactText, show, toHrTime } from "./attributes.js";
 import { startInstrumentation } from "./autoInstrument.js";
 import { Delivery } from "./delivery.js";
 import { absoluteUrl, browserFetch } from "./network.js";
@@ -166,7 +166,7 @@ CountlySpan.prototype.setStatus = function (code, message) {
         this._bridge._warn("otel.span.setStatus, the status must be ok, error or unset, ignoring:[" + show(code) + "]");
         return this;
     }
-    this._span.setStatus({ code: status, message: typeof message === "string" ? cut(message, this._bridge.config.attributeValueLengthLimit) : undefined });
+    this._span.setStatus({ code: status, message: typeof message === "string" ? redactText(cut(message, this._bridge.config.attributeValueLengthLimit)) : undefined });
     return this;
 };
 
@@ -790,6 +790,9 @@ OtelBridge.prototype.emitLog = function (body, options) {
     var isError = body instanceof Error;
     var text = isError ? body.message || body.name : body;
     var cleanBody = cleanValue(text, LONG_TEXT_LIMIT, this.config.attributeCountLimit);
+    if (typeof cleanBody === "string" && (isError || options.eventName === "exception")) {
+        cleanBody = redactText(cleanBody);
+    }
     if (typeof cleanBody === "undefined" || cleanBody === "") {
         this._warn("otel.emitLog, there is nothing to log, ignoring the call");
         return;

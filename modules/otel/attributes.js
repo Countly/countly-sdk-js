@@ -13,16 +13,25 @@ var MAX_RECORD_TEXT = 512 * 1024;
 var REDACTED = "REDACTED";
 
 var urlKeys = ["url.full", "url.original", "url.query", "http.url", "http.target"];
+// what an error says can have the address of the page or of a request in it
+var errorTextKeys = ["exception.message", STACK_TRACE_KEY];
 
 /**
- * Query parameters whose values are secrets, in lower case without "-" and "_"
+ * Names of query parameters whose values are secrets, in lower case without "-" and "_": whole names that mean one, and
+ * the ends of names such as reset_token and x-api-key
  */
-var secretParameters = [
-    "appkey", "apikey", "authtoken", "token", "accesstoken", "refreshtoken", "idtoken", "password", "passwd", "pwd",
-    "secret", "clientsecret", "auth", "authorization", "jwt", "session", "sessionid", "sid", "key", "privatekey",
-    "signature", "sig", "code", "otp", "xamzsignature", "xamzcredential", "xamzsecuritytoken", "xgoogsignature",
-    "xgoogcredential", "awsaccesskeyid"
-];
+var secretNames = ["auth", "authorization", "session", "sid", "key", "sig", "code", "otp", "samlresponse", "samlrequest"];
+var secretEnds = /(token|secret|password|passwd|pwd|passcode|passphrase|apikey|appkey|accesskey|accesskeyid|privatekey|secretkey|signature|credentials?|jwt|sessionid)$/;
+
+/**
+ * Tells whether the value of a query parameter is a secret
+ * @param {string} name - the name as the URL has it
+ * @returns {boolean} true when it is
+ */
+function isSecretName(name) {
+    var plain = decode(name).toLowerCase().replace(/[-_.\s]/g, "");
+    return secretNames.indexOf(plain) !== -1 || secretEnds.test(plain);
+}
 
 /**
  * Decodes a part of a URL
@@ -46,7 +55,7 @@ function decode(text) {
  */
 function redactQuery(query, depth) {
     return query.replace(/(^|[?#&])([^=&#?]+)=([^&#]*)/g, function (pair, separator, name, value) {
-        if (secretParameters.indexOf(decode(name).toLowerCase().replace(/[-_\s]/g, "")) !== -1) {
+        if (isSecretName(name)) {
             return separator + name + "=" + (value ? REDACTED : "");
         }
         if (depth >= 2) {
@@ -72,6 +81,22 @@ function redactUrl(url, depth) {
     var start = url.search(/[?#]/);
     var address = (start === -1 ? url : url.slice(0, start)).replace(/^([a-z][a-z0-9+.-]*:)?\/\/[^/@]*@/i, "$1//" + REDACTED + "@");
     return start === -1 ? address : address + redactQuery(url.slice(start), depth || 0);
+}
+
+/**
+ * Takes the secrets out of the URLs in a text, such as an error message or a stack trace, which keeps its line numbers
+ * @param {string} text - the text
+ * @returns {string} the text with REDACTED in place of each secret
+ */
+function redactText(text) {
+    return text.replace(/[^\s"'`<>()[\]{}|]+/g, function (word) {
+        if (!/\/\/|[?#]/.test(word)) {
+            return word;
+        }
+        var position = /(?::\d+){1,2}$/.exec(word);
+        var end = position ? position.index : word.length;
+        return redactUrl(word.slice(0, end).replace(/\/\/[^/@]*@/g, "//" + REDACTED + "@")) + word.slice(end);
+    });
 }
 
 /**
@@ -169,6 +194,22 @@ function cleanValue(value, textLimit, countLimit, budget) {
 }
 
 /**
+ * Takes the secrets out of a text attribute that holds a URL or what an error says
+ * @param {string} key - attribute name
+ * @param {string} text - its value
+ * @returns {string} the value, unchanged for any other attribute
+ */
+function withoutSecrets(key, text) {
+    if (key === "url.query") {
+        return redactQuery(text, 0);
+    }
+    if (urlKeys.indexOf(key) !== -1) {
+        return redactUrl(text);
+    }
+    return errorTextKeys.indexOf(key) === -1 ? text : redactText(cut(text, LONG_TEXT_LIMIT));
+}
+
+/**
  * The attributes an app gives, ready for the wire: values telemetry cannot carry are left out with a warning, long
  * texts are cut and secrets are taken out of URLs. The object given stays as it is.
  * @param {*} attributes - attribute values by name, or nothing
@@ -192,8 +233,7 @@ function cleanAttributes(attributes, config, log, caller) {
         var value;
         try {
             given = attributes[key];
-            var isUrl = typeof given === "string" && urlKeys.indexOf(key) !== -1;
-            value = key === "url.query" && isUrl ? redactQuery(given, 0) : (isUrl ? redactUrl(given) : given);
+            value = typeof given === "string" ? withoutSecrets(key, given) : given;
             value = cleanValue(value, key === STACK_TRACE_KEY ? LONG_TEXT_LIMIT : config.attributeValueLengthLimit, config.attributeCountLimit, budget);
         }
         catch (e) {
@@ -251,4 +291,4 @@ function toHrTime(milliseconds) {
     return nanoseconds >= 1e9 ? [seconds + 1, 0] : [seconds, nanoseconds];
 }
 
-export { LONG_TEXT_LIMIT, cleanAttributes, cleanValue, cut, exceptionAttributes, redactUrl, show, toHrTime };
+export { LONG_TEXT_LIMIT, cleanAttributes, cleanValue, cut, exceptionAttributes, redactText, redactUrl, show, toHrTime };
