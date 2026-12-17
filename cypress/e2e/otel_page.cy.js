@@ -132,6 +132,29 @@ describe("The OpenTelemetry bundle on a page", () => {
         });
     });
 
+    it("Records the load of a page rendered ahead only once it is visited", () => {
+        cy.task("otlpStart").then((server) => {
+            let isAhead = true;
+            const otel = { autoInstrument: Object.assign({}, nothing, { documentLoad: true }) };
+            cy.visit("./cypress/fixtures/otel_page.html?server=" + encodeURIComponent(server) + "&otel=" + encodeURIComponent(JSON.stringify(otel)), {
+                onBeforeLoad: (win) => Object.defineProperty(win.document, "prerendering", { configurable: true, get: () => isAhead })
+            });
+            cy.wait(300);
+            cy.window().then((win) => {
+                win.Countly.otel.startSpan("ahead").end();
+                return win.Countly.otel.flush().then(() => {
+                    isAhead = false;
+                    win.document.dispatchEvent(new win.Event("prerenderingchange"));
+                });
+            });
+            cy.wait(100);
+            cy.window().then((win) => win.Countly.otel.flush());
+            waitForRecords("traces", 2).then((spans) => {
+                expect(spans.map((span) => span.name)).to.deep.equal(["ahead", "document_load"]);
+            });
+        });
+    });
+
     it("Never loads zone.js, also with everything on", () => {
         openPage("otel_page.html", { autoInstrument: { longTasks: true, resourceTiming: true, userInteractions: true, propagateTraceHeaders: true } }, (win) => {
             expect(win.Zone).to.equal(undefined);

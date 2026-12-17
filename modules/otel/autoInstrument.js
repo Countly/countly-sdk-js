@@ -122,7 +122,11 @@ function recordPageLoad(bridge) {
         // the end of the load event is known only once its listeners have run
         sdkSetTimeout(record, 0);
     };
-    if (document.readyState === "complete") {
+    if (document.prerendering) {
+        // a page rendered ahead may never be visited, and only the visit tells how long the visitor waited
+        stopListening = listen(document, "prerenderingchange", afterLoad);
+    }
+    else if (document.readyState === "complete") {
         afterLoad();
     }
     else {
