@@ -5,6 +5,11 @@ import { getZoneJsOriginal } from "../Utils.js";
 
 var methods = ["GET", "HEAD", "POST", "PUT", "DELETE", "CONNECT", "OPTIONS", "TRACE", "PATCH", "QUERY"];
 var TRACE_HEADER = "traceparent";
+// what fetch reads from its second argument, which can also be a Request or an object that inherits them
+var initMembers = [
+    "method", "body", "mode", "credentials", "cache", "redirect", "referrer", "referrerPolicy", "integrity", "keepalive",
+    "signal", "duplex", "priority"
+];
 
 /**
  * The address a request goes to
@@ -57,20 +62,34 @@ function failureOf(error, signal) {
 }
 
 /**
- * The init argument of a fetch call with the trace header added, unless the page sends one already
+ * The arguments of a fetch call with the trace header added, unless the page sends one already. Everything else about
+ * the request stays as the page made it.
  * @param {*} input - the first argument of the call
  * @param {Object=} init - the second one, which stays as it is
  * @param {string} value - the header's value
- * @returns {Object|undefined} the second argument to call fetch with
+ * @returns {Array|null} the arguments to call fetch with, or null to leave the call as it is
  */
 function withTraceHeader(input, init, value) {
     var isRequest = typeof Request === "function" && input instanceof Request;
+    var copy = Object.assign({}, init);
+    initMembers.forEach(function (name) {
+        if (init && typeof init[name] !== "undefined") {
+            copy[name] = init[name];
+        }
+    });
     var headers = new Headers((init && init.headers) || (isRequest ? input.headers : undefined));
     if (headers.has(TRACE_HEADER)) {
-        return init;
+        return null;
+    }
+    if (isRequest && !(init && init.headers) && !Object.keys(copy).length) {
+        // a second argument would reset the referrer policy of the Request, so the header goes on a Request like it
+        var request = new Request(input);
+        request.headers.set(TRACE_HEADER, value);
+        return [request];
     }
     headers.set(TRACE_HEADER, value);
-    return Object.assign({}, init, { headers: headers });
+    copy.headers = headers;
+    return [input, copy];
 }
 
 /**
@@ -110,20 +129,25 @@ function watchFetch(start) {
             return original.apply(this, args);
         }
         if (request.traceHeader) {
-            var withHeader = quietly(function () {
+            args = quietly(function () {
                 return withTraceHeader(input, init, request.traceHeader);
-            });
-            args = withHeader ? [input, withHeader] : args;
+            }) || args;
         }
         var answer = original.apply(this, args);
-        quietly(function () {
-            answer.then(function (response) {
-                request.end({ status: response.status });
+        // the page gets the promise that follows: a failure it does not handle is then still reported as unhandled
+        return quietly(function () {
+            return answer.then(function (response) {
+                quietly(function () {
+                    request.end({ status: response.status });
+                });
+                return response;
             }, function (error) {
-                request.end(failureOf(error, (init && init.signal) || (isRequest ? input.signal : undefined)));
+                quietly(function () {
+                    request.end(failureOf(error, (init && init.signal) || (isRequest ? input.signal : undefined)));
+                });
+                throw error;
             });
-        });
-        return answer;
+        }) || answer;
     };
     Object.defineProperty(watched, "clyOriginal", { value: original });
     globalThis.fetch = watched;
@@ -150,6 +174,7 @@ function watchXhr(start) {
     var proto = XMLHttpRequest.prototype;
     var open = proto.open;
     var send = proto.send;
+    var setRequestHeader = proto.setRequestHeader;
     var opened = new WeakMap();
 
     /**
@@ -169,26 +194,45 @@ function watchXhr(start) {
         // opening an object again stops the request it was making
         finish(this, { aborted: true });
         var earlier = opened.get(this);
-        opened.set(this, { method: method, url: url, request: null, listens: !!earlier && earlier.listens });
+        opened.set(this, { method: method, url: url, request: null, listens: !!earlier && earlier.listens, hasTrace: false });
         return open.apply(this, arguments);
     };
+    var watchedSetRequestHeader = function (name) {
+        var call = opened.get(this);
+        if (call && String(name).toLowerCase() === TRACE_HEADER) {
+            call.hasTrace = true;
+        }
+        return setRequestHeader.apply(this, arguments);
+    };
     /**
-     * Ends the requests of an XMLHttpRequest object as its events tell, added once as an object can be used again
+     * Ends the requests of an XMLHttpRequest object as its events tell, added once as an object can be used again. The
+     * page may open the object again in a listener that runs before these: what still comes of the earlier request then
+     * finds the object in another state and is passed over.
      * @param {XMLHttpRequest} xhr - the object
      */
     var listenTo = function (xhr) {
-        var listen = getZoneJsOriginal(xhr, "addEventListener");
-        listen.call(xhr, "load", function () {
-            finish(xhr, { status: xhr.status });
+        var listen = function (type, resultOf) {
+            getZoneJsOriginal(xhr, "addEventListener").call(xhr, type, function () {
+                var result = xhr.readyState === 4 && resultOf();
+                if (result) {
+                    finish(xhr, result);
+                }
+            }, true);
+        };
+        listen("readystatechange", function () {
+            return xhr.status > 0 && { status: xhr.status };
         });
-        listen.call(xhr, "error", function () {
-            finish(xhr, { error: "NetworkError" });
+        listen("load", function () {
+            return { status: xhr.status };
         });
-        listen.call(xhr, "timeout", function () {
-            finish(xhr, { error: "TimeoutError" });
+        listen("error", function () {
+            return { error: "NetworkError" };
         });
-        listen.call(xhr, "abort", function () {
-            finish(xhr, { aborted: true });
+        listen("timeout", function () {
+            return { error: "TimeoutError" };
+        });
+        listen("abort", function () {
+            return { aborted: true };
         });
     };
     var watchedSend = function () {
@@ -200,7 +244,8 @@ function watchXhr(start) {
             if (!call.request) {
                 return;
             }
-            if (call.request.traceHeader) {
+            if (call.request.traceHeader && !call.hasTrace) {
+                // a second value would be joined to the one the page has set, which makes the header invalid
                 xhr.setRequestHeader(TRACE_HEADER, call.request.traceHeader);
             }
             if (!call.listens) {
@@ -219,6 +264,7 @@ function watchXhr(start) {
     };
     proto.open = watchedOpen;
     proto.send = watchedSend;
+    proto.setRequestHeader = watchedSetRequestHeader;
     return function () {
         start = function () {
             return null;
@@ -228,6 +274,9 @@ function watchXhr(start) {
         }
         if (proto.send === watchedSend) {
             proto.send = send;
+        }
+        if (proto.setRequestHeader === watchedSetRequestHeader) {
+            proto.setRequestHeader = setRequestHeader;
         }
     };
 }

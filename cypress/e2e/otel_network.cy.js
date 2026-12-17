@@ -190,6 +190,27 @@ describe("Countly.otel, requests of the page", () => {
         });
     });
 
+    it("Changes nothing else about a request it adds the trace header to", () => {
+        startNetwork({ propagateTraceHeaders: true }, () => {
+            const own = "00-0af7651916cd43dd8448eb211c80319c-b7ad6b7169203331-01";
+            cy.intercept("**/otel-same-origin/**", { statusCode: 200, body: "ok" }).as("same").then(() => fetch(new Request("/otel-same-origin/private", { referrerPolicy: "no-referrer" })))
+                .then(() => fetch("/otel-same-origin/inherited", Object.create({ method: "PUT", body: "x" })))
+                .then(() => fetch("/otel-same-origin/as-request", new Request("/ignored", { method: "DELETE", headers: { "X-Own": "kept" } })))
+                .then(() => xhrRequest("GET", "/otel-same-origin/xhr", (xhr) => xhr.setRequestHeader("Traceparent", own)));
+            cy.get("@same.all").should("have.length", 4).then((calls) => {
+                const requests = calls.map((call) => call.request);
+                expect(requests.map((request) => request.method)).to.deep.equal(["GET", "PUT", "DELETE", "GET"]);
+                expect(requests[0].headers).to.not.have.property("referer");
+                expect(requests[1].body).to.equal("x");
+                expect(requests[2].headers["x-own"]).to.equal("kept");
+                requests.slice(0, 3).forEach((request) => {
+                    expect(request.headers.traceparent).to.match(/^00-[0-9a-f]{32}-[0-9a-f]{16}-01$/);
+                });
+                expect(requests[3].headers.traceparent, "the page's own header").to.equal(own);
+            });
+        });
+    });
+
     it("Hands the page the same answer, lets it cancel the body, and throws what fetch throws", () => {
         startNetwork({}, () => {
             let response;
@@ -225,6 +246,28 @@ describe("Countly.otel, requests of the page", () => {
             });
             waitForRecords("traces", 2).then((spans) => {
                 expect(spans.map((span) => span.attributes["url.full"])).to.deep.equal([API + "/orders/42?token=REDACTED", API + "/orders/42?token=REDACTED&again=1"]);
+            });
+        });
+    });
+
+    it("Records both requests of an XMLHttpRequest object that is used again as soon as it has its answer", () => {
+        startNetwork({}, () => {
+            cy.wrap(null).then(() => new Promise((resolve) => {
+                const xhr = new XMLHttpRequest();
+                let answers = 0;
+                xhr.onload = () => {
+                    if (++answers === 2) {
+                        resolve();
+                        return;
+                    }
+                    xhr.open("GET", API + "/orders/42?token=abc&again=1");
+                    xhr.send();
+                };
+                xhr.open("GET", API + "/orders/42?token=abc");
+                xhr.send();
+            })).then(() => Countly.otel.flush());
+            waitForRecords("traces", 2).then((spans) => {
+                expect(spans.map((span) => [span.attributes["http.response.status_code"], span.events.length])).to.deep.equal([[200, 0], [200, 0]]);
             });
         });
     });

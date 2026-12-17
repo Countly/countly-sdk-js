@@ -111,6 +111,19 @@ describe("The OpenTelemetry bundle on a page", () => {
         });
     });
 
+    it("Leaves a failed fetch that nothing handles to be reported as unhandled, and records it itself", () => {
+        cy.on("uncaught:exception", () => false);
+        openPage("otel_page.html", { autoInstrument: Object.assign({}, nothing, { instrumentFetch: true, captureErrors: true }) }, (win) => {
+            const reported = [];
+            win.addEventListener("unhandledrejection", (event) => reported.push(event.reason.name));
+            win.fetch("http://localhost:1/");
+            cy.wrap(reported).should("deep.equal", ["TypeError"]).then(() => win.Countly.otel.flush());
+            waitForRecords("logs", 1).then((lines) => {
+                expect(lines.map((line) => line.attributes["exception.type"])).to.deep.equal(["TypeError"]);
+            });
+        });
+    });
+
     it("Records a route change for a new path and for a new route in the fragment, and not for anything else", () => {
         openPage("otel_page.html", { autoInstrument: Object.assign({}, nothing, { spaNavigation: true }) }, (win) => {
             const nextFrames = () => new Promise((resolve) => win.requestAnimationFrame(() => win.setTimeout(resolve, 50)));
