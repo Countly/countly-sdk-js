@@ -212,7 +212,8 @@ function placeTelemetry() {
 
 var telemetry = makeTelemetry(mainInstance);
 
-// another copy of this build on the page has its functions in place already, and its init sets up every instance
+// another copy of this build on the page has its functions in place already, and its init sets up every instance, also
+// when a copy of the SDK that loads later puts its own init on Countly
 if (!Countly.otel || typeof Countly.otel.startSpan !== "function") {
     placeTelemetry();
     nameForQueue(Countly, telemetry);
@@ -223,7 +224,7 @@ if (!Countly.otel || typeof Countly.otel.startSpan !== "function") {
      * @param {Object=} conf - the options of init, and otel
      * @returns {Object|undefined} the instance, as init gives it
      */
-    Countly.init = function (conf) {
+    var initWithTelemetry = function (conf) {
         placeTelemetry();
         var isGiven = !!conf && Object.keys(conf).length > 0;
         var appKey = (conf && conf.app_key) || Countly.app_key;
@@ -247,6 +248,16 @@ if (!Countly.otel || typeof Countly.otel.startSpan !== "function") {
         }
         return instance;
     };
+    Object.defineProperty(Countly, "init", {
+        configurable: true,
+        enumerable: true,
+        get: function () {
+            return initWithTelemetry;
+        },
+        set: function (init) {
+            initWithoutTelemetry = init;
+        }
+    });
 }
 
 export default Countly;

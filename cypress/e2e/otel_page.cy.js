@@ -104,6 +104,34 @@ describe("The OpenTelemetry bundle on a page", () => {
         });
     });
 
+    ["countly_otel_umd.js", "countly_umd.js"].forEach((later) => {
+        it("Keeps the otel option when " + later + " loads after it, before init", () => {
+            cy.task("otlpStart").then((server) => {
+                cy.visit("./cypress/fixtures/base.html");
+                cy.window().then((win) => {
+                    const load = (file) => new Promise((resolve, reject) => {
+                        const script = win.document.createElement("script");
+                        script.onload = resolve;
+                        script.onerror = reject;
+                        script.src = "../../dist/" + file;
+                        win.document.head.appendChild(script);
+                    });
+                    return load("countly_otel_umd.js").then(() => load(later + "?again")).then(() => {
+                        const init = (key, otel) => win.Countly.init({ app_key: key, url: server, device_id: "d", test_mode: true, otel });
+                        init("ON", { resourceAttributes: { "service.name": "shop" } });
+                        const off = init("OFF", false);
+                        expect(off.otel.isActive()).to.equal(false);
+                        win.Countly.otel.startSpan("a").end();
+                        return win.Countly.otel.flush();
+                    });
+                });
+                waitForRecords("traces", 1).then((spans) => {
+                    expect(spans.map((span) => [span.name, span.resource["service.name"]])).to.deep.equal([["a", "shop"]]);
+                });
+            });
+        });
+    });
+
     it("Never loads zone.js, also with everything on", () => {
         openPage("otel_page.html", { autoInstrument: { longTasks: true, resourceTiming: true, userInteractions: true, propagateTraceHeaders: true } }, (win) => {
             expect(win.Zone).to.equal(undefined);
