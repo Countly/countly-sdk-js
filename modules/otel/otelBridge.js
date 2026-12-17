@@ -608,7 +608,7 @@ OtelBridge.prototype._followPage = function () {
         // on window these run after the listeners on the document, which record the last web vitals
         listen("visibilitychange", function () {
             if (document.visibilityState === "hidden") {
-                self._delivery.leave();
+                self._delivery.leave(false, true);
             }
         });
         listen("pagehide", function () {

@@ -48,9 +48,10 @@ function Delivery(options) {
     this._requests = [];
     var self = this;
     signalNames.forEach(function (signal) {
-        self._queues[signal] = { items: [], inFlight: 0, dropped: 0, sending: null, failures: 0, pausedUntil: 0 };
+        self._queues[signal] = { items: [], dropped: 0, sending: null, failures: 0, pausedUntil: 0, pausedFor: 0 };
     });
     this._generation = 0;
+    this._added = 0;
 }
 
 /**
@@ -64,19 +65,20 @@ Delivery.prototype.add = function (signal, record, appKey) {
         return;
     }
     var queue = this._queues[signal];
-    queue.items.push({ record: record, appKey: appKey, at: Date.now() });
+    queue.items.push({ record: record, appKey: appKey, at: Date.now(), order: this._added++ });
     this._trim(queue);
     this.plan(signal, queue.items.length >= this._options.maxBatchSize && !queue.sending ? 0 : undefined);
 };
 
 /**
- * Drops the oldest records of a queue that holds more than maxQueueSize, the ones on their way included
+ * Drops the oldest records of a queue in which more than maxQueueSize wait. The ones on their way do not count: they
+ * are older than those that wait, so they are the first to go when they come back.
  * @param {Object} queue - one of the queues
  */
 Delivery.prototype._trim = function (queue) {
-    var tooMany = queue.items.length + queue.inFlight - this._options.maxQueueSize;
+    var tooMany = queue.items.length - this._options.maxQueueSize;
     if (tooMany > 0) {
-        queue.dropped += queue.items.splice(0, Math.min(tooMany, queue.items.length)).length;
+        queue.dropped += queue.items.splice(0, tooMany).length;
     }
 };
 
@@ -87,7 +89,8 @@ Delivery.prototype._trim = function (queue) {
  */
 Delivery.prototype.plan = function (signal, delay) {
     var wait = typeof delay === "number" ? delay : this._options.scheduledDelayMillis;
-    var at = Math.max(Date.now() + wait, this._queues[signal].pausedUntil);
+    var queue = this._queues[signal];
+    var at = Math.max(Date.now() + wait, this._isPaused(queue) ? queue.pausedUntil : 0);
     if (this._stopped || (this._timer !== null && this._timerAt <= at)) {
         return;
     }
@@ -206,7 +209,18 @@ Delivery.prototype._send = function (signal, now) {
  * @returns {boolean} true when there is a record and nothing holds it back
  */
 Delivery.prototype._mayGo = function (queue, now) {
-    return !this._stopped && queue.items.length > 0 && (now || Date.now() >= queue.pausedUntil) && this._options.maySend();
+    return !this._stopped && queue.items.length > 0 && (now || !this._isPaused(queue)) && this._options.maySend();
+};
+
+/**
+ * Tells whether a failure still holds a queue back. More time left than the pause began with means that the clock was
+ * set back since, and the pause is over.
+ * @param {Object} queue - one of the queues
+ * @returns {boolean} true while it does
+ */
+Delivery.prototype._isPaused = function (queue) {
+    var left = queue.pausedUntil - Date.now();
+    return left > 0 && left <= queue.pausedFor;
 };
 
 /**
@@ -226,18 +240,19 @@ Delivery.prototype._take = function (queue, count) {
     while (end < count && end < queue.items.length && queue.items[end].appKey === queue.items[0].appKey) {
         end++;
     }
-    queue.inFlight += end;
     return queue.items.splice(0, end);
 };
 
 /**
- * Puts records that were not sent back at the front of their queue
+ * Puts records that were not sent back in their queue, in the order all of them were recorded: requests that went out
+ * together can fail in any order
  * @param {Object} queue - the queue they were taken from
- * @param {Array<Object>} items - in their order
+ * @param {Array<Object>} items - the records
  */
 Delivery.prototype._putBack = function (queue, items) {
-    queue.inFlight -= items.length;
-    queue.items = items.concat(queue.items);
+    queue.items = items.concat(queue.items).sort(function (one, other) {
+        return one.order - other.order;
+    });
     this._trim(queue);
 };
 
@@ -262,7 +277,6 @@ Delivery.prototype._nextBatch = function (signal, limit) {
         }
         catch (e) {
             this._log(logLevelEnums.WARNING, "otel.delivery, could not write " + items.length + " " + signals[signal].name + ": " + e);
-            queue.inFlight -= items.length;
             queue.dropped += items.length;
             return null;
         }
@@ -287,20 +301,20 @@ Delivery.prototype._post = function (signal, batch) {
     var self = this;
     var queue = this._queues[signal];
     var generation = this._generation;
+    var failures = queue.failures;
     return this._request(signal, batch).then(function (answer) {
         if (generation !== self._generation) {
             return false;
         }
         if (answer.retry) {
             self._putBack(queue, batch.items);
-            self._pause(queue, answer.retryAfter);
+            self._pause(queue, failures, answer.retryAfter);
             self._log(logLevelEnums.DEBUG, "otel.delivery, " + batch.items.length + " " + signals[signal].name + " not sent yet (" + answer.reason + "), trying again in " + Math.round((queue.pausedUntil - Date.now()) / 1000) + " s");
             self.plan(signal);
             return false;
         }
-        queue.inFlight -= batch.items.length;
         if (!answer.taken) {
-            self._pause(queue);
+            self._pause(queue, failures);
             self._log(logLevelEnums.WARNING, "otel.delivery, the server refused " + batch.items.length + " " + signals[signal].name + ": " + answer.reason);
             return false;
         }
@@ -331,14 +345,18 @@ Delivery.prototype._reportRejected = function (signal, text) {
 };
 
 /**
- * Holds the next requests of a signal back after a failure, longer with each failure in a row
+ * Holds the next requests of a signal back after a failure, longer with each failure in a row. Requests that went out
+ * together and fail together are one failure.
  * @param {Object} queue - the queue of the signal
+ * @param {number} failures - how many failures in a row there were when the request went out
  * @param {number=} retryAfter - milliseconds the server asked to wait
  */
-Delivery.prototype._pause = function (queue, retryAfter) {
-    var wait = Math.min(FIRST_RETRY * Math.pow(2, queue.failures), LAST_RETRY) * (0.8 + Math.random() * 0.4);
-    queue.failures++;
-    queue.pausedUntil = Date.now() + Math.round(typeof retryAfter === "number" ? Math.min(retryAfter, LONGEST_RETRY_AFTER) : wait);
+Delivery.prototype._pause = function (queue, failures, retryAfter) {
+    var wait = Math.min(FIRST_RETRY * Math.pow(2, failures), LAST_RETRY) * (0.8 + Math.random() * 0.4);
+    var until = Date.now() + Math.round(typeof retryAfter === "number" ? Math.min(retryAfter, LONGEST_RETRY_AFTER) : wait);
+    queue.pausedUntil = queue.failures > failures ? Math.max(queue.pausedUntil, until) : until;
+    queue.pausedFor = queue.pausedUntil - Date.now();
+    queue.failures = failures + 1;
 };
 
 /**
@@ -438,15 +456,23 @@ Delivery.prototype.flush = function () {
  * go out together: first those the browser still finishes after the page is gone, then the rest, which arrive when the
  * page stays open. All but the metrics are on their way when this returns.
  * @param {boolean=} isAllowed - true for records that may be sent although no new ones may be recorded
+ * @param {boolean=} isHidden - true when the page is only hidden, as with each change of the tab: a signal the server
+ *  could not take then keeps its pause
  * @returns {Promise} settles when every request has its answer, never rejects
  */
-Delivery.prototype.leave = function (isAllowed) {
+Delivery.prototype.leave = function (isAllowed, isHidden) {
     var self = this;
     var generation = this._generation;
     if (this._stopped || !(isAllowed ? this._options.canReach() : this._options.maySend())) {
         return Promise.resolve();
     }
-    var requests = this._postAll("logs").concat(this._postAll("traces"));
+    var postAll = function (signal) {
+        return isHidden && self._isPaused(self._queues[signal]) ? [] : self._postAll(signal);
+    };
+    var requests = postAll("logs").concat(postAll("traces"));
+    if (isHidden && this._isPaused(this._queues.metrics)) {
+        return Promise.all(requests);
+    }
     return this._options.collectMetrics().then(function () {
         return Promise.all(generation === self._generation ? requests.concat(self._postAll("metrics")) : requests);
     });
@@ -494,7 +520,6 @@ Delivery.prototype.clear = function (stopRequests) {
     signalNames.forEach(function (signal) {
         var queue = self._queues[signal];
         queue.items = [];
-        queue.inFlight = 0;
         queue.dropped = 0;
     });
     if (stopRequests) {

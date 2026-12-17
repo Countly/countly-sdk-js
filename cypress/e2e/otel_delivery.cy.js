@@ -150,6 +150,60 @@ describe("Countly.otel, answers of the server", () => {
         });
     });
 
+    it("Keeps its pause when the page is hidden again and again, and sends once the page is left", () => {
+        startOtel({}, null, () => {
+            const change = (type) => {
+                Object.defineProperty(document, "visibilityState", { configurable: true, get: () => "hidden" });
+                window.dispatchEvent(new Event(type));
+                delete document.visibilityState;
+            };
+            const tracesSent = () => cy.task("otlpRequests").then((requests) => requestsOf(requests, "traces").map((request) => request.status));
+            cy.task("otlpReply", [{ status: 429, headers: { "Retry-After": "3600", "Access-Control-Expose-Headers": "Retry-After" }, path: TRACES }]).then(() => {
+                Countly.otel.startSpan("held").end();
+                return Countly.otel.flush();
+            }).then(() => {
+                [1, 2, 3].forEach(() => change("visibilitychange"));
+            });
+            cy.wait(500);
+            tracesSent().should("deep.equal", [429]).then(() => change("pagehide"));
+            waitForRecords("traces", 1).then((spans) => {
+                expect(spans.map((span) => span.name)).to.deep.equal(["held"]);
+            });
+        });
+    });
+
+    it("Keeps the order and the newest records when requests that went out together fail, as one failure", () => {
+        const log = watchLog();
+        const lines = [];
+        const option = { log_listener: (message, level) => {
+            lines.push(message);
+            log.option.log_listener(message, level);
+        } };
+        startOtel({ maxQueueSize: 60, maxBatchSize: 10, scheduledDelayMillis: 60000 }, option, () => {
+            const busy = Array.from({ length: 6 }, (_, i) => ({ status: 503, path: TRACES, delay: i * 30 }));
+            cy.task("otlpReply", busy).then(() => {
+                recordSpans(60, "s");
+                window.dispatchEvent(new Event("pagehide"));
+            });
+            waitForRequests((requests) => requestsOf(requests, "traces").filter((request) => request.status === 503).length >= 6);
+            cy.wrap(lines).should((all) => {
+                expect(all.filter((line) => line.indexOf("not sent yet") !== -1).length).to.be.at.least(6);
+            }).then((all) => {
+                all.filter((line) => line.indexOf("not sent yet") !== -1).forEach((line) => {
+                    expect(Number(/in (\d+) s/.exec(line)[1]), "seconds of the pause").to.be.at.most(12);
+                });
+                for (let i = 60; i < 70; i++) {
+                    Countly.otel.startSpan("s" + i).end();
+                }
+                return Countly.otel.flush();
+            });
+            waitForRecords("traces", 60).then((spans) => {
+                expect(spans.map((span) => span.name)).to.deep.equal(Array.from({ length: 60 }, (_, i) => "s" + (i + 10)));
+                expect(log.lines.filter((line) => line.indexOf("dropped 10 spans") !== -1).length).to.equal(1);
+            });
+        });
+    });
+
     it("Does not hold one signal back while another one fails", () => {
         startOtel({ scheduledDelayMillis: 1000 }, null, () => {
             cy.task("otlpReply", [{ status: 503, headers: { "Retry-After": "600", "Access-Control-Expose-Headers": "Retry-After" }, path: TRACES }]).then(() => {
