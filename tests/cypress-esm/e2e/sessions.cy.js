@@ -8,7 +8,7 @@
 //   -------------------------------   ----------------------------------------------
 //   Countly.init({ session_update:3 })  createClient({ behaviorSettings:{ c:{ sui:3 } } })
 //   (default use_session_cookie:true)   .use(sessions({ sessionCookie: true }))  + full chain
-//   Countly.begin_session()             client.sessions.begin()
+//   Countly.begin_session()             client.sessions.begin({ autoExtend: true }), with manualSessionControl: true
 //   Countly.end_session(10, true)       client.sessions.end(10)   // force=true -> a REAL end
 //   cy.visit(fixtures/*.html)           cy.visit(cypress-esm/fixtures/*.html) (ported fixtures)
 //   cy.fetch_local_request_queue()      AUT/persisted/spec-frame read (see commands.js)
@@ -45,6 +45,7 @@ function initMain() {
         url: "https://your.domain.count.ly",
         behaviorSettings: { c: { sui: 3 } }, // == legacy session_update:3 (SBS sui)
         testMode: true,
+        manualSessionControl: true, // == legacy manual_session_control: true, the sessions are the test's calls
     }).use(metrics()).use(sessions({ sessionCookie: true })).use(events())
         .use(orientation()).use(views({ sessionCookie: true })).use(users())
         .use(utm({ tags: undefined })).use(crashes()).use(remoteConfig()).use(apm()).use(abTesting())
@@ -65,7 +66,7 @@ describe("Session tests ", () => {
         // initialize countly
             initMain();
             // begin session
-            client.sessions.begin();
+            client.sessions.begin({ autoExtend: true }); // == legacy begin_session(), which extends the session itself
             // wait for session extension
             cy.wait(3000).then(() => {
                 // end the session
@@ -85,7 +86,7 @@ describe("Session tests ", () => {
         // initialize countly
             initMain();
             // begin session
-            client.sessions.begin();
+            client.sessions.begin({ autoExtend: true }); // == legacy begin_session(), which extends the session itself
             // wait for session extension
             cy.wait(4250).then(() => {
                 // end the session
