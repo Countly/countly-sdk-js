@@ -42,9 +42,9 @@ export const ContentStatus = Object.freeze({ COMPLETED: 'COMPLETED', CLOSED: 'CL
  * `geo` to count; the `html` URL's query params are parsed into a plain
  * object and offered to the `enterContentZone(filter_callback)` filter —
  * an explicit `false` return suppresses the display (content_filter spec).
- * Otherwise the content is rendered as a positioned iframe (geo.l for
- * landscape, geo.p for portrait) and the zone timer pauses while content is
- * on screen.
+ * Otherwise the content is rendered as an iframe fixed to the screen (geo.l
+ * for landscape, geo.p for portrait) and the zone timer pauses while content
+ * is on screen.
  *
  * Iframe → host postMessage protocol (legacy #interpretContentMessage):
  * messages must come from a whitelisted origin (config `content_whitelist`
@@ -268,8 +268,8 @@ export function content(opts = {}) {
           const iframe = document.createElement('iframe');
           iframe.id = IFRAME_ID;
           iframe.src = contentUrl;
-          iframe.style.position = contentUrl.indexOf('feedback/survey') !== -1
-            ? 'fixed' : 'absolute';
+          // the server places the content on the screen, so it stays there when the page is scrolled
+          iframe.style.position = 'fixed';
           layout = { l: response.geo.l, p: response.geo.p };
           if (!placeContent(iframe)) {
             ctx.logger.error('displayContent, the content has no placement for the current orientation; it is not shown');
