@@ -66,6 +66,7 @@
 * Mitigated an issue where a `content_zone_timer_interval` below 15 was raised to 15 instead of being ignored with a warning.
 * Mitigated an issue where the size limits did not apply to the metrics of `report_trace`.
 * Mitigated an issue where an error text that was short in total kept more lines, or longer lines, than the stack trace limits allow.
+* Mitigated an issue where a `crash_filter_callback` that threw an error, or gave back a crash that JSON cannot encode, threw that error into the site's code, for example out of its `log_error` call, so the rest of that code did not run. The SDK now drops that crash and logs why.
 * Mitigated an issue where, after an init with `offline_mode`, the device ID that `disable_offline_mode` made was sent as a temporary ID until the next page load.
 * Mitigated an issue where offline mode started with `enable_offline_mode` ended at the next page load, so what was recorded meanwhile went to the previous user. It now lasts until it is ended, also in the site's other tabs, and `disable_offline_mode` without an ID returns to the device ID from before.
 * Mitigated an issue where `enable_offline_mode` kept the session, the view and the push token of the user who left. It now closes them, as a device ID change without merge does.
