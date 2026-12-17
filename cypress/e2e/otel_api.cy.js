@@ -514,9 +514,46 @@ describe("Countly.otel, limits and secrets", () => {
             waitForRecords("traces", 2).then((spans) => {
                 expect(spans[0].attributes).to.deep.equal({ when: "1970-01-01T00:00:00.000Z", ok: 1 });
                 expect(spans[1].attributes.name).to.equal("c");
-                ["[fn]", "[nan]", "[symbol]", "could not read the attributes", "attributes must be an object"].forEach((text) => {
+                ["[fn]", "[nan]", "[symbol]", "could not read the attribute [bad]", "attributes must be an object"].forEach((text) => {
                     expect(log.lines.filter((line) => line.indexOf(text) !== -1).length, text).to.equal(1);
                 });
+            });
+        });
+    });
+
+    it("Loses only the attribute it cannot read, also inside an object", () => {
+        startOtel({}, null, () => {
+            const unreadable = () => {
+                throw new Error("no");
+            };
+            const attributes = { "cart.size": 3, inner: { kept: true } };
+            Object.defineProperty(attributes, "bad", { enumerable: true, get: unreadable });
+            Object.defineProperty(attributes.inner, "bad", { enumerable: true, get: unreadable });
+            Countly.otel.startSpan("a", { attributes }).end();
+            Countly.otel.flush();
+            waitForRecords("traces", 1).then((spans) => {
+                expect(spans[0].attributes).to.deep.equal({ "cart.size": 3, inner: { kept: true } });
+            });
+        });
+    });
+
+    it("Takes objects that refer to each other without holding up the page or sending megabytes", () => {
+        startOtel({}, null, () => {
+            const people = Array.from({ length: 60 }, (_, i) => ({ name: "p" + i }));
+            people.forEach((person) => people.forEach((friend, i) => {
+                person["friend" + i] = friend;
+            }));
+            const startedAt = performance.now();
+            Countly.otel.emitLog("l", { attributes: { person: people[0] } });
+            Countly.otel.emitLog(people[0]);
+            expect(performance.now() - startedAt, "milliseconds").to.be.below(1000);
+            Countly.otel.flush();
+            waitForRecords("logs", 2).then((lines) => {
+                expect(lines[0].attributes.person.name).to.equal("p0");
+                expect(lines[1].body.name).to.equal("p0");
+            });
+            cy.task("otlpRequests").then((requests) => {
+                expect(Math.max(...requests.map((request) => request.body.length)), "characters of the largest request").to.be.below(2 * 1024 * 1024);
             });
         });
     });
