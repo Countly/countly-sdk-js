@@ -52,8 +52,14 @@ export interface OtelConfig {
   endpoint?: string;
   /** HTTP headers to add to the telemetry requests. The server has to allow them in CORS. (default: {}) */
   headers?: Record<string, string>;
-  /** The share of traces that is recorded, from 0 to 1. Metrics and log records are always recorded. (default: 1) */
+  /**
+   * The share of traces that is sent, from 0 to 1. Below 1, a trace outside the share is still sent when one of its
+   * spans failed, recorded an exception or took longer than keepSlowerThanMs. Metrics and log records are always sent.
+   * (default: 1)
+   */
   sampleRate?: number;
+  /** With a sampleRate below 1, a trace with a span that took longer than this many milliseconds is always sent. (default: 3000) */
+  keepSlowerThanMs?: number;
   /**
    * What every record says about where it comes from. The SDK sets service.name to the host name of the page and
    * service.version to app_version; both can be given here, as can deployment.environment.name. (default: {})

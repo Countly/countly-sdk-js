@@ -45,6 +45,7 @@ OtelConfig.autoInstrument: autoInstrument?: boolean | AutoInstrumentConfig;
 OtelConfig.enabled: enabled?: boolean;
 OtelConfig.endpoint: endpoint?: string;
 OtelConfig.headers: headers?: Record<string, string>;
+OtelConfig.keepSlowerThanMs: keepSlowerThanMs?: number;
 OtelConfig.maxBatchSize: maxBatchSize?: number;
 OtelConfig.maxQueueSize: maxQueueSize?: number;
 OtelConfig.resourceAttributes: resourceAttributes?: Attributes;

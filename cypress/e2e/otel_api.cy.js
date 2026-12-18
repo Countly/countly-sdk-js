@@ -2,7 +2,7 @@
 // Countly.otel: the otel init option, and the spans, metrics and log records of the app as they arrive at the server.
 var Countly = require("../../Countly.otel.js");
 var hp = require("../support/helper");
-const { APP_KEY, requestsOf, startOtel, waitForRecords, waitForRequests, watchLog } = require("../support/otel_helper");
+const { APP_KEY, recordsOf, requestsOf, startOtel, waitForRecords, waitForRequests, watchLog } = require("../support/otel_helper");
 const { SDK_VERSION } = require("../../modules/Constants.js");
 
 const nanos = (milliseconds) => String(milliseconds) + "000000";
@@ -369,6 +369,47 @@ describe("Countly.otel, spans", () => {
                 Countly.otel.flush();
                 waitForRecords("traces", sampled * 2).then((spans) => {
                     expect(spans.length).to.equal(sampled * 2);
+                    expect(spans.filter((span) => span.traceState !== "ot=th:8").length, "spans that do not stand for 2").to.equal(0);
+                });
+            });
+        });
+    });
+
+    it("Below a sampleRate of 1, still sends a trace that failed, threw or was slow, and says it stands for itself", () => {
+        startOtel({ sampleRate: 0, keepSlowerThanMs: 1000 }, null, (server) => {
+            const failed = Countly.otel.startSpan("failed");
+            Countly.otel.startSpan("failed child", { parent: failed }).end();
+            failed.setStatus("error");
+            failed.end();
+            const threw = Countly.otel.startSpan("threw");
+            threw.recordException(new Error("out of stock"));
+            threw.end();
+            Countly.otel.startSpan("slow", { startTimeMs: Date.now() - 1500 }).end();
+            Countly.otel.startSpan("fine").end();
+            const running = Countly.otel.startSpan("running");
+            const underRunning = Countly.otel.startSpan("failed under a running span", { parent: running });
+            underRunning.setStatus("error");
+            underRunning.end();
+            expect(running.traceparent().slice(-2), "the header keeps the share's decision").to.equal("00");
+            Countly.otel.flush();
+            waitForRecords("traces", 5).then(() => {
+                running.end();
+                Countly.otel.flush();
+                return waitForRecords("traces", 6);
+            }).then(() => cy.wait(500)).then(() => cy.task("otlpRequests")).then((requests) => {
+                const spans = recordsOf(requests, "traces");
+                expect(spans.map((span) => span.name).sort()).to.deep.equal(["failed", "failed child", "failed under a running span", "running", "slow", "threw"]);
+                spans.forEach((span) => {
+                    expect(span.traceState, span.name).to.equal("ot=th:0");
+                    expect(span.flags & 1, span.name + " sampled").to.equal(1);
+                });
+                hp.haltAndClearStorage(() => {
+                    Countly.init({ app_key: APP_KEY, url: server, test_mode: true, otel: {} });
+                    Countly.otel.startSpan("at 1").end();
+                    Countly.otel.flush();
+                    waitForRecords("traces", (records) => records.some((span) => span.name === "at 1")).then((records) => {
+                        expect(records.find((span) => span.name === "at 1").traceState || "", "no trace state at 1").to.equal("");
+                    });
                 });
             });
         });

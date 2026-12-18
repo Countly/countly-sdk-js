@@ -3,7 +3,7 @@
 // Nothing is registered as the page's global OpenTelemetry provider, so an app's own OpenTelemetry setup keeps working.
 // Only the OpenTelemetry build (Countly.otel.js) has this module, the other builds never import it.
 
-import { ROOT_CONTEXT, SeverityNumber, SpanKind, SpanStatusCode, trace } from "@opentelemetry/api";
+import { ROOT_CONTEXT, SeverityNumber, SpanKind, SpanStatusCode, TraceFlags, trace } from "@opentelemetry/api";
 import { LoggerProvider } from "@opentelemetry/sdk-logs";
 import { AggregationTemporality, MeterProvider, MetricReader } from "@opentelemetry/sdk-metrics";
 import { ParentBasedSampler, TraceIdRatioBasedSampler, TracerProvider } from "@opentelemetry/sdk-trace";
@@ -15,6 +15,7 @@ import { startInstrumentation } from "./autoInstrument.js";
 import { Delivery } from "./delivery.js";
 import { absoluteUrl, browserFetch } from "./network.js";
 import { readOtelConfig } from "./otelConfig.js";
+import { ShareSampler, TraceHold } from "./traceHold.js";
 import { attributeNames } from "./semconv.js";
 
 var SCOPE = "countly-otel-web";
@@ -488,13 +489,28 @@ OtelBridge.prototype._newSignals = function (appKey, deviceId) {
     var nothing = function () {
         return Promise.resolve();
     };
+    var sendSpan = accept("traces");
+    // a trace begun elsewhere is kept or left as the ratio says for its ID, so that all of its spans agree
+    var sampler = new ParentBasedSampler({ root: ratio, remoteParentSampled: ratio, remoteParentNotSampled: ratio });
+    var onEnd = sendSpan;
+    if (config.sampleRate < 1) {
+        signals.hold = new TraceHold(config.keepSlowerThanMs, sendSpan);
+        sampler = new ShareSampler(config.sampleRate);
+        onEnd = function (span) {
+            if (span.spanContext().traceFlags & TraceFlags.SAMPLED) {
+                sendSpan(span);
+            }
+            else {
+                signals.hold.add(span);
+            }
+        };
+    }
     signals.tracer = new TracerProvider({
         resource: resource,
         idGenerator: idGenerator,
-        // a trace begun elsewhere is kept or left as the ratio says for its ID, so that all of its spans agree
-        sampler: new ParentBasedSampler({ root: ratio, remoteParentSampled: ratio, remoteParentNotSampled: ratio }),
+        sampler: sampler,
         spanLimits: { attributeCountLimit: config.attributeCountLimit, attributePerEventCountLimit: config.attributeCountLimit },
-        spanProcessors: [{ onStart: function () {}, onEnd: accept("traces"), forceFlush: nothing, shutdown: nothing }]
+        spanProcessors: [{ onStart: function () {}, onEnd: onEnd, forceFlush: nothing, shutdown: nothing }]
     }).getTracer(SCOPE, SDK_VERSION);
     signals.logger = new LoggerProvider({
         resource: resource,
@@ -608,10 +624,12 @@ OtelBridge.prototype._followPage = function () {
         // on window these run after the listeners on the document, which record the last web vitals
         listen("visibilitychange", function () {
             if (document.visibilityState === "hidden") {
+                self._decideHeld();
                 self._delivery.leave(false, true);
             }
         });
         listen("pagehide", function () {
+            self._decideHeld();
             self._delivery.leave();
         });
     }
@@ -637,8 +655,18 @@ OtelBridge.prototype._instrument = function () {
  * Cancels the spans that run now: they are never sent, also when the consent comes back before they end
  */
 OtelBridge.prototype._endSignals = function () {
+    this._decideHeld();
     this._consentPeriod++;
     this._signals = null;
+};
+
+/**
+ * Judges every trace held outside the sampled share as it stands, so that the ones that went wrong are sent too
+ */
+OtelBridge.prototype._decideHeld = function () {
+    if (this._signals && this._signals.hold) {
+        this._signals.hold.decideAll();
+    }
 };
 
 /**
@@ -648,6 +676,9 @@ OtelBridge.prototype._endSignals = function () {
 OtelBridge.prototype._discard = function (stopRequests) {
     this._earlier.concat(this._signals || []).forEach(function (signals) {
         signals.discarded = true;
+        if (signals.hold) {
+            signals.hold.clear();
+        }
     });
     this._earlier = [];
     this._withoutId = [];
@@ -864,6 +895,7 @@ OtelBridge.prototype.reportTrace = function (traceGiven, parent) {
  * @returns {Promise} settles when every request has its answer, never rejects
  */
 OtelBridge.prototype.flush = function () {
+    this._decideHeld();
     return this._delivery.flush();
 };
 

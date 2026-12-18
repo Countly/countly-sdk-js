@@ -15,7 +15,8 @@ var numberOptions = {
     // a timer of the browser holds 24 days at most and fires at once for more
     scheduledDelayMillis: { value: 5000, min: 1000, max: 24 * 60 * 60 * 1000 },
     attributeCountLimit: { value: 128, min: 1 },
-    attributeValueLengthLimit: { value: 1024, min: 1 }
+    attributeValueLengthLimit: { value: 1024, min: 1 },
+    keepSlowerThanMs: { value: 3000, min: 1 }
 };
 
 /**
