@@ -17,6 +17,7 @@ var featureEnums = {
     REMOTE_CONFIG: "remote-config",
     PUSH: "push",
     CONTENT: "content",
+    METRICS: "metrics",
 };
 
 // every feature in featureEnums, alphabetically, the order Countly.features lists them in

@@ -1010,7 +1010,7 @@ class CountlyClass {
         for (var i = 0; i < buffer.length; i++) {
             var request = buffer[i];
             // Re-compute metrics for begin_session requests with now-resolved hints
-            if (request.begin_session) {
+            if (request.begin_session && this.check_consent(featureEnums.METRICS)) {
                 request.metrics = JSON.stringify(this.#getMetrics());
             }
             this.#makeRoomForRequest();
@@ -3375,7 +3375,9 @@ class CountlyClass {
                     this.#viewStartClaimedBeforeSession = false;
                     var req = {};
                     req.begin_session = 1;
-                    req.metrics = JSON.stringify(this.#getMetrics());
+                    if (this.check_consent(featureEnums.METRICS)) {
+                        req.metrics = JSON.stringify(this.#getMetrics());
+                    }
                     this.userData.save(true); // ensure user data is saved before session start
                     this.#toRequestQueue(req);
                     this.#renewPushTokenForSession();
@@ -5793,7 +5795,7 @@ class CountlyClass {
         if (typeof callback === "function") {
             providedCall = callback;
         }
-        if (this.check_consent(featureEnums.SESSIONS)) {
+        if (this.check_consent(featureEnums.METRICS)) {
             request.metrics = JSON.stringify(this.#getMetrics());
         }
         var fullValueUpdate = !request.keys && !request.omit_keys;
@@ -12118,10 +12120,10 @@ class CountlyClass {
                 return;
             }
             var snapshot = this.#HealthCheck.snapshot();
-            var request = {
-                hc: JSON.stringify(snapshot),
-                metrics: JSON.stringify({ _app_version: this.metrics._app_version || this.app_version })
-            };
+            var request = { hc: JSON.stringify(snapshot) };
+            if (this.check_consent(featureEnums.METRICS)) {
+                request.metrics = JSON.stringify({ _app_version: this.metrics._app_version || this.app_version });
+            }
             this.#prepareRequest(request);
             this.#makeNetworkRequest("[healthCheck]", this.url + this.#apiPath, request, (err) => {
                 if (err) {

@@ -294,7 +294,7 @@ declare module "countly-sdk-web" {
 
     /**
      * Check if consent is given for specific feature (either core feature of from custom feature group)
-     * @param {string} feature - name of the feature: "sessions", "events", "views", "scrolls", "clicks", "forms", "crashes", "attribution", "users", "star-rating", "location", "apm", "feedback", "remote-config", "push" or "content", or a group made with {@link Countly.group_features}
+     * @param {string} feature - name of the feature: "sessions", "events", "views", "scrolls", "clicks", "forms", "crashes", "attribution", "users", "star-rating", "location", "apm", "feedback", "remote-config", "push", "content" or "metrics", or a group made with {@link Countly.group_features}
      * @returns {Boolean} true if consent was given for the feature or false if it was not
      */
     function check_consent(feature: string): boolean;
