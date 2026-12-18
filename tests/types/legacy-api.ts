@@ -78,3 +78,14 @@ void anyConsent;
 Countly.recordRatingWidgetWithID({ widget_id: 'WIDGET_ID', rating: 4, comment: 'Good', email: 'you@example.com', contactMe: true });
 // @ts-expect-error a rating widget report needs the widget ID
 Countly.recordRatingWidgetWithID({ rating: 4 });
+
+Countly.init({
+  app_key: 'APP_KEY',
+  url: 'https://try.count.ly',
+  location: '52.52001,13.40495',
+  user_properties: { name: 'Ada', plan: 'pro' },
+  manual_session_control: false,
+  request_timeout_duration: 10,
+  request_drop_age_hours: 24,
+  max_value_size_picture: 2048,
+});

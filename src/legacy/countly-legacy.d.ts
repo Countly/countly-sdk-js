@@ -33,6 +33,16 @@ declare namespace Countly {
      * (default: false)
      */
     disable_location?: boolean;
+    /**
+     * GPS coordinates of the visitor: latitude and longitude in decimal degrees, separated by a comma, for example
+     * "52.52001,13.40495". Other values are ignored with a warning.
+     */
+    location?: string | null;
+    /**
+     * User properties that the SDK sends right after init, as user_details does: name, username, email, organization,
+     * phone, picture, gender and byear as they are, every other key as a custom property.
+     */
+    user_properties?: Record<string, string | number | boolean>;
 
     /** Prints the SDK's logs in the browser console. (default: false) */
     debug?: boolean;
@@ -64,6 +74,12 @@ declare namespace Countly {
     /** Secret the SDK adds a checksum of each request with, so that the server can refuse a changed request. */
     salt?: string | null;
 
+    /**
+     * false tracks the sessions automatically from init, as track_sessions does, and the session begins before the
+     * calls made before init run; true or no value leaves them to begin_session, session_duration and end_session until
+     * track_sessions is called.
+     */
+    manual_session_control?: boolean;
     /** Seconds between the session's duration updates. (default: 60) */
     session_update?: number;
     /** Continues a session over the page loads of a site. (default: true) */
@@ -76,6 +92,16 @@ declare namespace Countly {
     interval?: number;
     /** Seconds the SDK waits after a failed request before it tries again. (default: 60) */
     fail_timeout?: number;
+    /**
+     * Seconds the SDK waits for the server's answer before it counts the request as failed and tries it again later;
+     * at least 1. (default: 30)
+     */
+    request_timeout_duration?: number;
+    /**
+     * Hours after which a request that could not be sent yet is dropped instead of sent; 0 keeps every request. The
+     * server's behavior settings (dort) decide over it. (default: 0)
+     */
+    request_drop_age_hours?: number;
 
     /** Has no effect: every request is sent with POST. */
     force_post?: boolean;
@@ -108,6 +134,8 @@ declare namespace Countly {
     max_key_length?: number;
     /** The longest a segmentation or user property value can be; longer ones are cut. (default: 256) */
     max_value_size?: number;
+    /** The longest the picture value of user_details can be; longer ones are cut. (default: 4096) */
+    max_value_size_picture?: number;
     /** The most segmentation keys an event or view can have. (default: 100) */
     max_segmentation_values?: number;
     /** The most logs add_log keeps for the next crash report. (default: 100) */

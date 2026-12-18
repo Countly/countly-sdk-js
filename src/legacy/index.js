@@ -204,7 +204,7 @@ const createCountly = () => wireLegacyShim({
       persistDebounceMs: 0,
       ...init,
     })
-      .use(metrics()).use(sessions({ sessionCookie: init.useSessionCookie !== false, sessionCookieTimeout: init.sessionCookieTimeout, inactivityMin: init.inactivityTime })).use(events()).use(orientation()).use(views()).use(users())
+      .use(metrics()).use(sessions({ sessionCookie: init.useSessionCookie !== false, sessionCookieTimeout: init.sessionCookieTimeout, inactivityMin: init.inactivityTime })).use(events()).use(orientation()).use(views()).use(users({ maxPictureSize: init.maxPictureSize }))
       .use(utm({ tags: init.utm, getSearchQuery: utmGetSearchQuery }))
       .use(crashes())
       .use(remoteConfig({
