@@ -3409,6 +3409,11 @@ class CountlyClass {
             this.#HealthCheck.recordLogCode("w760", "sessions");
             return;
         }
+        if (this.#autoExtend) {
+            this.#log(logLevelEnums.WARNING, "session_duration, The SDK sends the session updates itself for a session begun without noHeartBeat, so this call is ignored");
+            this.#HealthCheck.recordLogCode("w740", "sessions");
+            return;
+        }
         this.#sessionDuration(sec);
     };
 
@@ -3440,12 +3445,13 @@ class CountlyClass {
     };
 
     /**
-    * End current session. Ignored with a warning while the sessions are tracked automatically, which is the default;
-    * see manual_session_control. A device ID change without merge ends the automatic session, for example on logout
+    * End current session with an end_session request and clear the stored session, so the next begin_session begins a
+    * new session. Ignored with a warning while the sessions are tracked automatically, which is the default; see
+    * manual_session_control. A device ID change without merge ends the automatic session, for example on logout
     * @param {int} sec - amount of seconds to report for current session, before ending it
-    * @param {bool} force - force end session request even if session cookie is enabled
+    * @param {bool} force - no longer needed, as the call always ends the session
     */
-    end_session = (sec, force) => {
+    end_session = (sec, force) => { // eslint-disable-line no-unused-vars
         this.#HealthCheck.recordUsage("sessions", "end");
         if (this.#autoSessionTracking) {
             this.#log(logLevelEnums.WARNING, "end_session, Automatic session tracking is on, so this call is ignored; manual_session_control leaves the sessions to the app");
@@ -3457,7 +3463,9 @@ class CountlyClass {
             this.#HealthCheck.recordLogCode("w760", "sessions");
             return;
         }
-        this.#endSession(sec, force);
+        if (this.#endSession(sec, true)) {
+            this.#removeValueFromStorage("cly_session");
+        }
     };
 
     /**
