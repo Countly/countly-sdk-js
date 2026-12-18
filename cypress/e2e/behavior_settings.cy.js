@@ -748,6 +748,46 @@ describe("Behavior settings values", () => {
             expect(lines.some((line) => line.indexOf("warning [Countly] initialize, content_zone_timer_interval must be") === 0)).to.equal(true);
         });
     });
+
+    it("Ignores true/false settings with another value with a warning, and keeps the values in use", () => {
+        hp.haltAndClearStorage(() => {
+            var lines = [];
+            initLogging(lines, { behavior_settings: { c: { tracking: 0, cet: 0, networking: "yes" } } });
+            Countly.add_event({ key: "still_recorded" });
+            cy.wait(1000).then(() => {
+                expect(hp.waitingQueues().eventQ.map((e) => e.key), "tracking and custom events stay on").to.include("still_recorded");
+                var warnings = lines.filter((line) => line.indexOf("warning [Countly] populateServerConfig, The behavior setting") === 0);
+                ["tracking", "cet", "networking"].forEach((key) => {
+                    expect(warnings.some((line) => line.indexOf("[" + key + "]") !== -1), key + " ignored").to.equal(true);
+                });
+            });
+        });
+    });
+
+    it("Ignores a filter that is not a list with a warning", () => {
+        hp.haltAndClearStorage(() => {
+            var lines = [];
+            initLogging(lines, { behavior_settings: { c: { eb: "blocked_event", esb: ["blocked_event"] } } });
+            Countly.add_event({ key: "blocked_event" });
+            cy.wait(1000).then(() => {
+                expect(hp.waitingQueues().eventQ.map((e) => e.key)).to.include("blocked_event");
+                var warnings = lines.filter((line) => line.indexOf("warning [Countly] populateServerConfig, The behavior setting") === 0);
+                expect(warnings.some((line) => line.indexOf("[eb]") !== -1), "eb ignored").to.equal(true);
+                expect(warnings.some((line) => line.indexOf("[esb]") !== -1), "esb ignored").to.equal(true);
+            });
+        });
+    });
+
+    it("Ignores ast with a value other than true or false, so the sessions stay automatic", () => {
+        hp.haltAndClearStorage(() => {
+            var lines = [];
+            initLogging(lines, { manual_session_control: false, behavior_settings: { c: { ast: "yes" } } });
+            cy.wait(1500).then(() => {
+                expect(hp.waitingQueues().requestQ.filter((r) => r.begin_session), "the automatic session").to.have.length(1);
+                expect(lines.some((line) => line.indexOf("warning [Countly] populateServerConfig, The behavior setting [ast]") === 0)).to.equal(true);
+            });
+        });
+    });
 });
 
 describe("Automatic sessions, automatic crash reporting and the user property cache limit", () => {
