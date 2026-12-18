@@ -784,6 +784,32 @@ describe("Web push tests", () => {
         });
     });
 
+    it("Takes the token away once when the notification permission was withdrawn since the token was registered", () => {
+        hp.haltAndClearStorage(() => {
+            localStorage.setItem(hp.appKey + "/cly_push_endpoint", "https://push.example/endpoint1");
+            push.setPermission("denied");
+            initMain({ push_vapid_public_key: VAPID_KEY });
+            cy.wait(1500).then(() => {
+                var tokens = hp.waitingQueues().requestQ.filter((request) => request.token_session);
+                expect(tokens.map((request) => [request.device_id, request.web_token])).to.deep.equal([["web push tester", "BLACKLISTED"]]);
+                expect(localStorage.getItem(hp.appKey + "/cly_push_endpoint"), "the record of the registered token").to.equal(null);
+                expect(push.subscribeCalls).to.equal(0);
+            });
+        });
+    });
+
+    it("Keeps the token while the notification permission stays granted", () => {
+        hp.haltAndClearStorage(() => {
+            localStorage.setItem(hp.appKey + "/cly_push_endpoint", "https://push.example/endpoint1");
+            push.grantPermission();
+            initMain({ push_vapid_public_key: VAPID_KEY, push_auto_register: false });
+            cy.wait(1500).then(() => {
+                expect(hp.waitingQueues().requestQ.filter((request) => request.web_token === "BLACKLISTED")).to.have.length(0);
+                expect(localStorage.getItem(hp.appKey + "/cly_push_endpoint")).to.equal("https://push.example/endpoint1");
+            });
+        });
+    });
+
     it("Looks its registration up under the scope this browser's subscription was made under before the configured one", () => {
         hp.haltAndClearStorage(() => {
             localStorage.setItem(hp.appKey + "/cly_push_endpoint", "https://push.example/endpoint1");
