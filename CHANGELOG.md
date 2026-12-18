@@ -57,6 +57,7 @@
 * Mitigated an issue where, in a single-page app, the scroll depth of a page was recorded under the address and the size of the page that the app moved to.
 * Mitigated an issue where a request the server answered with an empty `result` was sent again.
 * Mitigated an issue where the request queue kept one request more than `queue_size`, and a queue far over a lowered limit shrank by only one request at a time.
+* Mitigated an issue where `queue_size`, `max_events`, `session_update` and `fail_timeout` were used as given, so a 0 kept no request in the queue or sent empty event requests on every heartbeat. A value that is not a whole number of at least 1 is now ignored with a warning, and the default applies.
 * Mitigated an issue where the remaining request count (`rr`) sent with a request was one too high.
 * Mitigated an issue where a rating or NPS score that was not a whole number in its range was rounded or moved into the range and recorded, instead of being ignored with a warning.
 * Mitigated an issue where `feedback.showNPS`, `showSurvey` and `showRating` could show another widget than the one named: another widget of the type when nothing matched, or a name or tag match before the ID match. A widget without tags no longer stops the search.

@@ -356,9 +356,9 @@ class CountlyClass {
         this.#contentIframeID = "cly-content-iframe";
         this.#crashFilterCallback = null;
         this.#SCNetwork = true;
-        this.#SCSizeReqQueue = getConfig("queue_size", ob, configurationDefaultValues.QUEUE_SIZE);
-        this.#SCSizeEventBatch = getConfig("max_events", ob, configurationDefaultValues.MAX_EVENT_BATCH);
-        this.#SCIntervalSessionUpdate = getConfig("session_update", ob, configurationDefaultValues.SESSION_UPDATE);
+        this.#SCSizeReqQueue = this.#limitOrDefault(getConfig("queue_size", ob, configurationDefaultValues.QUEUE_SIZE), configurationDefaultValues.QUEUE_SIZE);
+        this.#SCSizeEventBatch = this.#limitOrDefault(getConfig("max_events", ob, configurationDefaultValues.MAX_EVENT_BATCH), configurationDefaultValues.MAX_EVENT_BATCH);
+        this.#SCIntervalSessionUpdate = this.#limitOrDefault(getConfig("session_update", ob, configurationDefaultValues.SESSION_UPDATE), configurationDefaultValues.SESSION_UPDATE);
         var contentInterval = getConfig("content_zone_timer_interval", ob, 30);
         this.#SCIntervalContent = (isWholeNumberFrom(contentInterval, 15) ? contentInterval : 30) * 1000;
         this.#SCInterval = 4; // 4 hours
@@ -1332,7 +1332,7 @@ class CountlyClass {
     #initialize = (ob) => {
         this.#ignoreReferrers = getConfig("ignore_referrers", ob, []);
         this.#trackFormValues = getConfig("track_form_values", ob, true);
-        this.#failTimeoutAmount = getConfig("fail_timeout", ob, configurationDefaultValues.FAIL_TIMEOUT_AMOUNT);
+        this.#failTimeoutAmount = this.#limitOrDefault(getConfig("fail_timeout", ob, configurationDefaultValues.FAIL_TIMEOUT_AMOUNT), configurationDefaultValues.FAIL_TIMEOUT_AMOUNT);
         this.#inactivityTime = getConfig("inactivity_time", ob, configurationDefaultValues.INACTIVITY_TIME);
         this.#useSessionCookie = getConfig("use_session_cookie", ob, true);
         this.#developerAutoSessions = getConfig("manual_session_control", ob, false) !== true;
@@ -1472,6 +1472,10 @@ class CountlyClass {
             this.#HealthCheck.recordLogCode("w121");
         }
         [
+            ["queue_size", configurationDefaultValues.QUEUE_SIZE],
+            ["max_events", configurationDefaultValues.MAX_EVENT_BATCH],
+            ["session_update", configurationDefaultValues.SESSION_UPDATE],
+            ["fail_timeout", configurationDefaultValues.FAIL_TIMEOUT_AMOUNT],
             ["max_key_length", configurationDefaultValues.MAX_KEY_LENGTH],
             ["max_value_size", configurationDefaultValues.MAX_VALUE_SIZE],
             ["max_segmentation_values", configurationDefaultValues.MAX_SEGMENTATION_VALUES],

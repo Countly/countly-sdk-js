@@ -91,6 +91,22 @@ describe("Maximum request age (request_drop_age_hours)", () => {
             });
         });
     });
+
+    it("ignores a queue_size, max_events, session_update or fail_timeout below 1 with a warning and uses the default", () => {
+        hp.haltAndClearStorage(() => {
+            var lines = [];
+            initLogging(lines, { test_mode_eq: false, queue_size: 0, max_events: 0, session_update: 0, fail_timeout: 0 });
+            Countly.add_event({ key: "first" });
+            Countly.add_event({ key: "second" });
+            cy.wait(1500).then(() => {
+                var eventRequests = hp.waitingQueues().requestQ.filter((request) => request.events);
+                expect(eventRequests.map((request) => JSON.parse(request.events).map((event) => event.key))).to.deep.equal([["first", "second"]]);
+                ["queue_size", "max_events", "session_update", "fail_timeout"].forEach((option) => {
+                    expect(warned(lines, "initialize, " + option + " must be a whole number of at least 1"), option).to.equal(true);
+                });
+            });
+        });
+    });
 });
 
 describe("Location options (location, disable_location)", () => {
