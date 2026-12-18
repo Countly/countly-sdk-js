@@ -54,6 +54,7 @@
 * Mitigated an issue where two copies of the SDK on one page that share one Countly, as the script tag and a bundle do, handled each storage change from another tab twice.
 * Mitigated an issue where the heatmap overlay did not open when the dashboard passed its data in the page address (`#cly:`).
 * Mitigated an issue where the scroll depth of a page could be lost on phones, whose browsers often leave a page without `beforeunload`.
+* Mitigated an issue where, with automatic sessions, the session time since the last update was lost when a page was left without `beforeunload`, as phone browsers often leave a page, so each such visit could lose up to a minute. The SDK now also sends it on `pagehide`, once, except when the page is kept for the back and forward buttons.
 * Mitigated an issue where, in a single-page app, the scroll depth of a page was recorded under the address and the size of the page that the app moved to.
 * Mitigated an issue where a request the server answered with an empty `result` was sent again.
 * Mitigated an issue where the request queue kept one request more than `queue_size`, and a queue far over a lowered limit shrank by only one request at a time.

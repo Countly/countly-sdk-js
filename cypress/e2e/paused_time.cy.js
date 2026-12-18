@@ -60,3 +60,41 @@ describe("Time the page spends in the background", () => {
         });
     });
 });
+
+describe("Session time when the page is left", () => {
+    it("is sent when the page is left with pagehide only, as phones often leave a page", () => {
+        hp.haltAndClearStorage(() => {
+            initMain();
+            Countly.track_sessions();
+            cy.wait(2500).then(() => {
+                window.dispatchEvent(new PageTransitionEvent("pagehide", { persisted: false }));
+                var ends = hp.waitingQueues().requestQ.filter((r) => r.end_session);
+                expect(ends.length).to.equal(1);
+                expect(ends[0].session_duration).to.be.within(2, 4);
+            });
+        });
+    });
+
+    it("is sent once when the browser fires both beforeunload and pagehide", () => {
+        hp.haltAndClearStorage(() => {
+            initMain();
+            Countly.track_sessions();
+            cy.wait(2500).then(() => {
+                window.dispatchEvent(new Event("beforeunload"));
+                window.dispatchEvent(new PageTransitionEvent("pagehide", { persisted: false }));
+                expect(hp.waitingQueues().requestQ.filter((r) => r.end_session || typeof r.session_duration !== "undefined")).to.have.length(1);
+            });
+        });
+    });
+
+    it("is not sent when the page goes into the back-forward cache, and the session goes on", () => {
+        hp.haltAndClearStorage(() => {
+            initMain();
+            Countly.track_sessions();
+            cy.wait(1500).then(() => {
+                window.dispatchEvent(new PageTransitionEvent("pagehide", { persisted: true }));
+                expect(hp.waitingQueues().requestQ.filter((r) => r.end_session || typeof r.session_duration !== "undefined")).to.have.length(0);
+            });
+        });
+    });
+});
