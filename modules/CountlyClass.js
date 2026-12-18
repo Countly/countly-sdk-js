@@ -8006,6 +8006,25 @@ class CountlyClass {
 
             obj._not_os_specific = true;
             obj._javascript = true;
+            if (typeof err === "object") {
+                if (typeof err.message === "string" && err.message) {
+                    obj._name = err.message;
+                    if (obj._name.length > this.#SCLimitStackTraceLineLength) {
+                        obj._name = obj._name.substring(0, this.#SCLimitStackTraceLineLength);
+                        // one crash counts one cut, and the error text usually holds the message and was cut already
+                        if (!cut) {
+                            this.#log(logLevelEnums.WARNING, "record_error, The error message is longer than the stack trace line length limit allows, so it is cut");
+                            this.#HealthCheck.recordLogCode("w205", "crashes");
+                        }
+                    }
+                }
+                if (typeof err.name === "string" && err.name) {
+                    obj._type = err.name;
+                }
+            }
+            if (this.#currentViewId) {
+                obj._cvid = this.#currentViewId;
+            }
 
             var battery = navigator.battery || navigator.webkitBattery || navigator.mozBattery || navigator.msBattery;
             if (battery) {
