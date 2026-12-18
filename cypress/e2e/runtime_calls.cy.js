@@ -147,7 +147,7 @@ describe("Location after init (set_location, disable_location_tracking)", () => 
     it("set_location replaces the location values, and with the session running sends them in a request of their own", () => {
         hp.haltAndClearStorage(() => {
             initLogging([], { country_code: "DE", city: "Berlin", ip_address: "198.51.100.1" });
-            Countly.begin_session();
+            Countly.begin_session(true);
             Countly.set_location("US", "New York", "40.7128,-74.0060", null);
             Countly.session_duration(10);
             afterQueue((rq) => {
@@ -221,7 +221,7 @@ describe("Location after init (set_location, disable_location_tracking)", () => 
     it("disable_location_tracking clears the values and sends a location erase request, and set_location with a value turns location back on", () => {
         hp.haltAndClearStorage(() => {
             initLogging([], { country_code: "DE", city: "Berlin" });
-            Countly.begin_session();
+            Countly.begin_session(true);
             Countly.disable_location_tracking();
             Countly.session_duration(10);
             Countly.set_location("FR", "Paris", null, null);
@@ -243,7 +243,7 @@ describe("Location after init (set_location, disable_location_tracking)", () => 
     it("while the server's lt is true, disable_location_tracking clears the values but sends no erase request", () => {
         hp.haltAndClearStorage(() => {
             initLogging([], { country_code: "DE", behavior_settings: { c: { lt: true } } });
-            Countly.begin_session();
+            Countly.begin_session(true);
             Countly.disable_location_tracking();
             Countly.session_duration(10);
             afterQueue((rq) => {
@@ -258,7 +258,7 @@ describe("Location after init (set_location, disable_location_tracking)", () => 
     it("without the location consent, set_location keeps the values but sends nothing", () => {
         hp.haltAndClearStorage(() => {
             initLogging([], { require_consent: true, consents: ["sessions"] });
-            Countly.begin_session();
+            Countly.begin_session(true);
             Countly.set_location("US", "Boston", null, null);
             Countly.session_duration(10);
             afterQueue((rq) => {
@@ -325,7 +325,7 @@ describe("Request headers after init (add_custom_network_request_headers)", () =
             interceptAll(seen);
             cy.then(() => {
                 initSending([], { headers: { "X-Init": "from-init" } });
-                Countly.begin_session();
+                Countly.begin_session(true);
                 Countly.add_custom_network_request_headers({ "X-Token": "first" });
             });
             cy.wait(2500).then(() => {

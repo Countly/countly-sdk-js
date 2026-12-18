@@ -54,7 +54,7 @@ describe("Automatic sessions by default", () => {
             initLogging([], { manual_session_control: true });
             cy.wait(1500).then(() => {
                 expect(waitingWith("begin_session"), "no session at init").to.equal(0);
-                Countly.begin_session();
+                Countly.begin_session(true);
                 Countly.session_duration(30);
                 Countly.end_session(10, true);
             });

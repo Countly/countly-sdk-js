@@ -278,3 +278,64 @@ describe("Check request related functions", () => {
         });
     });
 });
+describe("Manual session calls", () => {
+    function initManual(lines) {
+        Countly.init({
+            manual_session_control: true,
+            app_key: "TEST_APP_KEY",
+            url: "https://your.domain.count.ly",
+            test_mode: true,
+            log_listener: (message, level) => lines.push(level + " " + message)
+        });
+    }
+    function sessionRequests() {
+        return hp.waitingQueues().requestQ.filter((r) => r.begin_session || r.end_session || typeof r.session_duration !== "undefined");
+    }
+
+    it("end_session ends the session with end_session and clears the stored session, also with the session cookie", () => {
+        hp.haltAndClearStorage(() => {
+            initManual([]);
+            Countly.begin_session();
+            cy.wait(2500).then(() => {
+                Countly.end_session();
+                expect(localStorage.getItem("TEST_APP_KEY/cly_session"), "the stored session").to.equal(null);
+                Countly.begin_session();
+                cy.wait(1500).then(() => {
+                    var requests = sessionRequests();
+                    expect(requests.map((r) => (r.begin_session ? "begin" : r.end_session ? "end" : "update"))).to.deep.equal(["begin", "end", "begin"]);
+                    expect(requests[1].session_duration).to.be.within(2, 4);
+                });
+            });
+        });
+    });
+
+    it("end_session sends no new begin_session when the stored session has expired", () => {
+        hp.haltAndClearStorage(() => {
+            initManual([]);
+            Countly.begin_session();
+            cy.wait(1500).then(() => {
+                localStorage.setItem("TEST_APP_KEY/cly_session", JSON.stringify(1));
+                Countly.end_session();
+                cy.wait(1000).then(() => {
+                    expect(sessionRequests().filter((r) => r.begin_session), "begin_session requests").to.have.length(1);
+                });
+            });
+        });
+    });
+
+    it("session_duration is ignored with a warning while the SDK sends the updates itself, and sent after begin_session(true)", () => {
+        hp.haltAndClearStorage(() => {
+            var lines = [];
+            initManual(lines);
+            Countly.begin_session();
+            Countly.session_duration(30);
+            expect(lines.some((line) => line.indexOf("warning [Countly] session_duration, The SDK sends the session updates itself") === 0)).to.equal(true);
+            Countly.end_session();
+            Countly.begin_session(true);
+            Countly.session_duration(30);
+            cy.wait(1500).then(() => {
+                expect(sessionRequests().filter((r) => !r.begin_session && !r.end_session).map((r) => r.session_duration)).to.deep.equal([30]);
+            });
+        });
+    });
+});
