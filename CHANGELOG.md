@@ -60,6 +60,7 @@
 * Mitigated an issue where the remaining request count (`rr`) sent with a request was one too high.
 * Mitigated an issue where a rating or NPS score that was not a whole number in its range was rounded or moved into the range and recorded, instead of being ignored with a warning.
 * Mitigated an issue where `feedback.showNPS`, `showSurvey` and `showRating` could show another widget than the one named: another widget of the type when nothing matched, or a name or tag match before the ID match. A widget without tags no longer stops the search.
+* Mitigated an issue where crash reports had no `_name`, `_type` or `_cvid`, so a crash had no error type and could not be linked to the page view where it happened. A crash report now carries the error's message as `_name`, cut to the stack trace line length limit, its type as `_type`, and the ID of the current view as `_cvid`, where they exist.
 * Mitigated an issue where an event recorded with a negative count kept it, instead of counting once, and a negative duration was sent as given.
 * Mitigated an issue where only one trailing `/` was removed from the server URL given at init.
 * Mitigated an issue where an SDK behavior setting with an invalid value, for example a request queue size of 0, was used as given, instead of being ignored with a warning in favor of the init option or the default.
