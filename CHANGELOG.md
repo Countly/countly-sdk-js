@@ -81,6 +81,7 @@
 * Mitigated an issue where a timed event kept running after the events consent was removed, so it was recorded with its full time once the consent was given again.
 * Mitigated an issue where consent changes were sent to the server while consent was not required.
 * Mitigated an issue where removing a consent left what the feature held: the running session and view did not end, a feedback widget stayed open, and the crash breadcrumbs and the location stayed and went out again once the consent came back. Removing the location consent now also sends a location erase request.
+* Mitigated an issue where, with the `remote_config` init option, remote config was not downloaded when the visitor gave the `remote-config` consent after init, so a page that requires consent got no remote config once the visitor accepted, or when offline mode ended. The SDK now downloads it in both cases.
 * Mitigated an issue where an NPS, survey or rating result waited in the event queue for the next batch. Recording one now moves the event queue into a request right away, as a push action already did, so the server can stop offering an answered widget.
 * Mitigated an issue where pending user property changes saved together with a session request or an event went out before the events recorded before them.
 * Mitigated an issue where a limit option below 1, such as `max_key_length: 0`, was used as given. It is now ignored with a warning and the default applies.
