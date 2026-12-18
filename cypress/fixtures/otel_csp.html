@@ -1,0 +1,14 @@
+<!-- Used in the tests of the OpenTelemetry build: otel_page.html under a strict content security policy, without inline
+     scripts, eval, blob and data URLs. Only requests to this computer are allowed -->
+<html>
+<head>
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; connect-src http://localhost:*; require-trusted-types-for 'script'">
+  <script src="otel_page_start.js"></script>
+  <script src="../../dist/countly_otel_umd.js"></script>
+  <script src="otel_page_init.js"></script>
+</head>
+<body>
+  <h1>A page with a strict policy</h1>
+  <button id="buy">Buy</button>
+</body>
+</html>

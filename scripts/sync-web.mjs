@@ -8,7 +8,7 @@ import { spawnSync } from "node:child_process";
 import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { basename, dirname, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { SDK_MODULES_DIR, leftovers, moduleImports, sdkModulesUsed, toWebBundle, toWebChangelog, toWebFixture, toWebTest, toWebWorker, withLockVersion, withReleasedWorker } from "./sync-web/rewrite.mjs";
+import { SDK_MODULES_DIR, isOtelFile, leftovers, moduleImports, sdkModulesUsed, toWebBundle, toWebChangelog, toWebFixture, toWebTest, toWebWorker, withLockVersion, withReleasedWorker } from "./sync-web/rewrite.mjs";
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const CLOSURE_JAR = "closure-compiler-v20200719.jar";
@@ -174,21 +174,21 @@ function files(dir) {
 
 /**
  * Copy the Cypress tests, their support files, fixtures, test workers and the SDK modules they read, rewritten for the
- * web repository, and remove the specs this repository no longer has.
+ * web repository, and remove the specs this repository no longer has. The tests of the OpenTelemetry build stay here.
  * @param {string} web - countly-sdk-web
  * @returns {Object} what was written
  */
 function syncTests(web) {
     const written = {};
-    const specs = files(join(root, "cypress", "e2e")).filter((name) => name.endsWith(".cy.js"));
+    const specs = files(join(root, "cypress", "e2e")).filter((name) => name.endsWith(".cy.js") && !isOtelFile(name));
     const removed = files(join(web, "cypress", "e2e")).filter((name) => name.endsWith(".cy.js") && specs.indexOf(name) === -1);
     removed.forEach((name) => rmSync(join(web, "cypress", "e2e", name)));
     const rewritten = [];
     specs.forEach((name) => rewritten.push([join("cypress", "e2e", name), toWebTest(read(join(root, "cypress", "e2e", name)), "e2e")]));
-    files(join(root, "cypress", "support")).filter((name) => name.endsWith(".js")).forEach((name) => rewritten.push([join("cypress", "support", name), toWebTest(read(join(root, "cypress", "support", name)), "support")]));
-    const fixtures = files(join(root, "cypress", "fixtures"));
+    files(join(root, "cypress", "support")).filter((name) => name.endsWith(".js") && !isOtelFile(name)).forEach((name) => rewritten.push([join("cypress", "support", name), toWebTest(read(join(root, "cypress", "support", name)), "support")]));
+    const fixtures = files(join(root, "cypress", "fixtures")).filter((name) => !isOtelFile(name));
     fixtures.filter((name) => name.endsWith(".html")).forEach((name) => rewritten.push([join("cypress", "fixtures", name), toWebFixture(read(join(root, "cypress", "fixtures", name)))]));
-    files(join(root, "test_workers")).filter((name) => name.endsWith(".js")).forEach((name) => rewritten.push([join("test_workers", name), toWebWorker(read(join(root, "test_workers", name)))]));
+    files(join(root, "test_workers")).filter((name) => name.endsWith(".js") && !isOtelFile(name)).forEach((name) => rewritten.push([join("test_workers", name), toWebWorker(read(join(root, "test_workers", name)))]));
 
     const left = [];
     rewritten.forEach(([file, text]) => leftovers(text).forEach((line) => left.push(file + ": " + line)));

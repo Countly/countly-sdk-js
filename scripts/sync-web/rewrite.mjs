@@ -215,6 +215,15 @@ export function withReleasedWorker(kept, committedVersion, version) {
 }
 
 /**
+ * Tells whether a test file belongs to the OpenTelemetry build, which countly-sdk-web does not have.
+ * @param {string} name - file name
+ * @returns {boolean} true for a file that stays here
+ */
+export function isOtelFile(name) {
+    return name.startsWith("otel_");
+}
+
+/**
  * References to this repository's layout still left in a file meant for countly-sdk-web.
  * @param {string} text - a rewritten file
  * @returns {string[]} the references found
