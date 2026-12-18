@@ -78,6 +78,7 @@
 * Mitigated an issue where every view recorded while no session ran was marked as the first view of a session (`start`), and a session that began later in the same page, for example after a device ID change, gave none of its views that mark.
 * Mitigated an issue where `start_event` started a timed event without the events consent, so that the event was recorded once consent was given later.
 * Mitigated an issue where a `[CLY]_star_rating` event that the app records itself needed the star-rating consent only. The feedback consent, which covers the rating widget, now allows it too; the legacy rating calls still need the star-rating consent.
+* Mitigated an issue where a visitor who blocked notifications after the push token was registered stayed in the push audience, and the messages sent to them counted as sent. When the notification permission is no longer granted, the SDK now takes the token away once at the next page load (`BLACKLISTED`).
 * Mitigated an issue where a timed event kept running after the events consent was removed, so it was recorded with its full time once the consent was given again.
 * Mitigated an issue where consent changes were sent to the server while consent was not required.
 * Mitigated an issue where removing a consent left what the feature held: the running session and view did not end, a feedback widget stayed open, and the crash breadcrumbs and the location stayed and went out again once the consent came back. Removing the location consent now also sends a location erase request.
