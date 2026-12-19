@@ -61,7 +61,7 @@ describe('metrics plugin', () => {
   });
 
   // Auto-collection from navigator/screen
-  it('auto-fills _os, _browser, _locale, _resolution from navigator/screen in a browser env', async () => {
+  it('auto-fills _locale, _resolution and _ua from navigator/screen, and leaves _os and _browser to the server', async () => {
     // happy-dom exposes navigator + screen. Override navigator.userAgent for a
     // deterministic browser/OS check.
     const ua = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36';
@@ -76,10 +76,10 @@ describe('metrics plugin', () => {
     const sent = inspectRequests(client.config.transport).sent;
     expect(sent).toHaveLength(1);
     const m = sent[0].payload.metrics;
-    expect(m._os).toBe('Windows');
-    expect(m._os_version).toBe('10.0');
-    expect(m._browser).toBe('Chrome');
-    expect(m._browser_version).toMatch(/^120\./);
+    expect(m).not.toHaveProperty('_os');
+    expect(m).not.toHaveProperty('_os_version');
+    expect(m).not.toHaveProperty('_browser');
+    expect(m).not.toHaveProperty('_browser_version');
     expect(m._locale).toBe('en-GB');
     expect(m._resolution).toMatch(/^\d+x\d+$/);
     expect(m._ua).toBe(ua);
