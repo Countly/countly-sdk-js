@@ -483,7 +483,11 @@ Methods:
   an `_app_version` override replaces the app version (`av`) too, invalid
   override entries are ignored with a warning, and `_os` uses the names the
   server expects (`Windows`, `macOS`, `iOS`, `Android`, `Linux`); other systems
-  leave `_os` out, so the server reads it from the user agent.
+  leave `_os` out, so the server reads it from the user agent. The operating
+  system and the browser come only from the user agent client hints, as in
+  `countly-sdk-web`: the SDK does not guess them from the user agent string,
+  so a browser without client hints sends no `_os`, `_os_version`, `_browser`
+  or `_browser_version`, and the server derives them from `_ua`.
 - **Heatmaps:** one 1-second pause between all recorded clicks instead of one
   per element, no duplicate listeners, and the preview loads from a `#cly:`
   link too, with a loading indicator.
