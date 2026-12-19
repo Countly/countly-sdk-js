@@ -4,7 +4,7 @@
  * `Countly.<key>` for each of these, which is how the classic async snippet
  * configures the SDK; the shim reproduces that fallback from this list.
  */
-export const LEGACY_CONFIG_KEYS = Object.freeze([
+export const LEGACY_CONFIG_KEYS = /* @__PURE__ */ Object.freeze([
   'app_key', 'url', 'device_id', 'app_version', 'debug', 'log_listener',
   'require_consent', 'consents', 'give_all_consents', 'max_events', 'queue_size', 'interval', 'force_post',
   'sdk_name', 'sdk_version', 'metrics', 'headers', 'storage', 'namespace',
@@ -25,7 +25,7 @@ export const LEGACY_CONFIG_KEYS = Object.freeze([
 ]);
 
 /** Overridable hook functions the legacy SDK exposed on `Countly` and read at init. */
-export const LEGACY_HOOK_NAMES = Object.freeze(['getViewName', 'getViewUrl', 'getSearchQuery', 'serialize', 'deserialize']);
+export const LEGACY_HOOK_NAMES = /* @__PURE__ */ Object.freeze(['getViewName', 'getViewUrl', 'getSearchQuery', 'serialize', 'deserialize']);
 
 const inBrowser = () => typeof window !== 'undefined' && !!window.location;
 
@@ -77,7 +77,7 @@ export function defaultDeserialize(data) {
   return data;
 }
 
-export const LEGACY_HOOK_DEFAULTS = Object.freeze({
+export const LEGACY_HOOK_DEFAULTS = /* @__PURE__ */ Object.freeze({
   getViewName: defaultGetViewName,
   getViewUrl: defaultGetViewUrl,
   getSearchQuery: defaultGetSearchQuery,

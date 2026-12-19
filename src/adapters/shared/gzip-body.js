@@ -4,7 +4,7 @@
  * the only query of the URL. The server refuses a compressed body that is
  * larger than MAX_BYTES once decoded.
  */
-export const REQUEST_COMPRESSION = Object.freeze({
+export const REQUEST_COMPRESSION = /* @__PURE__ */ Object.freeze({
   MIN_BYTES: 1024,
   MAX_BYTES: 1048576,
   URL_MARKER: 'content_encoding=gzip',

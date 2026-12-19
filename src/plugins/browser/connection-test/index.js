@@ -13,7 +13,7 @@ const CT_MAX_DETAIL = 256;
  * The reasons a report row carries in `e`. Each says what was expected and
  * what arrived instead, so one row can be read without the grading rules.
  */
-export const CT_DETAIL = Object.freeze({
+export const CT_DETAIL = /* @__PURE__ */ Object.freeze({
   TIMEOUT: `Expected an answer within ${CT_PROBE_TIMEOUT / 1000}s, but the request never completed.`,
   TRANSPORT: "Expected the server to answer, but no readable answer arrived: the connection failed (DNS, TLS, certificate pinning), or a firewall or proxy blocked the request or answered without Countly's CORS headers.",
   REDIRECTED_HIDDEN: 'Expected a direct answer from Countly, but the request was redirected away; the browser hides the redirect status.',
@@ -26,7 +26,7 @@ export const CT_DETAIL = Object.freeze({
  * SDK calls itself; tier 2 rows are what a web view loads. Rows with several
  * paths hit separate server locations that can be blocked on their own.
  */
-export const CT_ROWS = Object.freeze([
+export const CT_ROWS = /* @__PURE__ */ Object.freeze([
   { f: 'core', tier: 1, paths: ['/o/ping'], strict2xx: true },
   { f: 'core-write', tier: 1, paths: ['/i'] },
   { f: 'sc', tier: 1, paths: [] },
@@ -280,7 +280,7 @@ export function probeViaFetch(url, opts) {
   });
 }
 
-const CANCELLED = Object.freeze({ cancelled: true });
+const CANCELLED = /* @__PURE__ */ Object.freeze({ cancelled: true });
 
 /**
  * Connection test: when the operator arms it, the server adds `ct` to this
