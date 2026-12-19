@@ -4,7 +4,7 @@
  * the consent of that area (guide § Health Checks, log codes). Methods of
  * other features have no area.
  */
-const AREA_OF_METHOD = Object.freeze({
+const AREA_OF_METHOD = /* @__PURE__ */ Object.freeze({
   recordEvent: 'events',
   startEvent: 'events',
   endEvent: 'events',

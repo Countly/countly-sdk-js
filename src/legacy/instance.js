@@ -4,7 +4,7 @@ import { LEGACY_HOOK_NAMES, LEGACY_HOOK_DEFAULTS } from './legacy-config.js';
 import { sdkAddListener } from '../core/zone-free.js';
 
 /** Legacy `userData.*` operator names. */
-export const USER_DATA_OPERATIONS = Object.freeze([
+export const USER_DATA_OPERATIONS = /* @__PURE__ */ Object.freeze([
   'set', 'set_once', 'unset', 'increment', 'increment_by', 'multiply', 'max', 'min', 'push', 'push_unique', 'pull',
 ]);
 
@@ -13,7 +13,7 @@ export const USER_DATA_OPERATIONS = Object.freeze([
  * shim derives the global `Countly.*` delegations from this list, so a method
  * added to the facade becomes reachable on the global object automatically.
  */
-export const LEGACY_INSTANCE_METHOD_NAMES = Object.freeze([
+export const LEGACY_INSTANCE_METHOD_NAMES = /* @__PURE__ */ Object.freeze([
   'add_event', 'track_event', 'start_event', 'end_event', 'cancel_event',
   'begin_session', 'end_session', 'session_duration', 'track_sessions',
   'track_pageview', 'track_view', 'track_clicks', 'track_scrolls', 'track_links', 'track_forms',

@@ -34,7 +34,7 @@ import { getUserAgentClientHints } from '../../adapters/browser/user-agent.js';
 // request-queue drain may be held while getHighEntropyValues resolves.
 const CLIENT_HINTS_HOLD_MS = 1000;
 
-const STANDARD_FIELD_MAP = Object.freeze({
+const STANDARD_FIELD_MAP = /* @__PURE__ */ Object.freeze({
   os:             '_os',
   osVersion:      '_os_version',
   appVersion:     '_app_version',

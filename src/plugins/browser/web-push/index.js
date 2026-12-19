@@ -12,7 +12,7 @@ const DEFAULT_SCOPE_FOLDER = 'countly-push/';
 const DEFAULT_WORKER_PATH = '/countly_sw.js';
 const WORKER_VERSION = '__SDK_VERSION__';
 
-const MSG = Object.freeze({
+const MSG = /* @__PURE__ */ Object.freeze({
   ACTION: 'countly_push_action',
   SUBSCRIPTION_CHANGE: 'countly_push_subscription_change',
   READY: 'countly_push_ready',

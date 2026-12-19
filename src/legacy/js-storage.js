@@ -26,7 +26,7 @@ const COOKIE_DAYS = 30;
 const NESTED_FIELDS = ['events', 'user_details', 'crash', 'metrics', 'consent', 'apm'];
 
 /** The health check record fields and the countly-sdk-js keys that hold them. */
-const HEALTH_FIELDS = Object.freeze([
+const HEALTH_FIELDS = /* @__PURE__ */ Object.freeze([
   ['LErr', 'cly_hc_error_count', 0],
   ['LWar', 'cly_hc_warning_count', 0],
   ['RStatC', 'cly_hc_status_code', 0],
@@ -38,7 +38,7 @@ const HEALTH_FIELDS = Object.freeze([
 ]);
 
 /** Core names kept as the same JSON value under a countly-sdk-js name. */
-const JSON_NAMES = Object.freeze({
+const JSON_NAMES = /* @__PURE__ */ Object.freeze({
   eventQueue: 'cly_event',
   cly_fb_widgets: 'cly_fb_widgets',
   ct_gaps: 'cly_ct_gaps',
@@ -46,7 +46,7 @@ const JSON_NAMES = Object.freeze({
 });
 
 /** Core names kept as text under a countly-sdk-js name. */
-const TEXT_NAMES = Object.freeze({
+const TEXT_NAMES = /* @__PURE__ */ Object.freeze({
   cly_session: 'cly_session',
   cmp_id: 'cly_cmp_id',
   cmp_uid: 'cly_cmp_uid',

@@ -13,7 +13,7 @@ const namesByKey = (v) => !!v && typeof v === 'object' && !Array.isArray(v) && O
  * Every setting the SDK reads, with its default and the check of a valid
  * value (guide § SDK Behavior Settings, Storage).
  */
-const SETTINGS = Object.freeze({
+const SETTINGS = /* @__PURE__ */ Object.freeze({
   tracking: [true, bool],
   networking: [true, bool],
   rqs: [1000, whole(1)],

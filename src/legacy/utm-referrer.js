@@ -18,7 +18,7 @@
  */
 
 /** Default UTM tag filter — all five standard tags enabled. */
-export const DEFAULT_UTM_TAGS = Object.freeze({
+export const DEFAULT_UTM_TAGS = /* @__PURE__ */ Object.freeze({
   source: true, medium: true, campaign: true, term: true, content: true,
 });
 
