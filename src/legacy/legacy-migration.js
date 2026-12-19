@@ -427,3 +427,19 @@ export function seedModernOptOutFromLegacy(appKey, namespace, codec, kv) {
     if (legacyValue === true || legacyValue === 'true') store.setItem(modernKey, encodeStored('true', codec));
   } catch { /* storage unavailable/corrupt — nothing to adopt */ }
 }
+
+/**
+ * Takes over what countly-sdk-web stored for the app key: its device ID with its type, the requests it did not send
+ * and the events it did not queue, where this SDK has none of its own yet; with `clearStoredID` the earlier device ID
+ * is removed after that, as a stored ID of this SDK is. A site that moves from countly-sdk-web passes this function to
+ * the browser entry's `createClient` as the `migrateLegacyData` option; a site that leaves it out keeps its code out
+ * of the page. The earlier opt-out is read without it.
+ * @param {{ appKey: string, kv: object, clearStoredID?: boolean }} options - the app key, the storage backend of the
+ *   client and its `clearStoredID` option
+ */
+export function migrateLegacyData({ appKey, kv, clearStoredID }) {
+  seedModernDeviceIdFromLegacy(appKey, undefined, undefined, kv);
+  seedModernRequestQueueFromLegacy(appKey, undefined, undefined, kv);
+  seedModernEventBufferFromLegacy(appKey, undefined, undefined, kv);
+  if (clearStoredID) clearLegacyDeviceIdKeys(appKey, undefined, kv);
+}

@@ -596,6 +596,13 @@ Available only through `createClient()` and the plugin imports:
   (`customCrashSegmentation`) and a `crashFilter` that gets the crash data to
   edit in place and returns `true` to drop it.
 - Content links: `allowedLinkSchemes` and `contentUrlHandler`.
+- Data of `countly-sdk-web`: a site that moves to `createClient()` from
+  `countly-sdk-web` passes the exported `migrateLegacyData`
+  (`createClient({ appKey, url, migrateLegacyData })`) to take over the device
+  ID, the unsent requests and the buffered events that `countly-sdk-web`
+  stored. Without it the client starts with its own device ID, leaves that
+  data where it is, and the page carries none of the migration code. A
+  `countly-sdk-web` opt-out (`cly_ignore`) is taken over either way.
 - Storage: `storage` modes (`'default'`, `'localstorage'`, `'cookie'`,
   `'none'`, or an object with `getItem`/`setItem`/`removeItem`) and
   `namespace`.
