@@ -174,3 +174,26 @@ export function createWidgetPresentation({ logger, limits, theme, segmentation }
   if (segmentation !== undefined) api.setGlobalSegmentation(segmentation, 'initialize');
   return api;
 }
+
+/**
+ * The widget presentation of a client: made by the first plugin that shows widgets (content, feedback or star
+ * rating) and shared by all of them, so that a theme or global segmentation set through one applies to all.
+ * @param {Record<string, any>} ctx - the plugin's context
+ * @returns {ReturnType<typeof createWidgetPresentation>} the client's widget presentation
+ */
+export function sharedWidgetPresentation(ctx) {
+  return ctx.shared('widgetPresentation', ({ logger, behaviorSettings, config }) => {
+    const presentation = createWidgetPresentation({
+      logger: logger.child('ModuleContent'),
+      limits: () => ({
+        maxKeyLength: behaviorSettings.get('lkl'),
+        maxValueSize: behaviorSettings.get('lvs'),
+        maxSegmentationValues: behaviorSettings.get('lsv'),
+      }),
+      theme: config.contentTheme,
+      segmentation: config.globalContentSegmentation,
+    });
+    ctx.onHalt(() => presentation.setGlobalSegmentation(null, 'halt'));
+    return presentation;
+  });
+}
