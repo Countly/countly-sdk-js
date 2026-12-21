@@ -847,7 +847,14 @@ export function createClient(userConfig) {
     },
   };
   client.onFlushPendingUserData = registerPendingUserDataFlusher;
+  /**
+   * Keep what the page holds when it is left: the pending user profile
+   * changes are saved into the request queue first (guide § User Profiles:
+   * save when the page is left, also while no session is tracked), then the
+   * queues and the health check counters are stored.
+   */
   client._persistQueuesNow = () => {
+    flushPendingUserData();
     Promise.resolve(requestQueue.leave()).catch(() => { /* best-effort */ });
     eventQueue.pausePersist();
     healthCheck.save();
