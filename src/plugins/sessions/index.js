@@ -23,10 +23,9 @@ const monotonicNow = () => (typeof performance !== 'undefined' && performance &&
  *   - automatic (config `manualSessionControl: false`, which the browser
  *     entry sets; legacy `track_sessions` through `_startAutomatic`): the
  *     session begins once the client is ready, updates on the timer, and page
- *     activity (mouse, keyboard, scroll, click) is tracked. The app's begin()
- *     and update() are ignored with a warning; end() still ends the session,
- *     for example on logout. A device ID change without merge begins a
- *     session for the new ID.
+ *     activity (mouse, keyboard, scroll, click) is tracked. The app's begin(),
+ *     update() and end() are ignored with a warning (w740). A device ID change
+ *     without merge ends the session and begins one for the new ID.
  *   - manual (the core client's default): begin(), update() and end() are the
  *     app's calls. A call in the wrong state is ignored with a warning.
  *   - The server setting `ast` overrides the mode, at init and while the page
@@ -511,14 +510,19 @@ export function sessions(opts = {}) {
           updateInternal(explicitSec);
         },
         /**
-         * End the running session with end_session, also during automatic
-         * session tracking (for example on logout), and clear the session
-         * cookie. `duration` replaces the measured seconds. Ignored with a
-         * warning while no session is running.
+         * End the running session with end_session and clear the session
+         * cookie (manual mode). `duration` replaces the measured seconds.
+         * Ignored with a warning during automatic session tracking and while
+         * no session is running.
          * @param {number} [duration]
          */
         end(duration) {
           usage('end');
+          if (automatic()) {
+            ctx.logger.warn('endSession, automatic session tracking is on; the call is ignored');
+            code('w740');
+            return;
+          }
           if (!started) {
             pendingBegin = false;
             ctx.logger.warn('endSession, no session is running; the call is ignored');
