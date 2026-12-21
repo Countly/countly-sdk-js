@@ -93,10 +93,16 @@ const CONFIG_FIELD_MAP = {
   ignore_bots: 'botDetection',               // value-compatible; buildClient consumes it (src/legacy/index.js)
   ignore_visitor: 'initialOptOut',           // legacy soft opt-out flag; opt_in() lifts it
   disable_location: 'disableLocation',
-  // Legacy location keys → the `location` config object in translateConfig (no GPS).
+  // Legacy location keys → the `location` config object in translateConfig (location is the GPS text).
   country_code: undefined,
   city: undefined,
   ip_address: undefined,
+  location: undefined,
+  request_drop_age_hours: 'maxRequestAgeHours',
+  request_timeout_duration: undefined,       // seconds → requestTimeoutMs (translate loop)
+  user_properties: 'userProperties',
+  max_value_size_picture: undefined,         // → maxPictureSize of the users plugin (translate loop)
+  manual_session_control: undefined,         // false → automatic sessions from init (init)
 };
 
 // Shim-only tick interval: replays Countly.q (the pre-init async buffer the core
@@ -185,6 +191,7 @@ export function wireLegacyShim({ buildClient, userAgent, keepsCalls }) {
     if (legacyCfg && typeof legacyCfg.country_code === 'string' && legacyCfg.country_code.length) loc.country = legacyCfg.country_code;
     if (legacyCfg && typeof legacyCfg.city === 'string' && legacyCfg.city.length) loc.city = legacyCfg.city;
     if (legacyCfg && typeof legacyCfg.ip_address === 'string' && legacyCfg.ip_address.length) loc.ip = legacyCfg.ip_address;
+    if (legacyCfg && typeof legacyCfg.location === 'string' && legacyCfg.location.length) loc.gps = legacyCfg.location;
     if (Object.keys(loc).length) {
       const base = (out.location && typeof out.location === 'object') ? out.location : {};
       out.location = { ...base, ...loc };
@@ -195,6 +202,17 @@ export function wireLegacyShim({ buildClient, userAgent, keepsCalls }) {
     if (legacyCfg && legacyCfg.fail_timeout !== undefined) {
       delete out.fail_timeout;
       out.failTimeoutMs = typeof legacyCfg.fail_timeout === 'number' ? legacyCfg.fail_timeout * 1000 : legacyCfg.fail_timeout;
+    }
+    if (legacyCfg && legacyCfg.request_timeout_duration !== undefined) {
+      out.requestTimeoutMs = typeof legacyCfg.request_timeout_duration === 'number' ? legacyCfg.request_timeout_duration * 1000 : legacyCfg.request_timeout_duration;
+    }
+    if (legacyCfg && legacyCfg.max_value_size_picture !== undefined) {
+      const size = legacyCfg.max_value_size_picture;
+      if (Number.isInteger(size) && size >= 1) out.maxPictureSize = size;
+      else {
+        const warning = { message: `initialize, max_value_size_picture must be a whole number of at least 1, using 4096 instead of:[${String(size)}]`, code: 'w121' };
+        out.startupWarnings = (Array.isArray(out.startupWarnings) ? out.startupWarnings : []).concat([warning]);
+      }
     }
     return out;
   };
@@ -380,6 +398,8 @@ export function wireLegacyShim({ buildClient, userAgent, keepsCalls }) {
         defaultInstance = instance;
         client.on?.(BusEvent.DESTROY, stopShimHeartbeat);
       }
+      // as on the web SDK, the automatic session begins before the calls made before init run
+      if (source.manual_session_control === false) instance.track_sessions();
       const onloadCbs = Array.isArray(source.onload)
         ? source.onload.slice()
         : (Array.isArray(Countly.onload) ? Countly.onload.slice() : []);

@@ -104,3 +104,14 @@ void variants;
 const experiment = Countly.remoteConfig.testingGetAllExperimentInfo()?.['exp1'];
 const variantOfUser: string | null | undefined = experiment?.currentVariant;
 void variantOfUser;
+
+Countly.init({
+  app_key: 'APP_KEY',
+  url: 'https://try.count.ly',
+  location: '52.52001,13.40495',
+  user_properties: { name: 'Ada', plan: 'pro' },
+  manual_session_control: false,
+  request_timeout_duration: 10,
+  request_drop_age_hours: 24,
+  max_value_size_picture: 2048,
+});
