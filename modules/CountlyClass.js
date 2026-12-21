@@ -8115,7 +8115,15 @@ class CountlyClass {
             
             if (this.#crashFilterCallback && typeof this.#crashFilterCallback === "function") {
                 this.#log(logLevelEnums.VERBOSE, "recordError, Applying crash filter to:[" + JSON.stringify(obj)+ "]");
-                obj = this.#crashFilterCallback(obj);
+                try {
+                    obj = this.#crashFilterCallback(obj);
+                }
+                catch (filterError) {
+                    // the filter may exist to remove personal data, so a crash it could not handle is not sent
+                    this.#log(logLevelEnums.ERROR, "recordError, The crash filter threw an error, so the crash is dropped:[" + filterError + "]");
+                    return;
+                }
+                obj = makeJsonSafe(obj, "recordError", this.#log);
                 this.#log(logLevelEnums.VERBOSE, "recordError, Filtered crash object:[" + JSON.stringify(obj)+ "]");
             }
             
