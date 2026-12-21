@@ -1,4 +1,4 @@
-export const BusEvent = Object.freeze({
+export const BusEvent = /* @__PURE__ */ Object.freeze({
   FLUSH:             'flush',
   HALT:              'halt',
   RESUME:            'resume',
@@ -65,12 +65,12 @@ export const BusEvent = Object.freeze({
   APP_KEY_CHANGED: 'appKey:changed',
 });
 
-export const ClientEvent = Object.freeze({
+export const ClientEvent = /* @__PURE__ */ Object.freeze({
   REQUEST_SENT:   'request:sent',
   REQUEST_FAILED: 'request:failed',
 });
 
-export const DeviceIdType = Object.freeze({
+export const DeviceIdType = /* @__PURE__ */ Object.freeze({
   DEVELOPER_SUPPLIED: 'developer-supplied',
   SDK_GENERATED:      'sdk-generated',
   TEMPORARY_ID:       'temporary-id',
@@ -82,7 +82,7 @@ export const DeviceIdType = Object.freeze({
 
 // Numeric wire values for the `t` param (legacy DeviceIdTypeInternalEnums;
 // stamped at ENQUEUE time — see request-queue.push).
-export const DEVICE_ID_TYPE_TO_NUMERIC = Object.freeze({
+export const DEVICE_ID_TYPE_TO_NUMERIC = /* @__PURE__ */ Object.freeze({
   'developer-supplied': 0,
   'sdk-generated':      1,
   'temporary-id':       2,
@@ -98,7 +98,7 @@ export const TEMPORARY_ID_VALUE = '[CLY]_temp_id';
  * The internal events of the guide (§ Events, Internal Events). Any other key,
  * "[CLY]_" prefixed or not, is a custom event.
  */
-export const INTERNAL_EVENT_KEYS = Object.freeze([
+export const INTERNAL_EVENT_KEYS = /* @__PURE__ */ Object.freeze([
   '[CLY]_view', '[CLY]_nps', '[CLY]_survey', '[CLY]_star_rating',
   '[CLY]_orientation', '[CLY]_action', '[CLY]_push_action',
   '[CLY]_content_shown', '[CLY]_content_interacted',
@@ -111,7 +111,7 @@ export const INTERNAL_EVENT_KEYS = Object.freeze([
  */
 export const isInternalEventKey = (key) => INTERNAL_EVENT_KEYS.indexOf(key) !== -1;
 
-export const LogLevel = Object.freeze({
+export const LogLevel = /* @__PURE__ */ Object.freeze({
   ERROR:   'error',
   WARN:    'warn',
   INFO:    'info',
@@ -123,7 +123,7 @@ const LEVEL_RANK = { error: 0, warn: 1, info: 2, debug: 3, verbose: 4 };
 export const logLevelAllows = (configured, requested) =>
   LEVEL_RANK[requested] <= LEVEL_RANK[configured];
 
-export const DEFAULT_CONFIG = Object.freeze({
+export const DEFAULT_CONFIG = /* @__PURE__ */ Object.freeze({
   sdkName:            'javascript_native_web',
   sdkVersion:         '__SDK_VERSION__',           // replaced at build time
   // Legacy parity (countly-sdk-js): `app_version` defaults to "0.0" when the
@@ -204,7 +204,7 @@ export const DEFAULT_CONFIG = Object.freeze({
 // keeps the superset): metrics gates the device-metadata side
 // channel, and content/push/accessory-devices gate browser surfaces legacy
 // lacked a dedicated bucket for. Do NOT prune to 14.
-export const CONSENT_FEATURES = Object.freeze([
+export const CONSENT_FEATURES = /* @__PURE__ */ Object.freeze([
   'sessions', 'events', 'views', 'users', 'crashes', 'location',
   'star-rating', 'apm', 'feedback', 'remote-config', 'attribution', 'metrics',
   // Spec-required buckets for browser auto-tracking + push/content surfaces.
@@ -215,7 +215,7 @@ export const CONSENT_FEATURES = Object.freeze([
  * The consent feature names (guide § User Consent, Exposing Available
  * Features for Consent), so that apps don't type them by hand.
  */
-export const ConsentFeature = Object.freeze({
+export const ConsentFeature = /* @__PURE__ */ Object.freeze({
   SESSIONS: 'sessions',
   EVENTS: 'events',
   VIEWS: 'views',
@@ -235,7 +235,7 @@ export const ConsentFeature = Object.freeze({
   PUSH: 'push',
 });
 
-export const SERVER_LIMITS_DEFAULT = Object.freeze({
+export const SERVER_LIMITS_DEFAULT = /* @__PURE__ */ Object.freeze({
   maxKeyLength:             128,
   // Server limits table, "Value size limit" (key `lvs`): default 256 chars.
   maxValueSize:             256,

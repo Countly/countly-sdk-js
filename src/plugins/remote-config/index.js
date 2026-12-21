@@ -42,7 +42,7 @@ const storageKey = (appKey) => `countly:${appKey}:remote-config`;
  * Results a download callback receives.
  * @type {Readonly<{Success: 'Success', NetworkIssue: 'NetworkIssue', Error: 'Error'}>}
  */
-export const RequestResult = Object.freeze({ Success: 'Success', NetworkIssue: 'NetworkIssue', Error: 'Error' });
+export const RequestResult = /* @__PURE__ */ Object.freeze({ Success: 'Success', NetworkIssue: 'NetworkIssue', Error: 'Error' });
 
 // Wire-key names for the metrics plugin's API-keyed snapshot fields. Mirrored
 // from metrics/index.js STANDARD_FIELD_MAP (and sessions/index.js) so the RC

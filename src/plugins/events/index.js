@@ -6,7 +6,7 @@ import { limitKey, limitMap } from '../../core/limits.js';
 // event key is gated by ITS feature bucket; custom keys by 'events'. The
 // internal plugins self-gate their own pushes with the same buckets — this
 // closes the public add_event/track path (consents.cy.js).
-const INTERNAL_KEY_CONSENT = Object.freeze({
+const INTERNAL_KEY_CONSENT = /* @__PURE__ */ Object.freeze({
   '[CLY]_view':        ['views'],
   '[CLY]_nps':         ['feedback'],
   '[CLY]_survey':      ['feedback'],

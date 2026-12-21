@@ -26,7 +26,7 @@ const CONTENT_ID_PATTERN = /^[0-9a-f]{24}$/i;
  * the guide's contract; content pages do not report a completion yet.
  * @type {Readonly<{COMPLETED: 'COMPLETED', CLOSED: 'CLOSED'}>}
  */
-export const ContentStatus = Object.freeze({ COMPLETED: 'COMPLETED', CLOSED: 'CLOSED' });
+export const ContentStatus = /* @__PURE__ */ Object.freeze({ COMPLETED: 'COMPLETED', CLOSED: 'CLOSED' });
 
 /**
  * Content-zone plugin (legacy countly-sdk-js port).

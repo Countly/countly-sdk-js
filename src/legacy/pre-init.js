@@ -5,7 +5,7 @@ import { getGlobal } from '../core/global.js';
  * "function" or "object.function". Before init, a call to one of them waits
  * in `Countly.q` and runs at the end of init, in order.
  */
-export const PRE_INIT_QUEUED_FUNCTIONS = Object.freeze([
+export const PRE_INIT_QUEUED_FUNCTIONS = /* @__PURE__ */ Object.freeze([
   'add_event', 'track_event', 'start_event', 'end_event',
   'begin_session', 'end_session', 'session_duration', 'track_sessions',
   'track_pageview', 'track_view', 'track_clicks', 'track_scrolls', 'track_links', 'track_forms',
@@ -45,7 +45,7 @@ export const PRE_INIT_CALL_LIMIT = 1000;
  * The legacy `Countly.*` functions that return a value, as "function" or
  * "object.function", with the value they return before init.
  */
-export const PRE_INIT_VALUES = Object.freeze({
+export const PRE_INIT_VALUES = /* @__PURE__ */ Object.freeze({
   get_device_id: undefined,
   get_device_id_type: undefined,
   get_remote_config: undefined,

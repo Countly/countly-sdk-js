@@ -29,12 +29,12 @@ import { sdkAddListener, sdkRemoveListener } from '../../core/zone-free.js';
 const MAX_STACK_CHARS = 20000;
 
 /** Bits of the "_ob" metric, by CrashData field. */
-const OB_BITS = Object.freeze({
+const OB_BITS = /* @__PURE__ */ Object.freeze({
   description: 64, name: 32, stackTrace: 16, crashSegmentation: 8, breadcrumbs: 4, crashMetrics: 2, fatal: 1,
 });
 
 const isPlainObject = (v) => !!v && typeof v === 'object' && !Array.isArray(v);
-const VALID = Object.freeze({
+const VALID = /* @__PURE__ */ Object.freeze({
   description: (v) => typeof v === 'string',
   name: (v) => typeof v === 'string',
   stackTrace: (v) => typeof v === 'string',

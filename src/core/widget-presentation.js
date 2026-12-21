@@ -3,7 +3,7 @@
  * content and feedback widget events. The global content segmentation never
  * sets them, nor any key that starts with CONTENT_RESERVED_SEGMENTATION_PREFIX.
  */
-export const CONTENT_RESERVED_SEGMENTATION_KEYS = Object.freeze([
+export const CONTENT_RESERVED_SEGMENTATION_KEYS = /* @__PURE__ */ Object.freeze([
   'widget_id', 'platform', 'app_version', 'rating', 'ratingSum', 'comment', 'email', 'contactMe',
   'platform_version_rate', 'shown', 'closed', 'answered', 'answers', 'type', 'summaryUpdated',
   'campaign_id', 'schedule_id', 'content_id', 'journey_id', 'journey_definition_id', 'journey_instance_id',
