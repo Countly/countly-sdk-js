@@ -2,7 +2,7 @@
 import { Guides, guidePageOf, sameGuidePage, pageMatchesScreen } from "../../modules/Guides.js";
 
 // Copied unchanged from the server's contract (countly-server, plugins/in-app-guides/contract/page-rules.json,
-// sdk-answers.json and bridge-messages.json, branch feat/in-app-guides-results at d5b1a8257b). The server runs the same files in its own tests, so the two sides agree. Copy them again when the
+// sdk-answers.json and bridge-messages.json, branch feat/in-app-guides-sdk-feedback at f3fe3230cd). The server runs the same files in its own tests, so the two sides agree. Copy them again when the
 // server changes them.
 var pageRules = require("../fixtures/guides_page_rules.json");
 var sdkAnswers = require("../fixtures/guides_sdk_answers.json");
@@ -346,6 +346,23 @@ describe("In-App Guides: when the SDK asks for the list", () => {
         cy.tick(60 * 60 * 1000);
         cy.window().then((win) => {
             expect(guideRequests(win)).to.have.length(0);
+        });
+    });
+    it("reads the contract's settings answer with guides (settings-guides), sent the way the contract sends it", () => {
+        var sample = sdkAnswers.answers["settings-guides"];
+        open({ settings: switchOn, settingsGuides: sample.body.guides, guides: { guides: [] } });
+        cy.window().should((win) => {
+            expect(win.guidesRun.logs.some((m) => m.indexOf("guides, The guide list has [1] guides") !== -1)).to.equal(true);
+        });
+        cy.window().then((win) => {
+            var sc = win.guidesRun.requests.filter((r) => r.params && r.params.method === "sc")[0];
+            expect(sc.params.gd).to.equal(sample.request.body.gd);
+            expect(sc.url).to.equal("https://your.domain.count.ly" + sample.request.path);
+            expect(guideRequests(win)).to.have.length(0);
+            win.history.pushState({}, "", sample.body.guides[0].trigger.screen);
+        });
+        cy.window().should((win) => {
+            expect(dueLogs(win)).to.deep.equal(["guides, The guide [" + GUIDE_ID + "] is due, trigger [screen]"]);
         });
     });
     it("asks /o/sdk/guides once when the settings answer has no guides key", () => {
