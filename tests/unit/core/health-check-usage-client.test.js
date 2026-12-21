@@ -198,7 +198,7 @@ describe('log codes (guide § Health Checks, log codes)', () => {
 describe('log codes of other features (guide § Health Checks, log codes)', () => {
   it('invalid user properties and location values record w700; invalid session minutes w121', async () => {
     const run = await start({}, users(), location(), sessions({ inactivityMin: -1 }));
-    run.client.users.setProperty('plan', null);
+    run.client.users.setProperty('plan', undefined);
     run.client.users.set({ byear: 'soon' });
     run.client.location.setLocation({ countryCode: 'tr' });
     expect((await counted(run)).lc).toMatchObject({ w700: 3, w121: 1 });
