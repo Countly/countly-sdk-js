@@ -84,6 +84,7 @@
 * Mitigated an issue where an NPS, survey or rating result waited in the event queue for the next batch. Recording one now moves the event queue into a request right away, as a push action already did, so the server can stop offering an answered widget.
 * Mitigated an issue where pending user property changes saved together with a session request or an event went out before the events recorded before them.
 * Mitigated an issue where a limit option below 1, such as `max_key_length: 0`, was used as given. It is now ignored with a warning and the default applies.
+* Mitigated an issue where log gathering had no size limit beyond its 500 lines, so one batch of gathered lines could reach about 2 MB. The gathered lines now hold at most 128 KB: when they reach it, the SDK sends them as a smaller batch, and while it can not send them yet, it drops the oldest lines and counts them.
 * Mitigated an issue where the debug log showed the values of the request headers given at init. It now shows only their names.
 * Mitigated an issue where the event queue had no upper limit while its events were not sent: once it holds 1,000 events, they are moved into a request, also when `max_events` is higher. No event is dropped.
 * Mitigated an issue where a backoff started only when the server's answer took longer than `bom_at` in whole seconds and less than the accepted share of the queue was left. It now starts at `bom_at`, measured in milliseconds, and at the accepted share.
