@@ -78,3 +78,29 @@ void anyConsent;
 Countly.recordRatingWidgetWithID({ widget_id: 'WIDGET_ID', rating: 4, comment: 'Good', email: 'you@example.com', contactMe: true });
 // @ts-expect-error a rating widget report needs the widget ID
 Countly.recordRatingWidgetWithID({ rating: 4 });
+
+Countly.set_consent(['events', 'views'], true);
+// @ts-expect-error the consent value is true or false
+Countly.set_consent('events', 'yes');
+Countly.add_all_consents();
+Countly.remove_all_consents();
+Countly.check_all_consents();
+Countly.set_location('DE', 'Berlin', '52.52,13.40', null);
+Countly.disable_location_tracking();
+Countly.add_custom_network_request_headers({ 'X-Token': 'rotated' });
+Countly.clear_crash_breadcrumbs();
+Countly.remoteConfig.exitABTestsForKeys(['color']);
+const onDownload = (result: 'Success' | 'NetworkIssue' | 'Error', error: string | null, fullValueUpdate: boolean, values: { [key: string]: { value: unknown; isCurrentUsersData: boolean } }) => {
+  void result; void error; void fullValueUpdate; void values;
+};
+Countly.remoteConfig.registerDownloadCallback(onDownload);
+Countly.remoteConfig.removeDownloadCallback(onDownload);
+Countly.remoteConfig.clearAll();
+Countly.remoteConfig.testingDownloadVariantInformation((result, error) => { void result; void error; });
+Countly.remoteConfig.testingDownloadExperimentInformation();
+Countly.remoteConfig.testingEnrollIntoVariant('color', 'blue', (result) => { void result; });
+const variants: string[] | null = Countly.remoteConfig.testingGetVariantsForKey('color');
+void variants;
+const experiment = Countly.remoteConfig.testingGetAllExperimentInfo()?.['exp1'];
+const variantOfUser: string | null | undefined = experiment?.currentVariant;
+void variantOfUser;

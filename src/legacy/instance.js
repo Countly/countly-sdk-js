@@ -19,10 +19,12 @@ export const LEGACY_INSTANCE_METHOD_NAMES = Object.freeze([
   'track_pageview', 'track_view', 'track_clicks', 'track_scrolls', 'track_links', 'track_forms',
   'collect_from_forms', 'collect_from_facebook',
   'user_details', 'uploadUserProfilePicture',
-  'add_log', 'log_error', 'recordError', 'track_errors',
+  'add_log', 'clear_crash_breadcrumbs', 'log_error', 'recordError', 'track_errors',
   'report_conversion', 'recordDirectAttribution', 'report_trace',
   'fetch_remote_config', 'get_remote_config', 'enrollUserToAb',
   'group_features', 'add_consent', 'remove_consent', 'remove_consent_internal', 'check_consent', 'check_any_consent',
+  'set_consent', 'add_all_consents', 'remove_all_consents', 'check_all_consents',
+  'set_location', 'disable_location_tracking', 'add_custom_network_request_headers',
   'enable_offline_mode', 'disable_offline_mode', 'attempt_to_send_stored_requests', 'test_mode_rq',
   'change_server_url', 'change_app_key', 'flush_queues',
   'replace_all_app_keys_in_queue_with_current_app_key', 'remove_different_app_keys_from_queue',
@@ -45,6 +47,78 @@ export const LEGACY_INSTANCE_METHOD_NAMES = Object.freeze([
 export function publicDeviceIdType(type) {
   const n = DEVICE_ID_TYPE_TO_NUMERIC[type];
   return n === undefined ? -1 : n;
+}
+
+/**
+ * The web SDK's `remoteConfig` tools on the modern remote config and A/B
+ * testing plugins: the same names, arguments and callback shapes. The calls
+ * of the modern remote config plugin stay reachable through it.
+ * @param {any} client - the modern client
+ * @param {() => any} logger - gives the client's logger
+ * @returns {Record<string, Function>} the legacy remoteConfig namespace
+ */
+export function createLegacyRemoteConfig(client, logger) {
+  let experiments = {};
+  return Object.assign(Object.create(client.remoteConfig ?? null), {
+    /** @param {string[]} [keys] - the remote config keys of the tests to leave; none for every test */
+    exitABTestsForKeys(keys) { client.abTesting?.exitABTestsForKeys(keys); },
+    /**
+     * @param {Function} callback - called with (requestResult, error, fullValueUpdate, downloadedValues) after every download
+     * @returns {Function|undefined} removes the callback again
+     */
+    registerDownloadCallback(callback) { return client.remoteConfig?.registerDownloadCallback(callback); },
+    /** @param {Function} callback - a callback added with registerDownloadCallback */
+    removeDownloadCallback(callback) { client.remoteConfig?.removeDownloadCallback(callback); },
+    /**
+     * Delete every stored remote config value.
+     * @returns {Promise<void>|undefined} settles once the values are deleted
+     */
+    clearAll() { return client.remoteConfig?.clearAll(); },
+    /** @param {Function} [callback] - called with the result and the error text */
+    testingDownloadVariantInformation(callback) { client.abTesting?.downloadVariantInformation(callback); },
+    /**
+     * Download the information of every running A/B test, which replaces the
+     * stored information before the callback runs.
+     * @param {Function} [callback] - called with the result and the error text
+     */
+    testingDownloadExperimentInformation(callback) {
+      if (!client.abTesting) return;
+      let outcome = ['Error', null];
+      Promise.resolve(client.abTesting.getAllExperimentInfo((result, error) => { outcome = [result, error]; }))
+        .then((found) => {
+          if (outcome[0] === 'Success' && found instanceof Map) {
+            const byId = {};
+            for (const [id, experiment] of found) {
+              byId[id] = {
+                experimentID: id,
+                experimentName: experiment.name,
+                experimentDescription: experiment.description,
+                currentVariant: typeof experiment.currentVariant === 'string' ? experiment.currentVariant : null,
+                variants: experiment.variants && typeof experiment.variants === 'object' ? experiment.variants : {},
+              };
+            }
+            experiments = byId;
+          }
+          if (typeof callback === 'function') callback(outcome[0], outcome[1]);
+        })
+        .catch((error) => logger()?.error?.(`remoteConfig.testingDownloadExperimentInformation, the callback threw:[${error}]`));
+    },
+    /**
+     * @param {string} key - the remote config key of the test
+     * @param {string} variant - the variant name
+     * @param {Function} [callback] - called with the result and the error text
+     */
+    testingEnrollIntoVariant(key, variant, callback) { client.abTesting?.enrollIntoVariant(key, variant, callback); },
+    /** @returns {Record<string, string[]>} the downloaded variant names by key */
+    testingGetAllVariants() { return client.abTesting ? client.abTesting.getAllVariants() : {}; },
+    /**
+     * @param {string} key - the remote config key
+     * @returns {string[]|null} the downloaded variant names of the key, or null
+     */
+    testingGetVariantsForKey(key) { return client.abTesting ? client.abTesting.getVariantsForKey(key) : null; },
+    /** @returns {Record<string, object>} the downloaded experiment information by experiment ID */
+    testingGetAllExperimentInfo() { return JSON.parse(JSON.stringify(experiments)); },
+  });
 }
 
 /**
@@ -291,6 +365,32 @@ export function createLegacyInstance(client, deps = {}) {
       return client.users?.uploadUserProfilePicture?.(imageFile, uploadOpts);
     },
     add_log(msg) { return client.crashes?.addBreadcrumb(msg); },
+    /** Remove the breadcrumbs recorded so far, so that the next error report starts with an empty trail. */
+    clear_crash_breadcrumbs() { client.crashes?.clearCrashBreadcrumbs(); },
+    /**
+     * Replace the location values; a call with a value turns location back
+     * on after disable_location_tracking. Ignored while the server turns
+     * location tracking off.
+     * @param {string|null} [countryCode] - two-letter ISO 3166-1 country code
+     * @param {string|null} [city] - city, given together with its country
+     * @param {string|null} [gpsCoordinates] - "latitude,longitude"
+     * @param {string|null} [ipAddress] - IPv4 or IPv6 address
+     */
+    set_location(countryCode, city, gpsCoordinates, ipAddress) {
+      client.location?.setLocation(countryCode, city, gpsCoordinates, ipAddress);
+    },
+    /**
+     * Turn location off until set_location is called with a value: clear the
+     * values and send a location erase request, unless the server keeps
+     * location tracking on.
+     */
+    disable_location_tracking() { client.location?.disableLocation(); },
+    /**
+     * Add HTTP headers to every request sent from now on, also to the queued
+     * requests. Header values are never logged.
+     * @param {Record<string, string>} headers - header names and their text values
+     */
+    add_custom_network_request_headers(headers) { client.addCustomNetworkRequestHeaders?.(headers); },
     /**
      * @param {Error|any} err
      * @param {boolean} [nonfatal] - truthy marks a handled (non-fatal) error
@@ -383,6 +483,31 @@ export function createLegacyInstance(client, deps = {}) {
       return client.hasConsent(f) ?? false;
     },
     check_any_consent() { return (client.getConsent?.()?.length ?? 0) > 0; },
+    /**
+     * Give the consent of the features or groups with true and remove it
+     * with false, as add_consent and remove_consent do. A consent value that
+     * is not true or false is ignored with a warning.
+     * @param {string|string[]} f
+     * @param {boolean} given
+     */
+    set_consent(f, given) {
+      if (typeof given !== 'boolean') {
+        logger()?.warn?.(`set_consent, the consent value must be true or false; the call is ignored:[${given}]`);
+        logger()?.code?.('w700');
+        return;
+      }
+      if (given) facade.add_consent(f);
+      else facade.remove_consent(f);
+    },
+    /** Give the consent of every feature, as add_consent does. */
+    add_all_consents() {
+      client.giveConsentAll?.();
+      drainQueue();
+    },
+    /** Remove the consent of every feature, as remove_consent does. */
+    remove_all_consents() { client.removeConsentAll?.(); },
+    /** Log whether consent is required and the consent of every feature; it changes nothing. */
+    check_all_consents() { client.checkAllConsent?.(); },
     enable_offline_mode() { return client.enableOfflineMode?.(); },
     disable_offline_mode(id) { return client.disableOfflineMode?.(id); },
     attempt_to_send_stored_requests() {
@@ -416,7 +541,11 @@ export function createLegacyInstance(client, deps = {}) {
       client.changeDeviceID(id, { merge: !!merge });
     },
     set_id(id) {
-      if (id == null || id === '') return;
+      if (id == null || id === '') {
+        logger()?.warn?.('set_id, the device ID must be a non-empty string; the call is ignored');
+        logger()?.code?.('w601');
+        return;
+      }
       facade.change_id(id, client.deviceIdType === 'sdk-generated');
     },
     get_device_id() { return client.deviceId; },
@@ -467,6 +596,10 @@ export function createLegacyInstance(client, deps = {}) {
   };
   Object.assign(facade, methods);
   facade.userData = userData;
+  // the web SDK's remoteConfig tools, in place of the modern remoteConfig the facade would get from the client
+  Object.defineProperty(facade, 'remoteConfig', {
+    value: createLegacyRemoteConfig(client, logger), enumerable: true, configurable: true, writable: true,
+  });
   Object.defineProperty(facade, 'ignore_visitor', {
     enumerable: true, configurable: true,
     get: () => client.isOptedOut === true || client.config?.ignoreVisitor === true,

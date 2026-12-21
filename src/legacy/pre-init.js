@@ -11,10 +11,12 @@ export const PRE_INIT_QUEUED_FUNCTIONS = Object.freeze([
   'track_pageview', 'track_view', 'track_clicks', 'track_scrolls', 'track_links', 'track_forms',
   'collect_from_forms', 'collect_from_facebook',
   'user_details', 'uploadUserProfilePicture',
-  'add_log', 'log_error', 'recordError', 'track_errors',
+  'add_log', 'clear_crash_breadcrumbs', 'log_error', 'recordError', 'track_errors',
   'report_conversion', 'recordDirectAttribution', 'report_trace',
   'fetch_remote_config', 'enrollUserToAb',
   'group_features', 'add_consent', 'remove_consent', 'remove_consent_internal', 'giveConsent', 'removeConsent',
+  'set_consent', 'add_all_consents', 'remove_all_consents', 'check_all_consents',
+  'set_location', 'disable_location_tracking', 'add_custom_network_request_headers',
   'enable_offline_mode', 'disable_offline_mode', 'attempt_to_send_stored_requests', 'test_mode_rq',
   'change_server_url', 'change_app_key', 'flush_queues',
   'replace_all_app_keys_in_queue_with_current_app_key', 'remove_different_app_keys_from_queue',
@@ -28,6 +30,9 @@ export const PRE_INIT_QUEUED_FUNCTIONS = Object.freeze([
   'content.enterContentZone', 'content.refreshContentZone', 'content.exitContentZone', 'content.previewContent',
   'content.setGlobalContentSegmentation', 'content.setTheme',
   'feedback.showNPS', 'feedback.showSurvey', 'feedback.showRating',
+  'remoteConfig.exitABTestsForKeys', 'remoteConfig.registerDownloadCallback', 'remoteConfig.removeDownloadCallback',
+  'remoteConfig.clearAll', 'remoteConfig.testingDownloadVariantInformation',
+  'remoteConfig.testingDownloadExperimentInformation', 'remoteConfig.testingEnrollIntoVariant',
   'userData.set', 'userData.set_once', 'userData.unset', 'userData.increment', 'userData.increment_by',
   'userData.multiply', 'userData.max', 'userData.min', 'userData.push', 'userData.push_unique', 'userData.pull',
   'userData.save',
@@ -36,11 +41,17 @@ export const PRE_INIT_QUEUED_FUNCTIONS = Object.freeze([
 /** The most calls made before init that wait in `Countly.q`, so that a page that never starts the SDK keeps no more. */
 export const PRE_INIT_CALL_LIMIT = 1000;
 
-/** The legacy `Countly.*` functions that return a value, with the value they return before init. */
+/**
+ * The legacy `Countly.*` functions that return a value, as "function" or
+ * "object.function", with the value they return before init.
+ */
 export const PRE_INIT_VALUES = Object.freeze({
   get_device_id: undefined,
   get_device_id_type: undefined,
   get_remote_config: undefined,
+  'remoteConfig.testingGetAllVariants': undefined,
+  'remoteConfig.testingGetVariantsForKey': null,
+  'remoteConfig.testingGetAllExperimentInfo': undefined,
   check_consent: false,
   check_any_consent: false,
   cancel_event: false,
@@ -133,7 +144,15 @@ export function addPreInitFunctions(countly, keepsCalls) {
       countly.q.push(call);
     });
   }
-  for (const name of Object.keys(PRE_INIT_VALUES)) {
-    if (typeof countly[name] !== 'function') countly[name] = markPreInit(() => PRE_INIT_VALUES[name]);
+  for (const path of Object.keys(PRE_INIT_VALUES)) {
+    const parts = path.split('.');
+    const name = parts.pop();
+    const group = parts[0];
+    let owner = countly;
+    if (group) {
+      if (!countly[group] || typeof countly[group] !== 'object') countly[group] = {};
+      owner = countly[group];
+    }
+    if (typeof owner[name] !== 'function') owner[name] = markPreInit(() => PRE_INIT_VALUES[path]);
   }
 }
