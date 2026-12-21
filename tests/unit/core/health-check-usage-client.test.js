@@ -55,9 +55,11 @@ describe('method usage (guide § Health Checks, method usage)', () => {
     await vi.advanceTimersByTimeAsync(61_000);
     run.client.sessions.begin();
     run.client.sessions.update();
+    run.client.sessions.end();
     const { fu, lc } = await counted(run);
-    expect(fu.sessions).toMatchObject({ 'begin:a': 1, 'update:a': 1, begin: 1, update: 1 });
-    expect(lc).toMatchObject({ w740: 2 });
+    expect(fu.sessions).toMatchObject({ 'begin:a': 1, 'update:a': 1, begin: 1, update: 1, end: 1 });
+    expect(fu.sessions['end:a']).toBeUndefined();
+    expect(lc).toMatchObject({ w740: 3 });
   });
 
   it('events count record once per app call, start, end and cancel; not the events the SDK records itself', async () => {
@@ -198,7 +200,7 @@ describe('log codes (guide § Health Checks, log codes)', () => {
 describe('log codes of other features (guide § Health Checks, log codes)', () => {
   it('invalid user properties and location values record w700; invalid session minutes w121', async () => {
     const run = await start({}, users(), location(), sessions({ inactivityMin: -1 }));
-    run.client.users.setProperty('plan', null);
+    run.client.users.setProperty('plan', undefined);
     run.client.users.set({ byear: 'soon' });
     run.client.location.setLocation({ countryCode: 'tr' });
     expect((await counted(run)).lc).toMatchObject({ w700: 3, w121: 1 });

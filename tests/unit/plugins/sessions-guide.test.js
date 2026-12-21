@@ -109,14 +109,15 @@ describe('automatic session tracking (guide § Sessions, Automatic Session Track
     expect(kinds(client)).toEqual(['begin']);
   });
 
-  it('the app\'s begin and update calls are ignored with a warning, an explicit end still ends', async () => {
+  it('the app\'s begin, update and end calls are ignored with a warning, so the automatic session goes on', async () => {
     const logs = [];
     const client = await started(automatic({ logger: (m, l) => logs.push([l, m]), logLevel: 'verbose' }));
     client.sessions.begin();
     client.sessions.update();
     client.sessions.end();
-    expect(warningsOf(logs).filter((m) => /automatic session tracking/.test(m))).toHaveLength(2);
-    expect(kinds(client)).toEqual(['begin', 'end:0']);
+    expect(warningsOf(logs).filter((m) => /automatic session tracking/.test(m))).toHaveLength(3);
+    expect(kinds(client)).toEqual(['begin']);
+    expect(client.sessions.isActive()).toBe(true);
   });
 
   it('manualSessionControl leaves the sessions to the app', async () => {
@@ -178,10 +179,22 @@ describe('legacy session calls', () => {
   it('end_session sends a real end_session while the session cookie is live', async () => {
     const { Countly, client } = legacy();
     await client.ready;
-    Countly.track_sessions();
+    Countly.begin_session();
     await vi.advanceTimersByTimeAsync(3_000);
     Countly.end_session();
     expect(kinds(client)).toEqual(['begin', 'end:3']);
+  });
+
+  it('after track_sessions, end_session is ignored with a warning and the session goes on', async () => {
+    const logs = [];
+    const { Countly, client } = legacy({ debug: true, log_listener: (m, l) => logs.push([l, m]) });
+    await client.ready;
+    Countly.track_sessions();
+    await vi.advanceTimersByTimeAsync(3_000);
+    Countly.end_session();
+    expect(kinds(client)).toEqual(['begin']);
+    expect(client.sessions.isActive()).toBe(true);
+    expect(logs.some(([level, message]) => level === 'warning' && /endSession, automatic session tracking is on/.test(message))).toBe(true);
   });
 
   it('after track_sessions, a device ID change without merge begins a session for the new ID', async () => {

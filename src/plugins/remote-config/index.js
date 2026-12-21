@@ -446,13 +446,13 @@ export function remoteConfig(opts = {}) {
         const nowHas = ctx.consent.has('remote-config');
         const justGranted = nowHas && !hadRcConsent;
         hadRcConsent = nowHas;
-        if (destroyed || !triggersEnabled || !initDone || !justGranted) return;
+        if (destroyed || !shouldAutoFetch(client) || !initDone || !justGranted) return;
         if (client.deviceId === TEMPORARY_ID_VALUE) return;
         fireAutoFetch();
       });
 
       ctx.bus.on(BusEvent.SERVER_URL_CHANGED, () => {
-        if (destroyed || !triggersEnabled || !initDone) return;
+        if (destroyed || !shouldAutoFetch(client) || !initDone) return;
         if (client.deviceId === TEMPORARY_ID_VALUE) return;
         fireAutoFetch();
       });
@@ -467,7 +467,7 @@ export function remoteConfig(opts = {}) {
       ctx.bus.on(BusEvent.AB_VARIANT_ENROLLED, () => {
         if (destroyed) return;
         releaseValues();
-        if (!triggersEnabled || client.deviceId === TEMPORARY_ID_VALUE) return;
+        if (!shouldAutoFetch(client) || client.deviceId === TEMPORARY_ID_VALUE) return;
         fireAutoFetch();
       });
 
