@@ -1,0 +1,443 @@
+{
+  "about": "Sample answers of the SDK guide routes, exactly as the server sends them. Each case is one request and its answer. The guide in the samples is a web tour with three Steps (s1 on /pricing, s2 on /checkout, s3 with no page), a page trigger and 'End the tour' when the user leaves a Step's page. Ids are examples. Every request also needs app_key and device_id; sdk_name and sdk_version let the server leave out guides the SDK cannot show. Source: plugins/in-app-guides/api/v2/sdk-routes.ts and sdk.service.ts. The server's plugin test (plugins/in-app-guides/tests.js) makes these requests and fails when an answer differs.",
+  "ids": {
+    "guide": "6763a1f0c0ffee0000000001",
+    "content": "6763a1f0c0ffee00000000c1",
+    "unknownGuide": "6763a1f0c0ffee0000000404"
+  },
+  "answers": {
+    "list-switch-off": {
+      "about": "The app's Guides switch (SDK Manager) is off: no guides.",
+      "request": {
+        "method": "GET",
+        "path": "/o/sdk/guides",
+        "query": {
+          "app_key": "YOUR_APP_KEY",
+          "device_id": "device-1",
+          "sdk_name": "javascript_native_web",
+          "sdk_version": "25.4.0"
+        }
+      },
+      "status": 200,
+      "body": {
+        "guides": []
+      }
+    },
+    "claim-switch-off": {
+      "about": "The switch is off: nothing is claimed.",
+      "request": {
+        "method": "GET",
+        "path": "/o/sdk/guides/claim",
+        "query": {
+          "app_key": "YOUR_APP_KEY",
+          "device_id": "device-1",
+          "sdk_name": "javascript_native_web",
+          "sdk_version": "25.4.0",
+          "guide_id": "6763a1f0c0ffee0000000001"
+        }
+      },
+      "status": 200,
+      "body": {
+        "claimed": false
+      }
+    },
+    "progress-switch-off": {
+      "about": "The switch is off: no run.",
+      "request": {
+        "method": "GET",
+        "path": "/o/sdk/guides/progress",
+        "query": {
+          "app_key": "YOUR_APP_KEY",
+          "device_id": "device-1",
+          "sdk_name": "javascript_native_web",
+          "sdk_version": "25.4.0",
+          "guide_id": "6763a1f0c0ffee0000000001",
+          "step": "s1"
+        }
+      },
+      "status": 200,
+      "body": {
+        "status": "none"
+      }
+    },
+    "close-switch-off": {
+      "about": "The switch is off: no run.",
+      "request": {
+        "method": "GET",
+        "path": "/o/sdk/guides/close",
+        "query": {
+          "app_key": "YOUR_APP_KEY",
+          "device_id": "device-1",
+          "sdk_name": "javascript_native_web",
+          "sdk_version": "25.4.0",
+          "guide_id": "6763a1f0c0ffee0000000001",
+          "reason": "closed"
+        }
+      },
+      "status": 200,
+      "body": {
+        "status": "none"
+      }
+    },
+    "list-new": {
+      "about": "A guide this user may start, at its first Step. A Step without a page has no page field.",
+      "request": {
+        "method": "GET",
+        "path": "/o/sdk/guides",
+        "query": {
+          "app_key": "YOUR_APP_KEY",
+          "device_id": "device-1",
+          "sdk_name": "javascript_native_web",
+          "sdk_version": "25.4.0"
+        }
+      },
+      "status": 200,
+      "body": {
+        "guides": [
+          {
+            "id": "6763a1f0c0ffee0000000001",
+            "kind": "tour",
+            "trigger": {
+              "type": "screen",
+              "screen": "/pricing",
+              "match": "is"
+            },
+            "leavePage": "end",
+            "status": "new",
+            "steps": 3,
+            "step": {
+              "index": 0,
+              "id": "s1",
+              "content": {
+                "id": "6763a1f0c0ffee00000000c1"
+              },
+              "page": "/pricing"
+            }
+          }
+        ]
+      }
+    },
+    "claim-claimed": {
+      "about": "The run started: show the first Step.",
+      "request": {
+        "method": "GET",
+        "path": "/o/sdk/guides/claim",
+        "query": {
+          "app_key": "YOUR_APP_KEY",
+          "device_id": "device-1",
+          "sdk_name": "javascript_native_web",
+          "sdk_version": "25.4.0",
+          "guide_id": "6763a1f0c0ffee0000000001"
+        }
+      },
+      "status": 200,
+      "body": {
+        "claimed": true,
+        "step": {
+          "index": 0,
+          "id": "s1",
+          "content": {
+            "id": "6763a1f0c0ffee00000000c1"
+          },
+          "page": "/pricing"
+        }
+      }
+    },
+    "claim-not-claimed": {
+      "about": "Not started: the run is already in progress, another request claimed it first, the guide is not live, or the user may not see it now. Show nothing.",
+      "request": {
+        "method": "GET",
+        "path": "/o/sdk/guides/claim",
+        "query": {
+          "app_key": "YOUR_APP_KEY",
+          "device_id": "device-1",
+          "sdk_name": "javascript_native_web",
+          "sdk_version": "25.4.0",
+          "guide_id": "6763a1f0c0ffee0000000001"
+        }
+      },
+      "status": 200,
+      "body": {
+        "claimed": false
+      }
+    },
+    "progress-next-step": {
+      "about": "Step s1 is done: show the next Step.",
+      "request": {
+        "method": "GET",
+        "path": "/o/sdk/guides/progress",
+        "query": {
+          "app_key": "YOUR_APP_KEY",
+          "device_id": "device-1",
+          "sdk_name": "javascript_native_web",
+          "sdk_version": "25.4.0",
+          "guide_id": "6763a1f0c0ffee0000000001",
+          "step": "s1"
+        }
+      },
+      "status": 200,
+      "body": {
+        "status": "in-progress",
+        "step": {
+          "index": 1,
+          "id": "s2",
+          "content": {
+            "id": "6763a1f0c0ffee00000000c1"
+          },
+          "page": "/checkout"
+        }
+      }
+    },
+    "list-in-progress": {
+      "about": "A run in progress comes back at its next Step, on any device of the user. Runs in progress come first.",
+      "request": {
+        "method": "GET",
+        "path": "/o/sdk/guides",
+        "query": {
+          "app_key": "YOUR_APP_KEY",
+          "device_id": "device-1",
+          "sdk_name": "javascript_native_web",
+          "sdk_version": "25.4.0"
+        }
+      },
+      "status": 200,
+      "body": {
+        "guides": [
+          {
+            "id": "6763a1f0c0ffee0000000001",
+            "kind": "tour",
+            "trigger": {
+              "type": "screen",
+              "screen": "/pricing",
+              "match": "is"
+            },
+            "leavePage": "end",
+            "status": "in-progress",
+            "steps": 3,
+            "step": {
+              "index": 1,
+              "id": "s2",
+              "content": {
+                "id": "6763a1f0c0ffee00000000c1"
+              },
+              "page": "/checkout"
+            }
+          }
+        ]
+      }
+    },
+    "progress-next-step-no-page": {
+      "about": "Step s2 is done; the next Step has no page.",
+      "request": {
+        "method": "GET",
+        "path": "/o/sdk/guides/progress",
+        "query": {
+          "app_key": "YOUR_APP_KEY",
+          "device_id": "device-1",
+          "sdk_name": "javascript_native_web",
+          "sdk_version": "25.4.0",
+          "guide_id": "6763a1f0c0ffee0000000001",
+          "step": "s2"
+        }
+      },
+      "status": 200,
+      "body": {
+        "status": "in-progress",
+        "step": {
+          "index": 2,
+          "id": "s3",
+          "content": {
+            "id": "6763a1f0c0ffee00000000c1"
+          }
+        }
+      }
+    },
+    "progress-completed": {
+      "about": "The last Step is done: the run is completed.",
+      "request": {
+        "method": "GET",
+        "path": "/o/sdk/guides/progress",
+        "query": {
+          "app_key": "YOUR_APP_KEY",
+          "device_id": "device-1",
+          "sdk_name": "javascript_native_web",
+          "sdk_version": "25.4.0",
+          "guide_id": "6763a1f0c0ffee0000000001",
+          "step": "s3"
+        }
+      },
+      "status": 200,
+      "body": {
+        "status": "completed"
+      }
+    },
+    "close-closed": {
+      "about": "The user closed the run. It counts as dismissed.",
+      "request": {
+        "method": "GET",
+        "path": "/o/sdk/guides/close",
+        "query": {
+          "app_key": "YOUR_APP_KEY",
+          "device_id": "device-1",
+          "sdk_name": "javascript_native_web",
+          "sdk_version": "25.4.0",
+          "guide_id": "6763a1f0c0ffee0000000001",
+          "reason": "closed"
+        }
+      },
+      "status": 200,
+      "body": {
+        "status": "closed"
+      }
+    },
+    "close-left-page": {
+      "about": "The user left the Step's page and the guide says End the tour. It does not count as dismissed.",
+      "request": {
+        "method": "GET",
+        "path": "/o/sdk/guides/close",
+        "query": {
+          "app_key": "YOUR_APP_KEY",
+          "device_id": "device-1",
+          "sdk_name": "javascript_native_web",
+          "sdk_version": "25.4.0",
+          "guide_id": "6763a1f0c0ffee0000000001",
+          "reason": "left page"
+        }
+      },
+      "status": 200,
+      "body": {
+        "status": "closed"
+      }
+    },
+    "progress-run-ended": {
+      "about": "A report after the run ended: the run as it is now (closed, completed or none); nothing changes.",
+      "request": {
+        "method": "GET",
+        "path": "/o/sdk/guides/progress",
+        "query": {
+          "app_key": "YOUR_APP_KEY",
+          "device_id": "device-1",
+          "sdk_name": "javascript_native_web",
+          "sdk_version": "25.4.0",
+          "guide_id": "6763a1f0c0ffee0000000001",
+          "step": "s1"
+        }
+      },
+      "status": 200,
+      "body": {
+        "status": "closed"
+      }
+    },
+    "error-unknown-action": {
+      "about": "An action other than claim, progress or close.",
+      "request": {
+        "method": "GET",
+        "path": "/o/sdk/guides/other",
+        "query": {
+          "app_key": "YOUR_APP_KEY",
+          "device_id": "device-1",
+          "sdk_name": "javascript_native_web",
+          "sdk_version": "25.4.0",
+          "guide_id": "6763a1f0c0ffee0000000001"
+        }
+      },
+      "status": 400,
+      "body": {
+        "result": "Invalid method"
+      }
+    },
+    "error-guide-id": {
+      "about": "guide_id is missing or is not a 24-character hex id.",
+      "request": {
+        "method": "GET",
+        "path": "/o/sdk/guides/claim",
+        "query": {
+          "app_key": "YOUR_APP_KEY",
+          "device_id": "device-1",
+          "sdk_name": "javascript_native_web",
+          "sdk_version": "25.4.0",
+          "guide_id": "x"
+        }
+      },
+      "status": 400,
+      "body": {
+        "result": "Missing or invalid parameter \"guide_id\""
+      }
+    },
+    "error-step": {
+      "about": "step is missing, empty or longer than 64 characters.",
+      "request": {
+        "method": "GET",
+        "path": "/o/sdk/guides/progress",
+        "query": {
+          "app_key": "YOUR_APP_KEY",
+          "device_id": "device-1",
+          "sdk_name": "javascript_native_web",
+          "sdk_version": "25.4.0",
+          "guide_id": "6763a1f0c0ffee0000000001"
+        }
+      },
+      "status": 400,
+      "body": {
+        "result": "Missing or invalid parameter \"step\""
+      }
+    },
+    "error-reason": {
+      "about": "reason is not closed or left page.",
+      "request": {
+        "method": "GET",
+        "path": "/o/sdk/guides/close",
+        "query": {
+          "app_key": "YOUR_APP_KEY",
+          "device_id": "device-1",
+          "sdk_name": "javascript_native_web",
+          "sdk_version": "25.4.0",
+          "guide_id": "6763a1f0c0ffee0000000001",
+          "reason": "bored"
+        }
+      },
+      "status": 400,
+      "body": {
+        "result": "Missing or invalid parameter \"reason\""
+      }
+    },
+    "error-progress-not-found": {
+      "about": "The app has no such guide, or the guide has no such Step.",
+      "request": {
+        "method": "GET",
+        "path": "/o/sdk/guides/progress",
+        "query": {
+          "app_key": "YOUR_APP_KEY",
+          "device_id": "device-1",
+          "sdk_name": "javascript_native_web",
+          "sdk_version": "25.4.0",
+          "guide_id": "6763a1f0c0ffee0000000404",
+          "step": "s1"
+        }
+      },
+      "status": 404,
+      "body": {
+        "result": "Guide or Step not found"
+      }
+    },
+    "error-close-not-found": {
+      "about": "The app has no such guide.",
+      "request": {
+        "method": "GET",
+        "path": "/o/sdk/guides/close",
+        "query": {
+          "app_key": "YOUR_APP_KEY",
+          "device_id": "device-1",
+          "sdk_name": "javascript_native_web",
+          "sdk_version": "25.4.0",
+          "guide_id": "6763a1f0c0ffee0000000404",
+          "reason": "closed"
+        }
+      },
+      "status": 404,
+      "body": {
+        "result": "Guide not found"
+      }
+    }
+  }
+}

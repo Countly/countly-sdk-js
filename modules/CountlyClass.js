@@ -55,6 +55,7 @@ import {
     parseUrlParts
 } from "./Utils.js";
 import { isBrowser, Countly } from "./Platform.js";
+import { Guides } from "./Guides.js";
 
 class CountlyClass {
     #consentTimer;
@@ -184,6 +185,9 @@ class CountlyClass {
     #abVariants = {};
     #abExperiments = {};
     #SCEnableContent;
+    #SCEnableGuides;
+    #guides;
+    #guidesReady;
     #SCEnableConsentRequired;
     #SCEnableRefreshContentZone;
     #SCLimitKeyLength;
@@ -371,6 +375,9 @@ class CountlyClass {
         this.#SCTrackingEvents = true;
         this.#SCTrackingLocation = true;
         this.#SCEnableContent = false;
+        this.#SCEnableGuides = false;
+        this.#guidesReady = false;
+        this.#guides = this.#createGuides();
         this.#SCEnableRefreshContentZone = true;    
         this.#SCEnableConsentRequired = getConfig("require_consent", ob, false);
         this.#initialConsents = getConfig("consents", ob, []);
@@ -513,6 +520,8 @@ class CountlyClass {
         this.#autoSessionReady = true;
         this.#syncAutomaticSessions();
         this.#startAutomaticViewTracking();
+        this.#guidesReady = true;
+        this.#syncGuides();
         this.#log(logLevelEnums.INFO, "initialize, Countly initialized");
     };
 
@@ -1261,6 +1270,11 @@ class CountlyClass {
         // "ecz" decides only the content zone entry at init, on the first answer of a first start, or when offline mode ends
         if (this.#hasBooleanSetting(cache, "ecz")) {
             this.#SCEnableContent = cache.ecz;
+        }
+        // the Guides switch of SDK Manager: off by default, and while it is off the SDK asks for no guides
+        if (this.#hasBooleanSetting(cache, "eg")) {
+            this.#SCEnableGuides = cache.eg;
+            this.#syncGuides();
         }
         if (this.#hasBooleanSetting(cache, "cr")) {
             this.#SCEnableConsentRequired = cache.cr;
@@ -2627,6 +2641,9 @@ class CountlyClass {
         this.#log(logLevelEnums.WARNING, "halt, Resetting Countly");
         this.#halted = true;
         this.#stopAutomaticViewTracking();
+        this.#guides.stop("halt");
+        this.#SCEnableGuides = false;
+        this.#guidesReady = false;
         this.#detachAutomaticSessions();
         this.#autoSessionTracking = false;
         this.#autoSessionReady = false;
@@ -3008,8 +3025,11 @@ class CountlyClass {
                             this.#trackPageview.apply(this, this.#lastParams.track_pageview);
                             this.#lastParams.track_pageview = null;
                         }
-                        else if (feature === featureEnums.CONTENT && this.#contentZoneWanted) {
-                            this.#enterContentZoneInternal();
+                        else if (feature === featureEnums.CONTENT) {
+                            if (this.#contentZoneWanted) {
+                                this.#enterContentZoneInternal();
+                            }
+                            this.#syncGuides();
                         }
                         else if (feature === featureEnums.PUSH) {
                             if (this.#isPushConfigured()) {
@@ -3227,6 +3247,7 @@ class CountlyClass {
                 if (wasOptedIn && feature === featureEnums.CONTENT) {
                     this.#exitContentZoneInternal();
                     this.#closeContentFrame();
+                    this.#syncGuides();
                 }
                 // leaving the browser subscribed after push consent is withdrawn would keep the
                 // server able to reach this user, so drop the subscription and blacklist the token
@@ -3367,6 +3388,8 @@ class CountlyClass {
             this.#enterContentZoneInternal();
             this.#initContentSent = true;
         }
+        // the guides could not be asked for while the device ID was temporary
+        this.#guides.userChanged();
     };
 
     /**
@@ -3634,6 +3657,10 @@ class CountlyClass {
             this.#trackAutomaticView();
         }
         this.#handlePushOnDeviceIdChange(merge, oldId);
+        if (!merge) {
+            // the guide list belongs to the previous user
+            this.#guides.userChanged();
+        }
         // the behavior settings and remote config can differ for the new ID. A fetch creates the user of an ID the server has not seen,
         // so after a merge they wait for the merge request to be sent, or the server would merge two users instead of renaming one
         if (mergeQueued) {
@@ -3749,7 +3776,12 @@ class CountlyClass {
         }
         // if consent is given adds event to the queue
         if (respectiveConsent) {
+            var guideEventKey = event.key;
             this.#add_cly_events(event);
+            // a custom event the site records can start a guide; the SDK's own "[CLY]_" events never do
+            if (typeof guideEventKey === "string" && guideEventKey.indexOf("[CLY]_") !== 0) {
+                this.#guides.eventRecorded(guideEventKey);
+            }
         }
     };
 
@@ -8268,6 +8300,132 @@ class CountlyClass {
         setTheme: (theme) => {
             this.#setContentTheme(theme, "content.setTheme");
         },
+        /**
+         * Starts an In-App Guide whose trigger is "manual", by its ID, when the user may see it. Needs the Guides switch
+         * of the server's SDK behavior settings and the content consent. Called before the guide list arrives, it waits
+         * for the list
+         * @param {String} guideId - the guide's ID
+         */
+        startGuide: (guideId) => {
+            if (typeof guideId !== "string" || !guideId) {
+                this.#log(logLevelEnums.WARNING, "content.startGuide, The guide ID must be a non-empty string, ignoring the call:[" + guideId + "]");
+                this.#HealthCheck.recordLogCode("w700");
+                return;
+            }
+            this.#guides.startManual(guideId);
+        },
+    };
+
+    /**
+     * The guides of this instance, with what they need from the SDK
+     * @returns {Guides} the guides
+     */
+    #createGuides = () => new Guides({
+        log: (level, message) => this.#log(level, message),
+        fetchList: (callback) => this.#fetchGuideList(callback),
+        currentUrl: () => window.location.href,
+        showGuide: (guide, how) => this.#showGuide(guide, how),
+        pageChanged: (fromPage, toPage, activeGuideId) => this.#guidePageChanged(fromPage, toPage, activeGuideId),
+    });
+
+    /**
+     * Starts or stops the guides as the Guides switch, the content consent and the visitor allow. They start only in
+     * a page, after init
+     */
+    #syncGuides = () => {
+        if (!this.#guidesReady) {
+            return;
+        }
+        var why = null;
+        if (!isBrowser) {
+            why = "not in a page";
+        }
+        else if (this.#SCEnableGuides !== true) {
+            why = "the Guides switch of the behavior settings is off";
+        }
+        else if (!this.check_consent(featureEnums.CONTENT)) {
+            why = "the content consent is not given";
+        }
+        else if (this.ignore_visitor) {
+            why = "this visitor is not tracked";
+        }
+        if (why === null) {
+            this.#guides.start();
+        }
+        else {
+            this.#guides.stop(why);
+        }
+    };
+
+    /**
+     * Asks the server for the guides this user may see. The server does not match pages or triggers: the SDK does
+     * @param {Function} callback - gets an error flag and the guides
+     */
+    #fetchGuideList = (callback) => {
+        if (this.#serverCallsOmitted()) {
+            this.#log(logLevelEnums.DEBUG, "guides, The device ID is temporary or the SDK is in offline mode, no guide list until it ends");
+            callback(true, []);
+            return;
+        }
+        var params = {
+            app_key: this.app_key,
+            device_id: this.device_id,
+            sdk_name: this.#sdkName,
+            sdk_version: this.#sdkVersion,
+            t: this.#deviceIdType,
+            timestamp: getMsTimestamp(),
+        };
+        var sentDeviceId = this.device_id;
+        this.#makeNetworkRequest("guides,", this.url + this.#readPath + "/guides", params, (err, sentParams, responseText) => {
+            if (err) {
+                callback(true, []);
+                return;
+            }
+            if (sentDeviceId !== this.device_id) {
+                this.#log(logLevelEnums.DEBUG, "guides, Ignoring the guide list of a previous device ID");
+                callback(true, []);
+                return;
+            }
+            var answer;
+            try {
+                answer = JSON.parse(responseText);
+            }
+            catch (ex) {
+                this.#log(logLevelEnums.DEBUG, "guides, The guide list answer could not be parsed: " + ex);
+                answer = null;
+            }
+            if (!answer || !Array.isArray(answer.guides)) {
+                this.#log(logLevelEnums.WARNING, "guides, The guide list answer has no list of guides, ignoring it:[" + responseText + "]");
+                callback(true, []);
+                return;
+            }
+            callback(false, answer.guides);
+        }, true);
+    };
+
+    /**
+     * A guide is due. Claiming a new guide and showing its Step in the content frame come next; until then the SDK
+     * only logs it and takes no guide, so the guides stay free to start
+     * @param {Object} guide - the guide, as the guide list gives it
+     * @param {Object} how - { trigger, resume }: what made it due, and whether it resumes a run in progress
+     * @returns {Boolean} false: the guide was not taken
+     */
+    #showGuide = (guide, how) => {
+        this.#log(logLevelEnums.INFO, "guides, Showing the guide [" + guide.id + "] at Step [" + (guide.step ? guide.step.index : "") + "] (" + (how.resume ? "resume" : "trigger " + how.trigger) + ") is not supported yet");
+        return false;
+    };
+
+    /**
+     * The visitor moved to another page while the guides run. The leave-page rule of the guide on the screen comes
+     * with showing guides
+     * @param {String} fromPage - the page the visitor left
+     * @param {String} toPage - the page the visitor is on
+     * @param {String|null} activeGuideId - the guide on the screen, or null
+     */
+    #guidePageChanged = (fromPage, toPage, activeGuideId) => {
+        if (activeGuideId) {
+            this.#log(logLevelEnums.DEBUG, "guides, The visitor left [" + fromPage + "] for [" + toPage + "] during the guide [" + activeGuideId + "]");
+        }
     };
 
     remoteConfig = {

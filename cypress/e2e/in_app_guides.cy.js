@@ -1,0 +1,459 @@
+/* eslint-disable require-jsdoc */
+import { Guides, guidePageOf, sameGuidePage, pageMatchesScreen, GUIDE_LIST_MINUTES } from "../../modules/Guides.js";
+
+// Copied unchanged from the server's contract (countly-server, plugins/in-app-guides/contract/page-rules.json and
+// sdk-answers.json). The server runs the same files in its own tests, so the two sides agree. Copy them again when the
+// server changes them.
+var pageRules = require("../fixtures/guides_page_rules.json");
+var sdkAnswers = require("../fixtures/guides_sdk_answers.json");
+
+const fixture = "./cypress/fixtures/in_app_guides.html";
+const GUIDE_ID = sdkAnswers.ids.guide;
+const PAGE_EVENTS = ["popstate", "hashchange", "cly_locationchange"];
+
+// a guide of the list answer, with the trigger and status a test needs, in the shape of the contract's "list-new" sample
+function guide(id, trigger, extra) {
+    var base = JSON.parse(JSON.stringify(sdkAnswers.answers["list-new"].body.guides[0]));
+    base.id = id;
+    base.trigger = trigger;
+    return Object.assign(base, extra || {});
+}
+
+// opens the test page with what the server answers; records the listeners the page adds
+function open(test, path) {
+    return cy.visit(fixture + (path || ""), {
+        onBeforeLoad(win) {
+            win.guidesTest = test;
+            win.addedListeners = [];
+            var rawPushState = win.history.pushState;
+            win.rawPushState = (path) => rawPushState.call(win.history, {}, "", path);
+            var add = win.addEventListener;
+            win.addEventListener = function (type) {
+                win.addedListeners.push(type);
+                return add.apply(this, arguments);
+            };
+        }
+    });
+}
+
+function guideRequests(win) {
+    return win.guidesRun.requests.filter((r) => r.url.indexOf("/o/sdk/guides") !== -1);
+}
+
+// the log lines of guides that became due, without the "[Countly] " prefix
+function dueLogs(win) {
+    return win.guidesRun.logs.filter((m) => m.indexOf("guides, The guide [") !== -1 && m.indexOf("] is due") !== -1).map((m) => m.slice(m.indexOf("guides, ")));
+}
+
+function waitForList(count) {
+    return cy.window().should((win) => {
+        expect(guideRequests(win).length).to.be.at.least(count || 1);
+        expect(win.guidesRun.logs.some((m) => m.indexOf("guides, The guide list has") !== -1)).to.equal(true);
+    });
+}
+
+const switchOn = { c: { eg: true } };
+
+describe("In-App Guides: the page rule", () => {
+    it("gives the page the server gives for every URL of the contract", () => {
+        expect(pageRules.pageOf.length).to.equal(41);
+        pageRules.pageOf.forEach((c) => {
+            expect(guidePageOf(c.url), JSON.stringify(c.url) + ": " + c.why).to.equal(c.page);
+        });
+    });
+    it("tells the same page apart as the server does, both ways, for every pair of the contract", () => {
+        expect(pageRules.samePage.length).to.equal(15);
+        pageRules.samePage.forEach((c) => {
+            expect(sameGuidePage(c.a, c.b), c.a + " / " + c.b + ": " + c.why).to.equal(c.same);
+            expect(sameGuidePage(c.b, c.a), c.b + " / " + c.a + ": " + c.why).to.equal(c.same);
+        });
+    });
+    it("matches a screen trigger by is, starts with and contains", () => {
+        var cases = [
+            ["https://x.com/pricing/?a=1", "/Pricing", undefined, true],
+            ["https://x.com/pricing", "/pricing", "is", true],
+            ["https://x.com/pricing/plans", "/pricing", "is", false],
+            ["https://x.com/docs/intro", "/docs", "starts-with", true],
+            ["https://x.com/docs/intro", "/Docs/", "starts-with", true],
+            ["https://x.com/blog/docs", "/docs", "starts-with", false],
+            ["https://x.com/app/#/settings/billing", "#/settings", "starts-with", true],
+            ["https://x.com/app/#/settings/billing", "/app", "starts-with", false],
+            ["https://x.com/shop/checkout?step=2", "checkout", "contains", true],
+            ["https://x.com/shop/cart?next=checkout", "checkout", "contains", false],
+            ["https://x.com/app/#/users/42", "users", "contains", true],
+            ["https://x.com/pricing", "", "is", false],
+            ["https://x.com/pricing", "/pricing", "unknown", false],
+        ];
+        cases.forEach((c) => {
+            expect(pageMatchesScreen(c[0], c[1], c[2]), c.join(" | ")).to.equal(c[3]);
+        });
+    });
+});
+
+describe("In-App Guides: the Guides switch", () => {
+    it("sends no guide request and adds no listener when the behavior settings have no Guides switch", () => {
+        open({ settings: { c: {} }, guides: sdkAnswers.answers["list-new"].body });
+        cy.window().should((win) => {
+            expect(win.guidesRun.requests.some((r) => r.params && r.params.method === "sc")).to.equal(true);
+        });
+        cy.wait(1500);
+        cy.window().then((win) => {
+            expect(guideRequests(win)).to.have.length(0);
+            PAGE_EVENTS.forEach((type) => expect(win.addedListeners, type).not.to.include(type));
+            expect(win.history.__clyWatched).to.equal(undefined);
+            win.history.pushState({}, "", "/pricing");
+            win.Countly.add_event({ key: "signup" });
+            win.Countly.content.startGuide(GUIDE_ID);
+        });
+        cy.wait(500);
+        cy.window().then((win) => {
+            expect(guideRequests(win)).to.have.length(0);
+            expect(dueLogs(win)).to.have.length(0);
+            expect(win.guidesRun.logs.some((m) => m.indexOf("guides, Guides are off, not starting the guide") !== -1)).to.equal(true);
+        });
+    });
+    it("sends no guide request and adds no listener when the Guides switch is off", () => {
+        open({ settings: { c: { eg: false } }, guides: sdkAnswers.answers["list-new"].body, config: { behavior_settings: { c: { eg: false } } } });
+        cy.wait(1500);
+        cy.window().then((win) => {
+            expect(win.guidesRun.requests.some((r) => r.params && r.params.method === "sc")).to.equal(true);
+            expect(guideRequests(win)).to.have.length(0);
+            PAGE_EVENTS.forEach((type) => expect(win.addedListeners, type).not.to.include(type));
+            expect(win.history.__clyWatched).to.equal(undefined);
+        });
+    });
+    it("asks for the guide list when the server's answer turns the switch on, with the app key, device ID and SDK", () => {
+        open({ settings: switchOn, guides: sdkAnswers.answers["list-switch-off"].body });
+        waitForList();
+        cy.window().then((win) => {
+            var params = guideRequests(win)[0].params;
+            expect(guideRequests(win)[0].url).to.equal("https://your.domain.count.ly/o/sdk/guides");
+            expect(params.app_key).to.equal("GUIDES_APP_KEY");
+            expect(params.device_id).to.equal("guides-device-1");
+            expect(params.sdk_name).to.be.a("string").and.not.equal("");
+            expect(params.sdk_version).to.be.a("string").and.not.equal("");
+            PAGE_EVENTS.forEach((type) => expect(win.addedListeners, type).to.include(type));
+        });
+    });
+    it("stops and removes its listeners when a later answer turns the switch off", () => {
+        open({ settings: switchOn, guides: { guides: [guide("g-screen", { type: "screen", screen: "/later" })] } });
+        waitForList();
+        cy.window().then((win) => {
+            // a device ID change makes the SDK ask for the behavior settings again; this time the switch is off
+            win.guidesTest.settings = { c: { eg: false } };
+            win.Countly.change_id("guides-device-2", false);
+        });
+        cy.window().should((win) => {
+            expect(win.guidesRun.logs.some((m) => m.indexOf("guides, Guides are off: the Guides switch of the behavior settings is off") !== -1)).to.equal(true);
+        });
+        cy.window().then((win) => {
+            win.history.pushState({}, "", "/later");
+            win.location.hash = "#/later";
+        });
+        cy.wait(300);
+        cy.window().then((win) => {
+            expect(dueLogs(win)).to.have.length(0);
+            expect(win.guidesRun.logs.filter((m) => m.indexOf("guides, The page changed") !== -1)).to.have.length(0);
+        });
+    });
+    it("waits for the content consent when consent is required", () => {
+        open({ settings: switchOn, guides: { guides: [] }, config: { require_consent: true } });
+        cy.wait(1500);
+        cy.window().then((win) => {
+            expect(guideRequests(win)).to.have.length(0);
+            win.Countly.add_consent("content");
+        });
+        waitForList();
+        cy.window().then((win) => {
+            win.Countly.remove_consent("content");
+            expect(win.guidesRun.logs.some((m) => m.indexOf("guides, Guides are off: the content consent is not given") !== -1)).to.equal(true);
+        });
+    });
+    it("ignores a guide list answer that has no list", () => {
+        open({ settings: switchOn, guides: { result: "Error" } });
+        cy.window().should((win) => {
+            expect(win.guidesRun.logs.some((m) => m.indexOf("guides, The guide list answer has no list of guides") !== -1)).to.equal(true);
+        });
+    });
+});
+
+describe("In-App Guides: triggers", () => {
+    it("starts an app start guide with the first list of the page load", () => {
+        open({ settings: switchOn, guides: { guides: [guide("g-start", { type: "app-start" }), guide("g-event", { type: "event", eventKey: "signup" })] } });
+        waitForList();
+        cy.window().should((win) => {
+            expect(dueLogs(win)).to.deep.equal(["guides, The guide [g-start] is due, trigger [app-start]"]);
+        });
+    });
+    it("starts a guide when the site records the custom event of its trigger, and not for other events", () => {
+        open({ settings: switchOn, guides: { guides: [guide("g-event", { type: "event", eventKey: "signup" })] } });
+        waitForList();
+        cy.window().then((win) => {
+            win.Countly.add_event({ key: "Signup" });
+            win.Countly.add_event({ key: "[CLY]_signup" });
+            expect(dueLogs(win)).to.have.length(0);
+            win.Countly.add_event({ key: "signup", count: 1 });
+            expect(dueLogs(win)).to.deep.equal(["guides, The guide [g-event] is due, trigger [event]"]);
+        });
+    });
+    it("starts a guide with a manual trigger from content.startGuide, also when called before the list arrives", () => {
+        var list = { guides: [guide("g-manual", { type: "manual" }), guide("g-start-later", { type: "manual" }), guide("g-screen", { type: "screen", screen: "/nowhere" })] };
+        open({ settings: switchOn, guides: list, config: { behavior_settings: switchOn } });
+        cy.window().then((win) => {
+            // init has run, the list answer has not been read yet
+            win.Countly.content.startGuide("g-start-later");
+        });
+        waitForList();
+        cy.window().then((win) => {
+            expect(dueLogs(win)).to.deep.equal(["guides, The guide [g-start-later] is due, trigger [manual]"]);
+            win.Countly.content.startGuide("g-screen");
+            win.Countly.content.startGuide("unknown");
+            win.Countly.content.startGuide("");
+            expect(dueLogs(win)).to.have.length(1);
+            win.Countly.content.startGuide("g-manual");
+            expect(dueLogs(win)).to.have.length(2);
+            expect(dueLogs(win)[1]).to.equal("guides, The guide [g-manual] is due, trigger [manual]");
+        });
+    });
+    it("resumes a guide in progress at its Step when the visitor is on the Step's page, without its trigger", () => {
+        open({ settings: switchOn, guides: sdkAnswers.answers["list-in-progress"].body });
+        waitForList();
+        cy.window().then((win) => {
+            expect(dueLogs(win)).to.have.length(0);
+            win.history.pushState({}, "", "/Checkout/?from=cart");
+        });
+        cy.window().should((win) => {
+            expect(dueLogs(win)).to.deep.equal(["guides, The guide [" + GUIDE_ID + "] is due, resuming at Step [1]"]);
+        });
+    });
+    it("starts the contract's new guide on its trigger page, and only once per page load", () => {
+        open({ settings: switchOn, guides: sdkAnswers.answers["list-new"].body });
+        waitForList();
+        cy.window().then((win) => {
+            win.history.pushState({}, "", "/pricing");
+        });
+        cy.window().should((win) => {
+            expect(dueLogs(win)).to.deep.equal(["guides, The guide [" + GUIDE_ID + "] is due, trigger [screen]"]);
+        });
+        cy.window().then((win) => {
+            win.history.pushState({}, "", "/checkout");
+            win.history.pushState({}, "", "/pricing");
+        });
+        cy.wait(200);
+        cy.window().then((win) => {
+            expect(dueLogs(win)).to.have.length(1);
+        });
+    });
+});
+
+describe("In-App Guides: page changes in a single-page app", () => {
+    it("checks the screen triggers on pushState, replaceState, back, forward and hash routes", () => {
+        var list = {
+            guides: [
+                guide("g-pricing", { type: "screen", screen: "/pricing" }),
+                guide("g-docs", { type: "screen", screen: "/docs", match: "starts-with" }),
+                guide("g-billing", { type: "screen", screen: "/billing" }),
+                guide("g-settings", { type: "screen", screen: "#/settings" }),
+                guide("g-users", { type: "screen", screen: "users", match: "contains" }),
+                guide("g-back", { type: "screen", screen: "/start" }),
+            ]
+        };
+        open({ settings: switchOn, guides: list });
+        waitForList();
+        var expectDue = (ids) => cy.window().should((win) => {
+            expect(dueLogs(win).map((m) => m.split("[")[1].split("]")[0])).to.deep.equal(ids);
+        });
+        cy.window().then((win) => {
+            win.history.pushState({}, "", "/start");
+        });
+        expectDue(["g-back"]);
+        cy.window().then((win) => win.history.pushState({}, "", "/pricing?plan=pro"));
+        expectDue(["g-back", "g-pricing"]);
+        cy.window().then((win) => win.history.pushState({}, "", "/docs/intro"));
+        expectDue(["g-back", "g-pricing", "g-docs"]);
+        cy.window().then((win) => win.history.replaceState({}, "", "/billing/"));
+        expectDue(["g-back", "g-pricing", "g-docs", "g-billing"]);
+        cy.window().then((win) => {
+            win.location.hash = "#/settings";
+        });
+        expectDue(["g-back", "g-pricing", "g-docs", "g-billing", "g-settings"]);
+        cy.window().then((win) => {
+            win.location.hash = "#/users/42";
+        });
+        expectDue(["g-back", "g-pricing", "g-docs", "g-billing", "g-settings", "g-users"]);
+    });
+    it("notices the back and forward buttons: a popstate to a page with a trigger starts its guide", () => {
+        var list = { guides: [guide("g-home", { type: "screen", screen: "/home" }), guide("g-away", { type: "screen", screen: "/away" })] };
+        open({ settings: switchOn, guides: list });
+        waitForList();
+        cy.window().then((win) => {
+            // history changes the SDK does not see, so that only the back and forward buttons can tell it of these pages
+            win.rawPushState("/home");
+            win.rawPushState("/away");
+            win.history.back();
+        });
+        cy.window().should((win) => {
+            expect(win.location.pathname).to.equal("/home");
+            expect(dueLogs(win)).to.deep.equal(["guides, The guide [g-home] is due, trigger [screen]"]);
+        });
+        cy.window().then((win) => win.history.forward());
+        cy.window().should((win) => {
+            expect(dueLogs(win)).to.deep.equal(["guides, The guide [g-home] is due, trigger [screen]", "guides, The guide [g-away] is due, trigger [screen]"]);
+        });
+    });
+    it("does not count a new query string or an anchor as another page", () => {
+        open({ settings: switchOn, guides: { guides: [] } }, "?a=1");
+        waitForList();
+        cy.window().then((win) => {
+            win.history.pushState({}, "", win.location.pathname + "?a=2");
+            win.location.hash = "#faq";
+        });
+        cy.wait(300);
+        cy.window().then((win) => {
+            expect(win.guidesRun.logs.filter((m) => m.indexOf("guides, The page changed") !== -1)).to.have.length(0);
+        });
+    });
+});
+
+describe("In-App Guides: when the SDK asks for the list", () => {
+    it("asks again every 30 minutes", () => {
+        cy.clock();
+        open({ settings: switchOn, guides: { guides: [] }, config: { behavior_settings: switchOn, disable_sdk_behavior_settings_updates: true } });
+        cy.tick(1500);
+        cy.window().then((win) => {
+            expect(guideRequests(win)).to.have.length(1);
+        });
+        cy.tick(GUIDE_LIST_MINUTES * 60 * 1000 - 2500);
+        cy.window().then((win) => {
+            expect(guideRequests(win)).to.have.length(1);
+        });
+        cy.tick(1000);
+        cy.window().then((win) => {
+            expect(guideRequests(win)).to.have.length(2);
+        });
+    });
+    it("asks for the new user's list after a device ID change without merge, and not after a merge", () => {
+        open({ settings: switchOn, guides: { guides: [] } });
+        waitForList();
+        cy.window().then((win) => {
+            win.Countly.change_id("guides-device-merged", true);
+        });
+        cy.wait(300);
+        cy.window().then((win) => {
+            expect(guideRequests(win)).to.have.length(1);
+            win.Countly.change_id("guides-device-2", false);
+        });
+        cy.window().should((win) => {
+            var requests = guideRequests(win);
+            expect(requests).to.have.length(2);
+            expect(requests[1].params.device_id).to.equal("guides-device-2");
+        });
+    });
+    it("asks for no list in offline mode, and asks once offline mode ends", () => {
+        open({ settings: switchOn, guides: { guides: [] }, config: { device_id: undefined, offline_mode: true, behavior_settings: switchOn } });
+        cy.wait(1000);
+        cy.window().then((win) => {
+            expect(guideRequests(win)).to.have.length(0);
+            win.Countly.disable_offline_mode("guides-device-online");
+        });
+        cy.window().should((win) => {
+            var requests = guideRequests(win);
+            expect(requests).to.have.length.at.least(1);
+            expect(requests[requests.length - 1].params.device_id).to.equal("guides-device-online");
+        });
+    });
+});
+
+// the guides on their own, with a host whose list answers come when the test says
+function fakeHost(takeGuides) {
+    var host = {
+        fetches: [],
+        shown: [],
+        logs: [],
+        log: (level, message) => host.logs.push(message),
+        fetchList: (callback) => host.fetches.push(callback),
+        currentUrl: () => "https://example.com/pricing",
+        showGuide: (g, how) => {
+            host.shown.push(g.id + (how.resume ? ":resume" : ":" + how.trigger));
+            return takeGuides;
+        },
+        pageChanged: () => {},
+    };
+    return host;
+}
+
+describe("In-App Guides: the guide list and the guide on the screen", () => {
+    it("starts a manual guide asked for before the list arrived, once it arrives", () => {
+        var host = fakeHost(false);
+        var guides = new Guides(host);
+        guides.start();
+        expect(host.fetches).to.have.length(1);
+        guides.startManual("g-manual");
+        expect(host.shown).to.have.length(0);
+        host.fetches[0](false, [guide("g-manual", { type: "manual" })]);
+        expect(host.shown).to.deep.equal(["g-manual:manual"]);
+        guides.stop("test");
+    });
+    it("runs one list request at a time and asks again after it when asked meanwhile", () => {
+        var host = fakeHost(false);
+        var guides = new Guides(host);
+        guides.start();
+        guides.refresh();
+        guides.refresh();
+        expect(host.fetches).to.have.length(1);
+        host.fetches[0](false, []);
+        expect(host.fetches).to.have.length(2);
+        host.fetches[1](true, []);
+        expect(host.fetches).to.have.length(2);
+        guides.stop("test");
+    });
+    it("keeps one guide on the screen at a time, and asks for the list again when it ends", () => {
+        var host = fakeHost(true);
+        var guides = new Guides(host);
+        guides.start();
+        host.fetches[0](false, [guide("g-start", { type: "app-start" }), guide("g-event", { type: "event", eventKey: "buy" })]);
+        expect(host.shown).to.deep.equal(["g-start:app-start"]);
+        guides.eventRecorded("buy");
+        expect(host.shown).to.have.length(1);
+        guides.guideEnded("g-start");
+        expect(host.fetches).to.have.length(2);
+        guides.eventRecorded("buy");
+        expect(host.shown).to.deep.equal(["g-start:app-start", "g-event:event"]);
+        guides.stop("test");
+    });
+    it("resumes a run in progress before it starts a new guide, and never hands the same Step twice in a page load", () => {
+        var host = fakeHost(false);
+        var guides = new Guides(host);
+        guides.start();
+        var inProgress = guide("g-run", { type: "screen", screen: "/elsewhere" }, { status: "in-progress", step: { index: 2, id: "s3", content: { id: "c" }, page: "/Pricing/" } });
+        host.fetches[0](false, [guide("g-start", { type: "app-start" }), inProgress]);
+        // the host takes neither, so the app start guide gets its turn after the run in progress
+        expect(host.shown).to.deep.equal(["g-run:resume", "g-start:app-start"]);
+        guides.refresh();
+        host.fetches[1](false, [guide("g-start", { type: "app-start" }), inProgress]);
+        expect(host.shown).to.deep.equal(["g-run:resume", "g-start:app-start"]);
+        guides.stop("test");
+    });
+    it("ignores a list answer that comes after it stopped, and the guides of the previous user after a device ID change", () => {
+        var host = fakeHost(false);
+        var guides = new Guides(host);
+        guides.start();
+        guides.userChanged();
+        expect(host.fetches).to.have.length(2);
+        host.fetches[0](false, [guide("g-old", { type: "manual" })]);
+        guides.startManual("g-old");
+        expect(host.shown).to.have.length(0);
+        guides.stop("test");
+        host.fetches[1](false, [guide("g-start", { type: "app-start" })]);
+        expect(host.shown).to.have.length(0);
+        expect(guides.isRunning()).to.equal(false);
+    });
+    it("skips list entries it can not read", () => {
+        var host = fakeHost(false);
+        var guides = new Guides(host);
+        guides.start();
+        host.fetches[0](false, [null, { id: 5 }, { id: "no-trigger", status: "new" }, guide("g-ok", { type: "app-start" })]);
+        expect(host.shown).to.deep.equal(["g-ok:app-start"]);
+        guides.stop("test");
+    });
+});
