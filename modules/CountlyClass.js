@@ -8735,10 +8735,8 @@ class CountlyClass {
             // always https in the future
             // response.html = response.html.replace(/http:\/\//g, "https://");
             iframe.src = contentUrl;
-            iframe.style.position = "absolute";
-            if (contentUrl.indexOf("feedback/survey") != -1) { // for surveys to scroll with the page (nps is not in journeys yet)
-                iframe.style.position = "fixed";
-            }
+            // the server places the content on the screen, so it stays there when the page is scrolled
+            iframe.style.position = "fixed";
             var dimensionToUse = response.geo.p;
             const resInfo = this.#getResolution(true);
             if (resInfo.width >= resInfo.height) {

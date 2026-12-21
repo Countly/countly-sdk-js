@@ -50,6 +50,7 @@
 * Mitigated an issue where health check counters restarted even when it was not delivered, and what was counted while it was on its way was lost when it was.
 * Mitigated an issue where a journey trigger event (`jte`) recorded while another request was on its way did not ask for content until the content zone timer, when the regular sending delivered the event first.
 * Mitigated an issue where content was shown while its page was still loading, and a page that never loaded stayed on the site and stopped further content. Content now appears once its page has loaded, and it is closed when its page has not loaded within 60 seconds.
+* Mitigated an issue where content was placed from the top of the page instead of the screen, so a visitor who had scrolled down could get it above the visible part of the page and never see it. Content now stays where the server places it on the screen while the page is scrolled, as surveys from journeys already did.
 * Mitigated an issue where, after `halt`, recording an event listed in the journey trigger events (`jte`) threw an error until the SDK was initialized again.
 * Mitigated an issue where two copies of the SDK on one page that share one Countly, as the script tag and a bundle do, handled each storage change from another tab twice.
 * Mitigated an issue where the heatmap overlay did not open when the dashboard passed its data in the page address (`#cly:`).
