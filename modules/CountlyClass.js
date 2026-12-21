@@ -6990,6 +6990,7 @@ class CountlyClass {
         this.#forgetPushMerges();
         this.#syncPushWorkerConfig();
         this.#unsubscribePushOnOptOut();
+        this.#syncGuides();
     };
 
     /**
@@ -7020,6 +7021,7 @@ class CountlyClass {
         if (!this.ignore_visitor && !this.#hasPulse) {
             this.#heartBeat();
         }
+        this.#syncGuides();
     };
 
     /**
@@ -8362,6 +8364,11 @@ class CountlyClass {
      * @param {Function} callback - gets an error flag and the guides
      */
     #fetchGuideList = (callback) => {
+        if (this.ignore_visitor || !this.check_consent(featureEnums.CONTENT)) {
+            this.#log(logLevelEnums.DEBUG, "guides, This visitor is not tracked or the content consent is not given, no guide list");
+            callback(true, []);
+            return;
+        }
         if (this.#serverCallsOmitted()) {
             this.#log(logLevelEnums.DEBUG, "guides, The device ID is temporary or the SDK is in offline mode, no guide list until it ends");
             callback(true, []);

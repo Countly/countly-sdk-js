@@ -169,6 +169,16 @@ describe("In-App Guides: the Guides switch", () => {
             expect(win.guidesRun.logs.some((m) => m.indexOf("guides, Guides are off: the content consent is not given") !== -1)).to.equal(true);
         });
     });
+    it("stops when the visitor opts out, and starts again when they opt in", () => {
+        open({ settings: switchOn, guides: { guides: [] } });
+        waitForList();
+        cy.window().then((win) => {
+            win.Countly.opt_out();
+            expect(win.guidesRun.logs.some((m) => m.indexOf("guides, Guides are off: this visitor is not tracked") !== -1)).to.equal(true);
+            win.Countly.opt_in();
+        });
+        waitForList(2);
+    });
     it("ignores a guide list answer that has no list", () => {
         open({ settings: switchOn, guides: { result: "Error" } });
         cy.window().should((win) => {
