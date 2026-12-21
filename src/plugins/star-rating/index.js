@@ -30,6 +30,7 @@ import { loadCSS } from '../feedback/dom.js';
 import { userAgentDeviceDetection } from '../../adapters/browser/user-agent.js';
 import { limitValue } from '../../core/limits.js';
 import { sdkAddListener } from '../../core/zone-free.js';
+import { sharedWidgetPresentation } from '../../core/widget-presentation.js';
 
 const RATING_PROPS = ['rating', 'comment', 'contactMe', 'email', 'platform', 'app_version'];
 
@@ -43,6 +44,7 @@ export function starRating(opts = {}) {
     consentFeatures: ['star-rating'],
     requires: ['feedback'],
     install(client, ctx) {
+      const presentation = sharedWidgetPresentation(ctx);
       const cfg = client.config;
 
       const requestCtx = {
@@ -137,7 +139,7 @@ export function starRating(opts = {}) {
             ['device_id', client.deviceId],
             ['sdk_version', cfg.sdkVersion],
           ].map(([k, v]) => `${k}=${encodeURIComponent(String(v))}`).join('&');
-          iframe.src = ctx.presentation.withTheme(`${client.config.url}/feedback?${query}`);
+          iframe.src = presentation.withTheme(`${client.config.url}/feedback?${query}`);
           document.body.appendChild(wrapper);
           wrapper.appendChild(closeIcon);
           wrapper.appendChild(iframe);
@@ -243,7 +245,7 @@ export function starRating(opts = {}) {
           if (cfg.appVersion !== undefined && segmentation.app_version === undefined) {
             segmentation.app_version = cfg.appVersion;
           }
-          const event = { key: '[CLY]_star_rating', count: 1, segmentation: ctx.presentation.withGlobalSegmentation(segmentation) };
+          const event = { key: '[CLY]_star_rating', count: 1, segmentation: presentation.withGlobalSegmentation(segmentation) };
           ctx.events.push(ctx.request.formatEvent(event, requestCtx));
         },
 

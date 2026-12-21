@@ -99,6 +99,17 @@ describe('the theme content and feedback widgets are shown in', () => {
     expect(widgetUrl().searchParams.get('th')).toBe('l');
   });
 
+  it('set through content is also used for the feedback widgets of the same client', async () => {
+    const client = build({ contentTheme: false });
+    await client.ready;
+    client.feedback.presentWidget({ _id: 'W1', type: 'nps' });
+    expect(widgetUrl().searchParams.get('th')).toBe(null);
+    document.body.innerHTML = '';
+    client.content.setTheme('dark');
+    client.feedback.presentWidget({ _id: 'W1', type: 'nps' });
+    expect(widgetUrl().searchParams.get('th')).toBe('d');
+  });
+
   it('is added to the content page before its fragment, and to the older rating popup', async () => {
     vi.useFakeTimers();
     const transport = contentServer();
@@ -135,6 +146,31 @@ describe('global content segmentation', () => {
     client.content.setGlobalContentSegmentation({ campaign: 'spring' });
     client.feedback.presentWidget({ _id: 'W1', type: 'nps' }, { origin_page: 'pricing' });
     expect(JSON.parse(widgetUrl().searchParams.get('custom')).sg).toEqual({ origin_page: 'pricing', campaign: 'spring' });
+  });
+
+  it('belongs to one client: another client keeps its own theme and global segmentation', async () => {
+    const one = build({ appKey: 'app-one', contentTheme: false });
+    const two = build({ appKey: 'app-two', contentTheme: false, globalContentSegmentation: { campaign: 'autumn' } });
+    await Promise.all([one.ready, two.ready]);
+    one.content.setTheme('dark');
+    one.content.setGlobalContentSegmentation({ campaign: 'spring' });
+    two.feedback.presentWidget({ _id: 'W2', type: 'nps' });
+    const url = widgetUrl();
+    expect(url.searchParams.get('th')).toBe(null);
+    expect(JSON.parse(url.searchParams.get('custom')).sg).toEqual({ campaign: 'autumn' });
+  });
+
+  it('is cleared by halt', async () => {
+    const client = build({ globalContentSegmentation: { campaign: 'spring' } });
+    await client.ready;
+    client.feedback.reportFeedback({ _id: 'N1', type: 'nps' }, {}, { rating: 9 });
+    expect(queuedEvents(client)[0].segmentation.campaign).toBe('spring');
+    client.halt();
+    client.resume();
+    client.feedback.reportFeedback({ _id: 'N2', type: 'nps' }, {}, { rating: 8 });
+    const [nps] = queuedEvents(client);
+    expect(nps.segmentation).toMatchObject({ widget_id: 'N2', rating: 8 });
+    expect(nps.segmentation).not.toHaveProperty('campaign');
   });
 
   it('is added to the events content sends', async () => {

@@ -3,6 +3,7 @@ import { parseUrlParts } from '../../../adapters/shared/url-parts.js';
 import { DEVICE_ID_TYPE_TO_NUMERIC, BusEvent, TEMPORARY_ID_VALUE, isInternalEventKey } from '../../../core/constants.js';
 import { parseQueryString } from '../../../core/payload-encode.js';
 import { sdkSetTimeout, sdkClearTimeout, sdkSetInterval, sdkClearInterval, sdkAddListener, sdkRemoveListener } from '../../../core/zone-free.js';
+import { sharedWidgetPresentation } from '../../../core/widget-presentation.js';
 
 /**
  * Schemes a content link may never open: the guide's list, plus the ones the
@@ -94,6 +95,7 @@ export function content(opts = {}) {
     name: 'content',
     consentFeatures: consentGated ? ['content'] : [],
     install(client, ctx) {
+      const presentation = sharedWidgetPresentation(ctx);
       const cfg = client.config;
       const isBrowser = () => typeof window !== 'undefined' && typeof document !== 'undefined';
       const IFRAME_ID = 'cly-content-iframe';
@@ -262,7 +264,7 @@ export function content(opts = {}) {
             if (providedPath) {
               search += (search ? '&' : '?') + 'provided_url=' + encodeURIComponent(providedPath);
             }
-            contentUrl = ctx.presentation.withTheme(base + search + parts.hash);
+            contentUrl = presentation.withTheme(base + search + parts.hash);
             ctx.logger.debug('displayContent, Content iframe URL:[' + contentUrl + ']');
           }
           const iframe = document.createElement('iframe');
@@ -763,7 +765,7 @@ export function content(opts = {}) {
             for (let i = 0; i < event.length; i++) {
               const contentEvent = event[i];
               if (contentEvent && typeof contentEvent === 'object') {
-                contentEvent.segmentation = ctx.presentation.withGlobalSegmentation(contentEvent.segmentation);
+                contentEvent.segmentation = presentation.withGlobalSegmentation(contentEvent.segmentation);
               }
               client.events?.track(contentEvent, consentGated ? { recordedBySdk: true } : { consentFeature: 'events' });
             }
@@ -955,7 +957,7 @@ export function content(opts = {}) {
          *   null or an empty object clears it
          */
         setGlobalContentSegmentation(segmentation) {
-          ctx.presentation.setGlobalSegmentation(segmentation, 'content.setGlobalContentSegmentation');
+          presentation.setGlobalSegmentation(segmentation, 'content.setGlobalContentSegmentation');
         },
 
         /**
@@ -964,7 +966,7 @@ export function content(opts = {}) {
          *   theme; null follows the page's color scheme or the browser setting
          */
         setTheme(theme) {
-          ctx.presentation.setTheme(theme, 'content.setTheme');
+          presentation.setTheme(theme, 'content.setTheme');
         },
 
         /**
