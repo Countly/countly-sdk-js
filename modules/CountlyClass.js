@@ -789,7 +789,7 @@ class CountlyClass {
         this.#beginSession(undefined, undefined, true);
         this.#start_time();
         // end session on unload
-        this.#listenForAutomaticSessions(window, "beforeunload", () => {
+        var leavePage = () => {
             // process async queue before sending events
             this.#processAsyncQueue();
             // empty the event queue
@@ -798,6 +798,13 @@ class CountlyClass {
                 this.#HealthCheck.recordUsage("sessions", "end:a");
             }
             this.#HealthCheck.saveState(true);
+        };
+        this.#listenForAutomaticSessions(window, "beforeunload", leavePage);
+        // phones often leave a page without beforeunload; a page kept for the back and forward buttons only stops the clock
+        this.#listenForAutomaticSessions(window, "pagehide", (event) => {
+            if (!(event && event.persisted)) {
+                leavePage();
+            }
         });
 
         // manage sessions on window visibility events
