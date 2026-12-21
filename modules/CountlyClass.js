@@ -3574,10 +3574,11 @@ class CountlyClass {
         else {
             this.#getAndSetServerConfig();
         }
-        // if init time remote config was enabled with a callback function, remove currently stored remote configs and fetch remote config again
+        // the stored remote config values belong to the previous user, with or without merge
+        this.#remoteConfigs = {};
+        this.#setValueInStorage("cly_remote_configs", this.#remoteConfigs);
+        // with remote config downloaded automatically (remote_config at init), the values of the new ID are fetched
         if (this.remote_config) {
-            this.#remoteConfigs = {};
-            this.#setValueInStorage("cly_remote_configs", this.#remoteConfigs);
             if (mergeQueued) {
                 this.#remoteConfigAfterMerge = true;
             }
@@ -5833,6 +5834,11 @@ class CountlyClass {
                 if (request.app_key !== this.app_key) {
                     this.#log(logLevelEnums.DEBUG, "fetch_remote_config_explicit, Ignoring the answer for a previous app key");
                     this.#remoteConfigDone(providedCall, new Error("Remote config was fetched for a previous app key"), "Error", fullValueUpdate, {});
+                    return;
+                }
+                if (request.device_id !== this.device_id) {
+                    this.#log(logLevelEnums.DEBUG, "fetch_remote_config_explicit, Ignoring the answer for a previous device ID");
+                    this.#remoteConfigDone(providedCall, new Error("Remote config was fetched for a previous device ID"), "Error", fullValueUpdate, {});
                     return;
                 }
                 var parseError = false;

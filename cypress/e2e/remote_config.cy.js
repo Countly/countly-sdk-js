@@ -177,3 +177,50 @@ describe("Remote config request", () => {
         });
     });
 });
+
+describe("Remote config values after a device ID change", () => {
+    it("deletes the stored values at a change without merge, also when remote config is not downloaded automatically", () => {
+        hp.haltAndClearStorage(() => {
+            initWithRemoteConfigAnswer({ status: 200, responseText: JSON.stringify({ color: "red" }) });
+            cy.wait(1200).then(() => {
+                Countly.fetch_remote_config();
+                expect(Countly.get_remote_config()).to.deep.equal({ color: "red" });
+                Countly.change_id("next_user");
+                expect(Countly.get_remote_config()).to.deep.equal({});
+                expect(JSON.parse(localStorage.getItem("TEST_APP_KEY/cly_remote_configs"))).to.deep.equal({});
+            });
+        });
+    });
+    it("deletes the stored values at a change with merge, also when remote config is not downloaded automatically", () => {
+        hp.haltAndClearStorage(() => {
+            initWithRemoteConfigAnswer({ status: 200, responseText: JSON.stringify({ color: "red" }) });
+            cy.wait(1200).then(() => {
+                Countly.fetch_remote_config();
+                expect(Countly.get_remote_config()).to.deep.equal({ color: "red" });
+                Countly.change_id("logged_in_user", true);
+                expect(Countly.get_remote_config()).to.deep.equal({});
+                expect(JSON.parse(localStorage.getItem("TEST_APP_KEY/cly_remote_configs"))).to.deep.equal({});
+            });
+        });
+    });
+    it("ignores an answer for the previous device ID that arrives after the change, and its callback gets an error", () => {
+        cy.intercept("https://slow.count.ly/**", (req) => {
+            var params = new URLSearchParams(typeof req.body === "string" ? req.body : "");
+            var forRc = params.get("method") === "rc";
+            req.reply({ delay: forRc ? 1500 : 0, statusCode: 200, body: forRc ? { color: "red" } : { result: "Success" } });
+        });
+        var calls = [];
+        hp.haltAndClearStorage(() => {
+            Countly.init({ manual_session_control: true, app_key: "TEST_APP_KEY", url: "https://slow.count.ly", device_id: "first_user", enable_orientation_tracking: false });
+            cy.wait(1200).then(() => {
+                fetchAndRecord(calls);
+                Countly.change_id("next_user");
+            });
+            cy.wait(2500).then(() => {
+                expect(calls).to.have.length(1);
+                expect(calls[0].err).to.be.an("error");
+                expect(Countly.get_remote_config()).to.deep.equal({});
+            });
+        });
+    });
+});
