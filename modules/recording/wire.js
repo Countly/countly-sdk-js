@@ -38,6 +38,24 @@ function maskText(text) {
     return text.replace(/[^\s]/g, "*");
 }
 
+var SECRET_TEXT = "********";
+
+/**
+ * @param {Object} el - a form field
+ * @returns {boolean} true for a password or a code, whose length must not show either
+ */
+function isSecretField(el) {
+    return el.type === "password" || /(^|\s)(one-time-code|new-password|current-password)(\s|$)/.test(String(el.autocomplete || ""));
+}
+
+/**
+ * @param {Object} el - a form field with a value
+ * @returns {string} placeholders for what was typed: as many as its length, always the same number for a secret
+ */
+function maskedValue(el) {
+    return isSecretField(el) ? SECRET_TEXT : maskText(String(el.value).slice(0, MAX_TEXT));
+}
+
 /**
  * The element's own text: its direct text nodes, collapsed.
  * @param {Element} el - element
@@ -276,8 +294,8 @@ function createWireRecorder(options) {
                         shown = nowMasked ? maskText(el.placeholder) : el.placeholder.slice(0, MAX_TEXT);
                     }
                     else if (el.value && el.type !== "checkbox" && el.type !== "radio") {
-                        // only the length of what was typed
-                        shown = maskText(String(el.value).slice(0, MAX_TEXT));
+                        // only the length of what was typed, and not even that for a secret
+                        shown = maskedValue(el);
                     }
                     if ((el.type === "checkbox" || el.type === "radio") && el.checked) {
                         flags |= FLAG.CHECKED;
@@ -515,4 +533,4 @@ function createWireRecorder(options) {
     };
 }
 
-export { createWireRecorder, KIND, FLAG };
+export { createWireRecorder, maskedValue, KIND, FLAG };
