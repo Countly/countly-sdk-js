@@ -393,7 +393,8 @@ describe("Changing the server URL and the app key, and the queue operations", ()
             cy.window({ timeout: 5000 }).should(() => {
                 expect(queued(sent)).to.deep.equal([URL_B + "/i app_key_a events:offline", URL_B + "/i app_key_b events:online"]);
                 expect(sent.filter((r) => r.functionName === "send_request_queue").map((r) => r.params.device_id)).to.deep.equal(["real id", "real id"]);
-                expect(immediate(sent)).to.deep.equal(["server_config " + URL_B + "/o/sdk app_key_b"]);
+                // once offline mode ends, the behavior settings and, with remote_config, the remote config are fetched
+                expect(immediate(sent)).to.deep.equal(["server_config " + URL_B + "/o/sdk app_key_b", "fetch_remote_config_explicit " + URL_B + "/o/sdk app_key_b"]);
             });
         });
     });

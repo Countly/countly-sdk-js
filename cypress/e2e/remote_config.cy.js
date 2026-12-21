@@ -224,3 +224,46 @@ describe("Remote config values after a device ID change", () => {
         });
     });
 });
+
+describe("Automatic remote config downloads after consent and after offline mode", () => {
+    it("downloads remote config once the remote-config consent is given after init", () => {
+        var rcRequests = [];
+        hp.haltAndClearStorage(() => {
+            initRecording({ require_consent: true, remote_config: true }, rcRequests, []);
+            cy.wait(1200).then(() => {
+                expect(rcRequests, "without the consent").to.have.length(0);
+                Countly.add_consent("remote-config");
+                cy.wait(500).then(() => {
+                    expect(rcRequests).to.have.length(1);
+                    expect(Countly.get_remote_config()).to.deep.equal({ color: "red" });
+                });
+            });
+        });
+    });
+
+    it("downloads remote config only once when the consents init option gives the remote-config consent", () => {
+        var rcRequests = [];
+        hp.haltAndClearStorage(() => {
+            initRecording({ require_consent: true, consents: ["remote-config"], remote_config: true }, rcRequests, []);
+            Countly.add_consent("remote-config");
+            cy.wait(1500).then(() => {
+                expect(rcRequests).to.have.length(1);
+            });
+        });
+    });
+
+    it("downloads remote config once offline mode ends", () => {
+        var rcRequests = [];
+        hp.haltAndClearStorage(() => {
+            initRecording({ offline_mode: true, remote_config: true }, rcRequests, []);
+            cy.wait(1200).then(() => {
+                expect(rcRequests, "in offline mode").to.have.length(0);
+                Countly.disable_offline_mode("real_user");
+                cy.wait(500).then(() => {
+                    expect(rcRequests).to.have.length(1);
+                    expect(rcRequests[0].device_id).to.equal("real_user");
+                });
+            });
+        });
+    });
+});

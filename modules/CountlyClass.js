@@ -87,6 +87,7 @@ class CountlyClass {
     #serverConfigTimer;
     #serverConfigAfterMerge;
     #remoteConfigAfterMerge;
+    #remoteConfigWaitsForConsent;
     #tabStore;
     #sendingUpTo;
     #requestOnItsWay;
@@ -301,6 +302,7 @@ class CountlyClass {
         this.#serverConfigTimer = null;
         this.#serverConfigAfterMerge = false;
         this.#remoteConfigAfterMerge = false;
+        this.#remoteConfigWaitsForConsent = false;
         this.#tabStore = false;
         this.#sendingUpTo = null;
         this.#requestOnItsWay = null;
@@ -2801,6 +2803,7 @@ class CountlyClass {
         }
         this.#serverConfigAfterMerge = false;
         this.#remoteConfigAfterMerge = false;
+        this.#remoteConfigWaitsForConsent = false;
         this.#pendingRequestBuffer = null;
         this.#clientHintsPromise = null;
         this.#uaClientHints = null;
@@ -2992,6 +2995,11 @@ class CountlyClass {
                                 this.#drainPendingPushActions();
                             }
                             this.#autoRegisterPush();
+                        }
+                        else if (feature === featureEnums.REMOTE_CONFIG && this.remote_config && this.#remoteConfigWaitsForConsent) {
+                            // the automatic download that the missing consent refused runs now
+                            this.#remoteConfigWaitsForConsent = false;
+                            this.fetch_remote_config(this.remote_config);
                         }
                     }, 1);
                 }
@@ -3331,6 +3339,9 @@ class CountlyClass {
             this.#shouldSendHC = false;
         }
         this.#getAndSetServerConfig();
+        if (this.remote_config) {
+            this.fetch_remote_config(this.remote_config);
+        }
         if (this.#SCEnableContent) {
             this.#enterContentZoneInternal();
             this.#initContentSent = true;
@@ -5900,6 +5911,7 @@ class CountlyClass {
         }
         else {
             this.#log(logLevelEnums.ERROR, "fetch_remote_config_explicit, Remote config requires explicit consent");
+            this.#remoteConfigWaitsForConsent = true;
             this.#remoteConfigDone(providedCall, new Error("Remote config requires explicit consent"), "Error", fullValueUpdate, {});
         }
     }
