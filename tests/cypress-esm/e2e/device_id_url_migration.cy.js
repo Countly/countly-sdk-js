@@ -11,7 +11,7 @@
 // Uses testMode:true to hold the request queue for inspection and
 // maxEventBatchSize:1 so a tracked event folds synchronously, carrying the
 // resolved device_id + numeric `t` on the wire.
-import { createClient, events, DeviceIdType } from 'countly-sdk-javascript/browser';
+import { createClient, events, DeviceIdType, migrateLegacyData } from 'countly-sdk-javascript/browser';
 var hp = require("../support/helper");
 
 const appKey = "TEST_APP_KEY";
@@ -86,10 +86,20 @@ describe("Device ID URL + legacy-migration init parity", () => {
         });
     });
 
+    it("leaves a legacy-web ${appKey}/cly_id alone without migrateLegacyData", () => {
+        hp.haltAndClearStorage(() => {
+            seedLegacy("legacyID", 0);
+            initMain({});
+            expect(client.deviceId).not.to.equal("legacyID");
+            expect(client.deviceIdType).to.equal(DeviceIdType.SDK_GENERATED);
+            expect(window.localStorage.getItem(`${appKey}/cly_id`)).to.equal("legacyID");
+        });
+    });
+
     it("migrates a legacy-web ${appKey}/cly_id (developer-supplied) into the modern id", () => {
         hp.haltAndClearStorage(() => {
             seedLegacy("legacyID", 0); // 0 = DEVELOPER_SUPPLIED (legacy numeric)
-            initMain({});
+            initMain({ migrateLegacyData });
             expect(client.deviceId).to.equal("legacyID");
             expect(client.deviceIdType).to.equal(DeviceIdType.DEVELOPER_SUPPLIED);
             client.events.track({ key: "e", segmentation: { a: 1 } });
@@ -103,7 +113,7 @@ describe("Device ID URL + legacy-migration init parity", () => {
     it("migrates a legacy-web stored TEMP placeholder → resumes temp mode", () => {
         hp.haltAndClearStorage(() => {
             seedLegacy("[CLY]_temp_id", 2); // 2 = TEMPORARY_ID (legacy numeric)
-            initMain({});
+            initMain({ migrateLegacyData });
             expect(client.deviceId).to.equal("[CLY]_temp_id");
             expect(client.deviceIdType).to.equal(DeviceIdType.TEMPORARY_ID);
         });

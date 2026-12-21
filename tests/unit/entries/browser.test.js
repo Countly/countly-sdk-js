@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
-import { createClient as createEntryClient, sessions, events } from '../../../src/entries/browser.js';
+import { createClient as createEntryClient, sessions, events, migrateLegacyData } from '../../../src/entries/browser.js';
 import { fakeTransport, inspectRequests } from '../../../src/testing/index.js';
 import { memoryStorage } from '../../../src/testing/memory-storage.js';
 
@@ -112,7 +112,7 @@ describe('browser entry â€” legacy request-queue / event-buffer migration (web â
     ]));
   };
   const newClient = (appKey) => createClient({
-    appKey, url: 'https://t', transport: fakeTransport({ alwaysOk: true }),
+    appKey, url: 'https://t', transport: fakeTransport({ alwaysOk: true }), migrateLegacyData,
     botDetection: false, disableSBSUpdates: true, disableHealthCheck: true, heartbeatMs: 1_000_000,
   }).use(sessions()).use(events());
 
@@ -156,5 +156,48 @@ describe('browser entry â€” legacy request-queue / event-buffer migration (web â
     // and B must not adopt A's identity
     expect(client.deviceId).not.toBe('legacy-web-uuid');
     await client.destroy();
+  });
+});
+
+describe('browser entry â€” the stored data of countly-sdk-web without migrateLegacyData', () => {
+  beforeEach(() => { localStorage.clear(); });
+  afterEach(() => { localStorage.clear(); });
+
+  const seedWebData = (appKey) => {
+    localStorage.setItem(`${appKey}/cly_id`, 'legacy-web-uuid');
+    localStorage.setItem(`${appKey}/cly_id_type`, '1');
+    localStorage.setItem(`${appKey}/cly_queue`, JSON.stringify([
+      { app_key: appKey, device_id: 'legacy-web-uuid', timestamp: 1700000000000, events: JSON.stringify([{ key: 'stranded_evt', count: 1 }]) },
+    ]));
+    localStorage.setItem(`${appKey}/cly_event`, JSON.stringify([{ key: 'buffered_evt', count: 1 }]));
+  };
+  const build = (appKey, extra = {}) => createClient({
+    appKey, url: 'https://t', transport: fakeTransport({ alwaysOk: true }),
+    botDetection: false, disableSBSUpdates: true, disableHealthCheck: true, heartbeatMs: 1_000_000,
+    ...extra,
+  }).use(sessions()).use(events());
+
+  it('is left where it is: the client keeps its own device ID and sends none of it', async () => {
+    seedWebData('WK');
+    const client = build('WK');
+    await client.ready;
+    await client.flush();
+    expect(client.deviceId).not.toBe('legacy-web-uuid');
+    const sent = JSON.stringify(inspectRequests(client.config.transport).sent);
+    expect(sent).not.toContain('stranded_evt');
+    expect(sent).not.toContain('buffered_evt');
+    expect(localStorage.getItem('WK/cly_id')).toBe('legacy-web-uuid');
+    expect(localStorage.getItem('WK/cly_queue')).toContain('stranded_evt');
+    expect(localStorage.getItem('WK/cly_event')).toContain('buffered_evt');
+  });
+
+  it('is left where it is when migrateLegacyData is not the function the package exports, with a warning', async () => {
+    seedWebData('XK');
+    const logs = [];
+    const client = build('XK', { migrateLegacyData: true, logLevel: 'verbose', logger: (msg, level) => logs.push([level, msg]) });
+    await client.ready;
+    expect(client.deviceId).not.toBe('legacy-web-uuid');
+    expect(logs.some(([level, msg]) => level === 'warn'
+      && msg.includes('migrateLegacyData must be the function that the package exports; it is ignored:[true]'))).toBe(true);
   });
 });
