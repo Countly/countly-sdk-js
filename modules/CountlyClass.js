@@ -3636,6 +3636,11 @@ class CountlyClass {
         if (!(event && typeof event.key === "string" && event.key.indexOf("[CLY]_") === 0)) {
             this.#HealthCheck.recordUsage("events", "record");
         }
+        if (!event || typeof event !== "object") {
+            this.#log(logLevelEnums.WARNING, "add_event, The event must be an object with a key, ignoring the call:[" + event + "]");
+            this.#HealthCheck.recordLogCode("w701", "events");
+            return;
+        }
         this.#addEvent(event);
     };
 
@@ -5164,6 +5169,11 @@ class CountlyClass {
     * */
     user_details = (user) => {
         this.#log(logLevelEnums.INFO, "user_details, Trying to add user details: ", user);
+        if (!user || typeof user !== "object") {
+            this.#log(logLevelEnums.WARNING, "user_details, The user details must be an object, ignoring the call:[" + user + "]");
+            this.#HealthCheck.recordLogCode("w700");
+            return;
+        }
         if (this.check_consent(featureEnums.USERS)) {
             for (var prop in user) {
                 if (prop !=="custom") {
@@ -5568,6 +5578,11 @@ class CountlyClass {
     */
     report_trace = (trace) => {
         this.#log(logLevelEnums.INFO, "report_trace, Reporting performance trace");
+        if (!trace || typeof trace !== "object") {
+            this.#log(logLevelEnums.WARNING, "report_trace, The trace must be an object, ignoring the call:[" + trace + "]");
+            this.#HealthCheck.recordLogCode("w700");
+            return;
+        }
         if (this.check_consent(featureEnums.APM)) {
             var props = ["type", "name", "stz", "etz", "apm_metrics", "apm_attr"];
             for (var i = 0; i < props.length; i++) {
@@ -6260,6 +6275,9 @@ class CountlyClass {
             return;
         }
         this.#log(logLevelEnums.INFO, "track_clicks, Starting to track clicks");
+        if (parent && !this.#isEventTarget(parent, "track_clicks")) {
+            return;
+        }
         if (parent) {
             this.#log(logLevelEnums.INFO, "track_clicks, Tracking the specified children:[" + parent + "]");
         }
@@ -6319,6 +6337,9 @@ class CountlyClass {
             return;
         }
         this.#log(logLevelEnums.INFO, "track_scrolls, Starting to track scrolls");
+        if (parent && !this.#isEventTarget(parent, "track_scrolls")) {
+            return;
+        }
         if (parent) {
             this.#log(logLevelEnums.INFO, "track_scrolls, Tracking the specified children");
         }
@@ -6343,6 +6364,9 @@ class CountlyClass {
             return;
         }
         this.#log(logLevelEnums.INFO, "track_links, Starting to track clicks to links");
+        if (parent && !this.#isEventTarget(parent, "track_links")) {
+            return;
+        }
         if (parent) {
             this.#log(logLevelEnums.INFO, "track_links, Tracking the specified children");
         }
@@ -6428,6 +6452,21 @@ class CountlyClass {
             this.#log(logLevelEnums.INFO, "uploadUserProfilePicture: Image upload request queued.");
         };
         reader.readAsDataURL(imageFile);
+    };
+
+    /**
+     * Tells whether the parent given to a tracking call can listen to page events, and logs a warning when it can not
+     * @param {*} parent - the parent the app gave
+     * @param {string} caller - the name of the call, for the log
+     * @returns {boolean} true when the call can use the parent
+     */
+    #isEventTarget = (parent, caller) => {
+        if (typeof parent.addEventListener === "function" || typeof parent.attachEvent === "function") {
+            return true;
+        }
+        this.#log(logLevelEnums.WARNING, caller + ", The parent must be a DOM element, ignoring the call:[" + parent + "]");
+        this.#HealthCheck.recordLogCode("w700");
+        return false;
     };
 
     /**
@@ -6521,6 +6560,9 @@ class CountlyClass {
             return;
         }
         this.#log(logLevelEnums.INFO, "track_forms, Starting to track form submissions. DOM object provided:[" + (!!parent) + "] Tracking hidden inputs :[" + (!!trackHidden) + "] Recording field values:[" + this.#trackFormValues + "]");
+        if (parent && !this.#isEventTarget(parent, "track_forms")) {
+            return;
+        }
         parent = parent || document;
         this.#watchPasswordFields(parent);
         /**
@@ -6624,6 +6666,9 @@ class CountlyClass {
             return;
         }
         this.#log(logLevelEnums.INFO, "collect_from_forms, Starting to collect possible user data. DOM object provided:[" + (!!parent) + "] Submitting custom user property:[" + (!!useCustom) + "]");
+        if (parent && !this.#isEventTarget(parent, "collect_from_forms")) {
+            return;
+        }
         parent = parent || document;
         this.#watchPasswordFields(parent);
         /**
@@ -6900,6 +6945,11 @@ class CountlyClass {
     * @param {string=} ratingWidget.comment - user's comment
     * */
     recordRatingWidgetWithID = (ratingWidget) => {
+        if (!ratingWidget || typeof ratingWidget !== "object") {
+            this.#log(logLevelEnums.WARNING, "recordRatingWidgetWithID, The rating widget must be an object with a widget_id, ignoring the call:[" + ratingWidget + "]");
+            this.#HealthCheck.recordLogCode("w700");
+            return;
+        }
         this.#log(logLevelEnums.INFO, "recordRatingWidgetWithID, Providing information about user with ID: [ " + ratingWidget.widget_id + " ]");
         if (!this.check_consent(featureEnums.STAR_RATING)) {
             return;
@@ -7226,6 +7276,11 @@ class CountlyClass {
             return;
         }
         this.#log(logLevelEnums.INFO, "enableRatingWidgets, Enabling rating widget with params:", params);
+        if (!params || typeof params !== "object") {
+            this.#log(logLevelEnums.WARNING, "enableRatingWidgets, The parameters must be an object with a popups list, ignoring the call:[" + params + "]");
+            this.#HealthCheck.recordLogCode("w700");
+            return;
+        }
         if (!this.check_consent(featureEnums.STAR_RATING)) {
             return;
         }
@@ -7240,7 +7295,7 @@ class CountlyClass {
             // define xhr object
             var enableWidgets = params.popups || params.widgets;
 
-            if (enableWidgets.length > 0) {
+            if (enableWidgets && enableWidgets.length > 0) {
                 document.body.insertAdjacentHTML("beforeend", "<div id=\"cfbg\"></div>");
                 this.initializeRatingWidgets(enableWidgets);
             }
@@ -7317,6 +7372,11 @@ class CountlyClass {
     * */
     get_available_feedback_widgets = (callback) => {
         this.#log(logLevelEnums.INFO, "get_available_feedback_widgets, Getting the feedback list, callback function is provided:[" + (!!callback) + "]");
+        if (callback && typeof callback !== "function") {
+            this.#log(logLevelEnums.WARNING, "get_available_feedback_widgets, The callback must be a function, getting the list without it:[" + callback + "]");
+            this.#HealthCheck.recordLogCode("w700");
+            callback = null;
+        }
         if (!this.check_consent(featureEnums.FEEDBACK)) {
             if (callback) {
                 callback(null, new Error("Consent for feedback not provided."));
@@ -7379,7 +7439,12 @@ class CountlyClass {
     * @param {Function} callback - Callback function with two parameters, 1st for returned widget data, 2nd for error
     * */
     getFeedbackWidgetData = (CountlyFeedbackWidget, callback) => {
-        if (!CountlyFeedbackWidget.type) {
+        if (callback && typeof callback !== "function") {
+            this.#log(logLevelEnums.WARNING, "getFeedbackWidgetData, The callback must be a function, getting the data without it:[" + callback + "]");
+            this.#HealthCheck.recordLogCode("w700");
+            callback = null;
+        }
+        if (!CountlyFeedbackWidget || !CountlyFeedbackWidget.type) {
             this.#log(logLevelEnums.WARNING, "getFeedbackWidgetData, Expected the provided widget object to have a type but got: [" + JSON.stringify(CountlyFeedbackWidget) + "], aborting.");
             this.#HealthCheck.recordLogCode("w700");
             if (callback) {
