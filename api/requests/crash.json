@@ -28,9 +28,11 @@
         "_error": "<masked>",
         "_javascript": true,
         "_logs": "breadcrumb one",
+        "_name": "parity crash",
         "_nonfatal": true,
         "_not_os_specific": true,
         "_run": "<masked>",
+        "_type": "Error",
         "_view": "web_worker"
       },
       "device_id": "parity-device-001",

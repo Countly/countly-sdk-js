@@ -204,4 +204,111 @@ describe("Crashes from errors given to the SDK", () => {
             });
         });
     });
+    it("Drops the crash and logs an error when the crash filter throws, without throwing into the site's code", () => {
+        hp.haltAndClearStorage(() => {
+            var logs = [];
+            Countly.init({
+                manual_session_control: true,
+                app_key: "TEST_APP_KEY",
+                url: "https://your.domain.count.ly",
+                test_mode: true,
+                log_listener: (message, level) => logs.push({ level: level, message: message }),
+                crash_filter_callback: (crash) => {
+                    if (crash._error.indexOf("break the filter") !== -1) {
+                        throw new Error("filter failed");
+                    }
+                    return crash;
+                }
+            });
+            var thrown = null;
+            try {
+                Countly.log_error("break the filter");
+            }
+            catch (error) {
+                thrown = error;
+            }
+            expect(thrown).to.equal(null);
+            expect(logs.some((entry) => entry.level === "error" && entry.message.indexOf("filter failed") !== -1)).to.equal(true);
+            Countly.log_error("keep me");
+            cy.fetch_local_request_queue().then((rq) => {
+                var crashes = crashesIn(rq);
+                expect(crashes).to.have.length(1);
+                expect(crashes[0]._error).to.equal("keep me");
+            });
+        });
+    });
+    it("Drops the crash when the crash filter gives back a crash that JSON cannot encode, without throwing into the site's code", () => {
+        hp.haltAndClearStorage(() => {
+            Countly.init({
+                manual_session_control: true,
+                app_key: "TEST_APP_KEY",
+                url: "https://your.domain.count.ly",
+                test_mode: true,
+                crash_filter_callback: (crash) => {
+                    if (crash._error.indexOf("loop") !== -1) {
+                        crash._custom = { owner: crash };
+                    }
+                    return crash;
+                }
+            });
+            var thrown = null;
+            try {
+                Countly.log_error("loop");
+            }
+            catch (error) {
+                thrown = error;
+            }
+            expect(thrown).to.equal(null);
+            Countly.log_error("keep me");
+            cy.fetch_local_request_queue().then((rq) => {
+                var crashes = crashesIn(rq);
+                expect(crashes).to.have.length(1);
+                expect(crashes[0]._error).to.equal("keep me");
+            });
+        });
+    });
+});
+
+describe("Crash name, type and view", () => {
+    function initWithViews(extra) {
+        Countly.init(Object.assign({
+            manual_session_control: true,
+            app_key: "TEST_APP_KEY",
+            url: "https://your.domain.count.ly",
+            test_mode: true,
+            test_mode_eq: true
+        }, extra || {}));
+    }
+
+    it("Sends the error's message as _name, its type as _type and the ID of the current view as _cvid", () => {
+        hp.haltAndClearStorage(() => {
+            initWithViews();
+            Countly.track_pageview("checkout");
+            Countly.log_error(new TypeError("card declined"));
+            cy.fetch_local_request_queue().then((rq) => {
+                var viewId = Countly._internals.getLocalQueues().eventQ.filter((e) => e.key === "[CLY]_view" && e.segmentation.name === "checkout")[0].id;
+                var crashes = crashesIn(rq);
+                expect(crashes).to.have.length(1);
+                expect(crashes[0]._name).to.equal("card declined");
+                expect(crashes[0]._type).to.equal("TypeError");
+                expect(crashes[0]._cvid).to.equal(viewId);
+            });
+        });
+    });
+
+    it("Leaves out what the error and the page do not give, and cuts a long message to the stack trace line length", () => {
+        hp.haltAndClearStorage(() => {
+            initWithViews({ max_stack_trace_line_length: 10 });
+            Countly.log_error("a text, not an error object");
+            Countly.log_error(new RangeError("a message longer than ten characters"));
+            cy.fetch_local_request_queue().then((rq) => {
+                var crashes = crashesIn(rq);
+                expect(crashes).to.have.length(2);
+                expect(crashes[0]).to.not.have.any.keys("_name", "_type", "_cvid");
+                expect(crashes[1]._name).to.equal("a message ");
+                expect(crashes[1]._type).to.equal("RangeError");
+                expect(crashes[1]).to.not.have.property("_cvid");
+            });
+        });
+    });
 });

@@ -358,9 +358,9 @@ class CountlyClass {
         this.#contentIframeID = "cly-content-iframe";
         this.#crashFilterCallback = null;
         this.#SCNetwork = true;
-        this.#SCSizeReqQueue = getConfig("queue_size", ob, configurationDefaultValues.QUEUE_SIZE);
-        this.#SCSizeEventBatch = getConfig("max_events", ob, configurationDefaultValues.MAX_EVENT_BATCH);
-        this.#SCIntervalSessionUpdate = getConfig("session_update", ob, configurationDefaultValues.SESSION_UPDATE);
+        this.#SCSizeReqQueue = this.#limitOrDefault(getConfig("queue_size", ob, configurationDefaultValues.QUEUE_SIZE), configurationDefaultValues.QUEUE_SIZE);
+        this.#SCSizeEventBatch = this.#limitOrDefault(getConfig("max_events", ob, configurationDefaultValues.MAX_EVENT_BATCH), configurationDefaultValues.MAX_EVENT_BATCH);
+        this.#SCIntervalSessionUpdate = this.#limitOrDefault(getConfig("session_update", ob, configurationDefaultValues.SESSION_UPDATE), configurationDefaultValues.SESSION_UPDATE);
         var contentInterval = getConfig("content_zone_timer_interval", ob, 30);
         this.#SCIntervalContent = (isWholeNumberFrom(contentInterval, 15) ? contentInterval : 30) * 1000;
         this.#SCInterval = 4; // 4 hours
@@ -791,7 +791,7 @@ class CountlyClass {
         this.#beginSession(undefined, undefined, true);
         this.#start_time();
         // end session on unload
-        this.#listenForAutomaticSessions(window, "beforeunload", () => {
+        var leavePage = () => {
             // process async queue before sending events
             this.#processAsyncQueue();
             // empty the event queue
@@ -800,6 +800,13 @@ class CountlyClass {
                 this.#HealthCheck.recordUsage("sessions", "end:a");
             }
             this.#HealthCheck.saveState(true);
+        };
+        this.#listenForAutomaticSessions(window, "beforeunload", leavePage);
+        // phones often leave a page without beforeunload; a page kept for the back and forward buttons only stops the clock
+        this.#listenForAutomaticSessions(window, "pagehide", (event) => {
+            if (!(event && event.persisted)) {
+                leavePage();
+            }
         });
 
         // manage sessions on window visibility events
@@ -1184,6 +1191,47 @@ class CountlyClass {
     };
 
     /**
+     *  Tells whether the settings of an answer give a true/false setting. A value other than true or false is ignored with
+     *  a warning, as if the setting were missing
+     *  @param {Object} cache - the settings of the answer
+     *  @param {String} key - the setting
+     *  @returns {Boolean} true when the setting is given as true or false
+     */
+    #hasBooleanSetting = (cache, key) => {
+        if (!Object.prototype.hasOwnProperty.call(cache, key)) {
+            return false;
+        }
+        if (typeof cache[key] === "boolean") {
+            return true;
+        }
+        this.#log(logLevelEnums.WARNING, "populateServerConfig, The behavior setting [" + key + "] must be true or false and is ignored: [" + cache[key] + "]");
+        this.#HealthCheck.recordLogCode("w121");
+        return false;
+    };
+
+    /**
+     *  Reads a list or a map SDK behavior setting: a value of the right shape is used, another one is ignored with a
+     *  warning, and a missing one leaves the value in use
+     *  @param {Object} cache - the settings of the answer
+     *  @param {String} key - the setting
+     *  @param {Boolean} isMap - true for a setting that maps event keys to lists, false for a list
+     *  @param {Varies} inUse - the value in use
+     *  @returns {Varies} the value to use
+     */
+    #shapedSetting = (cache, key, isMap, inUse) => {
+        if (!Object.prototype.hasOwnProperty.call(cache, key)) {
+            return inUse;
+        }
+        var value = cache[key];
+        if (isMap ? (value && typeof value === "object" && !Array.isArray(value)) : Array.isArray(value)) {
+            return value;
+        }
+        this.#log(logLevelEnums.WARNING, "populateServerConfig, The behavior setting [" + key + "] must be " + (isMap ? "an object" : "a list") + " and is ignored: [" + JSON.stringify(value) + "]");
+        this.#HealthCheck.recordLogCode("w121");
+        return inUse;
+    };
+
+    /**
      * Populate server configuration with received settings
      * Updates internal server configuration settings based on server response
      * @private
@@ -1200,10 +1248,10 @@ class CountlyClass {
         }
         var cache = mainCache.c;
 
-        if (cache.hasOwnProperty("networking")) {
+        if (this.#hasBooleanSetting(cache, "networking")) {
             this.#SCNetwork = cache.networking;
         }
-        if (cache.hasOwnProperty("tracking")) {
+        if (this.#hasBooleanSetting(cache, "tracking")) {
             this.#SCTrackingAll = cache.tracking;
         }
         this.#SCSizeReqQueue = this.#wholeNumberSetting(cache, "rqs", 1, this.#SCSizeReqQueue);
@@ -1211,31 +1259,31 @@ class CountlyClass {
         this.#SCIntervalSessionUpdate = this.#wholeNumberSetting(cache, "sui", 1, this.#SCIntervalSessionUpdate);
         this.#SCIntervalContent = this.#wholeNumberSetting(cache, "czi", 15, this.#SCIntervalContent / 1000) * 1000;
         // "ecz" decides only the content zone entry at init, on the first answer of a first start, or when offline mode ends
-        if (cache.hasOwnProperty("ecz")) {
+        if (this.#hasBooleanSetting(cache, "ecz")) {
             this.#SCEnableContent = cache.ecz;
         }
-        if (cache.hasOwnProperty("cr")) {
+        if (this.#hasBooleanSetting(cache, "cr")) {
             this.#SCEnableConsentRequired = cache.cr;
             this.#releaseHeldLogLines();
             this.#giveInitialConsents();
         }
-        if (cache.hasOwnProperty("st")) {
+        if (this.#hasBooleanSetting(cache, "st")) {
             this.#SCTrackingSession = cache.st;
         }
-        if (cache.hasOwnProperty("crt")) {
+        if (this.#hasBooleanSetting(cache, "crt")) {
             this.#SCTrackingCrashes = cache.crt;
         }
-        if (cache.hasOwnProperty("vt")) {
+        if (this.#hasBooleanSetting(cache, "vt")) {
             this.#SCTrackingViews = cache.vt;
         }
-        if (Object.prototype.hasOwnProperty.call(cache, "avt")) {
-            this.#setAutomaticViewTracking(cache.avt === true);
+        if (this.#hasBooleanSetting(cache, "avt")) {
+            this.#setAutomaticViewTracking(cache.avt);
         }
-        this.#serverAutoSessions = Object.prototype.hasOwnProperty.call(cache, "ast") ? cache.ast === true : undefined;
+        this.#serverAutoSessions = this.#hasBooleanSetting(cache, "ast") ? cache.ast : undefined;
         this.#syncAutomaticSessions();
-        this.#serverAutoCrashes = Object.prototype.hasOwnProperty.call(cache, "acr") ? cache.acr === true : undefined;
+        this.#serverAutoCrashes = this.#hasBooleanSetting(cache, "acr") ? cache.acr : undefined;
         this.#syncAutomaticCrashes();
-        if (cache.hasOwnProperty("cet")) {
+        if (this.#hasBooleanSetting(cache, "cet")) {
             this.#SCTrackingEvents = cache.cet;
         }
         this.#SCLimitKeyLength = this.#wholeNumberSetting(cache, "lkl", 1, this.#SCLimitKeyLength);
@@ -1245,16 +1293,16 @@ class CountlyClass {
         this.#SCLimitStackTraceLinesPerThread = this.#wholeNumberSetting(cache, "ltlpt", 1, this.#SCLimitStackTraceLinesPerThread);
         this.#SCLimitStackTraceLineLength = this.#wholeNumberSetting(cache, "ltl", 1, this.#SCLimitStackTraceLineLength);
         this.#SCInterval = this.#wholeNumberSetting(cache, "scui", 1, this.#SCInterval);
-        this.#ltGiven = Object.prototype.hasOwnProperty.call(cache, "lt");
+        this.#ltGiven = this.#hasBooleanSetting(cache, "lt");
         if (this.#ltGiven) {
             this.#SCTrackingLocation = cache.lt;
         }
         this.#SCDropOldRequestTime = this.#wholeNumberSetting(cache, "dort", 0, this.#SCDropOldRequestTime);
         this.#SCUserPropertyCacheLimit = this.#wholeNumberSetting(cache, "upcl", 1, this.#SCUserPropertyCacheLimit);
-        if (cache.hasOwnProperty("rcz")) {
+        if (this.#hasBooleanSetting(cache, "rcz")) {
             this.#SCEnableRefreshContentZone = cache.rcz;
         }
-        if (cache.hasOwnProperty("bom")) {
+        if (this.#hasBooleanSetting(cache, "bom")) {
             this.#SCBackoffMechanismEnabled = cache.bom;
         }
         this.#SCBackoffAcceptedTimeout = this.#wholeNumberSetting(cache, "bom_at", 1, this.#SCBackoffAcceptedTimeout);
@@ -1263,36 +1311,16 @@ class CountlyClass {
         }
         this.#SCBackoffRequestAge = this.#wholeNumberSetting(cache, "bom_ra", 1, this.#SCBackoffRequestAge);
         this.#SCBackoffDuration = this.#wholeNumberSetting(cache, "bom_d", 1, this.#SCBackoffDuration);
-        if (cache.hasOwnProperty("eb") && Array.isArray(cache.eb)) {
-            this.#SCEventBlacklist = cache.eb;
-        }
-        if (cache.hasOwnProperty("ew") && Array.isArray(cache.ew)) {
-            this.#SCEventWhitelist = cache.ew;
-        }
-        if (cache.hasOwnProperty("upb") && Array.isArray(cache.upb)) {
-            this.#SCUserPropertyBlacklist = cache.upb;
-        }
-        if (cache.hasOwnProperty("upw") && Array.isArray(cache.upw)) {
-            this.#SCUserPropertyWhitelist = cache.upw;
-        }
-        if (cache.hasOwnProperty("sb") && Array.isArray(cache.sb)) {
-            this.#SCSegmentationBlacklist = cache.sb;
-        }
-        if (cache.hasOwnProperty("sw") && Array.isArray(cache.sw)) {
-            this.#SCSegmentationWhitelist = cache.sw;
-        }
-        if (cache.hasOwnProperty("esb") && cache.esb && typeof cache.esb === "object" && !Array.isArray(cache.esb)) {
-            this.#SCEventSegmentationBlacklist = cache.esb;
-        }
-        if (cache.hasOwnProperty("esw") && cache.esw && typeof cache.esw === "object" && !Array.isArray(cache.esw)) {
-            this.#SCEventSegmentationWhitelist = cache.esw;
-        }
-        if (cache.hasOwnProperty("jte") && Array.isArray(cache.jte)) {
-            this.#SCJourneyTriggerEvents = cache.jte;
-        }
-        if (Array.isArray(cache.jtv)) {
-            this.#SCJourneyTriggerViews = cache.jtv;
-        }
+        this.#SCEventBlacklist = this.#shapedSetting(cache, "eb", false, this.#SCEventBlacklist);
+        this.#SCEventWhitelist = this.#shapedSetting(cache, "ew", false, this.#SCEventWhitelist);
+        this.#SCUserPropertyBlacklist = this.#shapedSetting(cache, "upb", false, this.#SCUserPropertyBlacklist);
+        this.#SCUserPropertyWhitelist = this.#shapedSetting(cache, "upw", false, this.#SCUserPropertyWhitelist);
+        this.#SCSegmentationBlacklist = this.#shapedSetting(cache, "sb", false, this.#SCSegmentationBlacklist);
+        this.#SCSegmentationWhitelist = this.#shapedSetting(cache, "sw", false, this.#SCSegmentationWhitelist);
+        this.#SCEventSegmentationBlacklist = this.#shapedSetting(cache, "esb", true, this.#SCEventSegmentationBlacklist);
+        this.#SCEventSegmentationWhitelist = this.#shapedSetting(cache, "esw", true, this.#SCEventSegmentationWhitelist);
+        this.#SCJourneyTriggerEvents = this.#shapedSetting(cache, "jte", false, this.#SCJourneyTriggerEvents);
+        this.#SCJourneyTriggerViews = this.#shapedSetting(cache, "jtv", false, this.#SCJourneyTriggerViews);
     };
 
     /**
@@ -1310,6 +1338,7 @@ class CountlyClass {
         }
         if (!value || typeof value !== "object" || Array.isArray(value)) {
             this.#log(logLevelEnums.WARNING, "server_config, Content triggers (jt) must be an object, ignoring them: [" + JSON.stringify(value) + "]");
+            this.#HealthCheck.recordLogCode("w121");
             return null;
         }
         var lists = ["e", "v", "p"];
@@ -1320,6 +1349,7 @@ class CountlyClass {
             }
             if (!Array.isArray(list)) {
                 this.#log(logLevelEnums.WARNING, "server_config, Content triggers (jt) list [" + lists[i] + "] must be an array, ignoring it");
+                this.#HealthCheck.recordLogCode("w121");
                 continue;
             }
             triggers[lists[i]] = list.filter((item) => typeof item === "string" && item !== "");
@@ -1334,7 +1364,7 @@ class CountlyClass {
     #initialize = (ob) => {
         this.#ignoreReferrers = getConfig("ignore_referrers", ob, []);
         this.#trackFormValues = getConfig("track_form_values", ob, true);
-        this.#failTimeoutAmount = getConfig("fail_timeout", ob, configurationDefaultValues.FAIL_TIMEOUT_AMOUNT);
+        this.#failTimeoutAmount = this.#limitOrDefault(getConfig("fail_timeout", ob, configurationDefaultValues.FAIL_TIMEOUT_AMOUNT), configurationDefaultValues.FAIL_TIMEOUT_AMOUNT);
         this.#inactivityTime = getConfig("inactivity_time", ob, configurationDefaultValues.INACTIVITY_TIME);
         this.#useSessionCookie = getConfig("use_session_cookie", ob, true);
         this.#developerAutoSessions = getConfig("manual_session_control", ob, false) !== true;
@@ -1474,6 +1504,10 @@ class CountlyClass {
             this.#HealthCheck.recordLogCode("w121");
         }
         [
+            ["queue_size", configurationDefaultValues.QUEUE_SIZE],
+            ["max_events", configurationDefaultValues.MAX_EVENT_BATCH],
+            ["session_update", configurationDefaultValues.SESSION_UPDATE],
+            ["fail_timeout", configurationDefaultValues.FAIL_TIMEOUT_AMOUNT],
             ["max_key_length", configurationDefaultValues.MAX_KEY_LENGTH],
             ["max_value_size", configurationDefaultValues.MAX_VALUE_SIZE],
             ["max_segmentation_values", configurationDefaultValues.MAX_SEGMENTATION_VALUES],
@@ -3585,10 +3619,11 @@ class CountlyClass {
         else {
             this.#getAndSetServerConfig();
         }
-        // if init time remote config was enabled with a callback function, remove currently stored remote configs and fetch remote config again
+        // the stored remote config values belong to the previous user, with or without merge
+        this.#remoteConfigs = {};
+        this.#setValueInStorage("cly_remote_configs", this.#remoteConfigs);
+        // with remote config downloaded automatically (remote_config at init), the values of the new ID are fetched
         if (this.remote_config) {
-            this.#remoteConfigs = {};
-            this.#setValueInStorage("cly_remote_configs", this.#remoteConfigs);
             if (mergeQueued) {
                 this.#remoteConfigAfterMerge = true;
             }
@@ -3646,6 +3681,11 @@ class CountlyClass {
     add_event = (event) => {
         if (!(event && typeof event.key === "string" && event.key.indexOf("[CLY]_") === 0)) {
             this.#HealthCheck.recordUsage("events", "record");
+        }
+        if (!event || typeof event !== "object") {
+            this.#log(logLevelEnums.WARNING, "add_event, The event must be an object with a key, ignoring the call:[" + event + "]");
+            this.#HealthCheck.recordLogCode("w701", "events");
+            return;
         }
         this.#addEvent(event);
     };
@@ -5175,6 +5215,11 @@ class CountlyClass {
     * */
     user_details = (user) => {
         this.#log(logLevelEnums.INFO, "user_details, Trying to add user details: ", user);
+        if (!user || typeof user !== "object") {
+            this.#log(logLevelEnums.WARNING, "user_details, The user details must be an object, ignoring the call:[" + user + "]");
+            this.#HealthCheck.recordLogCode("w700");
+            return;
+        }
         if (this.check_consent(featureEnums.USERS)) {
             for (var prop in user) {
                 if (prop !=="custom") {
@@ -5579,6 +5624,11 @@ class CountlyClass {
     */
     report_trace = (trace) => {
         this.#log(logLevelEnums.INFO, "report_trace, Reporting performance trace");
+        if (!trace || typeof trace !== "object") {
+            this.#log(logLevelEnums.WARNING, "report_trace, The trace must be an object, ignoring the call:[" + trace + "]");
+            this.#HealthCheck.recordLogCode("w700");
+            return;
+        }
         if (this.check_consent(featureEnums.APM)) {
             var props = ["type", "name", "stz", "etz", "apm_metrics", "apm_attr"];
             for (var i = 0; i < props.length; i++) {
@@ -5829,6 +5879,11 @@ class CountlyClass {
                 if (request.app_key !== this.app_key) {
                     this.#log(logLevelEnums.DEBUG, "fetch_remote_config_explicit, Ignoring the answer for a previous app key");
                     this.#remoteConfigDone(providedCall, new Error("Remote config was fetched for a previous app key"), "Error", fullValueUpdate, {});
+                    return;
+                }
+                if (request.device_id !== this.device_id) {
+                    this.#log(logLevelEnums.DEBUG, "fetch_remote_config_explicit, Ignoring the answer for a previous device ID");
+                    this.#remoteConfigDone(providedCall, new Error("Remote config was fetched for a previous device ID"), "Error", fullValueUpdate, {});
                     return;
                 }
                 var parseError = false;
@@ -6272,6 +6327,9 @@ class CountlyClass {
             return;
         }
         this.#log(logLevelEnums.INFO, "track_clicks, Starting to track clicks");
+        if (parent && !this.#isEventTarget(parent, "track_clicks")) {
+            return;
+        }
         if (parent) {
             this.#log(logLevelEnums.INFO, "track_clicks, Tracking the specified children:[" + parent + "]");
         }
@@ -6331,6 +6389,9 @@ class CountlyClass {
             return;
         }
         this.#log(logLevelEnums.INFO, "track_scrolls, Starting to track scrolls");
+        if (parent && !this.#isEventTarget(parent, "track_scrolls")) {
+            return;
+        }
         if (parent) {
             this.#log(logLevelEnums.INFO, "track_scrolls, Tracking the specified children");
         }
@@ -6355,6 +6416,9 @@ class CountlyClass {
             return;
         }
         this.#log(logLevelEnums.INFO, "track_links, Starting to track clicks to links");
+        if (parent && !this.#isEventTarget(parent, "track_links")) {
+            return;
+        }
         if (parent) {
             this.#log(logLevelEnums.INFO, "track_links, Tracking the specified children");
         }
@@ -6440,6 +6504,21 @@ class CountlyClass {
             this.#log(logLevelEnums.INFO, "uploadUserProfilePicture: Image upload request queued.");
         };
         reader.readAsDataURL(imageFile);
+    };
+
+    /**
+     * Tells whether the parent given to a tracking call can listen to page events, and logs a warning when it can not
+     * @param {*} parent - the parent the app gave
+     * @param {string} caller - the name of the call, for the log
+     * @returns {boolean} true when the call can use the parent
+     */
+    #isEventTarget = (parent, caller) => {
+        if (typeof parent.addEventListener === "function" || typeof parent.attachEvent === "function") {
+            return true;
+        }
+        this.#log(logLevelEnums.WARNING, caller + ", The parent must be a DOM element, ignoring the call:[" + parent + "]");
+        this.#HealthCheck.recordLogCode("w700");
+        return false;
     };
 
     /**
@@ -6533,6 +6612,9 @@ class CountlyClass {
             return;
         }
         this.#log(logLevelEnums.INFO, "track_forms, Starting to track form submissions. DOM object provided:[" + (!!parent) + "] Tracking hidden inputs :[" + (!!trackHidden) + "] Recording field values:[" + this.#trackFormValues + "]");
+        if (parent && !this.#isEventTarget(parent, "track_forms")) {
+            return;
+        }
         parent = parent || document;
         this.#watchPasswordFields(parent);
         /**
@@ -6636,6 +6718,9 @@ class CountlyClass {
             return;
         }
         this.#log(logLevelEnums.INFO, "collect_from_forms, Starting to collect possible user data. DOM object provided:[" + (!!parent) + "] Submitting custom user property:[" + (!!useCustom) + "]");
+        if (parent && !this.#isEventTarget(parent, "collect_from_forms")) {
+            return;
+        }
         parent = parent || document;
         this.#watchPasswordFields(parent);
         /**
@@ -6912,6 +6997,11 @@ class CountlyClass {
     * @param {string=} ratingWidget.comment - user's comment
     * */
     recordRatingWidgetWithID = (ratingWidget) => {
+        if (!ratingWidget || typeof ratingWidget !== "object") {
+            this.#log(logLevelEnums.WARNING, "recordRatingWidgetWithID, The rating widget must be an object with a widget_id, ignoring the call:[" + ratingWidget + "]");
+            this.#HealthCheck.recordLogCode("w700");
+            return;
+        }
         this.#log(logLevelEnums.INFO, "recordRatingWidgetWithID, Providing information about user with ID: [ " + ratingWidget.widget_id + " ]");
         if (!this.check_consent(featureEnums.STAR_RATING)) {
             return;
@@ -7238,6 +7328,11 @@ class CountlyClass {
             return;
         }
         this.#log(logLevelEnums.INFO, "enableRatingWidgets, Enabling rating widget with params:", params);
+        if (!params || typeof params !== "object") {
+            this.#log(logLevelEnums.WARNING, "enableRatingWidgets, The parameters must be an object with a popups list, ignoring the call:[" + params + "]");
+            this.#HealthCheck.recordLogCode("w700");
+            return;
+        }
         if (!this.check_consent(featureEnums.STAR_RATING)) {
             return;
         }
@@ -7252,7 +7347,7 @@ class CountlyClass {
             // define xhr object
             var enableWidgets = params.popups || params.widgets;
 
-            if (enableWidgets.length > 0) {
+            if (enableWidgets && enableWidgets.length > 0) {
                 document.body.insertAdjacentHTML("beforeend", "<div id=\"cfbg\"></div>");
                 this.initializeRatingWidgets(enableWidgets);
             }
@@ -7329,6 +7424,11 @@ class CountlyClass {
     * */
     get_available_feedback_widgets = (callback) => {
         this.#log(logLevelEnums.INFO, "get_available_feedback_widgets, Getting the feedback list, callback function is provided:[" + (!!callback) + "]");
+        if (callback && typeof callback !== "function") {
+            this.#log(logLevelEnums.WARNING, "get_available_feedback_widgets, The callback must be a function, getting the list without it:[" + callback + "]");
+            this.#HealthCheck.recordLogCode("w700");
+            callback = null;
+        }
         if (!this.check_consent(featureEnums.FEEDBACK)) {
             if (callback) {
                 callback(null, new Error("Consent for feedback not provided."));
@@ -7391,7 +7491,12 @@ class CountlyClass {
     * @param {Function} callback - Callback function with two parameters, 1st for returned widget data, 2nd for error
     * */
     getFeedbackWidgetData = (CountlyFeedbackWidget, callback) => {
-        if (!CountlyFeedbackWidget.type) {
+        if (callback && typeof callback !== "function") {
+            this.#log(logLevelEnums.WARNING, "getFeedbackWidgetData, The callback must be a function, getting the data without it:[" + callback + "]");
+            this.#HealthCheck.recordLogCode("w700");
+            callback = null;
+        }
+        if (!CountlyFeedbackWidget || !CountlyFeedbackWidget.type) {
             this.#log(logLevelEnums.WARNING, "getFeedbackWidgetData, Expected the provided widget object to have a type but got: [" + JSON.stringify(CountlyFeedbackWidget) + "], aborting.");
             this.#HealthCheck.recordLogCode("w700");
             if (callback) {
@@ -8018,6 +8123,25 @@ class CountlyClass {
 
             obj._not_os_specific = true;
             obj._javascript = true;
+            if (typeof err === "object") {
+                if (typeof err.message === "string" && err.message) {
+                    obj._name = err.message;
+                    if (obj._name.length > this.#SCLimitStackTraceLineLength) {
+                        obj._name = obj._name.substring(0, this.#SCLimitStackTraceLineLength);
+                        // one crash counts one cut, and the error text usually holds the message and was cut already
+                        if (!cut) {
+                            this.#log(logLevelEnums.WARNING, "record_error, The error message is longer than the stack trace line length limit allows, so it is cut");
+                            this.#HealthCheck.recordLogCode("w205", "crashes");
+                        }
+                    }
+                }
+                if (typeof err.name === "string" && err.name) {
+                    obj._type = err.name;
+                }
+            }
+            if (this.#currentViewId) {
+                obj._cvid = this.#currentViewId;
+            }
 
             var battery = navigator.battery || navigator.webkitBattery || navigator.mozBattery || navigator.msBattery;
             if (battery) {
@@ -8062,7 +8186,15 @@ class CountlyClass {
             
             if (this.#crashFilterCallback && typeof this.#crashFilterCallback === "function") {
                 this.#log(logLevelEnums.VERBOSE, "recordError, Applying crash filter to:[" + JSON.stringify(obj)+ "]");
-                obj = this.#crashFilterCallback(obj);
+                try {
+                    obj = this.#crashFilterCallback(obj);
+                }
+                catch (filterError) {
+                    // the filter may exist to remove personal data, so a crash it could not handle is not sent
+                    this.#log(logLevelEnums.ERROR, "recordError, The crash filter threw an error, so the crash is dropped:[" + filterError + "]");
+                    return;
+                }
+                obj = makeJsonSafe(obj, "recordError", this.#log);
                 this.#log(logLevelEnums.VERBOSE, "recordError, Filtered crash object:[" + JSON.stringify(obj)+ "]");
             }
             
@@ -8682,10 +8814,8 @@ class CountlyClass {
             // always https in the future
             // response.html = response.html.replace(/http:\/\//g, "https://");
             iframe.src = contentUrl;
-            iframe.style.position = "absolute";
-            if (contentUrl.indexOf("feedback/survey") != -1) { // for surveys to scroll with the page (nps is not in journeys yet)
-                iframe.style.position = "fixed";
-            }
+            // the server places the content on the screen, so it stays there when the page is scrolled
+            iframe.style.position = "fixed";
             var dimensionToUse = response.geo.p;
             const resInfo = this.#getResolution(true);
             if (resInfo.width >= resInfo.height) {
@@ -10541,7 +10671,9 @@ class CountlyClass {
     }
 
     /**
-     * Drop the oldest buffered lines beyond the buffer cap, counting the loss, and move full batches into the request queue.
+     * Keep the buffered lines within the line and character caps and move full batches into the request queue. Over the
+     * character cap, a gather that can send moves what it holds into the request queue as smaller batches; otherwise the
+     * oldest lines go. Dropped lines are counted.
      */
     #settleLogBuffer = () => {
         var buffer = this.#logBuffer;
@@ -10552,7 +10684,19 @@ class CountlyClass {
             this.#logBufferDropped += overflow;
         }
         // provisional lines have no gather id to be attributed to yet, so they wait, and so do lines while the SDK stands in for another user
-        while (!this.#standingInForAnotherUser && this.#SCLogGathering.decided && this.#logBuffer.length >= this.#SCLogGathering.batchSize) {
+        var canSend = !this.#standingInForAnotherUser && this.#SCLogGathering.decided;
+        while (canSend && this.#logBuffer.length && this.#logBufferChars() > logGatheringDefaultValues.MAX_BUFFERED_CHARS) {
+            var held = this.#logBuffer.length;
+            this.#flushLogBuffer();
+            if (this.#logBuffer.length >= held) {
+                break;
+            }
+        }
+        while (this.#logBuffer.length && this.#logBufferChars() > logGatheringDefaultValues.MAX_BUFFERED_CHARS) {
+            this.#logBuffer.shift();
+            this.#logBufferDropped++;
+        }
+        while (canSend && this.#logBuffer.length >= this.#SCLogGathering.batchSize) {
             var before = this.#logBuffer.length;
             this.#flushLogBuffer();
             if (this.#logBuffer.length >= before) {
@@ -10562,7 +10706,20 @@ class CountlyClass {
     }
 
     /**
-     * Move one batch of gathered log lines into the request queue. A batch the queue refuses goes back to the front of the buffer.
+     * The number of characters the buffered log lines hold
+     * @returns {Number} the characters of all buffered messages
+     */
+    #logBufferChars = () => {
+        var chars = 0;
+        for (var i = 0; i < this.#logBuffer.length; i++) {
+            chars += this.#logBuffer[i].m.length;
+        }
+        return chars;
+    };
+
+    /**
+     * Move one batch of gathered log lines into the request queue: at most the batch size, and at most the character cap
+     * of the buffer. A batch the queue refuses goes back to the front of the buffer.
      */
     #flushLogBuffer = () => {
         var state = this.#SCLogGathering;
@@ -10572,7 +10729,13 @@ class CountlyClass {
         }
         this.#logCaptureInProgress = true;
         try {
-            var batch = buffer.splice(0, state.batchSize);
+            var count = 0;
+            var chars = 0;
+            while (count < buffer.length && count < state.batchSize && (count === 0 || chars + buffer[count].m.length <= logGatheringDefaultValues.MAX_BUFFERED_CHARS)) {
+                chars += buffer[count].m.length;
+                count++;
+            }
+            var batch = buffer.splice(0, count);
             var dropped = this.#logBufferDropped;
             this.#logBufferDropped = 0;
             this.#lastLogFlushTime = Date.now();
