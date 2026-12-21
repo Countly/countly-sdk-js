@@ -1,11 +1,13 @@
 /* eslint-disable require-jsdoc */
 import { Guides, guidePageOf, sameGuidePage, pageMatchesScreen, GUIDE_LIST_MINUTES } from "../../modules/Guides.js";
 
-// Copied unchanged from the server's contract (countly-server, plugins/in-app-guides/contract/page-rules.json and
-// sdk-answers.json). The server runs the same files in its own tests, so the two sides agree. Copy them again when the
+// Copied unchanged from the server's contract (countly-server, plugins/in-app-guides/contract/page-rules.json,
+// sdk-answers.json and bridge-messages.json, branch feat/in-app-guides-results at d5b1a8257b). The server runs the same files in its own tests, so the two sides agree. Copy them again when the
 // server changes them.
 var pageRules = require("../fixtures/guides_page_rules.json");
 var sdkAnswers = require("../fixtures/guides_sdk_answers.json");
+// countly-server, plugins/in-app-guides/contract/bridge-messages.json: what the guide embed sends the SDK
+var bridgeMessages = require("../fixtures/guides_bridge_messages.json");
 
 const fixture = "./cypress/fixtures/in_app_guides.html";
 const GUIDE_ID = sdkAnswers.ids.guide;
@@ -458,6 +460,28 @@ describe("In-App Guides: the guide list and the guide on the screen", () => {
         expect(host.shown).to.have.length(0);
         expect(guides.isRunning()).to.equal(false);
     });
+    it("keeps a guide the host can not show yet, and offers it again on retry", () => {
+        var host = fakeHost("wait");
+        var guides = new Guides(host);
+        guides.start();
+        guides.startManual("g-manual");
+        host.fetches[0](false, [guide("g-start", { type: "app-start" }), guide("g-manual", { type: "manual" })]);
+        // the app start guide waits; nothing else is offered meanwhile, and the manual start stays queued
+        expect(host.shown).to.deep.equal(["g-start:app-start"]);
+        expect(host.logs.some((m) => m.indexOf("The guide [g-start] waits until it can show") !== -1)).to.equal(true);
+        guides.retry();
+        expect(host.shown).to.deep.equal(["g-start:app-start", "g-start:app-start"]);
+        // the host takes it now; retry offers nothing more while it shows
+        host.showGuide = (g, how) => {
+            host.shown.push(g.id + ":" + how.trigger);
+            return true;
+        };
+        guides.retry();
+        expect(host.shown).to.deep.equal(["g-start:app-start", "g-start:app-start", "g-start:app-start"]);
+        guides.retry();
+        expect(host.shown).to.have.length(3);
+        guides.stop("test");
+    });
     it("skips list entries it can not read", () => {
         var host = fakeHost(false);
         var guides = new Guides(host);
@@ -465,5 +489,308 @@ describe("In-App Guides: the guide list and the guide on the screen", () => {
         host.fetches[0](false, [null, { id: 5 }, { id: "no-trigger", status: "new" }, guide("g-ok", { type: "app-start" })]);
         expect(host.shown).to.deep.equal(["g-ok:app-start"]);
         guides.stop("test");
+    });
+});
+
+// ---- showing a guide ----
+
+const SERVER = "https://your.domain.count.ly";
+const answers = sdkAnswers.answers;
+
+// the contract's new guide with its embed; with a page, the guide's Step is on that page (status in-progress)
+function guideWithEmbed(extra) {
+    return Object.assign(JSON.parse(JSON.stringify(answers["list-new-embed"].body.guides[0])), extra || {});
+}
+
+// the answers of the guide calls, from the contract's samples, unless the test gives others
+function contractCalls(overrides) {
+    return (action, req) => {
+        if (overrides && overrides[action]) {
+            return typeof overrides[action] === "function" ? overrides[action](req) : overrides[action];
+        }
+        if (action === "claim") {
+            return answers["claim-claimed"].body;
+        }
+        if (action === "progress") {
+            return { s1: answers["progress-next-step"].body, s2: answers["progress-next-step-no-page"].body, s3: answers["progress-completed"].body }[req.params.step];
+        }
+        if (action === "close") {
+            return answers["close-closed"].body;
+        }
+        return {};
+    };
+}
+
+function calls(win, action) {
+    return win.guidesRun.requests.filter((r) => r.url === SERVER + "/o/sdk/guides/" + action);
+}
+
+function frame(win) {
+    return win.document.getElementById("cly-content-iframe");
+}
+
+// a message the embed in the content frame sends the page
+function fromEmbed(win, data, origin) {
+    win.dispatchEvent(new win.MessageEvent("message", { data: data, origin: origin || SERVER, source: frame(win).contentWindow }));
+}
+
+// opens the page with the contract's new guide (trigger: the page /pricing) and goes to /pricing
+function showNewGuide(test) {
+    open(Object.assign({ settings: switchOn, guides: { guides: [guideWithEmbed()] }, calls: contractCalls() }, test || {}));
+    waitForList();
+    cy.window().then((win) => win.history.pushState({}, "", "/pricing"));
+}
+
+function guideEvents(win) {
+    return win.Countly._internals.getEventQueue().filter((e) => e.key.indexOf("[CLY]_guide_") === 0 || e.key.indexOf("[CLY]_content_") === 0);
+}
+
+describe("In-App Guides: claiming and showing a guide", () => {
+    it("asks for the guide list with what the server needs for the embed", () => {
+        open({ settings: switchOn, guides: { guides: [] } });
+        waitForList();
+        cy.window().then((win) => {
+            var params = guideRequests(win)[0].params;
+            var resolution = JSON.parse(params.resolution);
+            expect(resolution.p.w).to.be.a("number");
+            expect(resolution.l.w).to.be.a("number");
+            expect(params.la).to.be.a("string").and.not.equal("");
+            expect(params.cly_ws).to.equal(1);
+            expect(params.cly_origin).to.equal(win.location.origin);
+        });
+    });
+    it("claims a new guide, then shows its embed where the author placed it", () => {
+        showNewGuide();
+        cy.window().should((win) => {
+            expect(frame(win), "the embed is shown").to.not.equal(null);
+        });
+        cy.window().then((win) => {
+            var claims = calls(win, "claim");
+            expect(claims).to.have.length(1);
+            expect(claims[0].params.guide_id).to.equal(GUIDE_ID);
+            expect(claims[0].params.app_key).to.equal("GUIDES_APP_KEY");
+            expect(claims[0].params.device_id).to.equal("guides-device-1");
+            var iframe = frame(win);
+            var embed = guideWithEmbed().embed;
+            var geo = win.innerWidth >= win.innerHeight ? embed.geo.l : embed.geo.p;
+            expect(iframe.src.indexOf(SERVER + "/_external/content/render?id=6763a1f0c0ffee00000000c1")).to.equal(0);
+            expect(iframe.src).to.contain("guideId=" + GUIDE_ID);
+            expect(iframe.style.left).to.equal(geo.x + "px");
+            expect(iframe.style.top).to.equal(geo.y + "px");
+            expect(iframe.style.width).to.equal(geo.w + "px");
+            expect(iframe.style.height).to.equal(geo.h + "px");
+            expect(iframe.style.position).to.equal("fixed");
+        });
+    });
+    it("shows nothing when the claim is refused, and does not claim it again on that page load", () => {
+        showNewGuide({ calls: contractCalls({ claim: answers["claim-not-claimed"].body }) });
+        cy.window().should((win) => {
+            expect(calls(win, "claim")).to.have.length(1);
+            expect(win.guidesRun.logs.some((m) => m.indexOf("guides, The guide [" + GUIDE_ID + "] was not claimed, not showing it") !== -1)).to.equal(true);
+            // the list is asked for again after the guide ended
+            expect(guideRequests(win).length).to.be.at.least(2);
+        });
+        cy.window().then((win) => {
+            win.history.pushState({}, "", "/checkout");
+            win.history.pushState({}, "", "/pricing");
+        });
+        cy.wait(500);
+        cy.window().then((win) => {
+            expect(frame(win)).to.equal(null);
+            expect(calls(win, "claim")).to.have.length(1);
+        });
+    });
+    it("shows nothing when the claim fails, or its answer is not a claim", () => {
+        showNewGuide({ calls: contractCalls({ claim: { httpStatus: 500, body: { result: "Error" } } }) });
+        cy.wait(500);
+        cy.window().then((win) => {
+            expect(calls(win, "claim")).to.have.length(1);
+            expect(frame(win)).to.equal(null);
+        });
+        showNewGuide({ calls: contractCalls({ claim: answers["error-guide-id"].body }) });
+        cy.wait(500);
+        cy.window().then((win) => {
+            expect(calls(win, "claim")).to.have.length(1);
+            expect(frame(win)).to.equal(null);
+        });
+    });
+    it("resumes a run in progress on its Step's page without a claim", () => {
+        var inProgress = guideWithEmbed({ status: "in-progress", step: answers["list-in-progress"].body.guides[0].step });
+        open({ settings: switchOn, guides: { guides: [inProgress] }, calls: contractCalls() });
+        waitForList();
+        cy.window().then((win) => {
+            expect(frame(win)).to.equal(null);
+            win.history.pushState({}, "", "/checkout");
+        });
+        cy.window().should((win) => {
+            expect(frame(win)).to.not.equal(null);
+        });
+        cy.window().then((win) => {
+            expect(calls(win, "claim")).to.have.length(0);
+        });
+    });
+    it("skips a guide that has no embed", () => {
+        open({ settings: switchOn, guides: answers["list-new"].body, calls: contractCalls() });
+        waitForList();
+        cy.window().then((win) => win.history.pushState({}, "", "/pricing"));
+        cy.window().should((win) => {
+            expect(win.guidesRun.logs.some((m) => m.indexOf("guides, The guide [" + GUIDE_ID + "] has no embed to show") !== -1)).to.equal(true);
+        });
+        cy.window().then((win) => {
+            expect(calls(win, "claim")).to.have.length(0);
+            expect(frame(win)).to.equal(null);
+        });
+    });
+});
+
+describe("In-App Guides: the embed's messages (bridge contract)", () => {
+    // plays the messages of a contract case from the embed of a shown guide
+    function play(caseName, calls) {
+        showNewGuide({ calls: calls || contractCalls() });
+        cy.window().should((win) => expect(frame(win)).to.not.equal(null));
+        return cy.window().then((win) => {
+            bridgeMessages.cases[caseName].sent.forEach((message) => {
+                if (frame(win)) {
+                    fromEmbed(win, JSON.parse(JSON.stringify(message)));
+                }
+            });
+            return win;
+        });
+    }
+
+    it("covers every case of the contract", () => {
+        expect(Object.keys(bridgeMessages.cases)).to.deep.equal(["new-run-shows", "next-same-page", "next-other-page", "finish", "press-link", "close"]);
+    });
+    it("new-run-shows: answers the embed's claim from its own claim and records the embed's events", () => {
+        play("new-run-shows").then((win) => {
+            expect(calls(win, "claim")).to.have.length(1);
+            expect(guideEvents(win).map((e) => e.key)).to.deep.equal(["[CLY]_guide_started", "[CLY]_content_shown"]);
+            expect(guideEvents(win)[1].segmentation).to.include({ guide_id: GUIDE_ID, step: 1, content_id: "6763a1f0c0ffee00000000c1" });
+            expect(frame(win)).to.not.equal(null);
+        });
+    });
+    it("next-same-page: reports the Step done with progress, and the embed stays", () => {
+        play("next-same-page");
+        cy.window().should((win) => {
+            var progress = calls(win, "progress");
+            expect(progress).to.have.length(1);
+            expect(progress[0].params).to.include({ guide_id: GUIDE_ID, step: "s1", app_key: "GUIDES_APP_KEY", device_id: "guides-device-1" });
+            expect(frame(win)).to.not.equal(null);
+            expect(win.guidesRun.logs.some((m) => m.indexOf("guides, The guide [" + GUIDE_ID + "] is now [in-progress] at Step [1]") !== -1)).to.equal(true);
+        });
+    });
+    it("next-other-page: reports progress, takes the move, closes, then asks for the list after the progress answer", () => {
+        play("next-other-page");
+        cy.window().should((win) => {
+            expect(calls(win, "progress")).to.have.length(1);
+            expect(win.guidesRun.logs.some((m) => m.indexOf("guides, The guide [" + GUIDE_ID + "] continues on the page [/checkout]") !== -1)).to.equal(true);
+            expect(frame(win)).to.equal(null);
+            var urls = win.guidesRun.requests.map((r) => r.url);
+            var progressAt = urls.lastIndexOf(SERVER + "/o/sdk/guides/progress");
+            expect(urls.lastIndexOf(SERVER + "/o/sdk/guides")).to.be.greaterThan(progressAt);
+        });
+    });
+    it("finish: reports the last Step, records Completed, and the guide ends", () => {
+        play("finish");
+        cy.window().should((win) => {
+            expect(calls(win, "progress").map((r) => r.params.step)).to.deep.equal(["s3"]);
+            expect(frame(win)).to.equal(null);
+            expect(guideEvents(win).map((e) => e.key)).to.include("[CLY]_guide_completed");
+            var completed = guideEvents(win).filter((e) => e.key === "[CLY]_guide_completed")[0];
+            expect(completed.segmentation).to.include({ guide_id: GUIDE_ID, steps: 3, dur: 42 });
+        });
+    });
+    it("press-link: records the events and opens the link, and the guide stays", () => {
+        showNewGuide();
+        cy.window().should((win) => expect(frame(win)).to.not.equal(null));
+        cy.window().then((win) => {
+            cy.stub(win, "open").as("open");
+            bridgeMessages.cases["press-link"].sent.forEach((message) => fromEmbed(win, JSON.parse(JSON.stringify(message))));
+            expect(frame(win)).to.not.equal(null);
+            expect(guideEvents(win).filter((e) => e.key === "[CLY]_guide_engaged")).to.have.length(1);
+        });
+        cy.get("@open").should("have.been.calledTwice").and("have.been.calledWith", "https://example.com/help", "_blank", "noopener");
+    });
+    it("close: reports progress and the close, records Closed, and the guide ends", () => {
+        play("close");
+        cy.window().should((win) => {
+            expect(calls(win, "progress").map((r) => r.params.step)).to.deep.equal(["s1"]);
+            var closes = calls(win, "close");
+            expect(closes).to.have.length(1);
+            expect(closes[0].params).to.include({ guide_id: GUIDE_ID, reason: "closed" });
+            expect(frame(win)).to.equal(null);
+            expect(guideEvents(win).filter((e) => e.key === "[CLY]_guide_closed")[0].segmentation).to.include({ guide_id: GUIDE_ID, step: 2, reason: "closed" });
+        });
+    });
+    it("ignores guide messages for another guide, of an unknown kind, or from another origin", () => {
+        showNewGuide();
+        cy.window().should((win) => expect(frame(win)).to.not.equal(null));
+        cy.window().then((win) => {
+            fromEmbed(win, { guide: "progress", guide_id: "6763a1f0c0ffee0000000404", step: "s1" });
+            fromEmbed(win, { guide: "skip", guide_id: GUIDE_ID });
+            fromEmbed(win, { guide: "progress", guide_id: GUIDE_ID });
+            fromEmbed(win, { guide: "close", guide_id: GUIDE_ID, reason: "closed" }, "https://evil.example.com");
+            fromEmbed(win, { guide: "claim", guide_id: GUIDE_ID });
+        });
+        cy.wait(300);
+        cy.window().then((win) => {
+            expect(calls(win, "progress")).to.have.length(0);
+            expect(calls(win, "close")).to.have.length(0);
+            expect(calls(win, "claim")).to.have.length(1);
+            expect(frame(win)).to.not.equal(null);
+        });
+    });
+});
+
+describe("In-App Guides: guides and content take turns", () => {
+    const contentAnswer = { html: SERVER + "/_external/content?id=content-1", geo: { l: { x: 1, y: 2, w: 100, h: 100 }, p: { x: 1, y: 2, w: 100, h: 100 } } };
+
+    it("asks for no content while a guide is on the screen, and goes back to content when it ends", () => {
+        showNewGuide({ content: contentAnswer });
+        cy.window().should((win) => expect(frame(win)).to.not.equal(null));
+        cy.window().then((win) => win.Countly.content.enterContentZone());
+        // the content zone's first check comes about 4 seconds after init
+        cy.wait(5000);
+        cy.window().then((win) => {
+            expect(win.guidesRun.logs.some((m) => m.indexOf("sendContentRequest, A guide is on the screen, content waits until it ends") !== -1)).to.equal(true);
+            expect(win.guidesRun.requests.filter((r) => r.params && r.params.method === "queue")).to.have.length(0);
+            expect(frame(win).src).to.contain("guideId=");
+            fromEmbed(win, { close: 1 });
+            expect(frame(win)).to.equal(null);
+        });
+        // the content zone is entered again and asks within its interval (30 s)
+        cy.window({ timeout: 40000 }).should((win) => {
+            expect(win.guidesRun.requests.filter((r) => r.params && r.params.method === "queue")).to.have.length.at.least(1);
+            expect(frame(win)).to.not.equal(null);
+            expect(frame(win).src).to.contain("content-1");
+        });
+    });
+    it("lets a guide wait while content is open, and shows it once the content closes", () => {
+        open({ settings: switchOn, guides: { guides: [guideWithEmbed({ trigger: { type: "event", eventKey: "tour" } })] }, calls: contractCalls(), content: contentAnswer });
+        waitForList();
+        cy.window().then((win) => win.Countly.content.enterContentZone());
+        cy.window({ timeout: 10000 }).should((win) => {
+            expect(frame(win)).to.not.equal(null);
+            expect(frame(win).src).to.contain("content-1");
+        });
+        cy.window().then((win) => {
+            win.Countly.add_event({ key: "tour" });
+            expect(calls(win, "claim")).to.have.length(0);
+            expect(win.guidesRun.logs.some((m) => m.indexOf("guides, Content is on the screen, the guide [" + GUIDE_ID + "] waits until it closes") !== -1)).to.equal(true);
+            fromEmbed(win, { close: 1 });
+        });
+        cy.window().should((win) => {
+            expect(calls(win, "claim")).to.have.length(1);
+            expect(frame(win)).to.not.equal(null);
+            expect(frame(win).src).to.contain("guideId=");
+        });
+    });
+    it("closes the guide when the content consent is removed", () => {
+        showNewGuide({ config: { require_consent: true, consents: ["content"] } });
+        cy.window().should((win) => expect(frame(win)).to.not.equal(null));
+        cy.window().then((win) => {
+            win.Countly.remove_consent("content");
+            expect(frame(win)).to.equal(null);
+        });
     });
 });

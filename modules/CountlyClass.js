@@ -188,6 +188,11 @@ class CountlyClass {
     #SCEnableGuides;
     #guides;
     #guidesReady;
+    // the guide being claimed or shown in the content frame: { id, stepId, claimed }, or null
+    #guideOnScreen = null;
+    // guide calls (claim, progress, close) still on their way, and the guide whose end waits for them
+    #guideCalls = 0;
+    #guideEndAfterCalls = null;
     #SCEnableConsentRequired;
     #SCEnableRefreshContentZone;
     #SCLimitKeyLength;
@@ -2644,6 +2649,9 @@ class CountlyClass {
         this.#guides.stop("halt");
         this.#SCEnableGuides = false;
         this.#guidesReady = false;
+        this.#guideOnScreen = null;
+        this.#guideCalls = 0;
+        this.#guideEndAfterCalls = null;
         this.#detachAutomaticSessions();
         this.#autoSessionTracking = false;
         this.#autoSessionReady = false;
@@ -8356,6 +8364,15 @@ class CountlyClass {
         }
         else {
             this.#guides.stop(why);
+            if (this.#guideOnScreen !== null) {
+                // the guide being claimed or shown goes with the guides
+                var stopped = this.#guideOnScreen;
+                this.#guideOnScreen = null;
+                if (isBrowser && document.getElementById(this.#contentIframeID)) {
+                    this.#closeContentFrame();
+                }
+                this.#log(logLevelEnums.DEBUG, "guides, Closed the guide [" + stopped.id + "] as guides are off");
+            }
         }
     };
 
@@ -8382,6 +8399,12 @@ class CountlyClass {
             t: this.#deviceIdType,
             timestamp: getMsTimestamp(),
         };
+        // with these, the server adds the embed that shows each web guide (its address and where it shows)
+        var display = this.#contentDisplayParams();
+        params.resolution = display.resolution;
+        params.la = display.la;
+        params.cly_ws = display.cly_ws;
+        params.cly_origin = display.cly_origin;
         var sentDeviceId = this.device_id;
         this.#makeNetworkRequest("guides,", this.url + this.#readPath + "/guides", params, (err, sentParams, responseText) => {
             if (err) {
@@ -8411,15 +8434,159 @@ class CountlyClass {
     };
 
     /**
-     * A guide is due. Claiming a new guide and showing its Step in the content frame come next; until then the SDK
-     * only logs it and takes no guide, so the guides stay free to start
+     * A guide is due. A new guide is claimed first, so that it shows only once and a refused claim shows nothing; a
+     * run in progress is never claimed again. The guide shows in the content frame from the embed of the guide list.
+     * One guide shows at a time, and never together with content: while content is open the guide waits for it
      * @param {Object} guide - the guide, as the guide list gives it
      * @param {Object} how - { trigger, resume }: what made it due, and whether it resumes a run in progress
-     * @returns {Boolean} false: the guide was not taken
+     * @returns {Boolean|String} true when the guide is taken, false when it can not be shown, "wait" while content is open
      */
     #showGuide = (guide, how) => {
-        this.#log(logLevelEnums.INFO, "guides, Showing the guide [" + guide.id + "] at Step [" + (guide.step ? guide.step.index : "") + "] (" + (how.resume ? "resume" : "trigger " + how.trigger) + ") is not supported yet");
-        return false;
+        var embed = guide.embed;
+        if (!embed || typeof embed.html !== "string" || !embed.html || !embed.geo || !embed.geo.p || !embed.geo.l) {
+            this.#log(logLevelEnums.WARNING, "guides, The guide [" + guide.id + "] has no embed to show, skipping it");
+            return false;
+        }
+        if (this.#guideOnScreen !== null || document.getElementById(this.#contentIframeID)) {
+            this.#log(logLevelEnums.DEBUG, "guides, Content is on the screen, the guide [" + guide.id + "] waits until it closes");
+            return "wait";
+        }
+        var shown = { id: guide.id, stepId: guide.step ? guide.step.id : null, claimed: !!how.resume };
+        this.#guideOnScreen = shown;
+        if (how.resume) {
+            this.#log(logLevelEnums.INFO, "guides, Resuming the guide [" + guide.id + "] at Step [" + (guide.step ? guide.step.index : "") + "]");
+            this.#showContentFrame(embed);
+            return true;
+        }
+        this.#guideCall("claim", guide.id, {}, (error, answer) => {
+            if (this.#guideOnScreen !== shown) {
+                this.#log(logLevelEnums.DEBUG, "guides, The guide [" + guide.id + "] ended while it was claimed");
+                return;
+            }
+            if (error || !answer || answer.claimed !== true) {
+                this.#log(logLevelEnums.INFO, "guides, The guide [" + guide.id + "] was not claimed, not showing it");
+                this.#guideOnScreen = null;
+                this.#endGuide(guide.id);
+                return;
+            }
+            if (answer.step && shown.stepId !== null && answer.step.id !== shown.stepId) {
+                this.#log(logLevelEnums.WARNING, "guides, The claim of the guide [" + guide.id + "] gave the Step [" + answer.step.id + "], not the list's [" + shown.stepId + "], not showing it");
+                this.#guideOnScreen = null;
+                this.#endGuide(guide.id);
+                return;
+            }
+            shown.claimed = true;
+            this.#log(logLevelEnums.INFO, "guides, Showing the guide [" + guide.id + "]");
+            this.#showContentFrame(embed);
+        });
+        return true;
+    };
+
+    /**
+     * A guide message from the embed that plays the guide: the SDK makes the server call it asks for
+     * @param {Object} data - { guide: "claim"|"progress"|"close"|"move", guide_id, step?, reason?, page? }
+     */
+    #interpretGuideMessage = (data) => {
+        var shown = this.#guideOnScreen;
+        if (shown === null || data.guide_id !== shown.id) {
+            this.#log(logLevelEnums.DEBUG, "guides, Ignoring a message for a guide that is not on the screen:[" + data.guide_id + "]");
+            return;
+        }
+        if (data.guide === "claim") {
+            // the SDK claimed the guide before it showed it, and a run in progress is never claimed again
+            this.#log(logLevelEnums.DEBUG, "guides, The guide [" + shown.id + "] is already " + (shown.claimed ? "claimed" : "on its way"));
+            return;
+        }
+        if (data.guide === "progress") {
+            if (typeof data.step !== "string" || !data.step) {
+                this.#log(logLevelEnums.WARNING, "guides, A progress message without a Step, ignoring it");
+                return;
+            }
+            this.#guideCall("progress", shown.id, { step: data.step }, (error, answer) => {
+                if (error || !answer) {
+                    return;
+                }
+                this.#log(logLevelEnums.DEBUG, "guides, The guide [" + shown.id + "] is now [" + answer.status + "]" + (answer.step ? " at Step [" + answer.step.index + "]" : ""));
+                if (answer.step && this.#guideOnScreen === shown) {
+                    shown.stepId = answer.step.id;
+                }
+            });
+            return;
+        }
+        if (data.guide === "close") {
+            this.#guideCall("close", shown.id, { reason: "closed" }, () => {});
+            return;
+        }
+        if (data.guide === "move") {
+            this.#guideMove(shown.id, data.page);
+            return;
+        }
+        this.#log(logLevelEnums.WARNING, "guides, Ignoring an unknown guide message:[" + data.guide + "]");
+    };
+
+    /**
+     * The embed asks to go to the page of the guide's next Step. Going there comes with a later version; until then
+     * the guide continues when the visitor opens that page
+     * @param {String} guideId - the guide
+     * @param {String} page - the page of the next Step
+     */
+    #guideMove = (guideId, page) => {
+        this.#log(logLevelEnums.INFO, "guides, The guide [" + guideId + "] continues on the page [" + page + "]");
+    };
+
+    /**
+     * Calls a guide route of the server for the guide: claim, progress or close
+     * @param {String} action - "claim", "progress" or "close"
+     * @param {String} guideId - the guide
+     * @param {Object} extra - more parameters: step or reason
+     * @param {Function} callback - gets an error flag and the parsed answer
+     */
+    #guideCall = (action, guideId, extra, callback) => {
+        if (this.#serverCallsOmitted()) {
+            this.#log(logLevelEnums.DEBUG, "guides, The device ID is temporary or the SDK is in offline mode, not sending the guide " + action);
+            callback(true, null);
+            return;
+        }
+        var params = Object.assign({
+            app_key: this.app_key,
+            device_id: this.device_id,
+            sdk_name: this.#sdkName,
+            sdk_version: this.#sdkVersion,
+            guide_id: guideId,
+        }, extra);
+        this.#guideCalls++;
+        this.#log(logLevelEnums.DEBUG, "guides, Sending the guide " + action + " for [" + guideId + "]");
+        this.#makeNetworkRequest("guides_" + action + ",", this.url + this.#readPath + "/guides/" + action, params, (err, sentParams, responseText) => {
+            var answer = null;
+            if (!err) {
+                try {
+                    answer = JSON.parse(responseText);
+                }
+                catch (ex) {
+                    this.#log(logLevelEnums.WARNING, "guides, The guide " + action + " answer could not be parsed: " + ex);
+                }
+            }
+            callback(err || !answer, answer);
+            this.#guideCalls--;
+            if (this.#guideCalls === 0 && this.#guideEndAfterCalls !== null) {
+                var ended = this.#guideEndAfterCalls;
+                this.#guideEndAfterCalls = null;
+                this.#guides.guideEnded(ended);
+            }
+        }, true);
+    };
+
+    /**
+     * The guide left the screen. The next guide list is asked for once the guide's calls have been answered, so that
+     * it says where the guide stands
+     * @param {String} guideId - the guide
+     */
+    #endGuide = (guideId) => {
+        if (this.#guideCalls > 0) {
+            this.#guideEndAfterCalls = guideId;
+            return;
+        }
+        this.#guides.guideEnded(guideId);
     };
 
     /**
@@ -8850,6 +9017,18 @@ class CountlyClass {
 
     #prepareContentRequest = () => {
         this.#log(logLevelEnums.DEBUG, "prepareContentRequest, forming content request");
+        var params = Object.assign({ method: "queue" }, this.#contentDisplayParams());
+
+        this.#prepareRequest(params);
+        return params;
+    };
+
+    /**
+     * What the server needs to place content on this screen: the language, the screen size in both orientations,
+     * that the page shows it in an iframe, the page's origin and the device type
+     * @returns {Object} the parameters
+     */
+    #contentDisplayParams = () => {
         const resInfo = this.#getResolution(true);
         var resToSend = { l: {}, p: {} };
         const lWidthPHeight = Math.max(resInfo.width, resInfo.height);
@@ -8861,17 +9040,13 @@ class CountlyClass {
 
         const local = navigator.language || navigator.browserLanguage || navigator.systemLanguage || navigator.userLanguage;
         const language = local.split('-')[0];
-        var params = {
-            method: "queue",
+        return {
             la: language,
             resolution: JSON.stringify(resToSend),
             cly_ws: 1,
             cly_origin: window.location.origin,
             dt: userAgentDeviceDetection(),
         };
-
-        this.#prepareRequest(params);
-        return params;
     };
 
     #sendContentRequest = (callback) => {
@@ -8892,6 +9067,11 @@ class CountlyClass {
         }
         if (this.#serverCallsOmitted()) {
             this.#log(logLevelEnums.DEBUG, "sendContentRequest, The device ID is temporary or the SDK is in offline mode, no content until it ends");
+            finalizeContentRequest(false);
+            return;
+        }
+        if (this.#guideOnScreen !== null) {
+            this.#log(logLevelEnums.DEBUG, "sendContentRequest, A guide is on the screen, content waits until it ends");
             finalizeContentRequest(false);
             return;
         }
@@ -8949,32 +9129,46 @@ class CountlyClass {
                 finalizeContentRequest(false);
                 return;
             }
-            this.#displayContent(response);
-            sdkClearInterval(this.#contentZoneTimer); // prevent multiple content requests while one is on
-            this.#removeContentListeners();
-            this.#contentMessageListener = (event) => {
-                this.#interpretContentMessage(event);
-            };
-            add_event_listener(window, 'message', this.#contentMessageListener);
-            let resizeTimeout;
-            this.#contentResizeListener = () => {
-                sdkClearTimeout(resizeTimeout);
-                resizeTimeout = sdkSetTimeout(() => {
-                    const width = window.innerWidth;
-                    const height = window.innerHeight;
-                    const iframe = document.getElementById(this.#contentIframeID);
-                    if (!iframe) {
-                        return;
-                    }
-                    iframe.contentWindow.postMessage(
-                        { type: 'resize', width: width, height: height },
-                        '*'
-                    );
-                }, 200);
-            };
-            add_event_listener(window, 'resize', this.#contentResizeListener);
+            if (this.#guideOnScreen !== null) {
+                this.#log(logLevelEnums.DEBUG, "sendContentRequest, A guide started while the request was on its way, not showing the content");
+                finalizeContentRequest(false);
+                return;
+            }
+            this.#showContentFrame(response);
             finalizeContentRequest(true);
         }, true);
+    };
+
+    /**
+     * Shows content or a guide's embed in the content frame and listens to its messages and to window size changes.
+     * The content zone asks for no more content while the frame is open
+     * @param {Object} response - { html, geo, ... } as /o/sdk/content gives it
+     */
+    #showContentFrame = (response) => {
+        this.#displayContent(response);
+        sdkClearInterval(this.#contentZoneTimer); // prevent multiple content requests while one is on
+        this.#removeContentListeners();
+        this.#contentMessageListener = (event) => {
+            this.#interpretContentMessage(event);
+        };
+        add_event_listener(window, 'message', this.#contentMessageListener);
+        let resizeTimeout;
+        this.#contentResizeListener = () => {
+            sdkClearTimeout(resizeTimeout);
+            resizeTimeout = sdkSetTimeout(() => {
+                const width = window.innerWidth;
+                const height = window.innerHeight;
+                const iframe = document.getElementById(this.#contentIframeID);
+                if (!iframe) {
+                    return;
+                }
+                iframe.contentWindow.postMessage(
+                    { type: 'resize', width: width, height: height },
+                    '*'
+                );
+            }, 200);
+        };
+        add_event_listener(window, 'resize', this.#contentResizeListener);
     };
 
     #displayContent = (response) => {
@@ -9075,7 +9269,11 @@ class CountlyClass {
         }
 
         this.#log(logLevelEnums.DEBUG, "interpretContentMessage, Received message from: [" + messageEvent.origin + "] with data: [" + JSON.stringify(messageEvent.data) + "]");
-        const { close, link, event, resize_me } = messageEvent.data;
+        const { close, link, event, resize_me, guide } = messageEvent.data;
+
+        if (guide) {
+            this.#interpretGuideMessage(messageEvent.data);
+        }
 
         if (event) {
             this.#log(logLevelEnums.DEBUG, "interpretContentMessage, Received event");
@@ -9164,8 +9362,17 @@ class CountlyClass {
         if (iframe) {
             iframe.remove();
             this.#log(logLevelEnums.DEBUG, "interpretContentMessage, removed iframe");
+            var endedGuide = this.#guideOnScreen;
+            this.#guideOnScreen = null;
             if (this.#inContentZone) { // if user did not exit content zone, re-enter
                 this.#enterContentZoneInternal(true);
+            }
+            if (endedGuide) {
+                this.#endGuide(endedGuide.id);
+            }
+            else {
+                // a guide that waited for this content can show now
+                this.#guides.retry();
             }
         }
     };

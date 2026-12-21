@@ -113,6 +113,7 @@ class Guides {
     #active = null;
     #handed = {};
     #manualWanted = [];
+    #waiting = null;
 
     /**
      * @param {Object} host - what the guides need from the SDK:
@@ -120,8 +121,9 @@ class Guides {
      *   fetchList(callback): asks the server for the guide list, then callback(error, guides);
      *   currentUrl(): the address of the page the visitor is on;
      *   showGuide(guide, how): the guide is due: how is { trigger, resume }, the trigger type that made it due and
-     *     whether it resumes a run in progress (never claimed again). Returns false when it did not take the guide;
-     *     otherwise the guide is on the screen until guideEnded is called;
+     *     whether it resumes a run in progress (never claimed again). Returns false when it did not take the guide,
+     *     "wait" when it can not show a guide now (retry asks again), and otherwise the guide is on the screen until
+     *     guideEnded is called;
      *   pageChanged(fromPage, toPage, activeGuideId): the visitor moved to another page
      */
     constructor(host) {
@@ -191,6 +193,7 @@ class Guides {
         this.#listLoaded = false;
         this.#active = null;
         this.#manualWanted = [];
+        this.#waiting = null;
     }
 
     /**
@@ -244,6 +247,7 @@ class Guides {
         this.#listLoaded = false;
         this.#active = null;
         this.#handed = {};
+        this.#waiting = null;
         this.refresh();
     }
 
@@ -257,6 +261,19 @@ class Guides {
             this.#active = null;
         }
         this.refresh();
+    }
+
+    /**
+     * What kept a guide from showing has gone, for example a content item closed: the guide that waited is offered
+     * again, before anything else
+     */
+    retry() {
+        if (!this.#running || this.#active !== null || this.#waiting === null) {
+            return;
+        }
+        var waiting = this.#waiting;
+        this.#waiting = null;
+        this.#offer(waiting.guide, waiting.how);
     }
 
     /**
@@ -319,6 +336,10 @@ class Guides {
             this.#appStartDone = true;
             this.#startFirst((guide) => guide.trigger.type === "app-start");
         }
+        if (this.#waiting !== null) {
+            // a guide that waits keeps its turn
+            return;
+        }
         var wanted = this.#manualWanted;
         this.#manualWanted = [];
         for (var i = 0; i < wanted.length; i++) {
@@ -334,7 +355,7 @@ class Guides {
      * @returns {Boolean} true when a guide was handed
      */
     #startFirst(test, resume) {
-        if (this.#active !== null) {
+        if (this.#active !== null || this.#waiting !== null) {
             return false;
         }
         var url = this.#host.currentUrl();
@@ -352,20 +373,48 @@ class Guides {
                 continue;
             }
             // a guide is handed once per page load and Step, so a refused claim or a list asked again does not start it again
-            var handedKey = guide.id + "/" + (resume && guide.step ? guide.step.id : "");
-            if (this.#handed[handedKey] || !test(guide)) {
+            if (this.#handed[this.#handedKey(guide, resume)] || !test(guide)) {
                 continue;
             }
-            this.#handed[handedKey] = true;
             this.#host.log(logLevelEnums.INFO, "guides, The guide [" + guide.id + "] is due" + (resume ? ", resuming at Step [" + guide.step.index + "]" : ", trigger [" + guide.trigger.type + "]"));
             // one guide at a time: a guide showGuide did not take is not replaced by the next one in the same pass
-            if (this.#host.showGuide(guide, { trigger: guide.trigger.type, resume: !!resume }) === false) {
-                return false;
-            }
-            this.#active = guide.id;
-            return true;
+            return this.#offer(guide, { trigger: guide.trigger.type, resume: !!resume });
         }
         return false;
+    }
+
+    /**
+     * The key a guide is handed under: once per page load for a new guide, once per Step for a run in progress
+     * @param {Object} guide - the guide
+     * @param {Boolean} resume - whether it resumes a run in progress
+     * @returns {String} the key
+     */
+    #handedKey(guide, resume) {
+        return guide.id + "/" + (resume && guide.step ? guide.step.id : "");
+    }
+
+    /**
+     * Hands a due guide to showGuide
+     * @param {Object} guide - the guide
+     * @param {Object} how - { trigger, resume }
+     * @returns {Boolean} true when showGuide took it
+     */
+    #offer(guide, how) {
+        var key = this.#handedKey(guide, how.resume);
+        this.#handed[key] = true;
+        var taken = this.#host.showGuide(guide, how);
+        if (taken === "wait") {
+            // the guide is not handed yet: it is offered again when retry is called
+            delete this.#handed[key];
+            this.#waiting = { guide: guide, how: how };
+            this.#host.log(logLevelEnums.DEBUG, "guides, The guide [" + guide.id + "] waits until it can show");
+            return false;
+        }
+        if (taken === false) {
+            return false;
+        }
+        this.#active = guide.id;
+        return true;
     }
 }
 

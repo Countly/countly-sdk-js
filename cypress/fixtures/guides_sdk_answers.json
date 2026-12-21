@@ -117,6 +117,66 @@
         ]
       }
     },
+    "list-new-embed": {
+      "about": "Decided with the SDK team (SER-2962): with `resolution` (and, when it has them, `la`, `cly_ws`, `cly_origin`), the values the content request sends, a web guide also carries `embed`, the shape /o/sdk/content gives: the address of the embed (`html`) and where it shows (`placementMode`, `placementSettings`, `geo`). Show it as a content message. The embed plays the guide's Steps on this page; its messages are in bridge-messages.json. In `html`, APP_USER_ID, UID and SIGNATURE stand for values the server makes per user (`sig` is signed with a server secret), and https://YOUR_COUNTLY_SERVER for the server's address; pass `html` on as it is.",
+      "request": {
+        "method": "GET",
+        "path": "/o/sdk/guides",
+        "query": {
+          "app_key": "YOUR_APP_KEY",
+          "device_id": "device-1",
+          "sdk_name": "javascript_native_web",
+          "sdk_version": "25.4.0",
+          "resolution": "{\"portrait\":{\"width\":390,\"height\":844},\"landscape\":{\"width\":844,\"height\":390}}",
+          "la": "en"
+        }
+      },
+      "status": 200,
+      "body": {
+        "guides": [
+          {
+            "id": "6763a1f0c0ffee0000000001",
+            "kind": "tour",
+            "trigger": {
+              "type": "screen",
+              "screen": "/pricing",
+              "match": "is"
+            },
+            "leavePage": "end",
+            "status": "new",
+            "steps": 3,
+            "step": {
+              "index": 0,
+              "id": "s1",
+              "content": {
+                "id": "6763a1f0c0ffee00000000c1"
+              },
+              "page": "/pricing"
+            },
+            "embed": {
+              "html": "https://YOUR_COUNTLY_SERVER/_external/content/render?id=6763a1f0c0ffee00000000c1&app_user_id=APP_USER_ID&uid=UID&sig=SIGNATURE&la=en&res_pw=390&res_ph=844&res_lw=844&res_lh=390&guideId=6763a1f0c0ffee0000000001&skipViewRecord=true&guide=%7B%22total%22%3A3%2C%22steps%22%3A%5B%7B%22i%22%3A0%2C%22id%22%3A%22s1%22%2C%22c%22%3A%226763a1f0c0ffee00000000c1%22%7D%5D%2C%22nextPage%22%3A%22%2Fcheckout%22%2C%22new%22%3A1%7D",
+              "schemaVersion": 2,
+              "placementMode": "modal",
+              "placementSettings": {},
+              "geo": {
+                "p": {
+                  "x": 12,
+                  "y": 62,
+                  "w": 366,
+                  "h": 720
+                },
+                "l": {
+                  "x": 252,
+                  "y": 12,
+                  "w": 340,
+                  "h": 366
+                }
+              }
+            }
+          }
+        ]
+      }
+    },
     "claim-claimed": {
       "about": "The run started: show the first Step.",
       "request": {
