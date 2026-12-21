@@ -35,7 +35,6 @@
       "hour": "<masked>",
       "location": "",
       "metrics": {
-        "_app_version": "<masked>",
         "_ua": "<masked>"
       },
       "sdk_name": "javascript_native_web",
@@ -56,11 +55,6 @@
       "hour": "<masked>",
       "location": "",
       "metrics": {
-        "_app_version": "<masked>",
-        "_browser": "<masked>",
-        "_browser_version": "<masked>",
-        "_device_type": "<masked>",
-        "_locale": "<masked>",
         "_ua": "<masked>"
       },
       "rr": "<masked>",
@@ -119,6 +113,7 @@
         "feedback": false,
         "forms": false,
         "location": false,
+        "metrics": false,
         "push": false,
         "remote-config": false,
         "scrolls": false,
@@ -179,6 +174,7 @@
         "feedback": false,
         "forms": false,
         "location": false,
+        "metrics": false,
         "push": false,
         "remote-config": false,
         "scrolls": false,
