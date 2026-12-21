@@ -268,3 +268,47 @@ describe("Crashes from errors given to the SDK", () => {
         });
     });
 });
+
+describe("Crash name, type and view", () => {
+    function initWithViews(extra) {
+        Countly.init(Object.assign({
+            manual_session_control: true,
+            app_key: "TEST_APP_KEY",
+            url: "https://your.domain.count.ly",
+            test_mode: true,
+            test_mode_eq: true
+        }, extra || {}));
+    }
+
+    it("Sends the error's message as _name, its type as _type and the ID of the current view as _cvid", () => {
+        hp.haltAndClearStorage(() => {
+            initWithViews();
+            Countly.track_pageview("checkout");
+            Countly.log_error(new TypeError("card declined"));
+            cy.fetch_local_request_queue().then((rq) => {
+                var viewId = Countly._internals.getLocalQueues().eventQ.filter((e) => e.key === "[CLY]_view" && e.segmentation.name === "checkout")[0].id;
+                var crashes = crashesIn(rq);
+                expect(crashes).to.have.length(1);
+                expect(crashes[0]._name).to.equal("card declined");
+                expect(crashes[0]._type).to.equal("TypeError");
+                expect(crashes[0]._cvid).to.equal(viewId);
+            });
+        });
+    });
+
+    it("Leaves out what the error and the page do not give, and cuts a long message to the stack trace line length", () => {
+        hp.haltAndClearStorage(() => {
+            initWithViews({ max_stack_trace_line_length: 10 });
+            Countly.log_error("a text, not an error object");
+            Countly.log_error(new RangeError("a message longer than ten characters"));
+            cy.fetch_local_request_queue().then((rq) => {
+                var crashes = crashesIn(rq);
+                expect(crashes).to.have.length(2);
+                expect(crashes[0]).to.not.have.any.keys("_name", "_type", "_cvid");
+                expect(crashes[1]._name).to.equal("a message ");
+                expect(crashes[1]._type).to.equal("RangeError");
+                expect(crashes[1]).to.not.have.property("_cvid");
+            });
+        });
+    });
+});
