@@ -332,3 +332,29 @@ describe("Journey content", () => {
         });
     });
 });
+
+describe("Placing the content", () => {
+    var placedAnswer = JSON.stringify({ html: "https://your.domain.count.ly/_external/content?id=1", geo: { l: { x: 30, y: 40, w: 100, h: 100 }, p: { x: 30, y: 40, w: 100, h: 100 } } });
+
+    it("places the content on the screen where the server says, also on a page that is scrolled down", () => {
+        cy.visit("./tests/cypress/fixtures/content_scrolled.html");
+        cy.window().then((win) => {
+            win.scrollTo(0, 2000);
+            win.Countly.init({
+                app_key: "TEST_APP_KEY",
+                url: "https://your.domain.count.ly",
+                test_mode_eq: true,
+                fake_request_handler: (req) => ({ status: 200, responseText: req.params && req.params.method === "queue" ? placedAnswer : "{\"result\":\"Success\"}" })
+            });
+            win.Countly.content.enterContentZone();
+        });
+        cy.window({ timeout: 10000 }).should((win) => {
+            var frame = win.document.getElementById("cly-content-iframe");
+            expect(frame, "content is shown").to.exist;
+            expect(win.scrollY, "the page stays scrolled down").to.equal(2000);
+            var box = frame.getBoundingClientRect();
+            expect(box.top, "distance from the top of the screen").to.equal(40);
+            expect(box.left, "distance from the left of the screen").to.equal(30);
+        });
+    });
+});
