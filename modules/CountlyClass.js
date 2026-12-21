@@ -1131,7 +1131,11 @@ class CountlyClass {
                 var config = JSON.parse(responseText);
                 // the guides belong to this user and this moment: kept out of the stored settings
                 if (config && typeof config === "object" && Object.prototype.hasOwnProperty.call(config, "guides")) {
-                    if (asksGuides && Array.isArray(config.guides) && params.device_id === this.device_id && scStart >= this.#guideListFreshAfter) {
+                    if (scStart < this.#guideListFreshAfter) {
+                        // asked before guide calls were sent again: the list that follows them replaces it
+                        gotGuides = "old";
+                    }
+                    else if (asksGuides && Array.isArray(config.guides) && params.device_id === this.device_id) {
                         this.#settingsGuides = { deviceId: params.device_id, guides: config.guides };
                         gotGuides = true;
                     }
@@ -8447,7 +8451,8 @@ class CountlyClass {
      * the running guides, ask /o/sdk/guides instead
      * @param {Boolean} askedGuides - whether the request asked for the guides
      * @param {String} deviceId - the device ID the request was sent for
-     * @param {Boolean} gotGuides - whether the answer had a guide list for this device ID
+     * @param {Boolean|String} gotGuides - whether the answer had a guide list for this device ID, or "old" for a list
+     *   asked for before stored guide calls were sent again (the list asked for after them is used)
      */
     #settingsGuidesAnswered = (askedGuides, deviceId, gotGuides) => {
         if (!askedGuides) {
@@ -8460,6 +8465,9 @@ class CountlyClass {
         this.#waitingGuideList = null;
         if (waiting) {
             this.#fetchGuideList(waiting);
+            return;
+        }
+        if (gotGuides === "old") {
             return;
         }
         if (gotGuides) {
