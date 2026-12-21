@@ -2014,8 +2014,29 @@ class CountlyClass {
         }
 
         sdkSetTimeout(() => {
+            this.#releasePushTokenWithoutPermission();
             this.#autoRegisterPush();
         }, 1);
+    };
+
+    /**
+     *  Take the push token away once when the notification permission was taken back since the token was registered:
+     *  the browser shows no notification of the subscription, so the server should stop sending to it. The record of the
+     *  registered token goes, so a later page does not take it away again
+     *  @memberof Countly._internals
+     */
+    #releasePushTokenWithoutPermission = () => {
+        if (!this.#getPushRecord(pushStorageKeys.endpoint) || !this.#isPushSupported(true) || Notification.permission === "granted") {
+            return;
+        }
+        this.#log(logLevelEnums.DEBUG, "releasePushTokenWithoutPermission, The notification permission is [" + Notification.permission + "] since the token was registered, so the token is taken away once");
+        var wasInUse = this.#isPushConfigured();
+        if (this.device_id !== "[CLY]_temp_id") {
+            this.#sendPushToken(null);
+        }
+        this.#removePushRecord(pushStorageKeys.endpoint);
+        this.#forgetPushMerges();
+        this.#syncPushWorkerConfig(wasInUse);
     };
 
     /**
