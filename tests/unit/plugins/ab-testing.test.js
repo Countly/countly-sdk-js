@@ -56,6 +56,24 @@ describe('ab-testing plugin', () => {
     expect(some.payload.keys).toBe('["x"]');
   });
 
+  it('exitABTestsForKeys with keys given but none valid is ignored with a warning, so the user stays in every test', async () => {
+    const lines = [];
+    const transport = fakeTransport({ alwaysOk: true });
+    const client = createTestClient({ transport, testMode: true, logLevel: 'verbose', logger: (message, level) => lines.push([level, message]) })
+      .use(remoteConfig())
+      .use(abTesting());
+    await client.ready;
+
+    client.abTesting.exitABTestsForKeys(['', 5]);
+    client.abTesting.exitABTestsForKeys('key_a');
+    client.abTesting.exitABTestsForKeys(['', 'key_b']);
+    client.abTesting.exitABTestsForKeys([]);
+    const exits = queued(client, 'ab_opt_out');
+    expect(exits.map((e) => e.payload.keys)).toEqual(['["key_b"]', undefined]);
+    const ignored = lines.filter(([level, message]) => level === 'warn' && message.includes('exitABTestsForKeys, no valid key is given'));
+    expect(ignored).toHaveLength(2);
+  });
+
   it('getAllExperimentInfo returns a Map keyed by experiment id', async () => {
     const experiments = [
       { id: 'exp1', name: 'A', currentVariant: 'v1', variants: { v1: {}, v2: {} } },

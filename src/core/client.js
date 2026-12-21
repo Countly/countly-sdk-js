@@ -12,7 +12,6 @@ import { createHealthCheck }      from './health-check.js';
 import { isHttpUrl }              from './sanitize.js';
 import { createTrackingGate }     from './tracking-gate.js';
 import { createDirectSender }     from './direct-send.js';
-import { createWidgetPresentation } from './widget-presentation.js';
 import { createLogGathering }    from './log-gathering.js';
 import { DEFAULT_CONFIG, SERVER_LIMITS_DEFAULT, BusEvent, ClientEvent, TEMPORARY_ID_VALUE, DEVICE_ID_TYPE_TO_NUMERIC, isInternalEventKey } from './constants.js';
 import { sdkSetTimeout, sdkClearTimeout, sdkAddListener, sdkRemoveListener } from './zone-free.js';
@@ -231,16 +230,18 @@ export function createClient(userConfig) {
 
   const builder = createRequestBuilder(cfg, logger.child('ModuleRequestQueue'));
   const eventMetadata = createEventMetadataTracker();
-  const presentation = createWidgetPresentation({
-    logger: logger.child('ModuleContent'),
-    limits: () => ({
-      maxKeyLength: behaviorSettings.get('lkl'),
-      maxValueSize: behaviorSettings.get('lvs'),
-      maxSegmentationValues: behaviorSettings.get('lsv'),
-    }),
-    theme: cfg.contentTheme,
-    segmentation: cfg.globalContentSegmentation,
-  });
+  const sharedParts = new Map();
+  /**
+   * The client's one instance of a part that several plugins use, made by the first plugin that asks for it, so
+   * that a page without those plugins does not carry the part's code.
+   * @param {string} key - the name of the part
+   * @param {(inputs: { logger: any, behaviorSettings: any, config: Record<string, any> }) => any} make - makes the part
+   * @returns {any} the part
+   */
+  const sharedPart = (key, make) => {
+    if (!sharedParts.has(key)) sharedParts.set(key, make({ logger, behaviorSettings, config: cfg }));
+    return sharedParts.get(key);
+  };
 
   const queueCap = () => behaviorSettings.get('rqs');
 
@@ -721,7 +722,7 @@ export function createClient(userConfig) {
     behaviorSettings,
     tracking,
     direct,
-    presentation,
+    shared: sharedPart,
     requiresMet,
   });
 
@@ -847,7 +848,14 @@ export function createClient(userConfig) {
     },
   };
   client.onFlushPendingUserData = registerPendingUserDataFlusher;
+  /**
+   * Keep what the page holds when it is left: the pending user profile
+   * changes are saved into the request queue first (guide § User Profiles:
+   * save when the page is left, also while no session is tracked), then the
+   * queues and the health check counters are stored.
+   */
   client._persistQueuesNow = () => {
+    flushPendingUserData();
     Promise.resolve(requestQueue.leave()).catch(() => { /* best-effort */ });
     eventQueue.pausePersist();
     healthCheck.save();
@@ -1144,7 +1152,6 @@ export function createClient(userConfig) {
     eventMetadata.reset();
     healthCheck.reset();
     backoff.reset();
-    presentation.setGlobalSegmentation(null, 'halt');
     // deleted before halt returns where the storage allows it, so the deletion can't remove what an instance started right after stores
     if (deleteInstanceStorageNow()) return;
     Promise.resolve(requestQueue.flushPersist())

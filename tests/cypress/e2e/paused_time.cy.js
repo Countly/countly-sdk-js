@@ -25,10 +25,10 @@ describe("Time the page spends in the background", () => {
         delete document.hidden;
     });
 
-    it("is not counted in the session when the page is closed in the background", () => {
+    it("is not counted in a session that ends while the page is in the background", () => {
         hp.haltAndClearStorage(() => {
             initMain();
-            Countly.track_sessions();
+            Countly.begin_session();
             hidePage();
             cy.wait(3000).then(() => {
                 Countly.end_session();

@@ -116,21 +116,45 @@ describe('users: combining pending changes of one key (guide: Combining Changes)
     expect(userDetails(client)).toEqual([{ custom: { gone: null } }, { phone: null }]);
   });
 
-  it('a null value is ignored with a warning', async () => {
+  it('a null value deletes the property, as an empty string does', async () => {
+    const client = build();
+    await client.ready;
+    client.users.setProperty('gone', null);
+    await client.users.save();
+    client.users.set({ name: null, byear: null, email: 'a@b.c', custom: { team: null } });
+    client.users.save();
+    expect(userDetails(client)).toEqual([
+      { custom: { gone: null } },
+      { name: null, byear: null, email: 'a@b.c', custom: { team: null } },
+    ]);
+  });
+
+  it('an undefined value is ignored with a warning', async () => {
     const logs = [];
     const client = build({ logger: (msg, level) => logs.push([level, msg]), logLevel: 'verbose' });
     await client.ready;
-    client.users.setProperty('nothing', null);
-    client.users.set({ name: null, email: 'a@b.c' });
+    client.users.setProperty('nothing', undefined);
+    client.users.set({ name: undefined, email: 'a@b.c' });
     client.users.save();
     await client.users.save();
     expect(userDetails(client)).toEqual([{ email: 'a@b.c' }]);
-    expect(logs.filter(([l, m]) => l === 'warn' && /null/.test(m))).toHaveLength(2);
+    expect(logs.filter(([l, m]) => l === 'warn' && /undefined/.test(m))).toHaveLength(2);
   });
 });
 
 describe('legacy Countly.userData follows the same combining rules', () => {
   const buildClient = (init) => createTestClient(init).use(events()).use(users());
+
+  it('a null value deletes the property in userData.set and user_details, as in the web SDK', async () => {
+    const Countly = wireLegacyShim({ buildClient });
+    Countly.noHeartBeat = true;
+    const client = Countly.init({ app_key: 'K', url: 'https://t', test_mode: true });
+    await client.ready;
+    Countly.userData.set('plan', null);
+    Countly.user_details({ name: null, custom: { team: null } });
+    Countly.userData.save();
+    expect(userDetails(client)).toEqual([{ name: null, custom: { plan: null, team: null } }]);
+  });
 
   it('increment_by twice adds up', async () => {
     const Countly = wireLegacyShim({ buildClient });

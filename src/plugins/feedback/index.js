@@ -35,6 +35,7 @@ import { getDocHeight } from '../browser/dom-dims.js';
 import { parseUrlParts, stripTrailingSlash } from '../../adapters/shared/url-parts.js';
 import { limitKey, limitValue } from '../../core/limits.js';
 import { sdkSetTimeout, sdkClearTimeout, sdkAddListener, sdkRemoveListener } from '../../core/zone-free.js';
+import { sharedWidgetPresentation } from '../../core/widget-presentation.js';
 
 const EVENT_KEY_BY_TYPE = {
   nps:    '[CLY]_nps',
@@ -57,6 +58,7 @@ export function feedback(opts = {}) {
     name: 'feedback',
     consentFeatures: ['feedback'],
     install(client, ctx) {
+      const presentation = sharedWidgetPresentation(ctx);
       const cfg = client.config;
 
       const requestCtx = {
@@ -270,7 +272,7 @@ export function feedback(opts = {}) {
           }
 
           const custom = { tc: 1 };
-          const widgetSegmentation = ctx.presentation.withGlobalSegmentation(feedbackWidgetSegmentation);
+          const widgetSegmentation = presentation.withGlobalSegmentation(feedbackWidgetSegmentation);
           if (Object.keys(widgetSegmentation).length) custom.sg = widgetSegmentation;
           const resInfo = getResolution();
           if (resInfo) { custom.width = resInfo.width; custom.height = resInfo.height; }
@@ -288,7 +290,7 @@ export function feedback(opts = {}) {
           const providedPath = serverUrl ? stripTrailingSlash(parseUrlParts(serverUrl).pathname) : '';
           if (providedPath) query.push(['provided_url', providedPath]);
           query.push(['widget_v', 'web']);
-          url = ctx.presentation.withTheme(url + '?' + query.map(([k, v]) => `${k}=${encodeURIComponent(String(v))}`).join('&'));
+          url = presentation.withTheme(url + '?' + query.map(([k, v]) => `${k}=${encodeURIComponent(String(v))}`).join('&'));
 
           const iframe = document.createElement('iframe');
           iframe.src = url;
@@ -659,7 +661,7 @@ export function feedback(opts = {}) {
               segmentation[limitKey(k, lim, ctx.logger, 'reportFeedbackWidgetManually')] = limitValue(v, lim, ctx.logger, 'reportFeedbackWidgetManually', k);
             }
           }
-          ctx.events.push(ctx.request.formatEvent({ key, count: 1, segmentation: ctx.presentation.withGlobalSegmentation(segmentation) }, requestCtx));
+          ctx.events.push(ctx.request.formatEvent({ key, count: 1, segmentation: presentation.withGlobalSegmentation(segmentation) }, requestCtx));
         },
 
         /**

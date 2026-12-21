@@ -490,6 +490,30 @@ export function wireLegacyShim({ buildClient, userAgent, keepsCalls }) {
       showSurvey(n) { onDefault('feedback.showSurvey', [n], (inst) => inst.feedback?.showSurvey?.(n)); },
       showRating(n) { onDefault('feedback.showRating', [n], (inst) => inst.feedback?.showRating?.(n)); },
     },
+    remoteConfig: {
+      exitABTestsForKeys(keys) { onDefault('remoteConfig.exitABTestsForKeys', [keys], (inst) => inst.remoteConfig?.exitABTestsForKeys?.(keys)); },
+      registerDownloadCallback(cb) { onDefault('remoteConfig.registerDownloadCallback', [cb], (inst) => inst.remoteConfig?.registerDownloadCallback?.(cb)); },
+      removeDownloadCallback(cb) { onDefault('remoteConfig.removeDownloadCallback', [cb], (inst) => inst.remoteConfig?.removeDownloadCallback?.(cb)); },
+      clearAll() { onDefault('remoteConfig.clearAll', [], (inst) => inst.remoteConfig?.clearAll?.()); },
+      testingDownloadVariantInformation(cb) {
+        onDefault('remoteConfig.testingDownloadVariantInformation', [cb], (inst) => inst.remoteConfig?.testingDownloadVariantInformation?.(cb));
+      },
+      testingDownloadExperimentInformation(cb) {
+        onDefault('remoteConfig.testingDownloadExperimentInformation', [cb], (inst) => inst.remoteConfig?.testingDownloadExperimentInformation?.(cb));
+      },
+      testingEnrollIntoVariant(key, variant, cb) {
+        onDefault('remoteConfig.testingEnrollIntoVariant', [key, variant, cb], (inst) => inst.remoteConfig?.testingEnrollIntoVariant?.(key, variant, cb));
+      },
+      testingGetAllVariants() {
+        return defaultInstance ? defaultInstance.remoteConfig.testingGetAllVariants() : VALUES_BEFORE_INIT['remoteConfig.testingGetAllVariants'];
+      },
+      testingGetVariantsForKey(key) {
+        return defaultInstance ? defaultInstance.remoteConfig.testingGetVariantsForKey(key) : VALUES_BEFORE_INIT['remoteConfig.testingGetVariantsForKey'];
+      },
+      testingGetAllExperimentInfo() {
+        return defaultInstance ? defaultInstance.remoteConfig.testingGetAllExperimentInfo() : VALUES_BEFORE_INIT['remoteConfig.testingGetAllExperimentInfo'];
+      },
+    },
 
     i: {},
   });
@@ -717,7 +741,7 @@ export function wireLegacyShim({ buildClient, userAgent, keepsCalls }) {
     const dot = dottedName.indexOf('.');
     const prefix = dottedName.slice(0, dot);
     const method = dottedName.slice(dot + 1);
-    if (prefix !== 'userData' && prefix !== 'content' && prefix !== 'feedback') return;
+    if (prefix !== 'userData' && prefix !== 'content' && prefix !== 'feedback' && prefix !== 'remoteConfig') return;
     const namespace = owner?.[prefix];
     if (namespace && typeof namespace[method] === 'function') namespace[method](...args);
   };
@@ -725,7 +749,8 @@ export function wireLegacyShim({ buildClient, userAgent, keepsCalls }) {
   // Legacy #processAsyncQueue item forms: a bare function; or
   // [appKey?, method, ...args] where appKey routes to a named instance when it
   // exists, `method` is an instance method, a `userData.` / `content.` /
-  // `feedback.` namespaced method, or finally a global `Countly.*` function.
+  // `feedback.` / `remoteConfig.` namespaced method, or finally a global
+  // `Countly.*` function.
   /**
    * A queued call threw: it is skipped, logged as an error and counted as
    * e901, so that the calls queued after it still run.
