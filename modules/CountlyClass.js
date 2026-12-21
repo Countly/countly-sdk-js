@@ -188,6 +188,9 @@ class CountlyClass {
     #SCEnableGuides;
     #guides;
     #guidesReady;
+    #settingsGuidesFor;
+    #settingsGuides;
+    #waitingGuideList;
     #SCEnableConsentRequired;
     #SCEnableRefreshContentZone;
     #SCLimitKeyLength;
@@ -377,6 +380,9 @@ class CountlyClass {
         this.#SCEnableContent = false;
         this.#SCEnableGuides = false;
         this.#guidesReady = false;
+        this.#settingsGuidesFor = null;
+        this.#settingsGuides = null;
+        this.#waitingGuideList = null;
         this.#guides = this.#createGuides();
         this.#SCEnableRefreshContentZone = true;    
         this.#SCEnableConsentRequired = getConfig("require_consent", ob, false);
@@ -1046,13 +1052,13 @@ class CountlyClass {
         if (this.device_id === "[CLY]_temp_id") {
             this.#log(logLevelEnums.INFO, "server_config, Device ID is temporary, not fetching server config");
             this.#resolveProvisionalLogs("device id is temporary so no server config will be fetched");
-            return;
+            return false;
         }
         if (this.#isSCDisabled) {
             this.#log(logLevelEnums.INFO, "server_config, SDK behavior sync is disabled, not fetching server config");
             this.#resolveProvisionalLogs("SDK behavior settings sync is disabled");
             this.#settleEarlyContentTriggers(false);
-            return;
+            return false;
         }
         this.#log(logLevelEnums.INFO, "server_config, Fetching server config");
         var params = {};
@@ -1073,21 +1079,39 @@ class CountlyClass {
         if (!this.#autoContentTriggersDisabled) {
             params.jt = 1;
         }
+        // the guides this user may see come with the answer, so they need no request of their own at start. Asked for
+        // whenever the content consent allows, as the Guides switch may not be known before this answer
+        var asksGuides = isBrowser && !this.ignore_visitor && this.#contentConsentGiven();
+        if (asksGuides) {
+            params.gd = "tour";
+            this.#settingsGuidesFor = this.device_id;
+        }
         var scStart = Date.now();
         var sentUrl = this.url;
+        var gotGuides = false;
         this.#makeNetworkRequest("server_config", this.url + this.#readPath, params, (err, params, responseText) => {
             if (err) {
                 // error has been logged by the request function
                 this.#resolveProvisionalLogs("server config request failed");
                 this.#settleEarlyContentTriggers(false);
+                this.#settingsGuidesAnswered(asksGuides, params.device_id, gotGuides);
                 return;
             }
             if (params.app_key !== this.app_key || sentUrl !== this.url) {
                 this.#log(logLevelEnums.DEBUG, "server_config, Ignoring the answer for a previous app key or server URL");
+                this.#settingsGuidesAnswered(asksGuides, params.device_id, gotGuides);
                 return;
             }
             try {
                 var config = JSON.parse(responseText);
+                // the guides belong to this user and this moment: kept out of the stored settings
+                if (config && typeof config === "object" && Object.prototype.hasOwnProperty.call(config, "guides")) {
+                    if (asksGuides && Array.isArray(config.guides) && params.device_id === this.device_id) {
+                        this.#settingsGuides = { deviceId: params.device_id, guides: config.guides };
+                        gotGuides = true;
+                    }
+                    delete config.guides;
+                }
                 this.#log(logLevelEnums.INFO, "server_config, Config fetched successfully:[" + JSON.stringify(config) + "]");
                 // the connection test flag is read here, from a live response, and stripped
                 // before anything caches or mirrors the config. It is never persisted, so a
@@ -1125,11 +1149,13 @@ class CountlyClass {
                 this.#resolveProvisionalLogs("server config response could not be parsed");
                 this.#settleEarlyContentTriggers(false);
             }
+            this.#settingsGuidesAnswered(asksGuides, params.device_id, gotGuides);
         }, true, true);
         sdkClearTimeout(this.#serverConfigTimer);
         this.#serverConfigTimer = sdkSetTimeout(() => {
             this.#getAndSetServerConfig();
         }, this.#SCInterval * 60 * 60 * 1000);
+        return asksGuides;
     }
 
     /**
@@ -2644,6 +2670,9 @@ class CountlyClass {
         this.#guides.stop("halt");
         this.#SCEnableGuides = false;
         this.#guidesReady = false;
+        this.#settingsGuidesFor = null;
+        this.#settingsGuides = null;
+        this.#waitingGuideList = null;
         this.#detachAutomaticSessions();
         this.#autoSessionTracking = false;
         this.#autoSessionReady = false;
@@ -3380,7 +3409,11 @@ class CountlyClass {
             this.#HealthCheck.sendInstantHCRequest();
             this.#shouldSendHC = false;
         }
-        this.#getAndSetServerConfig();
+        // the guides could not be asked for while the device ID was temporary: the settings answer brings them
+        this.#guides.userChanged();
+        if (!this.#getAndSetServerConfig()) {
+            this.#guides.refresh();
+        }
         if (this.remote_config) {
             this.fetch_remote_config(this.remote_config);
         }
@@ -3388,8 +3421,6 @@ class CountlyClass {
             this.#enterContentZoneInternal();
             this.#initContentSent = true;
         }
-        // the guides could not be asked for while the device ID was temporary
-        this.#guides.userChanged();
     };
 
     /**
@@ -3658,7 +3689,7 @@ class CountlyClass {
         }
         this.#handlePushOnDeviceIdChange(merge, oldId);
         if (!merge) {
-            // the guide list belongs to the previous user
+            // the guide list belongs to the previous user; the settings answer brings the new user's
             this.#guides.userChanged();
         }
         // the behavior settings and remote config can differ for the new ID. A fetch creates the user of an ID the server has not seen,
@@ -3666,8 +3697,8 @@ class CountlyClass {
         if (mergeQueued) {
             this.#serverConfigAfterMerge = true;
         }
-        else {
-            this.#getAndSetServerConfig();
+        else if (!this.#getAndSetServerConfig() && !merge) {
+            this.#guides.refresh();
         }
         // the stored remote config values belong to the previous user, with or without merge
         this.#remoteConfigs = {};
@@ -8356,11 +8387,54 @@ class CountlyClass {
         }
         else {
             this.#guides.stop(why);
+            // a list kept for the start is for this moment only
+            this.#settingsGuides = null;
         }
     };
 
     /**
-     * Asks the server for the guides this user may see. The server does not match pages or triggers: the SDK does
+     * Whether the content consent is given, without the consent check's logs
+     * @returns {Boolean} true when the content consent is given or not required
+     */
+    #contentConsentGiven = () => !this.#SCEnableConsentRequired || !!(this.#consents[featureEnums.CONTENT] && this.#consents[featureEnums.CONTENT].optin);
+
+    /**
+     * The behavior settings request that asked for the guides (gd) was answered or failed. Its list, kept in
+     * #settingsGuides, goes to a list request that waited for it, or to the running guides. Without a list (the
+     * Guides switch is off, the server left the key out, or the request failed) a list request that waited, or
+     * the running guides, ask /o/sdk/guides instead
+     * @param {Boolean} askedGuides - whether the request asked for the guides
+     * @param {String} deviceId - the device ID the request was sent for
+     * @param {Boolean} gotGuides - whether the answer had a guide list for this device ID
+     */
+    #settingsGuidesAnswered = (askedGuides, deviceId, gotGuides) => {
+        if (!askedGuides) {
+            return;
+        }
+        if (this.#settingsGuidesFor === deviceId) {
+            this.#settingsGuidesFor = null;
+        }
+        var waiting = this.#waitingGuideList;
+        this.#waitingGuideList = null;
+        if (waiting) {
+            this.#fetchGuideList(waiting);
+            return;
+        }
+        if (gotGuides) {
+            // the guides took it when the settings started them; otherwise it replaces the list of the running
+            // guides, or waits for their start
+            if (this.#settingsGuides && this.#guides.listArrived(this.#settingsGuides.guides)) {
+                this.#settingsGuides = null;
+            }
+            return;
+        }
+        // no list came with the settings: the running guides ask for one
+        this.#guides.refresh();
+    };
+
+    /**
+     * Gets the guides this user may see: the list of the behavior settings answer when it came (or is on its way),
+     * otherwise from /o/sdk/guides. The server does not match pages or triggers: the SDK does
      * @param {Function} callback - gets an error flag and the guides
      */
     #fetchGuideList = (callback) => {
@@ -8374,6 +8448,19 @@ class CountlyClass {
             callback(true, []);
             return;
         }
+        if (this.#settingsGuides && this.#settingsGuides.deviceId === this.device_id) {
+            var fromSettings = this.#settingsGuides.guides;
+            this.#settingsGuides = null;
+            this.#log(logLevelEnums.DEBUG, "guides, Using the guide list of the behavior settings answer");
+            callback(false, fromSettings);
+            return;
+        }
+        if (this.#settingsGuidesFor === this.device_id) {
+            this.#log(logLevelEnums.DEBUG, "guides, The guide list comes with the behavior settings answer on its way");
+            this.#waitingGuideList = callback;
+            return;
+        }
+        this.#settingsGuides = null;
         var params = {
             app_key: this.app_key,
             device_id: this.device_id,

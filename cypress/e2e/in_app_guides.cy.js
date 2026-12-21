@@ -1,5 +1,5 @@
 /* eslint-disable require-jsdoc */
-import { Guides, guidePageOf, sameGuidePage, pageMatchesScreen, GUIDE_LIST_MINUTES } from "../../modules/Guides.js";
+import { Guides, guidePageOf, sameGuidePage, pageMatchesScreen } from "../../modules/Guides.js";
 
 // Copied unchanged from the server's contract (countly-server, plugins/in-app-guides/contract/page-rules.json and
 // sdk-answers.json). The server runs the same files in its own tests, so the two sides agree. Copy them again when the
@@ -326,20 +326,50 @@ describe("In-App Guides: page changes in a single-page app", () => {
 });
 
 describe("In-App Guides: when the SDK asks for the list", () => {
-    it("asks again every 30 minutes", () => {
+    it("takes the list from the behavior settings answer, asks no list of its own and keeps it out of the stored settings", () => {
         cy.clock();
-        open({ settings: switchOn, guides: { guides: [] }, config: { behavior_settings: switchOn, disable_sdk_behavior_settings_updates: true } });
+        open({ settings: switchOn, settingsGuides: [guide("g-start", { type: "app-start" })], guides: { guides: [] } });
         cy.tick(1500);
         cy.window().then((win) => {
-            expect(guideRequests(win)).to.have.length(1);
+            var sc = win.guidesRun.requests.filter((r) => r.params && r.params.method === "sc");
+            expect(sc[0].params.gd).to.equal("tour");
+            expect(guideRequests(win)).to.have.length(0);
+            expect(dueLogs(win)).to.deep.equal(["guides, The guide [g-start] is due, trigger [app-start]"]);
+            expect(win.guidesRun.logs.some((m) => m.indexOf("guides, Using the guide list of the behavior settings answer") !== -1)).to.equal(true);
+            var stored = JSON.parse(win.localStorage.getItem("GUIDES_APP_KEY/cly_config"));
+            expect(stored.c.eg).to.equal(true);
+            expect(stored).to.not.have.property("guides");
         });
-        cy.tick(GUIDE_LIST_MINUTES * 60 * 1000 - 2500);
+        // no list on a timer: the next page load's settings answer brings the next one
+        cy.tick(60 * 60 * 1000);
+        cy.window().then((win) => {
+            expect(guideRequests(win)).to.have.length(0);
+        });
+    });
+    it("asks /o/sdk/guides once when the settings answer has no guides key", () => {
+        open({ settings: switchOn, guides: { guides: [guide("g-start", { type: "app-start" })] } });
+        waitForList();
+        cy.wait(500);
         cy.window().then((win) => {
             expect(guideRequests(win)).to.have.length(1);
+            expect(dueLogs(win)).to.have.length(1);
         });
-        cy.tick(1000);
+    });
+    it("asks for guides in the settings request only with the content consent", () => {
+        open({ settings: switchOn, settingsGuides: [], guides: { guides: [] }, config: { require_consent: true } });
+        cy.wait(1000);
         cy.window().then((win) => {
-            expect(guideRequests(win)).to.have.length(2);
+            var sc = win.guidesRun.requests.filter((r) => r.params && r.params.method === "sc");
+            expect(sc.length).to.be.at.least(1);
+            sc.forEach((r) => expect(r.params).to.not.have.property("gd"));
+        });
+    });
+    it("ignores the guides of a settings answer while the switch is off", () => {
+        open({ settings: { c: { eg: false } }, settingsGuides: [guide("g-start", { type: "app-start" })], guides: { guides: [] } });
+        cy.wait(1000);
+        cy.window().then((win) => {
+            expect(dueLogs(win)).to.have.length(0);
+            expect(guideRequests(win)).to.have.length(0);
         });
     });
     it("asks for the new user's list after a device ID change without merge, and not after a merge", () => {
@@ -357,6 +387,23 @@ describe("In-App Guides: when the SDK asks for the list", () => {
             var requests = guideRequests(win);
             expect(requests).to.have.length(2);
             expect(requests[1].params.device_id).to.equal("guides-device-2");
+        });
+    });
+    it("takes the new user's list from the settings answer after a device ID change without merge", () => {
+        open({ settings: switchOn, settingsGuides: (req) => [guide("g-" + req.params.device_id, { type: "manual" })], guides: { guides: [] } });
+        cy.window().should((win) => {
+            expect(win.guidesRun.logs.some((m) => m.indexOf("guides, The guide list has [1] guides") !== -1)).to.equal(true);
+        });
+        cy.window().then((win) => {
+            win.Countly.change_id("guides-device-2", false);
+            win.Countly.content.startGuide("g-guides-device-1");
+            win.Countly.content.startGuide("g-guides-device-2");
+        });
+        cy.window().should((win) => {
+            expect(dueLogs(win)).to.deep.equal(["guides, The guide [g-guides-device-2] is due, trigger [manual]"]);
+        });
+        cy.window().then((win) => {
+            expect(guideRequests(win)).to.have.length(0);
         });
     });
     it("asks for no list in offline mode, and asks once offline mode ends", () => {
@@ -448,7 +495,10 @@ describe("In-App Guides: the guide list and the guide on the screen", () => {
         var host = fakeHost(false);
         var guides = new Guides(host);
         guides.start();
+        // the host forgets the previous user's guides, then asks for the new user's list
         guides.userChanged();
+        expect(host.fetches).to.have.length(1);
+        guides.refresh();
         expect(host.fetches).to.have.length(2);
         host.fetches[0](false, [guide("g-old", { type: "manual" })]);
         guides.startManual("g-old");
@@ -457,6 +507,20 @@ describe("In-App Guides: the guide list and the guide on the screen", () => {
         host.fetches[1](false, [guide("g-start", { type: "app-start" })]);
         expect(host.shown).to.have.length(0);
         expect(guides.isRunning()).to.equal(false);
+    });
+    it("takes a list from the settings answer in place of a list request on its way, only while running", () => {
+        var host = fakeHost(false);
+        var guides = new Guides(host);
+        expect(guides.listArrived([guide("g-early", { type: "app-start" })])).to.equal(false);
+        guides.start();
+        expect(host.fetches).to.have.length(1);
+        expect(guides.listArrived([guide("g-start", { type: "app-start" })])).to.equal(true);
+        expect(host.shown).to.deep.equal(["g-start:app-start"]);
+        // the answer of the request that was on its way is ignored
+        host.fetches[0](false, [guide("g-old", { type: "app-start" })]);
+        expect(host.shown).to.deep.equal(["g-start:app-start"]);
+        expect(guides.list().map((g) => g.id)).to.deep.equal(["g-start"]);
+        guides.stop("test");
     });
     it("skips list entries it can not read", () => {
         var host = fakeHost(false);

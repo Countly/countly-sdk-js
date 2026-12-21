@@ -6,15 +6,13 @@ import { isBrowser } from "./Platform.js";
  * In-App Guides: which guides the user may see, and when one is due.
  *
  * The server's Guides switch (the "eg" behavior setting) turns this on. While it is off the SDK asks for no guides and
- * listens to nothing. While it is on, the SDK asks the server for the guides this user may see (/o/sdk/guides) at
- * start, after a guide ends and every 30 minutes, and matches their triggers in the page: app start, the page the
+ * listens to nothing. While it is on, the guides this user may see come with the behavior settings answer, which the
+ * SDK asks for on every page load (or from /o/sdk/guides when that answer has none, and after a guide ends), and the
+ * SDK matches their triggers in the page: app start, the page the
  * visitor is on (screen), a custom event the site records, and the site's own call (manual). A guide the user is in
  * the middle of resumes at its Step when the visitor is on that Step's page. Showing the Step is up to the host's
  * showGuide.
  */
-
-/** Minutes between two guide lists while nothing else asks for one */
-var GUIDE_LIST_MINUTES = 30;
 
 /**
  * The page of a URL or of a saved page value, as the server and the guide builder see it: the URL path, or the hash
@@ -105,7 +103,6 @@ class Guides {
     #fetching = false;
     #fetchAgain = false;
     #generation = 0;
-    #listTimer = null;
     #pageTimer = null;
     #page = null;
     #pageListener = null;
@@ -117,7 +114,8 @@ class Guides {
     /**
      * @param {Object} host - what the guides need from the SDK:
      *   log(level, message);
-     *   fetchList(callback): asks the server for the guide list, then callback(error, guides);
+     *   fetchList(callback): gets the guide list (from the behavior settings answer, or by asking the server), then
+     *     callback(error, guides);
      *   currentUrl(): the address of the page the visitor is on;
      *   showGuide(guide, how): the guide is due: how is { trigger, resume }, the trigger type that made it due and
      *     whether it resumes a run in progress (never claimed again). Returns false when it did not take the guide;
@@ -182,8 +180,6 @@ class Guides {
         this.#pageListener = null;
         sdkClearTimeout(this.#pageTimer);
         this.#pageTimer = null;
-        sdkClearTimeout(this.#listTimer);
-        this.#listTimer = null;
         this.#generation++;
         this.#fetching = false;
         this.#fetchAgain = false;
@@ -207,21 +203,13 @@ class Guides {
         }
         this.#fetching = true;
         var generation = this.#generation;
-        sdkClearTimeout(this.#listTimer);
-        this.#listTimer = sdkSetTimeout(() => {
-            this.#listTimer = null;
-            this.refresh();
-        }, GUIDE_LIST_MINUTES * 60 * 1000);
         this.#host.fetchList((error, guides) => {
             if (generation !== this.#generation) {
                 return;
             }
             this.#fetching = false;
             if (!error) {
-                this.#guides = guides;
-                this.#listLoaded = true;
-                this.#host.log(logLevelEnums.DEBUG, "guides, The guide list has [" + guides.length + "] guides");
-                this.#evaluate();
+                this.#useList(guides);
             }
             if (this.#fetchAgain) {
                 this.#fetchAgain = false;
@@ -231,7 +219,35 @@ class Guides {
     }
 
     /**
-     * Forgets the guides of the previous user, after a device ID change without merge, and asks for the new user's
+     * A guide list that came another way: the behavior settings answer. It replaces the list on hand, and a list
+     * request on its way is ignored
+     * @param {Array<Object>} guides - the guides, as the guide list gives them
+     * @returns {Boolean} false when the guides do not run, so the list was not used
+     */
+    listArrived(guides) {
+        if (!this.#running) {
+            return false;
+        }
+        this.#generation++;
+        this.#fetching = false;
+        this.#fetchAgain = false;
+        this.#useList(guides);
+        return true;
+    }
+
+    /**
+     * @param {Array<Object>} guides - the new guide list
+     */
+    #useList(guides) {
+        this.#guides = guides;
+        this.#listLoaded = true;
+        this.#host.log(logLevelEnums.DEBUG, "guides, The guide list has [" + guides.length + "] guides");
+        this.#evaluate();
+    }
+
+    /**
+     * Forgets the guides of the previous user, after a device ID change without merge. The new user's list comes
+     * with the behavior settings answer the SDK asks for next, or from refresh when that is not asked for
      */
     userChanged() {
         if (!this.#running) {
@@ -244,7 +260,6 @@ class Guides {
         this.#listLoaded = false;
         this.#active = null;
         this.#handed = {};
-        this.refresh();
     }
 
     /**
@@ -369,4 +384,4 @@ class Guides {
     }
 }
 
-export { Guides, guidePageOf, sameGuidePage, pageMatchesScreen, GUIDE_LIST_MINUTES };
+export { Guides, guidePageOf, sameGuidePage, pageMatchesScreen };
