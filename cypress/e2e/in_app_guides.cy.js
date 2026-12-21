@@ -39,7 +39,8 @@ function open(test, path) {
 }
 
 function guideRequests(win) {
-    return win.guidesRun.requests.filter((r) => r.url.indexOf("/o/sdk/guides") !== -1);
+    // the list requests only, not the guide calls (/o/sdk/guides/claim and the others)
+    return win.guidesRun.requests.filter((r) => /\/o\/sdk\/guides$/.test(r.url));
 }
 
 // the log lines of guides that became due, without the "[Countly] " prefix
@@ -837,10 +838,9 @@ describe("In-App Guides: guides and content take turns", () => {
             expect(win.guidesRun.requests.filter((r) => r.params && r.params.method === "queue")).to.have.length(0);
             expect(frame(win).src).to.contain("guideId=");
             fromEmbed(win, { close: 1 });
-            expect(frame(win)).to.equal(null);
         });
-        // the content zone is entered again and asks within its interval (30 s)
-        cy.window({ timeout: 40000 }).should((win) => {
+        // the content the zone asked for during the guide is asked for as soon as the guide ends
+        cy.window().should((win) => {
             expect(win.guidesRun.requests.filter((r) => r.params && r.params.method === "queue")).to.have.length.at.least(1);
             expect(frame(win)).to.not.equal(null);
             expect(frame(win).src).to.contain("content-1");
@@ -866,12 +866,121 @@ describe("In-App Guides: guides and content take turns", () => {
             expect(frame(win).src).to.contain("guideId=");
         });
     });
+    it("asks for no content during a guide, also on a journey trigger, and asks for it once the guide ends", () => {
+        showNewGuide({ content: contentAnswer, settings: { c: { eg: true, jte: ["promo"] } } });
+        cy.window().should((win) => expect(frame(win)).to.not.equal(null));
+        cy.window().then((win) => {
+            win.Countly.content.enterContentZone();
+            win.Countly.add_event({ key: "promo" });
+        });
+        cy.wait(6000);
+        cy.window().then((win) => {
+            // nothing reached /o/sdk/content, so no item was marked delivered and lost
+            expect(win.guidesRun.requests.filter((r) => r.params && r.params.method === "queue")).to.have.length(0);
+            fromEmbed(win, { close: 1 });
+        });
+        cy.window().should((win) => {
+            expect(win.guidesRun.logs.some((m) => m.indexOf("guides, The guide ended, asking for the content that waited") !== -1)).to.equal(true);
+            expect(win.guidesRun.requests.filter((r) => r.params && r.params.method === "queue")).to.have.length.at.least(1);
+            expect(frame(win)).to.not.equal(null);
+            expect(frame(win).src).to.contain("content-1");
+        });
+    });
+    it("lets a guide wait while a content request is on its way, and never holds back the content it brings", () => {
+        var answerContent = false;
+        open({ settings: switchOn, guides: { guides: [guideWithEmbed({ trigger: { type: "event", eventKey: "tour" } })] }, calls: contractCalls(), content: () => (answerContent ? contentAnswer : "no-answer"), config: { request_timeout_duration: 2 } });
+        waitForList();
+        cy.window().then((win) => win.Countly.content.enterContentZone());
+        cy.window({ timeout: 10000 }).should((win) => {
+            expect(win.guidesRun.requests.filter((r) => r.params && r.params.method === "queue")).to.have.length(1);
+        });
+        cy.window().then((win) => {
+            win.Countly.add_event({ key: "tour" });
+            expect(calls(win, "claim")).to.have.length(0);
+            expect(win.guidesRun.logs.some((m) => m.indexOf("guides, A content request is on its way, the guide [" + GUIDE_ID + "] waits for its answer") !== -1)).to.equal(true);
+        });
+        // the request never answers: the guide stops waiting after the request timeout and shows
+        cy.window({ timeout: 6000 }).should((win) => {
+            expect(calls(win, "claim")).to.have.length(1);
+            expect(frame(win)).to.not.equal(null);
+            expect(frame(win).src).to.contain("guideId=");
+        });
+    });
     it("closes the guide when the content consent is removed", () => {
         showNewGuide({ config: { require_consent: true, consents: ["content"] } });
         cy.window().should((win) => expect(frame(win)).to.not.equal(null));
         cy.window().then((win) => {
             win.Countly.remove_consent("content");
             expect(frame(win)).to.equal(null);
+        });
+    });
+});
+
+describe("In-App Guides: timeouts and calls sent again", () => {
+    const RETRIES_KEY = "GUIDES_APP_KEY/cly_guide_retries";
+
+    function storedRetries(win) {
+        return JSON.parse(win.localStorage.getItem(RETRIES_KEY) || "null");
+    }
+
+    it("shows nothing when the claim gets no answer in 5 seconds, and asks for the list again", () => {
+        showNewGuide({ calls: contractCalls({ claim: "no-answer" }) });
+        cy.window().should((win) => expect(calls(win, "claim")).to.have.length(1));
+        cy.wait(5500);
+        cy.window().then((win) => {
+            expect(frame(win)).to.equal(null);
+            expect(win.guidesRun.logs.some((m) => m.indexOf("guides, The guide claim for [" + GUIDE_ID + "] got no answer in 5 seconds") !== -1)).to.equal(true);
+            expect(guideRequests(win).length).to.be.at.least(2);
+            // a claim is never sent again
+            expect(storedRetries(win)).to.equal(null);
+        });
+    });
+    it("keeps a progress that gets no answer or a server error, sends it on the next page load before the list, and forgets it once answered", () => {
+        showNewGuide({ calls: contractCalls({ progress: { httpStatus: 503, body: { result: "Error" } } }) });
+        cy.window().should((win) => expect(frame(win)).to.not.equal(null));
+        cy.window().then((win) => fromEmbed(win, { guide: "progress", guide_id: GUIDE_ID, step: "s1" }));
+        cy.window().should((win) => {
+            expect(storedRetries(win)).to.deep.equal([{ action: "progress", guide_id: GUIDE_ID, extra: { step: "s1" }, device_id: "guides-device-1" }]);
+        });
+        // the next page load: the server answers now, as it does for a repeated progress
+        open({ keepStorage: true, settings: switchOn, settingsGuides: [], guides: { guides: [] }, calls: contractCalls({ progress: answers["progress-repeated"].body }) });
+        cy.window().should((win) => {
+            expect(calls(win, "progress")).to.have.length(1);
+            expect(guideRequests(win)).to.have.length(1);
+        });
+        cy.window().then((win) => {
+            var progress = win.guidesRun.requests.indexOf(calls(win, "progress")[0]);
+            var list = win.guidesRun.requests.indexOf(guideRequests(win)[0]);
+            expect(progress).to.be.below(list);
+            expect(calls(win, "progress")[0].params.step).to.equal("s1");
+            expect(storedRetries(win)).to.equal(null);
+        });
+    });
+    it("keeps a close that gets no answer in 5 seconds, and drops a call the server refuses with a 4xx", () => {
+        showNewGuide({ calls: contractCalls({ close: "no-answer" }) });
+        cy.window().should((win) => expect(frame(win)).to.not.equal(null));
+        cy.window().then((win) => fromEmbed(win, { guide: "close", guide_id: GUIDE_ID, reason: "closed" }));
+        cy.wait(5500);
+        cy.window().then((win) => {
+            expect(storedRetries(win)).to.deep.equal([{ action: "close", guide_id: GUIDE_ID, extra: { reason: "closed" }, device_id: "guides-device-1" }]);
+        });
+        open({ keepStorage: true, settings: switchOn, guides: { guides: [] }, calls: contractCalls({ close: { httpStatus: 404, body: answers["error-close-not-found"].body } }) });
+        cy.window().should((win) => {
+            expect(calls(win, "close")).to.have.length(1);
+            expect(guideRequests(win)).to.have.length(1);
+            expect(storedRetries(win)).to.equal(null);
+        });
+    });
+    it("sends again only the calls of the current device ID", () => {
+        open({ settings: switchOn, guides: { guides: [] }, calls: contractCalls() });
+        waitForList();
+        cy.window().then((win) => {
+            win.localStorage.setItem(RETRIES_KEY, JSON.stringify([{ action: "close", guide_id: GUIDE_ID, extra: { reason: "closed" }, device_id: "another-device" }]));
+        });
+        open({ keepStorage: true, settings: switchOn, guides: { guides: [] }, calls: contractCalls() });
+        waitForList();
+        cy.window().then((win) => {
+            expect(calls(win, "close")).to.have.length(0);
         });
     });
 });

@@ -5,6 +5,8 @@
        calls:    a function (action, request) that gives the answer of /o/sdk/guides/claim, /progress or /close,
                  or { httpStatus, body } for another HTTP status
        content:  the content answer (/o/sdk/content), or a function that gives it
+                 (for both: "no-answer" sends the request and never answers it)
+       keepStorage: keep what the SDK stored on the previous load of the page (the next page load)
        settingsGuides: the guides the settings answer adds when the request asks for them (gd), as an array, or a
                  function of the request that gives them (undefined: no guides key, as a server without it answers)
        config:   more init options
@@ -42,6 +44,9 @@
         var call = /\/o\/sdk\/guides\/([a-z]+)$/.exec(req.url);
         if (call) {
           var callAnswer = test.calls ? test.calls(call[1], req) : {};
+          if (callAnswer === "no-answer") {
+            return false;
+          }
           if (callAnswer && callAnswer.httpStatus) {
             return { status: callAnswer.httpStatus, responseText: JSON.stringify(callAnswer.body) };
           }
@@ -49,6 +54,9 @@
         }
         if (req.params && req.params.method === "queue") {
           var content = typeof test.content === "function" ? test.content(req) : test.content;
+          if (content === "no-answer") {
+            return false;
+          }
           return { status: 200, responseText: JSON.stringify(content || {}) };
         }
         if (req.url.indexOf("/o/sdk/guides") !== -1) {
@@ -58,7 +66,9 @@
         return { status: 200, responseText: "{\"result\":\"Success\"}" };
       }
     }, test.config || {});
-    window.localStorage.clear();
+    if (!test.keepStorage) {
+      window.localStorage.clear();
+    }
     Countly.init(config);
     window.Countly = Countly;
   </script>
