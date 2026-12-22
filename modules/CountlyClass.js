@@ -3757,6 +3757,9 @@ class CountlyClass {
         }
         // if consent is given adds event to the queue
         if (respectiveConsent) {
+            if (internalEventKeyEnumsArray.indexOf(event.key) !== -1) {
+                event.segmentation = this.#limitSegmentation(event.segmentation, "add_event");
+            }
             this.#add_cly_events(event);
         }
     };
@@ -4503,8 +4506,8 @@ class CountlyClass {
             delete event.dur;
         }
 
-        // the dashboard's event and segmentation filters are for the app's own events, as on Android and iOS; every "[CLY]_" event, also the ones content sends, is Countly's
-        var isInternalEvent = typeof event.key === "string" && event.key.indexOf("[CLY]_") === 0;
+        // the dashboard's event and segmentation filters are for the app's own events, and any key that is not an internal event is one of those
+        var isInternalEvent = internalEventKeyEnumsArray.indexOf(event.key) !== -1;
         if (!isInternalEvent && !this.#isEventAllowedByBehaviorSettings(event.key)) {
             this.#log(logLevelEnums.DEBUG, "add_cly_event, Event was filtered out by behavior settings: [" + event.key + "]");
             return;
@@ -4513,14 +4516,12 @@ class CountlyClass {
         const initialKey = event.key;
         // a view name is matched as the app passed it, before the limits cut it
         const initialViewName = event.key === internalEventKeyEnums.VIEW && event.segmentation ? event.segmentation.name : undefined;
-        // we omit the internal event keys from truncation. TODO: This is not perfect as it would omit a key that includes an internal event key and more too. But that possibility seems negligible. 
-        if (!internalEventKeyEnumsArray.includes(event.key)) {
-            event.key = truncateSingleValue(event.key, this.#SCLimitKeyLength, "add_cly_event", this.#log, "w201");
-        }
+        // the limits do not cut what the SDK itself puts in an internal event, the values the site gives for one are cut where they are added
         if (!isInternalEvent) {
+            event.key = truncateSingleValue(event.key, this.#SCLimitKeyLength, "add_cly_event", this.#log, "w201");
             event.segmentation = this.#filterSegmentationByBehaviorSettings(event.key, event.segmentation);
+            event.segmentation = this.#limitSegmentation(event.segmentation, "add_cly_event");
         }
-        event.segmentation = truncateObject(event.segmentation, this.#SCLimitKeyLength, this.#SCLimitValueSize , this.#SCLimitSegmentationValues, "add_cly_event", this.#log);
         var props = ["key", "count", "sum", "dur", "segmentation"];
         var e = createNewObjectFromProperties(event, props);
         var eventTime = timestampOverride || this.#replayTime;
@@ -4570,6 +4571,16 @@ class CountlyClass {
         else if (e.segmentation) {
             this.#handleJourneyTrigger(initialKey, e.id, initialViewName, undefined, e.segmentation.visit !== 1);
         }
+    }
+
+    /**
+     * Applies the internal limits to segmentation the site gives and removes the values segmentation does not accept
+     * @param {Object} segmentation - the segmentation
+     * @param {String} caller - prefix for the log lines
+     * @returns {Object} a limited copy
+     */
+    #limitSegmentation = (segmentation, caller) => {
+        return truncateObject(segmentation, this.#SCLimitKeyLength, this.#SCLimitValueSize, this.#SCLimitSegmentationValues, caller, this.#log);
     }
 
     /**
@@ -5270,7 +5281,7 @@ class CountlyClass {
             user.gender = truncateSingleValue(user.gender, this.#SCLimitValueSize , "user_details", this.#log, "w202");
             user.byear = truncateSingleValue(user.byear, this.#SCLimitValueSize , "user_details", this.#log, "w202");
             user.custom = this.#filterUserCustomProperties(user.custom);
-            user.custom = truncateObject(user.custom, this.#SCLimitKeyLength, this.#SCLimitValueSize , this.#SCLimitSegmentationValues, "user_details", this.#log);
+            user.custom = truncateObject(user.custom, this.#SCLimitKeyLength, this.#SCLimitValueSize , this.#SCLimitSegmentationValues, "user_details", this.#log, true);
             var props = ["name", "username", "email", "organization", "phone", "picture", "gender", "byear"];
             for (var i = 0; i < props.length; i++) {
                 if (typeof user[props[i]] !== "undefined") {
@@ -6249,12 +6260,10 @@ class CountlyClass {
         viewUrl = viewUrl || this.getViewUrl();
         this.#lastViewUrl = viewUrl;
         var segments = {
-            name: page,
+            name: truncateSingleValue(page, this.#SCLimitValueSize, "track_pageview", this.#log, "w202"),
             visit: 1,
             view: viewUrl
         };
-        // truncate new segment
-        segments = truncateObject(segments, this.#SCLimitKeyLength, this.#SCLimitValueSize , this.#SCLimitSegmentationValues, "track_pageview", this.#log);
         if (this.track_domains) {
             segments.domain = window.location.hostname;
         }
@@ -6306,7 +6315,7 @@ class CountlyClass {
         }
 
         if (viewSegments) {
-            viewSegments = truncateObject(viewSegments, this.#SCLimitKeyLength, this.#SCLimitValueSize , this.#SCLimitSegmentationValues, "track_pageview", this.#log);
+            viewSegments = this.#limitSegmentation(viewSegments, "track_pageview");
 
             for (var key in viewSegments) {
                 if (typeof segments[key] === "undefined") {
@@ -6390,8 +6399,6 @@ class CountlyClass {
                             height: height,
                             view: this.getViewUrl()
                         };
-                        // truncate new segment
-                        segments = truncateObject(segments, this.#SCLimitKeyLength, this.#SCLimitValueSize , this.#SCLimitSegmentationValues, "processClick", this.#log);
                         if (this.track_domains) {
                             segments.domain = window.location.hostname;
                         }
@@ -7048,13 +7055,14 @@ class CountlyClass {
             this.#HealthCheck.recordLogCode("w700");
             return;
         }
-        var props = ["widget_id", "contactMe", "platform", "app_version", "rating", "email", "comment"];
+        var props = ["contactMe", "platform", "app_version", "rating", "email", "comment"];
         var event = {
             key: internalEventKeyEnums.STAR_RATING,
             count: 1,
             segmentation: {}
         };
-        event.segmentation = createNewObjectFromProperties(ratingWidget, props);
+        event.segmentation = this.#limitWidgetAnswers(createNewObjectFromProperties(ratingWidget, props), "recordRatingWidgetWithID");
+        event.segmentation.widget_id = ratingWidget.widget_id;
         if (!event.segmentation.app_version) {
             event.segmentation.app_version = this.metrics._app_version || this.app_version;
         }
@@ -7063,6 +7071,17 @@ class CountlyClass {
         this.#log(logLevelEnums.INFO, "recordRatingWidgetWithID, Reporting Rating Widget: ", event);
         this.#add_cly_events(event);
     };
+    /**
+     *  Applies the value size limit to the answers the site reports for a widget and removes the values the server does
+     *  not accept. The names of the answers come from the widget and are not cut
+     *  @param {Object} answers - the answers
+     *  @param {String} caller - prefix for the log lines
+     *  @returns {Object} a limited copy
+     */
+    #limitWidgetAnswers = (answers, caller) => {
+        return truncateObject(answers, Infinity, this.#SCLimitValueSize, Infinity, caller, this.#log);
+    }
+
     /**
      *  Reads a rating that must be a whole number in a range, given as a number or as numeric text
      *  @param {*} value - the rating the app passed
@@ -7188,7 +7207,8 @@ class CountlyClass {
         }
         else {
             // add response to the segmentation
-            event.segmentation = addNewProperties(event.segmentation, widgetResult, props);
+            var answers = this.#limitWidgetAnswers(createNewObjectFromProperties(widgetResult, props), "reportFeedbackWidgetManually");
+            event.segmentation = addNewProperties(event.segmentation, answers, Object.keys(answers));
         }
         event.segmentation = this.#withGlobalContentSegmentation(event.segmentation);
 
@@ -9144,7 +9164,7 @@ class CountlyClass {
         }
         this.#log(logLevelEnums.INFO, "reportViewDuration, Reporting view duration for: [" + this.#lastView + "]");
         var segments = {
-            name: this.#lastView
+            name: truncateSingleValue(this.#lastView, this.#SCLimitValueSize, "reportViewDuration", this.#log, "w202")
         };
 
         // track pageview
@@ -11349,8 +11369,6 @@ class CountlyClass {
                     height: height,
                     view: view
                 };
-                // truncate new segment
-                segments = truncateObject(segments, this.#SCLimitKeyLength, this.#SCLimitValueSize , this.#SCLimitSegmentationValues, "processScrollView", this.#log);
                 if (this.track_domains) {
                     segments.domain = window.location.hostname;
                 }

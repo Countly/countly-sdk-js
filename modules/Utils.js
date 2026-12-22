@@ -246,9 +246,10 @@ function addNewProperties(orig, transferOb, props) {
  * @param {*} value - value to copy
  * @param {string} errorLog - prefix for error log
  * @param {function} logCall - internal logging function
+ * @param {string=} name - key of the value, for the log line
  * @returns {*} the value, its copy, or undefined when JSON cannot encode it
  */
-function makeJsonSafe(value, errorLog, logCall) {
+function makeJsonSafe(value, errorLog, logCall, name) {
     if (typeof value === "bigint") {
         return value.toString();
     }
@@ -262,10 +263,22 @@ function makeJsonSafe(value, errorLog, logCall) {
         return typeof json === "undefined" ? undefined : JSON.parse(json);
     }
     catch (ex) {
-        logCall(logLevelEnums.WARNING, errorLog + ", A value JSON cannot encode was left out: [" + ex + "]");
+        logCall(logLevelEnums.WARNING, errorLog + ", A value JSON cannot encode was left out" + (name ? ", key: [" + name + "]" : "") + ": [" + ex + "]");
         recordLogCode(logCall, "w206");
         return undefined;
     }
+}
+
+/**
+ * Whether segmentation accepts a value: a string, a finite number, a boolean or a list of those
+ * @param {*} value - value to check
+ * @returns {boolean} true when the value can be sent as a segmentation value
+ */
+function isSegmentationValue(value) {
+    if (Array.isArray(value)) {
+        return value.every((item) => !Array.isArray(item) && isSegmentationValue(item));
+    }
+    return typeof value === "string" || typeof value === "boolean" || (typeof value === "number" && isFinite(value));
 }
 
 /**
@@ -276,9 +289,10 @@ function makeJsonSafe(value, errorLog, logCall) {
  * @param {Number} segmentLimit - limit for segments pairs
  * @param {string} errorLog - prefix for error log
  * @param {function} logCall - internal logging function
+ * @param {boolean=} anyValue - keep also the values segmentation does not accept, such as objects and null
  * @returns {Object} - the new truncated object
  */
-function truncateObject(obj, keyLimit, valueLimit, segmentLimit, errorLog, logCall) {
+function truncateObject(obj, keyLimit, valueLimit, segmentLimit, errorLog, logCall, anyValue) {
     var ob = {};
     if (obj) {
         if (Object.keys(obj).length > segmentLimit) {
@@ -295,8 +309,13 @@ function truncateObject(obj, keyLimit, valueLimit, segmentLimit, errorLog, logCa
             obj = resizedObj;
         }
         for (var key in obj) {
-            var safeValue = makeJsonSafe(obj[key], errorLog, logCall);
+            var safeValue = makeJsonSafe(obj[key], errorLog, logCall, key);
             if (typeof safeValue === "undefined" && typeof obj[key] !== "undefined") {
+                continue;
+            }
+            if (!anyValue && typeof safeValue !== "undefined" && !isSegmentationValue(safeValue)) {
+                logCall(logLevelEnums.WARNING, errorLog + ", Removed the value of [" + key + "], segmentation accepts only strings, numbers, booleans and lists of those");
+                recordLogCode(logCall, "w206");
                 continue;
             }
             var newKey = truncateSingleValue(key, keyLimit, errorLog, logCall, "w201");
@@ -308,27 +327,21 @@ function truncateObject(obj, keyLimit, valueLimit, segmentLimit, errorLog, logCa
 }
 
 /**
- * Truncates a single value to a certain length
- * @param {string|number} str - original value to be truncated
+ * Truncates a single string to a certain length, a value of another type stays as it is
+ * @param {*} str - original value to be truncated
  * @param {Number} limit - limit length
  * @param {string} errorLog - prefix for error log
  * @param {function} logCall - internal logging function
  * @param {string=} logCode - health check log code to record when the value is cut, "w201" for a key, "w202" for a value
- * @returns {string|number} - the new truncated value
+ * @returns {*} - the new truncated value
  */
 function truncateSingleValue(str, limit, errorLog, logCall, logCode) {
-    var newStr = str;
-    if (typeof str === "number") {
-        str = str.toString();
+    if (typeof str === "string" && str.length > limit) {
+        logCall(logLevelEnums.WARNING, errorLog + ", Key: [ " + str + " ] is longer than accepted length. It will be truncated.");
+        recordLogCode(logCall, logCode);
+        return str.substring(0, limit);
     }
-    if (typeof str === "string") {
-        if (str.length > limit) {
-            newStr = str.substring(0, limit);
-            logCall(logLevelEnums.WARNING, errorLog + ", Key: [ " + str + " ] is longer than accepted length. It will be truncated.");
-            recordLogCode(logCall, logCode);
-        }
-    }
-    return newStr;
+    return str;
 }
 
 /**

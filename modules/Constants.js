@@ -34,6 +34,7 @@ var featureList = Object.keys(featureEnums).map(function (key) {
     [CLY]_orientation - "users" consent
     [CLY]_push_action - "push" consent
     [CLY]_action - "clicks" or "scroll" consent
+    [CLY]_content_shown, [CLY]_content_interacted - sent by the content the SDK shows, "content" consent
  */
 var internalEventKeyEnums = {
     NPS: "[CLY]_nps",
@@ -43,6 +44,8 @@ var internalEventKeyEnums = {
     ORIENTATION: "[CLY]_orientation",
     ACTION: "[CLY]_action",
     PUSH_ACTION: "[CLY]_push_action",
+    CONTENT_SHOWN: "[CLY]_content_shown",
+    CONTENT_INTERACTED: "[CLY]_content_interacted",
 };
 
 var internalEventKeyEnumsArray = Object.values(internalEventKeyEnums);
