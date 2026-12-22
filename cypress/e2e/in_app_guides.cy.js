@@ -1,9 +1,8 @@
 /* eslint-disable require-jsdoc */
 import { Guides, guidePageOf, sameGuidePage, pageMatchesScreen } from "../../modules/Guides.js";
 
-// Copied unchanged from the server's contract (countly-server, plugins/in-app-guides/contract/page-rules.json and
-// sdk-answers.json, branch feat/in-app-guides-sdk-feedback at f3fe3230cd). The server runs the same files in its own tests, so the two sides agree. Copy them again when the
-// server changes them.
+// Copied unchanged from the server, which runs the same files in its own tests, so that the two sides agree. Copy them
+// again when the server changes them.
 var pageRules = require("../fixtures/guides_page_rules.json");
 var sdkAnswers = require("../fixtures/guides_sdk_answers.json");
 
@@ -11,11 +10,13 @@ const fixture = "./cypress/fixtures/in_app_guides.html";
 const GUIDE_ID = sdkAnswers.ids.guide;
 const PAGE_EVENTS = ["popstate", "hashchange", "cly_locationchange"];
 
-// a guide of the list answer, with the trigger and status a test needs, in the shape of the contract's "list-new" sample
+// a guide of the list answer, with the trigger and status a test needs, in the shape of the contract's "list-new" sample;
+// its Step names no page, so it can start wherever the visitor is
 function guide(id, trigger, extra) {
     var base = JSON.parse(JSON.stringify(sdkAnswers.answers["list-new"].body.guides[0]));
     base.id = id;
     base.trigger = trigger;
+    delete base.step.page;
     return Object.assign(base, extra || {});
 }
 
@@ -53,6 +54,14 @@ function waitForList(count) {
 }
 
 const switchOn = { c: { eg: true } };
+
+// opens the page on a first visit with real requests, as the page's own request handler answers at once: the behavior
+// settings answer comes half a second after init
+function openWithLateSettings(settings) {
+    cy.intercept("POST", "https://your.domain.count.ly/**", { body: { result: "Success" } });
+    cy.intercept("POST", "https://your.domain.count.ly/o/sdk", { delay: 500, body: settings });
+    return open({ config: { fake_request_handler: undefined } });
+}
 
 describe("In-App Guides: the page rule", () => {
     it("gives the page the server gives for every URL of the contract", () => {
@@ -223,6 +232,68 @@ describe("In-App Guides: triggers", () => {
             win.Countly.content.startGuide("g-manual");
             expect(dueLogs(win)).to.have.length(2);
             expect(dueLogs(win)[1]).to.equal("guides, The guide [g-manual] is due, trigger [manual]");
+        });
+    });
+    it("starts, on a first visit, the guides asked for before the behavior settings arrived", () => {
+        openWithLateSettings({ v: 2, t: 1, c: { eg: true }, guides: [guide("g-event", { type: "event", eventKey: "signup" }), guide("g-manual", { type: "manual" })] });
+        cy.window().then((win) => {
+            win.Countly.add_event({ key: "signup" });
+            win.Countly.content.startGuide("g-manual");
+            expect(dueLogs(win)).to.have.length(0);
+        });
+        cy.window().should((win) => {
+            expect(dueLogs(win)).to.deep.equal(["guides, The guide [g-manual] is due, trigger [manual]", "guides, The guide [g-event] is due, trigger [event]"]);
+        });
+        cy.window().then((win) => {
+            expect(win.guidesRun.logs.some((m) => m.indexOf("content.startGuide, Starting the guide:[g-manual]") !== -1)).to.equal(true);
+        });
+    });
+    it("starts nothing asked for before the behavior settings arrived when they leave the Guides switch off", () => {
+        openWithLateSettings({ v: 2, t: 1, c: {} });
+        cy.window().then((win) => {
+            win.Countly.content.startGuide("g-manual");
+            expect(win.guidesRun.logs.some((m) => m.indexOf("guides, Guides are off, not starting the guide:[g-manual]") !== -1)).to.equal(false);
+        });
+        cy.window().should((win) => {
+            expect(win.guidesRun.logs.some((m) => m.indexOf("guides, Guides are off, not starting the guide:[g-manual]") !== -1)).to.equal(true);
+            expect(dueLogs(win)).to.have.length(0);
+        });
+    });
+    it("starts no guide for an event the behavior settings keep from being recorded", () => {
+        open({ settings: { c: { eg: true, eb: ["blocked"] } }, guides: { guides: [guide("g-blocked", { type: "event", eventKey: "blocked" }), guide("g-event", { type: "event", eventKey: "signup" })] } });
+        waitForList();
+        cy.window().then((win) => {
+            win.Countly.add_event({ key: "blocked" });
+            expect(dueLogs(win)).to.have.length(0);
+            win.Countly.add_event({ key: "signup" });
+            expect(dueLogs(win)).to.deep.equal(["guides, The guide [g-event] is due, trigger [event]"]);
+        });
+    });
+    [
+        ["app-start", { type: "app-start" }, () => {}],
+        ["event", { type: "event", eventKey: "signup" }, (win) => win.Countly.add_event({ key: "signup" })],
+        ["manual", { type: "manual" }, (win) => win.Countly.content.startGuide("g-pricing")],
+        ["screen", { type: "screen", screen: "/home" }, (win) => win.history.pushState({}, "", "/home")],
+    ].forEach(([name, trigger, act]) => {
+        it("starts a guide with the trigger " + name + " on the page of its first Step only, and once", () => {
+            var pricing = { step: { index: 0, id: "s1", content: { id: "c" }, page: "/pricing" } };
+            open({ settings: switchOn, guides: { guides: [guide("g-pricing", trigger, pricing)] } });
+            waitForList();
+            cy.window().then(act);
+            cy.window().should((win) => {
+                expect(dueLogs(win)).to.have.length(0);
+                expect(win.guidesRun.logs.some((m) => m.indexOf("guides, The guide [g-pricing] waits for the page of its first Step:[/pricing]") !== -1)).to.equal(true);
+            });
+            cy.window().then((win) => win.history.pushState({}, "", "/pricing"));
+            cy.window().should((win) => {
+                expect(dueLogs(win)).to.deep.equal(["guides, The guide [g-pricing] is due, trigger [" + name + "]"]);
+            });
+            cy.window().then((win) => {
+                win.history.pushState({}, "", "/checkout");
+                win.history.pushState({}, "", "/pricing");
+            });
+            cy.wait(200);
+            cy.window().then((win) => expect(dueLogs(win)).to.have.length(1));
         });
     });
     it("resumes a guide in progress at its Step when the visitor is on the Step's page, without its trigger", () => {
@@ -444,9 +515,11 @@ function fakeHost(takeGuides) {
         fetches: [],
         shown: [],
         logs: [],
+        later: false,
         log: (level, message) => host.logs.push(message),
         fetchList: (callback) => host.fetches.push(callback),
         currentUrl: () => "https://example.com/pricing",
+        mayStartLater: () => host.later,
         showGuide: (g, how) => {
             host.shown.push(g.id + (how.resume ? ":resume" : ":" + how.trigger));
             return takeGuides;
@@ -467,6 +540,44 @@ describe("In-App Guides: the guide list and the guide on the screen", () => {
         host.fetches[0](false, [guide("g-manual", { type: "manual" })]);
         expect(host.shown).to.deep.equal(["g-manual:manual"]);
         guides.stop("test");
+    });
+    it("starts a guide for an event recorded before the list arrived, once it arrives", () => {
+        var host = fakeHost(false);
+        var guides = new Guides(host);
+        guides.start();
+        guides.eventRecorded("signup");
+        guides.eventRecorded("signup");
+        guides.eventRecorded("other");
+        expect(host.shown).to.have.length(0);
+        host.fetches[0](false, [guide("g-event", { type: "event", eventKey: "signup" }), guide("g-never", { type: "event", eventKey: "never" })]);
+        expect(host.shown).to.deep.equal(["g-event:event"]);
+        guides.stop("test");
+    });
+    it("keeps what is asked for while the guides may still start, and forgets it when they stay off", () => {
+        var list = [guide("g-event", { type: "event", eventKey: "signup" }), guide("g-manual", { type: "manual" })];
+        var host = fakeHost(false);
+        var guides = new Guides(host);
+        host.later = true;
+        guides.eventRecorded("signup");
+        expect(guides.startManual("g-manual")).to.equal(true);
+        guides.start();
+        host.fetches[0](false, list);
+        expect(host.shown).to.deep.equal(["g-manual:manual", "g-event:event"]);
+        guides.stop("test");
+
+        var offHost = fakeHost(false);
+        var offGuides = new Guides(offHost);
+        offHost.later = true;
+        offGuides.eventRecorded("signup");
+        offGuides.startManual("g-manual");
+        expect(offHost.logs).not.to.include("guides, Guides are off, not starting the guide:[g-manual]");
+        offHost.later = false;
+        offGuides.settled();
+        expect(offHost.logs).to.include("guides, Guides are off, not starting the guide:[g-manual]");
+        offGuides.start();
+        offHost.fetches[0](false, list);
+        expect(offHost.shown).to.have.length(0);
+        offGuides.stop("test");
     });
     it("runs one list request at a time and asks again after it when asked meanwhile", () => {
         var host = fakeHost(false);

@@ -211,6 +211,7 @@ var logLineConsent = Object.freeze({
     "content.exitContentZone": featureEnums.CONTENT,
     "content.refreshContentZone": featureEnums.CONTENT,
     "content.startGuide": featureEnums.CONTENT,
+    guides: featureEnums.CONTENT,
     sendContentRequest: featureEnums.CONTENT,
     prepareContentRequest: featureEnums.CONTENT,
     displayContent: featureEnums.CONTENT,

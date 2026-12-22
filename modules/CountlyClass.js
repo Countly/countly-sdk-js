@@ -3808,9 +3808,9 @@ class CountlyClass {
         // if consent is given adds event to the queue
         if (respectiveConsent) {
             var guideEventKey = event.key;
-            this.#add_cly_events(event);
+            var recorded = this.#add_cly_events(event);
             // a custom event the site records can start a guide; the SDK's own "[CLY]_" events never do
-            if (typeof guideEventKey === "string" && guideEventKey.indexOf("[CLY]_") !== 0) {
+            if (recorded && typeof guideEventKey === "string" && guideEventKey.indexOf("[CLY]_") !== 0) {
                 this.#guides.eventRecorded(guideEventKey);
             }
         }
@@ -4523,6 +4523,7 @@ class CountlyClass {
      *  @param {Number} [timestampOverride] - when the event happened, in ms since epoch; the current time when absent
      *  @param {Boolean} [outsideViews] - true when the event belongs to none of this page's views
      *  @param {Object} [owner] - { id, type } of another user, whose event goes out in a request of its own
+     *  @returns {Boolean|undefined} true when the event was added to the queue
      */
     #add_cly_events = (event, eventIdOverride, timestampOverride, outsideViews, owner) => {
         // ignore bots
@@ -4625,6 +4626,7 @@ class CountlyClass {
         else if (e.segmentation) {
             this.#handleJourneyTrigger(initialKey, e.id, initialViewName, undefined, e.segmentation.visit !== 1);
         }
+        return true;
     }
 
     /**
@@ -4887,6 +4889,7 @@ class CountlyClass {
             return;
         }
         this.#liveSettingsSettled = true;
+        this.#guides.settled();
         if (!answered) {
             return;
         }
@@ -8345,6 +8348,7 @@ class CountlyClass {
                 this.#HealthCheck.recordLogCode("w700");
                 return;
             }
+            this.#log(logLevelEnums.INFO, "content.startGuide, Starting the guide:[" + guideId + "]");
             this.#guides.startManual(guideId);
         },
     };
@@ -8357,6 +8361,7 @@ class CountlyClass {
         log: (level, message) => this.#log(level, message),
         fetchList: (callback) => this.#fetchGuideList(callback),
         currentUrl: () => window.location.href,
+        mayStartLater: () => isBrowser && !this.#liveSettingsSettled && !this.ignore_visitor && this.#contentConsentGiven(),
         showGuide: (guide, how) => this.#showGuide(guide, how),
         pageChanged: (fromPage, toPage, activeGuideId) => this.#guidePageChanged(fromPage, toPage, activeGuideId),
     });
