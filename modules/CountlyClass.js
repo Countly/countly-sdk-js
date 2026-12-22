@@ -8385,7 +8385,8 @@ class CountlyClass {
         /**
          * Starts an In-App Guide whose trigger is "manual", by its ID, when the user may see it. Needs the Guides switch
          * of the server's SDK behavior settings and the content consent. Called before the guide list arrives, it waits
-         * for the list
+         * for the list; called on another page than the one of the guide's first Step, the guide starts once the visitor
+         * is on that page, in this page load
          * @param {String} guideId - the guide's ID
          */
         startGuide: (guideId) => {

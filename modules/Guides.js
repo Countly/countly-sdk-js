@@ -135,6 +135,8 @@ class Guides {
     #active = null;
     #handed = {};
     #manualWanted = [];
+    // new guides whose trigger matched while the visitor was not on the page of their first Step, by guide ID
+    #waitingForPage = {};
     #waiting = null;
     #over = {};
     #pageCheckDue = false;
@@ -216,6 +218,7 @@ class Guides {
         this.#listLoaded = false;
         this.#active = null;
         this.#manualWanted = [];
+        this.#waitingForPage = {};
         this.#waiting = null;
     }
 
@@ -295,6 +298,7 @@ class Guides {
         this.#active = null;
         this.#handed = {};
         this.#over = {};
+        this.#waitingForPage = {};
         this.#waiting = null;
     }
 
@@ -343,6 +347,9 @@ class Guides {
         this.#waiting = null;
         var stepPage = waiting.guide.step && waiting.guide.step.page;
         if (!sameGuidePage(waiting.page, this.#page) && stepPage && !sameGuidePage(stepPage, this.#page)) {
+            if (!waiting.how.resume) {
+                this.#waitingForPage[waiting.guide.id] = true;
+            }
             this.#evaluate();
             return;
         }
@@ -375,7 +382,7 @@ class Guides {
             this.#manualWanted.push(guideId);
             return true;
         }
-        if (!this.#startFirst((guide) => guide.id === guideId && guide.trigger.type === "manual")) {
+        if (!this.#startFirst((guide) => guide.id === guideId && guide.trigger.type === "manual") && !this.#waitingForPage[guideId]) {
             this.#host.log(logLevelEnums.WARNING, "guides, No guide with a manual trigger this user may start now has the ID:[" + guideId + "]");
         }
         return true;
@@ -403,13 +410,15 @@ class Guides {
     }
 
     /**
-     * Starts what is due with the list on hand: a run in progress on its Step's page first, then the app start
-     * trigger once per page load, then the manual starts that waited for the list, then a screen trigger
+     * Starts what is due with the list on hand: a run in progress on its Step's page first, then a new guide that
+     * waited for the page of its first Step, then the app start trigger once per page load, then the manual starts that
+     * waited for the list, then a screen trigger
      */
     #evaluate() {
         this.#pageCheckDue = false;
         var url = this.#host.currentUrl();
         this.#startFirst((guide) => guide.status === "in-progress", true);
+        this.#startFirst((guide) => this.#waitingForPage[guide.id]);
         if (!this.#appStartDone) {
             this.#appStartDone = true;
             this.#startFirst((guide) => guide.trigger.type === "app-start");
@@ -427,7 +436,9 @@ class Guides {
     }
 
     /**
-     * Hands the first due guide of the list that passes the test to showGuide, unless a guide is on the screen
+     * Hands the first due guide of the list that passes the test to showGuide, unless a guide is on the screen. A new
+     * guide whose first Step is on another page is not handed: it waits until the visitor is on that page, in this page
+     * load, and the next guide gets its turn
      * @param {Function} test - takes a guide, true when it is due
      * @param {Boolean} [resume] - true to look at the runs in progress, false for new guides
      * @returns {Boolean} true when a guide was handed
@@ -454,6 +465,14 @@ class Guides {
             if (this.#handed[this.#handedKey(guide, resume)] || !test(guide)) {
                 continue;
             }
+            if (!resume && guide.step && guide.step.page && !sameGuidePage(url, guide.step.page)) {
+                if (!this.#waitingForPage[guide.id]) {
+                    this.#waitingForPage[guide.id] = true;
+                    this.#host.log(logLevelEnums.INFO, "guides, The guide [" + guide.id + "] waits until the visitor is on the page of its first Step, [" + guide.step.page + "]");
+                }
+                continue;
+            }
+            delete this.#waitingForPage[guide.id];
             this.#host.log(logLevelEnums.INFO, "guides, The guide [" + guide.id + "] is due" + (resume ? ", resuming at Step [" + guide.step.index + "]" : ", trigger [" + guide.trigger.type + "]"));
             // one guide at a time: a guide showGuide did not take is not replaced by the next one in the same pass
             return this.#offer(guide, { trigger: guide.trigger.type, resume: !!resume });

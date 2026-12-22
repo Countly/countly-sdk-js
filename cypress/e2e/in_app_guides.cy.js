@@ -13,11 +13,13 @@ const fixture = "./cypress/fixtures/in_app_guides.html";
 const GUIDE_ID = sdkAnswers.ids.guide;
 const PAGE_EVENTS = ["popstate", "hashchange", "cly_locationchange"];
 
-// a guide of the list answer, with the trigger and status a test needs, in the shape of the contract's "list-new" sample
+// a guide of the list answer, with the trigger and status a test needs, in the shape of the contract's "list-new" sample;
+// its Step shows on any page, unless the test gives a page
 function guide(id, trigger, extra) {
     var base = JSON.parse(JSON.stringify(sdkAnswers.answers["list-new"].body.guides[0]));
     base.id = id;
     base.trigger = trigger;
+    delete base.step.page;
     return Object.assign(base, extra || {});
 }
 
@@ -449,7 +451,8 @@ function fakeHost(takeGuides) {
         logs: [],
         log: (level, message) => host.logs.push(message),
         fetchList: (callback) => host.fetches.push(callback),
-        currentUrl: () => "https://example.com/pricing",
+        url: "https://example.com/pricing",
+        currentUrl: () => host.url,
         showGuide: (g, how) => {
             host.shown.push(g.id + (how.resume ? ":resume" : ":" + how.trigger));
             return takeGuides;
@@ -563,6 +566,73 @@ describe("In-App Guides: the guide list and the guide on the screen", () => {
         expect(host.shown).to.deep.equal(["g-start:app-start"]);
         expect(guides.list().map((g) => g.id)).to.deep.equal(["g-start"]);
         guides.stop("test");
+    });
+    // a new guide whose first Step is on one page
+    function guideOn(page, id, trigger) {
+        return guide(id, trigger, { step: { index: 0, id: "s1", content: { id: "c1" }, page: page } });
+    }
+    function moveTo(host, guides, page) {
+        host.url = "https://example.com" + page;
+        window.dispatchEvent(new Event("popstate"));
+        // the page is looked at once the code that changed it has run
+        return cy.wait(50);
+    }
+    [["app-start", {}], ["event", { eventKey: "buy" }], ["manual", {}], ["screen", { screen: "/pricing" }]].forEach((c) => {
+        it("starts a new guide only on the page of its first Step, trigger " + c[0], () => {
+            var host = fakeHost(true);
+            var guides = new Guides(host);
+            guides.start();
+            var list = [guideOn("/checkout", "g-checkout", Object.assign({ type: c[0] }, c[1]))];
+            host.fetches[0](false, list);
+            guides.eventRecorded("buy");
+            guides.startManual("g-checkout");
+            expect(host.shown).to.deep.equal([]);
+            expect(host.logs.filter((m) => m.indexOf("The guide [g-checkout] waits until the visitor is on the page of its first Step, [/checkout]") !== -1)).to.have.length(1);
+            moveTo(host, guides, "/help").then(() => {
+                expect(host.shown).to.deep.equal([]);
+            });
+            cy.then(() => moveTo(host, guides, "/Checkout/?step=1")).then(() => {
+                expect(host.shown).to.deep.equal(["g-checkout:" + c[0]]);
+                guides.stop("test");
+            });
+        });
+    });
+    it("gives the next guide its turn while a new guide waits for its page", () => {
+        var host = fakeHost(true);
+        var guides = new Guides(host);
+        guides.start();
+        host.fetches[0](false, [guideOn("/checkout", "g-checkout", { type: "app-start" }), guideOn("/pricing", "g-pricing", { type: "app-start" })]);
+        expect(host.shown).to.deep.equal(["g-pricing:app-start"]);
+        guides.stop("test");
+    });
+    it("starts a new guide back on its page when the visitor moved away while it waited for content to close", () => {
+        var host = fakeHost("wait");
+        var guides = new Guides(host);
+        guides.start();
+        host.fetches[0](false, [guideOn("/pricing", "g-start", { type: "app-start" })]);
+        expect(host.shown).to.deep.equal(["g-start:app-start"]);
+        moveTo(host, guides, "/help").then(() => {
+            guides.retry();
+            expect(host.shown).to.have.length(1);
+        });
+        cy.then(() => moveTo(host, guides, "/pricing")).then(() => {
+            expect(host.shown).to.deep.equal(["g-start:app-start", "g-start:app-start"]);
+            guides.stop("test");
+        });
+    });
+    it("forgets a new guide that waits for its page after a device ID change", () => {
+        var host = fakeHost(true);
+        var guides = new Guides(host);
+        guides.start();
+        host.fetches[0](false, [guideOn("/checkout", "g-event", { type: "event", eventKey: "buy" })]);
+        guides.eventRecorded("buy");
+        guides.userChanged();
+        guides.refresh();
+        host.fetches[1](false, [guideOn("/checkout", "g-event", { type: "event", eventKey: "buy" })]);
+        moveTo(host, guides, "/checkout").then(() => {
+            expect(host.shown).to.deep.equal([]);
+            guides.stop("test");
+        });
     });
     it("skips list entries it can not read", () => {
         var host = fakeHost(false);
@@ -850,7 +920,7 @@ describe("In-App Guides: guides and content take turns", () => {
         });
     });
     it("lets a guide wait while content is open, and shows it once the content closes", () => {
-        open({ settings: switchOn, guides: { guides: [guideWithEmbed({ trigger: { type: "event", eventKey: "tour" } })] }, calls: contractCalls(), content: contentAnswer });
+        open({ settings: switchOn, guides: { guides: [guideWithEmbed({ trigger: { type: "event", eventKey: "tour" }, step: { index: 0, id: "s1", content: { id: "c1" } } })] }, calls: contractCalls(), content: contentAnswer });
         waitForList();
         cy.window().then((win) => win.Countly.content.enterContentZone());
         cy.window({ timeout: 10000 }).should((win) => {
@@ -891,7 +961,7 @@ describe("In-App Guides: guides and content take turns", () => {
     });
     it("lets a guide wait while a content request is on its way, and never holds back the content it brings", () => {
         var answerContent = false;
-        open({ settings: switchOn, guides: { guides: [guideWithEmbed({ trigger: { type: "event", eventKey: "tour" } })] }, calls: contractCalls(), content: () => (answerContent ? contentAnswer : "no-answer"), config: { request_timeout_duration: 2 } });
+        open({ settings: switchOn, guides: { guides: [guideWithEmbed({ trigger: { type: "event", eventKey: "tour" }, step: { index: 0, id: "s1", content: { id: "c1" } } })] }, calls: contractCalls(), content: () => (answerContent ? contentAnswer : "no-answer"), config: { request_timeout_duration: 2 } });
         waitForList();
         cy.window().then((win) => win.Countly.content.enterContentZone());
         cy.window({ timeout: 10000 }).should((win) => {
