@@ -128,6 +128,7 @@ user_details
 "countly-sdk-web".Countly.DeviceIdType.DEVELOPER_SUPPLIED: DEVELOPER_SUPPLIED (position 0)
 "countly-sdk-web".Countly.DeviceIdType.SDK_GENERATED: SDK_GENERATED (position 1)
 "countly-sdk-web".Countly.DeviceIdType.TEMPORARY_ID: TEMPORARY_ID (position 2)
+"countly-sdk-web".Countly.DeviceIdType.URL_PROVIDED: URL_PROVIDED (position 3)
 "countly-sdk-web".Countly.DeviceIdType: enum DeviceIdType { }
 "countly-sdk-web".Countly.ExperimentInformation.currentVariant: currentVariant: string | null;
 "countly-sdk-web".Countly.ExperimentInformation.experimentDescription: experimentDescription: string;

@@ -183,6 +183,32 @@ function isWholeNumberFrom(value, min) {
 }
 
 /**
+ * The absolute address of a server, without trailing slashes, which the paths of the requests are added to. A path that
+ * starts with "/" is on the page's own domain, and an address that starts with "//" has the page's protocol
+ * @param {*} address - the address as the site gives it, a string or a URL object
+ * @returns {string|null} null when it is not an http or https address
+ */
+function absoluteServerUrl(address) {
+    var url = address === undefined || address === null ? "" : String(address).trim();
+    var page = typeof location === "undefined" ? null : location;
+    var onWeb = page && /^https?:$/.test(page.protocol);
+    if (url.indexOf("//") === 0) {
+        url = (onWeb ? page.protocol : "https:") + url;
+    }
+    else if (url.charAt(0) === "/" && onWeb) {
+        url = page.origin + url;
+    }
+    if (!/^https?:\/\/[^\s/?#]/i.test(url)) {
+        return null;
+    }
+    var end = url.length;
+    while (url.charAt(end - 1) === "/") {
+        end--;
+    }
+    return url.slice(0, end);
+}
+
+/**
  *  Removing trailing slashes
  *  @memberof Countly._internals
  *  @param {String} str - string from which to remove trailing slash
@@ -1233,6 +1259,7 @@ export {
     dispatchErrors,
     prepareParams,
     prepareFormFields,
+    absoluteServerUrl,
     stripTrailingSlash,
     isWholeNumberFrom,
     createNewObjectFromProperties,

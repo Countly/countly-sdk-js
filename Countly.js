@@ -210,7 +210,8 @@ Countly.getSearchQuery = function () {
 Countly.DeviceIdType = {
     DEVELOPER_SUPPLIED: DeviceIdTypeInternalEnums.DEVELOPER_SUPPLIED,
     SDK_GENERATED: DeviceIdTypeInternalEnums.SDK_GENERATED,
-    TEMPORARY_ID: DeviceIdTypeInternalEnums.TEMPORARY_ID
+    TEMPORARY_ID: DeviceIdTypeInternalEnums.TEMPORARY_ID,
+    URL_PROVIDED: DeviceIdTypeInternalEnums.URL_PROVIDED
 };
 
 /**

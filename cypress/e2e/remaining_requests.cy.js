@@ -30,8 +30,8 @@ describe("Remaining requests tests ", () => {
                 
                 var requests = Countly._internals.testingGetRequests();
                 expect(requests.length).to.equal(3);
-                expect(requests[0].params["rr"]).to.equal(undefined);
-                expect(requests[1].params["rr"]).to.equal(undefined);
+                expect(requests[0].params["rr"]).to.equal(0);
+                expect(requests[1].params["rr"]).to.equal(0);
                 expect(requests[2].params["rr"]).to.equal(2);
                 expect(requests[2].params["av"]).to.equal(av);
             });
