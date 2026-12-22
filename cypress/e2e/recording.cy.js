@@ -761,7 +761,8 @@ describe("Session Replay recording", () => {
                 var row = (name) => "<div style='position:relative;height:40px;background:rgb(7,7,7)'><b style='position:absolute;left:0;top:10px'>" + name + "</b></div>";
                 box.innerHTML = "<div id='list' style='position:relative;height:60px;overflow:hidden'>" + row("Row one") + row("Row two") + row("Row three") + "</div>"
                     + "<div style='position:relative'><div style='height:20px;overflow:hidden'>Bar<div style='position:absolute;top:30px'>Dropped menu</div></div></div><div style='height:60px'></div>"
-                    + "<div style='position:relative;height:20px;-webkit-mask-image:linear-gradient(#000,#000);mask-image:linear-gradient(#000,#000)'>Now<div style='position:absolute;top:20px'>Next, masked away</div></div>";
+                    + "<div style='position:relative;height:20px;-webkit-mask-image:linear-gradient(#000,#000);mask-image:linear-gradient(#000,#000)'>Now<div style='position:absolute;top:20px'>Next, masked away</div></div>"
+                    + "<div style='height:0;overflow:hidden'><div>Folded away</div></div><span style='overflow:hidden'><b>Inline, not cut</b></span>";
                 win.document.body.appendChild(box);
                 listBottom = Math.round(win.document.getElementById("list").getBoundingClientRect().bottom + win.scrollY);
             });
@@ -771,6 +772,8 @@ describe("Session Replay recording", () => {
                 expect(shown).to.include.members(["Row one", "Row two", "Dropped menu"]);
                 expect(shown, "under the list's edge").to.not.include("Row three");
                 expect(shown, "outside a mask").to.not.include("Next, masked away");
+                expect(shown, "in a box folded to no height").to.not.include("Folded away");
+                expect(shown, "an inline element cuts nothing").to.include("Inline, not cut");
                 var rows = [...nodes.values()].filter((n) => n.style[0] === "rgb(7, 7, 7)");
                 expect(rows.map((n) => n.h), "the second row's visible part").to.deep.equal([40, 20]);
                 expect(rows[1].y + rows[1].h).to.equal(listBottom);
@@ -841,13 +844,14 @@ describe("Session Replay recording", () => {
             cy.window().its("Countly.recording").invoke("status").its("buffering").should("equal", true);
             cy.window().then((win) => {
                 var box = win.document.createElement("div");
-                box.innerHTML = "<picture><img width='210' height='130' src='data:image/gif;base64,R0lGODlhAQABAAAAACwAAAAAAQABAAA='></picture>";
+                box.innerHTML = "<picture><img width='210' height='130' src='data:image/gif;base64,R0lGODlhAQABAAAAACwAAAAAAQABAAA='></picture>"
+                    + "<svg width='40' height='30'><path d='M0 0h20v20z'></path></svg><svg width='70' height='50'><defs><path d='M0 0h9v9z'></path></defs><g style='display:none'><path d='M0 0h9v9z'></path></g></svg>";
                 win.document.body.appendChild(box);
             });
             cy.wait(2500);
             sealedNodes().then((nodes) => {
                 var images = [...nodes.values()].filter((n) => n.kind === 4);
-                expect(images.map((n) => [n.w, n.h])).to.deep.equal([[210, 130]]);
+                expect(images.map((n) => [n.w, n.h]), "and an inline drawing, but not one that shows nothing").to.deep.equal([[210, 130], [40, 30]]);
             });
         });
 
@@ -921,6 +925,29 @@ describe("Session Replay recording", () => {
             sealedRows().then((rows) => {
                 expect(rows.length, "sealed chunks").to.be.at.least(2);
                 expect(rows[1].chunk.data.frames.length, "frames in the second one, with nothing else changing").to.be.at.most(3);
+            });
+        });
+
+        it("leaves out what is clipped away, and draws a stylesheet's box that is moved, or placed in an ancestor", () => {
+            var uploads = acceptUploads();
+            openPage(uploads, { recording: { keyframeInterval: 2 } }, true);
+            cy.window().its("Countly.recording").invoke("status").its("buffering").should("equal", true);
+            cy.window().then((win) => {
+                var css = win.document.createElement("style");
+                css.textContent = "#strip{position:absolute;left:100px;top:300px;width:200px;height:40px}#strip::before{content:'';position:absolute;left:50%;top:0;width:400px;height:40px;transform:translateX(-50%);background:rgb(6,6,6)}"
+                    + "#strip span::after{content:'';position:absolute;left:0;bottom:0;width:80px;height:4px;background:rgb(8,8,8)}";
+                win.document.head.appendChild(css);
+                var box = win.document.createElement("div");
+                box.innerHTML = "<a style='position:absolute;width:20px;height:30px;border:3px solid;clip:rect(1px,1px,1px,1px);overflow:hidden'>Skip to content</a><div id='strip'><span>Active</span></div>";
+                win.document.body.appendChild(box);
+            });
+            cy.wait(2500);
+            sealedNodes().then((nodes) => {
+                var all = [...nodes.values()];
+                var box = (colour) => all.filter((n) => n.style[0] === colour).map((n) => [n.x, n.y, n.w, n.h]);
+                expect(all.some((n) => n.text === "Skip to content" || n.style[2].indexOf("3px") === 0), "the skip link").to.equal(false);
+                expect(box("rgb(6, 6, 6)"), "the strip").to.deep.equal([[0, 300, 400, 40]]);
+                expect(box("rgb(8, 8, 8)"), "the line under the active item").to.deep.equal([[100, 336, 80, 4]]);
             });
         });
 

@@ -1,7 +1,7 @@
 // How the wire recorder finds the lines of a text, and what it says of how a text is drawn.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { linesOf, splitLines, decorationOf, sidesOf, generatedText, isCut, markerOf, isMirrored, isCopyOf, backgroundOf, inkOf, transformText, turnOf, movedOf, cutOf, pictureOf, radiusOf, backdropOf, layerOf, settle, animationsLeft } from "../../modules/recording/wire.js";
+import { linesOf, splitLines, decorationOf, sidesOf, generatedText, isCut, markerOf, isMirrored, isCopyOf, backgroundOf, inkOf, transformText, turnOf, movedOf, cutOf, pictureOf, radiusOf, backdropOf, layerOf, settle, animationsLeft, isClippedAway, shiftOf } from "../../modules/recording/wire.js";
 import { addressOf } from "../../modules/recording/capture.js";
 
 const rect = (left, top, width, height = 18) => ({ left, top, right: left + width, bottom: top + height, width, height });
@@ -198,4 +198,22 @@ test("the animations that end are waited for, in each root, and not one that nev
     assert.equal(animationsLeft([root(run({ value: 100 }, { value: 10 }))]), 0);
     // a browser that cannot tell
     assert.equal(animationsLeft([{}]), 0);
+});
+
+test("what is clipped to nothing is hidden, and what is clipped in part is not", () => {
+    const placed = { position: "absolute", clip: "auto", clipPath: "none" };
+    assert.equal(isClippedAway(placed), false);
+    assert.equal(isClippedAway({ ...placed, clip: "rect(1px, 1px, 1px, 1px)" }), true);
+    assert.equal(isClippedAway({ ...placed, clip: "rect(0px, 0px, 0px, 0px)" }), true);
+    assert.equal(isClippedAway({ ...placed, clip: "rect(0px, 50px, 20px, 0px)" }), false);
+    // clip does nothing in the flow
+    assert.equal(isClippedAway({ ...placed, position: "static", clip: "rect(0px, 0px, 0px, 0px)" }), false);
+    assert.equal(isClippedAway({ ...placed, position: "static", clipPath: "inset(50%)" }), true);
+    assert.equal(isClippedAway({ ...placed, clipPath: "inset(10%)" }), false);
+});
+
+test("a transform that only moves a box says how far", () => {
+    assert.deepEqual(shiftOf("none"), { x: 0, y: 0 });
+    assert.deepEqual(shiftOf("matrix(1, 0, 0, 1, -720, 0)"), { x: -720, y: 0 });
+    assert.equal(shiftOf("matrix(0.5, 0, 0, 0.5, 0, 0)"), null);
 });

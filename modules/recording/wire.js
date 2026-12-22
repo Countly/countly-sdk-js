@@ -587,6 +587,88 @@ function animationsLeft(roots) {
 }
 
 /**
+ * Whether an element shows nothing of itself, though it has a box: how pages hide what is there for
+ * screen readers only (a "skip to content" link).
+ * @param {Object} style - computed style
+ * @returns {boolean} true when its clip leaves nothing of it
+ */
+function isClippedAway(style) {
+    if (style.position === "absolute" || style.position === "fixed") {
+        // top, right, bottom, left, all from the box's top left corner
+        var cut = /^rect\(([-\d.]+)px,? ([-\d.]+)px,? ([-\d.]+)px,? ([-\d.]+)px\)$/.exec(String(style.clip || ""));
+        if (cut && (Number(cut[3]) <= Number(cut[1]) || Number(cut[2]) <= Number(cut[4]))) {
+            return true;
+        }
+    }
+    var inset = /^inset\(([\d.]+)%\)$/.exec(String(style.clipPath || ""));
+    return !!inset && Number(inset[1]) >= 50;
+}
+
+var SHAPES = "path,rect,circle,ellipse,line,polyline,polygon,text,image,use,foreignObject";
+
+/**
+ * @param {Element} svg - an inline drawing
+ * @returns {boolean} true when none of its shapes shows: an animation waiting to be played, or one with none yet
+ */
+function isEmptyDrawing(svg) {
+    var shapes = svg.querySelectorAll(SHAPES);
+    for (var i = 0; i < shapes.length; i++) {
+        var box = shapes[i].getBoundingClientRect();
+        // one that is only defined for others to use can have a box, and in older browsers one that is hidden too
+        if ((box.width || box.height) && !shapes[i].closest("defs,symbol,clipPath,mask,pattern,marker") && isDisplayed(shapes[i], svg)) {
+            return false;
+        }
+    }
+    return true;
+}
+
+/**
+ * @param {Element} el - an element
+ * @param {Element} within - an ancestor of it that is displayed
+ * @returns {boolean} true when neither it nor what is between them is set not to be displayed
+ */
+function isDisplayed(el, within) {
+    for (var at = el; at && at !== within; at = at.parentElement) {
+        if (window.getComputedStyle(at).display === "none") {
+            return false;
+        }
+    }
+    return true;
+}
+
+/**
+ * How far a transform only moves a box.
+ * @param {string} transform - computed transform
+ * @returns {Object|null} {x, y}, or null when it turns, sizes or slants it too
+ */
+function shiftOf(transform) {
+    if (!transform || transform === "none") {
+        return { x: 0, y: 0 };
+    }
+    var m = /^matrix\(1, 0, 0, 1, ([^,]+), ([^)]+)\)$/.exec(transform);
+    return m ? { x: parseFloat(m[1]), y: parseFloat(m[2]) } : null;
+}
+
+/**
+ * The element an absolutely placed one in el is placed in.
+ * @param {Element} el - element
+ * @param {Object} style - its computed style
+ * @returns {Object|null} {el, style}, or null for the page itself
+ */
+function placedIn(el, style) {
+    var at = el;
+    var its = style;
+    while (its.position === "static" && (!its.transform || its.transform === "none")) {
+        at = at.parentElement || (at.getRootNode && at.getRootNode().host);
+        if (!at || at === document.body || at === document.documentElement) {
+            return null;
+        }
+        its = window.getComputedStyle(at);
+    }
+    return { el: at, style: its };
+}
+
+/**
  * Puts a stacking context's layers in their place among what it has painted.
  * @param {Array} nodes - the context's nodes so far: its own box, then its flow
  * @param {number} start - where its flow starts
@@ -908,18 +990,23 @@ function createWireRecorder(options) {
         }
         var paints = icon || !TRANSPARENT.test(backgroundOf(own)) || own.borderTopWidth !== "0px" || own.borderBottomWidth !== "0px";
         if (own.position === "absolute") {
-            // its place is known only from the element it is placed in
-            if ((!text && !paints) || style.position === "static" || own.transform !== "none" || !(width >= 0) || !(height >= 0)) {
+            var shift = shiftOf(own.transform);
+            if ((!text && !paints) || !shift || !(width >= 0) || !(height >= 0)) {
                 return null;
             }
+            var holder = placedIn(el, style);
+            if (!holder) {
+                return null;
+            }
+            var place = holder.el === el ? rect : holder.el.getBoundingClientRect();
             if (own.boxSizing !== "border-box") {
                 width += parseFloat(own.borderLeftWidth) + parseFloat(own.borderRightWidth) + parseFloat(own.paddingLeft) + parseFloat(own.paddingRight);
                 height += parseFloat(own.borderTopWidth) + parseFloat(own.borderBottomWidth) + parseFloat(own.paddingTop) + parseFloat(own.paddingBottom);
             }
-            var x = rect.left + parseFloat(style.borderLeftWidth) + parseFloat(own.left) + parseFloat(own.marginLeft);
-            var y = rect.top + parseFloat(style.borderTopWidth) + parseFloat(own.top) + parseFloat(own.marginTop);
+            var x = place.left + parseFloat(holder.style.borderLeftWidth) + parseFloat(own.left) + parseFloat(own.marginLeft) + shift.x;
+            var y = place.top + parseFloat(holder.style.borderTopWidth) + parseFloat(own.top) + parseFloat(own.marginTop) + shift.y;
             return width && height && !isNaN(x + y) ? {
-                left: x, top: y, width: width, height: height, style: own, kind: icon ? KIND.IMAGE : KIND.SURFACE, z: parseInt(own.zIndex, 10) || 0,
+                left: x, top: y, width: width, height: height, style: own, inside: holder.el === el, kind: icon ? KIND.IMAGE : KIND.SURFACE, z: parseInt(own.zIndex, 10) || 0,
                 text: text ? transformText(text.trim(), own.textTransform, el) : null,
                 // a badge's letter: in the middle of it
                 align: text && /flex|grid/.test(own.display) && own.justifyContent === "center" ? "center" : "",
@@ -1032,7 +1119,7 @@ function createWireRecorder(options) {
             if (isMirrored(el, style)) {
                 mirrored.push({ box: el.getBoundingClientRect(), value: String(el.value) });
             }
-            if (style.display === "none" || style.visibility === "hidden" || style.opacity === "0") {
+            if (style.display === "none" || style.visibility === "hidden" || style.opacity === "0" || isClippedAway(style)) {
                 return;
             }
             var rect = el.getBoundingClientRect();
@@ -1111,6 +1198,9 @@ function createWireRecorder(options) {
                 inBand = false;
             }
             var kind = blocked ? KIND.BLOCKED : kindOf(el);
+            if (inBand && kind === KIND.IMAGE && tag.toLowerCase() === "svg" && isEmptyDrawing(el)) {
+                inBand = false;
+            }
             // an icon: a mask in one colour, or a picture as the background of an empty element
             var icon = false;
             // (a mask cut from a picture is an icon whatever the element holds: a name for screen readers)
@@ -1344,8 +1434,25 @@ function createWireRecorder(options) {
             }
             var generate = function(m) {
                 var made = parts[m];
-                if (!made || clip && (made.left + made.width <= clip.left || made.left >= clip.right || made.top + made.height <= clip.top || made.top >= clip.bottom)) {
+                if (!made) {
                     return;
+                }
+                // one placed in an ancestor is cut as that ancestor's contents are
+                var within = made.inside === false ? outer : clip;
+                if (within) {
+                    var left = Math.max(made.left, within.left);
+                    var right = Math.min(made.left + made.width, within.right);
+                    var upper = Math.max(made.top, within.top);
+                    var lower = Math.min(made.top + made.height, within.bottom);
+                    if (right <= left || lower <= upper) {
+                        return;
+                    }
+                    if (made.kind === KIND.SURFACE && !made.text) {
+                        made.left = left;
+                        made.top = upper;
+                        made.width = right - left;
+                        made.height = lower - upper;
+                    }
                 }
                 var madeStyle = made.style;
                 var madeId = generatedIdOf(el, m);
@@ -1386,8 +1493,16 @@ function createWireRecorder(options) {
             var inner = clip;
             // a mask or a clip path shows nothing outside the element's box either, wherever it is placed
             var shaped = inBand && (isMasked(style) || (!!style.clipPath && style.clipPath !== "none"));
-            if ((shaped || style.overflowX !== "visible" || style.overflowY !== "visible") && el !== document.body && rect.width > 0 && rect.height > 0) {
-                inner = clip ? { left: Math.max(clip.left, rect.left), top: Math.max(clip.top, rect.top), right: Math.min(clip.right, rect.right), bottom: Math.min(clip.bottom, rect.bottom) } : { left: rect.left, top: rect.top, right: rect.right, bottom: rect.bottom };
+            var cutsX = shaped || style.overflowX !== "visible";
+            var cutsY = shaped || style.overflowY !== "visible";
+            // (overflow does nothing to an inline element, nor to one without a box; a box of no height cuts all of it)
+            if ((cutsX || cutsY) && el !== document.body && style.display !== "inline" && !boxless) {
+                inner = {
+                    left: Math.max(clip ? clip.left : -Infinity, cutsX ? rect.left : -Infinity),
+                    top: Math.max(clip ? clip.top : -Infinity, cutsY ? rect.top : -Infinity),
+                    right: Math.min(clip ? clip.right : Infinity, cutsX ? rect.right : Infinity),
+                    bottom: Math.min(clip ? clip.bottom : Infinity, cutsY ? rect.bottom : Infinity)
+                };
                 inner.ellipsis = style.textOverflow === "ellipsis";
             }
             // what cuts an absolutely placed element: what cuts the element it is placed in
@@ -1654,4 +1769,4 @@ function createWireRecorder(options) {
     };
 }
 
-export { createWireRecorder, maskedValue, linesOf, splitLines, decorationOf, sidesOf, generatedText, isCut, markerOf, isMirrored, isCopyOf, backgroundOf, inkOf, transformText, turnOf, movedOf, cutOf, pictureOf, radiusOf, backdropOf, layerOf, settle, animationsLeft, KIND, FLAG };
+export { createWireRecorder, maskedValue, linesOf, splitLines, decorationOf, sidesOf, generatedText, isCut, markerOf, isMirrored, isCopyOf, backgroundOf, inkOf, transformText, turnOf, movedOf, cutOf, pictureOf, radiusOf, backdropOf, layerOf, settle, animationsLeft, isClippedAway, shiftOf, KIND, FLAG };
