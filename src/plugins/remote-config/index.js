@@ -99,7 +99,12 @@ export function remoteConfig(opts = {}) {
       }
 
       const storageAppKey = client.storageAppKey ?? cfg.appKey;
-      ctx.storage.get(storageKey(storageAppKey)).then((raw) => {
+      /**
+       * Take over the values of the last download; a value downloaded since
+       * then stays.
+       * @param {string|null} raw - the stored text
+       */
+      const loadStored = (raw) => {
         if (!raw) return;
         try {
           const parsed = JSON.parse(raw);
@@ -111,7 +116,13 @@ export function remoteConfig(opts = {}) {
           }
           store = { ...loaded, ...store };
         } catch { /* ignore corrupt values */ }
-      }).catch(() => { /* ignore */ });
+      };
+      // a page reads its values right after init, so they load at once where the storage can do that
+      if (typeof ctx.storage.getSync === 'function') {
+        try { loadStored(ctx.storage.getSync(storageKey(storageAppKey))); } catch { /* the storage can not be read */ }
+      } else {
+        ctx.storage.get(storageKey(storageAppKey)).then(loadStored).catch(() => { /* ignore */ });
+      }
 
       // the values of another app than the init app stay in memory, so that the next init never loads them
       const persist = () => (client.appKey !== storageAppKey

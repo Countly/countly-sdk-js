@@ -176,7 +176,32 @@ export function createBehaviorSettings(opts) {
     logger?.warn?.('setSDKBehaviorSettings, the provided behavior settings are not a valid answer ({"c": {...}}); they are ignored');
     logger?.code?.('w121');
   }
-  let answerValues = isAnswer(provided, false) ? validated('provided', provided.c) : {};
+
+  /**
+   * The answer in a stored value.
+   * @param {string|null|undefined} raw
+   * @returns {Record<string, any>|null} null when nothing is stored, or something that is not an answer
+   */
+  const storedAnswer = (raw) => {
+    if (!raw) return null;
+    try {
+      const { rawResponse } = JSON.parse(raw) ?? {};
+      return isAnswer(rawResponse, false) ? rawResponse : null;
+    } catch { return null; }
+  };
+
+  // a storage that reads at once gives the stored answer here, so that it applies to what a page does right after init
+  const readsAtOnce = typeof storage?.getSync === 'function';
+  let atInit = null;
+  if (readsAtOnce) {
+    try { atInit = storedAnswer(storage.getSync(storageKey(storageAppKey))); } catch { /* the storage can not be read */ }
+  }
+  let answerValues = {};
+  if (atInit) answerValues = validated('server', atInit.c);
+  else if (isAnswer(provided, false)) {
+    atInit = provided;
+    answerValues = validated('provided', provided.c);
+  }
   let effective = {};
 
   /**
@@ -207,8 +232,8 @@ export function createBehaviorSettings(opts) {
     }
     return triggers;
   };
-  let contentTriggers = isAnswer(provided, false) ? readContentTriggers(provided.jt) : null;
-  let settingsAtInit = isAnswer(provided, false);
+  let contentTriggers = atInit ? readContentTriggers(atInit.jt) : null;
+  let settingsAtInit = Boolean(atInit);
   let settled = false;
 
   /**
@@ -412,21 +437,20 @@ export function createBehaviorSettings(opts) {
     },
 
     /**
-     * Read the stored answer, which replaces the provided settings. A stored
-     * value that is not an answer is ignored.
+     * Read the stored answer, which replaces the provided settings, from a
+     * storage that does not read at once. A stored value that is not an
+     * answer is ignored.
      */
     async rehydrate() {
+      if (readsAtOnce) return;
       let cached;
       try { cached = await storage.get(storageKey(storageAppKey)); }
       catch { return; }
-      if (!cached) return;
-      let parsed;
-      try { parsed = JSON.parse(cached); }
-      catch { return; }
-      if (!parsed || !isAnswer(parsed.rawResponse, false)) return;
+      const answer = storedAnswer(cached);
+      if (!answer) return;
       settingsAtInit = true;
-      contentTriggers = readContentTriggers(parsed.rawResponse.jt);
-      adopt(parsed.rawResponse.c);
+      contentTriggers = readContentTriggers(answer.jt);
+      adopt(answer.c);
     },
   };
 }
