@@ -1,6 +1,6 @@
 import { isResponseValidStrict, isResponseValidBroad } from '../core/request-builder.js';
 import { BusEvent, DEVICE_ID_TYPE_TO_NUMERIC, CONSENT_FEATURES } from '../core/constants.js';
-import { PRE_INIT_VALUES as VALUES_BEFORE_INIT, PRE_INIT_CALL_LIMIT, preInitCalls, isPreInitStandIn, earlierRelease, callsWaitForInit } from './pre-init.js';
+import { PRE_INIT_VALUES as VALUES_BEFORE_INIT, PRE_INIT_CALL_LIMIT, preInitCalls, isPreInitStandIn, callsWaitForInit } from './pre-init.js';
 import { createLegacyStorage } from './storage.js';
 import { randomUUID, secureRandom21 } from '../core/runtime-uuid.js';
 import { isReferrerUsable } from './utm-referrer.js';
@@ -11,6 +11,7 @@ import {
 } from './instance.js';
 import { LEGACY_HOOK_NAMES, LEGACY_HOOK_DEFAULTS, readGlobalConfig, isCustomCodec } from './legacy-config.js';
 import { stripTrailingSlash } from '../adapters/shared/url-parts.js';
+import { earlierRelease } from './pre-init.js';
 import { coordinateTabs } from '../adapters/browser/tab-coordination.js';
 import { getGlobal } from '../core/global.js';
 import { formatLogLine } from '../core/logger.js';
