@@ -70,6 +70,8 @@
 * Mitigated an issue where only one trailing `/` was removed from the server URL given at init.
 * Mitigated an issue where an SDK behavior setting with an invalid value, for example a request queue size of 0, was used as given, instead of being ignored with a warning in favor of the init option or the default.
 * Mitigated an issue where an SDK behavior setting that must be true or false was used with any other value, for example a `tracking` of 0 turned tracking off, and `ast`, `acr` and `avt` read any value but `true` as `false`. Such a value, and a filter or journey trigger list that is not a list, is now ignored with a warning (`w121`), as if the setting were missing.
+* Mitigated an issue where an SDK behavior setting that the server no longer sends stayed in use until the next page. The value of the init option, or the default, now applies at once.
+* Mitigated an issue where, while the behavior settings turn tracking off, the health check counted (`w505`) only ignored events, not ignored sessions, user properties, errors and traces.
 * Mitigated an issue where a server config update interval (`scui`) below 4 hours was raised to 4 hours.
 * Mitigated an issue where a `content_zone_timer_interval` below 15 was raised to 15 instead of being ignored with a warning.
 * Mitigated an issue where the size limits did not apply to the metrics of `report_trace`.
