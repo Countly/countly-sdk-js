@@ -7,19 +7,27 @@
 //   upsert = [id, parent, kind, x, y, w, h, style, text, flags]
 //     kind:  0 surface, 1 text, 2 button, 3 field, 4 image, 5 media, 6 blocked, 7 frame
 //     x, y:  page coordinates (fixed elements: viewport coordinates, flag 1)
-//     style: index into styles: [background, color, border, radius, fontSize, fontWeight, fontFamily, textAlign, opacity, shadow, lineHeight]
-//            (lineHeight was added later: a player reads ten or eleven fields)
+//     style: index into styles: [background, color, border, radius, fontSize, fontWeight, fontFamily, textAlign, opacity, shadow, lineHeight, decoration]
+//            (lineHeight and decoration were added later: a player reads ten to twelve fields)
+//            decoration: "italic", "underline", "line-through", space separated, or ""
 //     text:  visible text, masked on the device when the privacy rules say so (null when none)
 //     An element whose own text does not start at its box's corner (padding, a child block on the
 //     first line, centred text) gets that text as a text node (kind 1) of its own, child of the
 //     element, placed on the text's line boxes; the element then carries no text.
+//     An element whose own text runs over several lines, or around child elements (a paragraph
+//     with links in it), gets one text node per line of each piece of its text, each where the
+//     page drew it: a replay cannot lay such a text out again, as it has neither the page's font
+//     nor what the text flowed around.
 //     flags: 1 fixed, 2 text masked, 4 field (value never recorded), 8 checked
+//     A frame's nodes are in paint order: the page's flow in the order of its markup, then what it
+//     draws over the flow (positioned elements, by z-index), each of those a root (parent 0).
 // The format's renderer is in the Countly dashboard (session-replays plugin).
 
 import * as zoneFree from "./zone-free.js";
 
 var VERSION = "0.1.0";
-var MAX_NODES = 1500;
+// a page of text is a node per line: a long article in the band is over a thousand of them
+var MAX_NODES = 3000;
 // a whole paragraph: a replay that cut text at a few hundred characters ended answers and posts mid-word
 var MAX_TEXT = 2000;
 // How far beyond the viewport the scene reaches, in viewports: enough to scroll without gaps.
@@ -132,6 +140,100 @@ function textBox(el, rect, style, range) {
 }
 
 /**
+ * The lines a text node is drawn on: its client rects, those of one line joined.
+ * @param {Array} rects - the text node's client rects, in order
+ * @returns {Array} [{left, top, right, bottom}] one per line
+ */
+function linesOf(rects) {
+    var lines = [];
+    for (var i = 0; i < rects.length; i++) {
+        var r = rects[i];
+        if (!r.width || !r.height) {
+            continue;
+        }
+        var last = lines[lines.length - 1];
+        var middle = (r.top + r.bottom) / 2;
+        if (last && middle > last.top && middle < last.bottom) {
+            last.left = Math.min(last.left, r.left);
+            last.right = Math.max(last.right, r.right);
+            last.top = Math.min(last.top, r.top);
+            last.bottom = Math.max(last.bottom, r.bottom);
+        }
+        else {
+            lines.push({ left: r.left, top: r.top, right: r.right, bottom: r.bottom });
+        }
+    }
+    return lines;
+}
+
+/**
+ * The text of each line of a text node: where the page broke it is found by measuring, as the
+ * text itself does not say.
+ * @param {Object} node - a text node
+ * @param {Array} lines - its lines (linesOf), two or more
+ * @param {Object} range - a range to measure with
+ * @returns {Array} one string per line, as written (not collapsed)
+ */
+function splitLines(node, lines, range) {
+    var value = node.nodeValue;
+    var pieces = [];
+    var start = 0;
+    for (var i = 0; i < lines.length; i++) {
+        var end = value.length;
+        if (i < lines.length - 1 && start < end) {
+            // the longest run from the line's start that does not reach the next line
+            var limit = (lines[i].bottom + lines[i + 1].bottom) / 2;
+            var lo = start;
+            var hi = end;
+            while (lo < hi) {
+                var mid = Math.ceil((lo + hi) / 2);
+                range.setStart(node, start);
+                range.setEnd(node, mid);
+                if (range.getBoundingClientRect().bottom <= limit) {
+                    lo = mid;
+                }
+                else {
+                    hi = mid - 1;
+                }
+            }
+            end = lo;
+        }
+        pieces.push(value.slice(start, end));
+        start = end;
+    }
+    return pieces;
+}
+
+/**
+ * How a text is drawn besides its font: slanted, underlined, struck through.
+ * @param {Object} style - computed style
+ * @returns {string} e.g. "italic underline", or ""
+ */
+function decorationOf(style) {
+    var out = [];
+    if (style.fontStyle === "italic" || /^oblique/.test(String(style.fontStyle))) {
+        out.push("italic");
+    }
+    var line = String(style.textDecorationLine || "");
+    if (line.indexOf("underline") !== -1) {
+        out.push("underline");
+    }
+    if (line.indexOf("line-through") !== -1) {
+        out.push("line-through");
+    }
+    return out.join(" ");
+}
+
+/**
+ * @param {Object} style - computed style
+ * @returns {boolean} true when the element is drawn through a mask: an icon in one colour
+ */
+function isMasked(style) {
+    var mask = style.maskImage || style.webkitMaskImage;
+    return !!mask && mask !== "none";
+}
+
+/**
  * @param {Element} el - element
  * @returns {number} the scene kind
  */
@@ -190,6 +292,9 @@ function createWireRecorder(options) {
     var ids = new WeakMap();
     // an element's text, when it is drawn as a node of its own
     var textIds = new WeakMap();
+    // a text node's lines: their scene ids, and their texts while the text and its lines stay as they were
+    var lineIds = new WeakMap();
+    var lineTexts = new WeakMap();
     var nextId = 1;
     var previous = new Map();
     var sink = null;
@@ -225,6 +330,44 @@ function createWireRecorder(options) {
     }
 
     /**
+     * @param {Object} node - a text node
+     * @param {number} line - which of its lines
+     * @returns {number} the line's stable scene id
+     */
+    function lineIdOf(node, line) {
+        var list = lineIds.get(node);
+        if (!list) {
+            list = [];
+            lineIds.set(node, list);
+        }
+        if (!list[line]) {
+            list[line] = nextId++;
+        }
+        return list[line];
+    }
+
+    /**
+     * @param {Object} node - a text node
+     * @param {Array} lines - its lines (linesOf)
+     * @param {Object} range - a range to measure with
+     * @returns {Array} the text of each line, collapsed
+     */
+    function lineTextsOf(node, lines, range) {
+        var key = node.nodeValue + "\n" + lines.map(function(l) {
+            return Math.round(l.right - l.left);
+        }).join(",");
+        var known = lineTexts.get(node);
+        if (known && known.key === key) {
+            return known.texts;
+        }
+        var texts = (lines.length > 1 ? splitLines(node, lines, range) : [node.nodeValue]).map(function(piece) {
+            return piece.replace(/\s+/g, " ").trim().slice(0, MAX_TEXT);
+        });
+        lineTexts.set(node, { key: key, texts: texts });
+        return texts;
+    }
+
+    /**
      * Read the visible scene: significant elements in the viewport band, in DOM (paint) order.
      * @returns {Map} id -> upsert tuple without the style index resolved (style is a string key)
      */
@@ -238,14 +381,20 @@ function createWireRecorder(options) {
         var maskAll = !!privacy.maskAllText;
         var count = 0;
         var range = document.createRange();
+        var later = [];
+        var byLayer = function(a, b) {
+            return a.layer - b.layer || a.at - b.at;
+        };
 
         /**
          * @param {Element} el - element to visit
          * @param {number} parentId - nearest recorded ancestor
          * @param {boolean} masked - inside cly-mask (or all text masked)
          * @param {boolean} fixedAncestor - inside a fixed element
+         * @param {Object|null} clip - the box an ancestor cuts its contents to ({left, top, right, bottom}), if any
+         * @param {boolean} lifted - the element is one read after the page, as it is drawn over it
          */
-        function visit(el, parentId, masked, fixedAncestor) {
+        function visit(el, parentId, masked, fixedAncestor, clip, lifted) {
             if (count >= MAX_NODES || el.nodeType !== 1) {
                 return;
             }
@@ -257,13 +406,35 @@ function createWireRecorder(options) {
             if (style.display === "none" || style.visibility === "hidden" || style.opacity === "0") {
                 return;
             }
+            // what a page draws over its flow (a menu, a dialog, a sticky bar) is read after the rest,
+            // and as a root: the scene's order is its paint order, whatever the order of the markup
+            var layer = parseInt(style.zIndex, 10) || 0;
+            if (!lifted && (style.position === "absolute" || style.position === "fixed" || style.position === "sticky" || (style.position === "relative" && layer > 0))) {
+                later.push({ el: el, masked: masked, fixed: fixedAncestor, clip: clip, layer: layer, at: later.length });
+                return;
+            }
             var rect = el.getBoundingClientRect();
             var isFixed = fixedAncestor || style.position === "fixed";
             var classList = el.classList;
             var blocked = classList && classList.contains("cly-block");
             var nowMasked = masked || (classList && classList.contains("cly-mask"));
+            // an element placed out of the flow is not cut by the boxes around it (a menu that drops out of a bar)
+            if (clip && (style.position === "absolute" || style.position === "fixed")) {
+                clip = null;
+            }
             var inBand = rect.bottom >= top && rect.top <= bottom && rect.width > 0 && rect.height > 0;
+            if (clip && (rect.bottom <= clip.top || rect.top >= clip.bottom || rect.right <= clip.left || rect.left >= clip.right)) {
+                inBand = false;
+            }
             var kind = blocked ? KIND.BLOCKED : kindOf(el);
+            // an icon: a mask in one colour, or a picture as the background of an empty element
+            var icon = false;
+            if (kind === KIND.SURFACE && !el.firstElementChild && (isMasked(style) || (TRANSPARENT.test(style.backgroundColor) && /url\(/.test(style.backgroundImage)))) {
+                icon = !/\S/.test(el.textContent || "");
+                if (icon) {
+                    kind = KIND.IMAGE;
+                }
+            }
             // a closed <details> shows its summary only: the rest is laid out but not painted
             var closedDetails = tag === "DETAILS" && !el.open;
             var text = kind === KIND.FIELD || blocked || closedDetails ? "" : ownText(el);
@@ -302,17 +473,39 @@ function createWireRecorder(options) {
                     }
                 }
                 var font = fontStack(style.fontFamily);
+                var decoration = decorationOf(style);
                 var styleKey = [
-                    style.backgroundColor, style.color,
+                    icon ? "rgba(0, 0, 0, 0)" : style.backgroundColor, style.color,
                     style.borderTopWidth !== "0px" ? style.borderTopWidth + " " + style.borderTopStyle + " " + style.borderTopColor : "",
                     style.borderTopLeftRadius, style.fontSize, style.fontWeight, font, style.textAlign,
-                    style.opacity, style.boxShadow === "none" ? "" : "1", style.lineHeight
+                    style.opacity, style.boxShadow === "none" ? "" : "1", style.lineHeight, decoration
                 ];
                 var offsetX = isFixed ? 0 : scrollX;
                 var offsetY = isFixed ? 0 : scrollY;
                 // a text that does not start at the box's corner is drawn where it is, as a node of its own
                 var textAt = null;
+                // a text over several lines, or in several pieces around child elements: its lines
+                var pieces = null;
                 if (shown && kind === KIND.SURFACE) {
+                    pieces = [];
+                    for (var part = el.firstChild; part; part = part.nextSibling) {
+                        if (part.nodeType === 3 && /\S/.test(part.nodeValue)) {
+                            // without the white space around it, which a line's box may or may not hold
+                            range.setStart(part, part.nodeValue.search(/\S/));
+                            range.setEnd(part, part.nodeValue.replace(/\s+$/, "").length);
+                            var partLines = linesOf(range.getClientRects());
+                            if (partLines.length) {
+                                pieces.push({ node: part, lines: partLines });
+                            }
+                        }
+                    }
+                    // one piece on one line is drawn in the element's box, unless the element is inline: its
+                    // box is as high as its letters, not as its line, and the text would sit lower
+                    if (pieces.length < 2 && (!pieces.length || pieces[0].lines.length < 2) && (style.display !== "inline" || !pieces.length)) {
+                        pieces = null;
+                    }
+                }
+                if (shown && kind === KIND.SURFACE && !pieces) {
                     var box = textBox(el, rect, style, range);
                     if (box && (Math.abs(box.left - rect.left) > 4 || Math.abs(box.top - rect.top) > 4)) {
                         textAt = box;
@@ -323,8 +516,43 @@ function createWireRecorder(options) {
                     Math.round(rect.left + offsetX),
                     Math.round(rect.top + offsetY),
                     Math.round(rect.width), Math.round(rect.height),
-                    styleKey, textAt ? null : shown, textAt ? flags & ~FLAG.MASKED : flags
+                    styleKey, textAt || pieces ? null : shown, textAt || pieces ? flags & ~FLAG.MASKED : flags
                 ]);
+                if (pieces) {
+                    var clips = style.overflowX !== "visible" || style.overflowY !== "visible";
+                    var leading = parseFloat(style.lineHeight) || 0;
+                    var lineStyle = ["rgba(0, 0, 0, 0)", style.color, "", "0px", style.fontSize, style.fontWeight, font, "left", style.opacity, "", style.lineHeight, decoration];
+                    for (var p = 0; p < pieces.length; p++) {
+                        var texts = lineTextsOf(pieces[p].node, pieces[p].lines, range);
+                        for (var l = 0; l < pieces[p].lines.length && count < MAX_NODES; l++) {
+                            var line = pieces[p].lines[l];
+                            if (!texts[l] || line.bottom < top || line.top > bottom) {
+                                continue;
+                            }
+                            // a line an ancestor cuts away: its middle is outside that box
+                            var middleY = (line.top + line.bottom) / 2;
+                            if (clip && (middleY < clip.top || middleY > clip.bottom || line.right <= clip.left || line.left >= clip.right)) {
+                                continue;
+                            }
+                            // a line the element cuts away (a label kept for screen readers only)
+                            if (clips && (Math.min(line.right, rect.right) - Math.max(line.left, rect.left) < 8 || Math.min(line.bottom, rect.bottom) - Math.max(line.top, rect.top) < 4)) {
+                                continue;
+                            }
+                            var lineHeightPx = Math.max(leading, line.bottom - line.top);
+                            var lineId = lineIdOf(pieces[p].node, l);
+                            // the box is the line as the page drew it: a replay narrows a wider font to it
+                            scene.set(lineId, [
+                                lineId, id, KIND.TEXT,
+                                Math.round(line.left + offsetX),
+                                Math.round(line.top - (lineHeightPx - (line.bottom - line.top)) / 2 + offsetY),
+                                Math.ceil(line.right - line.left) + 1,
+                                Math.ceil(lineHeightPx),
+                                lineStyle, nowMasked ? maskText(texts[l]) : texts[l], flags & (FLAG.FIXED | FLAG.MASKED)
+                            ]);
+                            count++;
+                        }
+                    }
+                }
                 if (textAt) {
                     var textId = textIdOf(el);
                     // room for the viewer's font: the page's own webfont is not where the replay is
@@ -342,7 +570,7 @@ function createWireRecorder(options) {
                         Math.round(textAt.top + offsetY),
                         Math.ceil(textWidth) + room,
                         Math.ceil(textAt.bottom - textAt.top + lineRoom),
-                        ["rgba(0, 0, 0, 0)", style.color, "", "0px", style.fontSize, style.fontWeight, font, style.textAlign, style.opacity, "", style.lineHeight],
+                        ["rgba(0, 0, 0, 0)", style.color, "", "0px", style.fontSize, style.fontWeight, font, style.textAlign, style.opacity, "", style.lineHeight, decoration],
                         shown, flags & (FLAG.FIXED | FLAG.MASKED)
                     ]);
                     count++;
@@ -356,17 +584,26 @@ function createWireRecorder(options) {
             if (style.contentVisibility === "hidden") {
                 return;
             }
+            var inner = clip;
+            if ((style.overflowX !== "visible" || style.overflowY !== "visible") && el !== document.body && rect.width > 0 && rect.height > 0) {
+                inner = clip ? { left: Math.max(clip.left, rect.left), top: Math.max(clip.top, rect.top), right: Math.min(clip.right, rect.right), bottom: Math.min(clip.bottom, rect.bottom) } : { left: rect.left, top: rect.top, right: rect.right, bottom: rect.bottom };
+            }
             // elements far outside the band can still have visible (e.g. fixed) children
             for (var child = el.firstElementChild; child; child = child.nextElementSibling) {
                 if (closedDetails && child.tagName !== "SUMMARY") {
                     continue;
                 }
-                visit(child, id, nowMasked || maskAll, isFixed);
+                visit(child, id, nowMasked || maskAll, isFixed, inner, false);
             }
         }
 
         if (document.body) {
-            visit(document.body, 0, maskAll, false);
+            visit(document.body, 0, maskAll, false, null, true);
+            while (later.length) {
+                later.sort(byLayer);
+                var next = later.shift();
+                visit(next.el, 0, next.masked, next.fixed, next.clip, true);
+            }
         }
         return scene;
     }
@@ -533,4 +770,4 @@ function createWireRecorder(options) {
     };
 }
 
-export { createWireRecorder, maskedValue, KIND, FLAG };
+export { createWireRecorder, maskedValue, linesOf, splitLines, decorationOf, KIND, FLAG };

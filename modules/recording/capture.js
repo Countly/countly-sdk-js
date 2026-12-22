@@ -21,6 +21,7 @@ function createCapture(options) {
     var listeners = [];
     var lastPointer = 0;
     var lastScroll = 0;
+    var scrollTimer = null;
     var lastActivity = clock();
     var lastLocation = null;
     // rrweb carries its own cursor and scroll; the overlay keeps only what it lacks
@@ -37,6 +38,15 @@ function createCapture(options) {
         };
     }
 
+    /** Notes where the page is scrolled to, now. */
+    function noteScroll() {
+        if (!current || !ownPointer) {
+            return;
+        }
+        lastScroll = clock();
+        current.overlay.scroll.push([lastScroll, Math.round(window.scrollX || 0), Math.round(window.scrollY || 0)]);
+    }
+
     var sink = {
         keyframe: function(t, frame) {
             if (current && current.frames.length) {
@@ -51,6 +61,10 @@ function createCapture(options) {
             // every chunk carries its own address, so playback from any chunk shows it
             lastLocation = null;
             noteLocation();
+            // and where it is scrolled to, as the scene of the chunk is the one drawn there
+            if (!current.overlay.scroll.length) {
+                noteScroll();
+            }
         },
         delta: function(t, frame) {
             if (!current) {
@@ -151,12 +165,19 @@ function createCapture(options) {
             listen(window, "popstate", noteLocation);
             listen(window, "scroll", function() {
                 activity();
-                var t = clock();
-                if (!current || !ownPointer || t - lastScroll < SCROLL_INTERVAL) {
+                if (!current || !ownPointer) {
                     return;
                 }
-                lastScroll = t;
-                current.overlay.scroll.push([t, Math.round(window.scrollX || 0), Math.round(window.scrollY || 0)]);
+                if (clock() - lastScroll >= SCROLL_INTERVAL) {
+                    noteScroll();
+                }
+                else if (!scrollTimer) {
+                    // where the scrolling ends is noted too: the last event of a run is often inside the interval
+                    scrollTimer = zoneFree.setTimer(function() {
+                        scrollTimer = null;
+                        noteScroll();
+                    }, SCROLL_INTERVAL);
+                }
             });
             listen(window, "resize", function() {
                 if (current) {
@@ -188,6 +209,8 @@ function createCapture(options) {
             finish();
             running = false;
             zoneFree.clearRepeat(timer);
+            zoneFree.clearTimer(scrollTimer);
+            scrollTimer = null;
             recorder.stop();
             listeners.forEach(function(l) {
                 zoneFree.unlisten(l[0], l[1], l[2], true);
