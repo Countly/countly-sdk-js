@@ -1,7 +1,7 @@
 // How the wire recorder finds the lines of a text, and what it says of how a text is drawn.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { linesOf, splitLines, decorationOf, sidesOf, generatedText, isCut, markerOf, isMirrored, isCopyOf, backgroundOf, inkOf, transformText, turnOf, movedOf, cutOf, pictureOf, radiusOf, backdropOf, layerOf, settle, animationsLeft, isClippedAway, shiftOf, ratioOf, drawnSize, hasPictureGround } from "../../modules/recording/wire.js";
+import { linesOf, splitLines, decorationOf, sidesOf, generatedText, isCut, markerOf, isMirrored, isCopyOf, backgroundOf, inkOf, transformText, turnOf, movedOf, cutOf, pictureOf, radiusOf, backdropOf, layerOf, settle, animationsLeft, isClippedAway, shiftOf, ratioOf, drawnSize, hasPictureGround, hasPicture, insetOf, shadowCutOf, matrixOf, productOf, facesAway } from "../../modules/recording/wire.js";
 import { addressOf } from "../../modules/recording/capture.js";
 
 const rect = (left, top, width, height = 18) => ({ left, top, right: left + width, bottom: top + height, width, height });
@@ -239,4 +239,42 @@ test("a picture that fills a box is its contents' ground, and a small one in it 
     assert.equal(hasPictureGround({ ...picture, backgroundSize: "16px" }), false);
     assert.equal(hasPictureGround({ ...picture, backgroundSize: "auto" }), false);
     assert.equal(hasPictureGround({ backgroundImage: "none", backgroundSize: "cover" }), false);
+});
+
+test("an address left empty is no picture", () => {
+    assert.equal(hasPicture('url("")'), false);
+    assert.equal(hasPicture("url()"), false);
+    assert.equal(hasPicture('url("https://example.com/a.png")'), true);
+    assert.equal(hasPicture('url(""), url("data:image/png;base64,x")'), true);
+});
+
+test("an inset clip path leaves what it says, past the box where it is negative", () => {
+    const rect = { left: 100, top: 10, right: 300, bottom: 110 };
+    assert.deepEqual(insetOf("inset(0px 10px 0px 50px)", rect, 1), { left: 150, top: 10, right: 290, bottom: 110 });
+    assert.deepEqual(insetOf("inset(0px -1440px)", rect, 1), { left: -1340, top: 10, right: 1740, bottom: 110 });
+    assert.deepEqual(insetOf("inset(10% round 8px)", rect, 1), { left: 120, top: 20, right: 280, bottom: 100 });
+    assert.equal(insetOf("circle(50%)", rect, 1), null);
+    assert.equal(insetOf("none", rect, 1), null);
+});
+
+test("a shadow says where it is cut only when it is", () => {
+    const rect = { left: 120, top: 500, right: 1320, bottom: 700 };
+    const wide = "rgb(249, 250, 251) 0px 0px 0px 1440px";
+    assert.equal(shadowCutOf(wide, rect, { left: -1320, top: 500, right: 2760, bottom: 700 }), "0 -1440 0 -1440");
+    assert.equal(shadowCutOf(wide, rect, null), "");
+    assert.equal(shadowCutOf("rgba(0, 0, 0, 0.2) 0px 2px 6px 0px", rect, { left: 0, top: 400, right: 1440, bottom: 900 }), "");
+    assert.equal(shadowCutOf("rgba(0, 0, 0, 0.2) 0px 10px 20px 0px", rect, { left: 0, top: 400, right: 1440, bottom: 705 }), "-10 -20 -5 -20");
+    assert.equal(shadowCutOf("rgb(0, 0, 0) 0px 0px 0px 900px inset", rect, rect), "");
+});
+
+test("a box shows its back when it, or what it is in, is turned past its edge, and not when it is mirrored", () => {
+    const away = (...transforms) => facesAway(transforms.map(matrixOf).reduce(productOf));
+    assert.equal(away("none"), false);
+    assert.equal(away("matrix(-1, 0, 0, 1, 0, 0)"), false);
+    const half = "matrix3d(-1, 0, 0, 0, 0, 1, 0, 0, 0, 0, -1, 0, 0, 0, 0, 1)";
+    assert.equal(away(half), true);
+    assert.equal(away(half, half), false);
+    assert.equal(away(half, "none"), true);
+    assert.equal(away("matrix3d(1, 0, 0, 0, 0, -0.5, 0.866025, 0, 0, -0.866025, -0.5, 0, 0, -21.6506, -12.5, 1)"), true);
+    assert.equal(away("matrix3d(1, 0, 0, 0, 0, 0.5, 0.866025, 0, 0, -0.866025, 0.5, 0, 0, 0, 0, 1)"), false);
 });

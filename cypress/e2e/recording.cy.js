@@ -1021,6 +1021,32 @@ describe("Session Replay recording", () => {
             });
         });
 
+        it("cuts what an inset clip path cuts, leaves out a card's back and a canvas's fallback, and shows a list not chosen from", () => {
+            var uploads = acceptUploads();
+            openPage(uploads, { recording: { keyframeInterval: 2 } }, true);
+            cy.window().its("Countly.recording").invoke("status").its("buffering").should("equal", true);
+            cy.window().then((win) => {
+                var box = win.document.createElement("div");
+                box.innerHTML = "<div style='position:absolute;left:0;top:300px;width:400px;height:50px;background:rgb(3,1,4);clip-path:inset(0 0 0 100px)'><i style='position:absolute;left:10px;top:5px'>Cut away</i><i style='position:absolute;left:200px;top:5px'>Left to see</i></div>"
+                    + "<div style='position:absolute;left:100px;top:400px;width:200px;height:40px;background:rgb(3,1,5);box-shadow:0 0 0 900px rgb(3,1,5);clip-path:inset(0 -900px)'></div>"
+                    + "<div style='transform-style:preserve-3d;transform:rotateY(180deg)'><div style='backface-visibility:hidden'>Front of the card</div><div style='backface-visibility:hidden;transform:rotateY(180deg)'>Back of the card</div></div>"
+                    + "<canvas width='50' height='50'>For old browsers</canvas><select id='open'><option value=''>Please select</option><option value='1'>First</option></select><select id='chosen'><option value=''>Please pick</option><option value='tr' selected>Turkey</option></select>"
+                    + "<div style='width:320px;height:33px;background:url(\"\") center/cover'></div>";
+                win.document.body.appendChild(box);
+            });
+            cy.wait(2500);
+            sealedNodes().then((nodes) => {
+                var all = [...nodes.values()];
+                var shown = texts(nodes);
+                expect(shown).to.include.members(["Left to see", "Back of the card", "Please select", "******"]);
+                ["Cut away", "Front of the card", "For old browsers", "Please pick", "Turkey"].forEach((text) => expect(shown).to.not.include(text));
+                var box = (colour) => all.find((n) => n.style[0] === colour);
+                expect([box("rgb(3, 1, 4)").x, box("rgb(3, 1, 4)").w]).to.deep.equal([100, 300]);
+                expect(box("rgb(3, 1, 5)").style[17], "where the shadow is cut").to.equal("0 -900 0 -900");
+                expect(all.some((n) => n.flags & 256), "a picture with no address").to.equal(false);
+            });
+        });
+
         it("keeps a text's font stack, so a site's own webfont still replays in its kind of face", () => {
             var uploads = acceptUploads();
             openPage(uploads, { recording: { keyframeInterval: 2 } }, true);

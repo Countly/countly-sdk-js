@@ -9,9 +9,9 @@
 //            id of the node it is painted right after (0: it is painted first)
 //     kind:  0 surface, 1 text, 2 button, 3 field, 4 image, 5 media, 6 blocked, 7 frame
 //     x, y:  page coordinates (fixed elements: viewport coordinates, flag 1)
-//     style: index into styles: [background, color, border, radius, fontSize, fontWeight, fontFamily, textAlign, opacity, shadow, lineHeight, decoration, direction, sides, padding, turn, backdrop]
-//            (the fields from lineHeight on were added later, and the last five are left out when
-//            they say nothing: a player reads ten to seventeen fields)
+//     style: index into styles: [background, color, border, radius, fontSize, fontWeight, fontFamily, textAlign, opacity, shadow, lineHeight, decoration, direction, sides, padding, turn, backdrop, cut]
+//            (the fields from lineHeight on were added later, and the last six are left out when
+//            they say nothing: a player reads ten to eighteen fields)
 //            background: a CSS background, a colour or gradients over one; never an address
 //            border: the top one; sides: all four, "top;right;bottom;left", when they are not the same
 //            decoration: "italic", "underline", "line-through", space separated, or ""
@@ -19,6 +19,8 @@
 //            turn: "90" for a text that runs downwards, "-90" for one that runs upwards
 //            radius: one for all corners, or "top-left top-right bottom-right bottom-left"
 //            backdrop: what a see-through box does to what is behind it, e.g. "blur(16px)"
+//            cut: where the page cuts the box's shadow, "top right bottom left" in pixels from the box's
+//            own sides, negative outside it
 //     text:  visible text, masked on the device when the privacy rules say so (null when none)
 //     An element whose own text does not start at its box's corner (padding, a child block on the
 //     first line, centred text) gets that text as a text node (kind 1) of its own, child of the
@@ -374,7 +376,7 @@ function isMirrored(el, style) {
 /**
  * A style as its fields, without the last ones that say nothing.
  * @param {Array} fields - the fields every style has
- * @param {Array} more - direction, sides, padding, turn, backdrop
+ * @param {Array} more - direction, sides, padding, turn, backdrop, cut
  * @returns {Array} the style
  */
 function styleOf(fields, more) {
@@ -472,7 +474,8 @@ function decorationOf(style) {
 
 /** @returns {boolean} true when a mask or background image has a picture in it, not only gradients */
 function hasPicture(image) {
-    return /url\(/.test(String(image || ""));
+    // (an address left empty, url(""), shows nothing)
+    return /url\((?!\s*(?:""|'')?\s*\))/.test(String(image || ""));
 }
 
 /**
@@ -486,7 +489,7 @@ function backgroundOf(style) {
     if (/text/.test(String(style.backgroundClip || style.webkitBackgroundClip || ""))) {
         return "rgba(0, 0, 0, 0)";
     }
-    if (image === "none" || !/gradient\(/.test(image) || hasPicture(image) || image.length > 600) {
+    if (image === "none" || !/gradient\(/.test(image) || /url\(/.test(image) || image.length > 600) {
         return style.backgroundColor;
     }
     // one picture keeps its place and size; several are drawn over the whole box
@@ -605,6 +608,124 @@ function isClippedAway(style) {
     }
     var inset = /^inset\(([\d.]+)%\)$/.exec(String(style.clipPath || ""));
     return !!inset && Number(inset[1]) >= 50;
+}
+
+/**
+ * What a clip path of inset() leaves of an element and of all that is in it.
+ * @param {string} clipPath - computed clip-path
+ * @param {Object} rect - the element's box
+ * @param {number} ratio - see ratioOf
+ * @returns {Object|null} {left, top, right, bottom}, beyond the box where an inset is negative; null for another clip path or none
+ */
+function insetOf(clipPath, rect, ratio) {
+    var said = /^inset\(([^()]*?)(?: round [^()]*)?\)$/.exec(String(clipPath || ""));
+    if (!said) {
+        return null;
+    }
+    var sides = said[1].trim().split(/\s+/);
+    var at = [sides[0], sides[1] || sides[0], sides[2] || sides[0], sides[3] || sides[1] || sides[0]].map(function(side, i) {
+        var length = parseFloat(side);
+        return /%$/.test(side) ? length / 100 * (i % 2 ? rect.right - rect.left : rect.bottom - rect.top) : length * ratio;
+    });
+    return at.some(isNaN) ? null : { left: rect.left + at[3], top: rect.top + at[0], right: rect.right - at[1], bottom: rect.bottom - at[2] };
+}
+
+/**
+ * @param {Object|null} a - a box, or null for no limit
+ * @param {Object|null} b - another
+ * @returns {Object|null} what is in both
+ */
+function overlapOf(a, b) {
+    if (!a || !b) {
+        return a || b;
+    }
+    var both = { left: Math.max(a.left, b.left), top: Math.max(a.top, b.top), right: Math.min(a.right, b.right), bottom: Math.min(a.bottom, b.bottom) };
+    both.ellipsis = a.ellipsis;
+    return both;
+}
+
+/**
+ * Where a box's shadow is cut, when it reaches past the box the page cuts it to: a shadow as wide as the
+ * page, cut above and below, is how some pages colour a full strip.
+ * @param {string} shadow - computed box-shadow
+ * @param {Object} rect - the box
+ * @param {Object|null} clip - what cuts it, if anything
+ * @returns {string} "top right bottom left" from the box's own sides, negative outside it, or "" when nothing is cut
+ */
+function shadowCutOf(shadow, rect, clip) {
+    if (!clip || !shadow || shadow === "none") {
+        return "";
+    }
+    var reach = [0, 0, 0, 0];
+    shadow.replace(/\([^)]*\)/g, "").split(",").forEach(function(one) {
+        var px = (one.match(/-?[\d.]+px/g) || []).map(parseFloat);
+        if (/inset/.test(one) || px.length < 2) {
+            return;
+        }
+        var spread = (px[2] || 0) + (px[3] || 0);
+        [spread - px[1], spread + px[0], spread + px[1], spread - px[0]].forEach(function(far, i) {
+            reach[i] = Math.max(reach[i], far);
+        });
+    });
+    var room = [rect.top - clip.top, clip.right - rect.right, clip.bottom - rect.bottom, rect.left - clip.left];
+    // the edge of a small shadow is not worth saying
+    var over = reach.some(function(far, i) {
+        return far > room[i] + 4;
+    });
+    return over ? room.map(function(space, i) {
+        return -Math.round(Math.max(0, Math.min(space, reach[i])));
+    }).join(" ").replace(/-0/g, "0") : "";
+}
+
+/**
+ * Whether an element is turned away from the viewer and its page hides its back: the other side of a card,
+ * the faces of a turning block.
+ * @param {Element} el - element
+ * @param {Object} style - its computed style
+ * @returns {boolean} true when nothing of it shows
+ */
+function isTurnedAway(el, style) {
+    if ((style.backfaceVisibility || style.webkitBackfaceVisibility) !== "hidden") {
+        return false;
+    }
+    var at = matrixOf(style.transform);
+    // what it is in turns it too, as long as each keeps its contents in space
+    for (var up = el.parentElement; up; up = up.parentElement) {
+        var its = window.getComputedStyle(up);
+        if (its.transformStyle !== "preserve-3d") {
+            break;
+        }
+        at = productOf(matrixOf(its.transform), at);
+    }
+    return facesAway(at);
+}
+
+/**
+ * @param {string} transform - computed transform
+ * @returns {Array} its 3 by 3 part, column by column; nothing changed for one it cannot read
+ */
+function matrixOf(transform) {
+    var n = (/^matrix(?:3d)?\(([^)]*)\)$/.exec(String(transform || "")) || ["", ""])[1].split(",").map(Number);
+    if (n.length === 16) {
+        return [n[0], n[1], n[2], n[4], n[5], n[6], n[8], n[9], n[10]];
+    }
+    return n.length === 6 ? [n[0], n[1], 0, n[2], n[3], 0, 0, 0, 1] : [1, 0, 0, 0, 1, 0, 0, 0, 1];
+}
+
+/** @returns {Array} the matrix that does b, then a */
+function productOf(a, b) {
+    return [0, 1, 2, 3, 4, 5, 6, 7, 8].map(function(i) {
+        var row = i % 3;
+        var column = i - row;
+        return a[row] * b[column] + a[row + 3] * b[column + 1] + a[row + 6] * b[column + 2];
+    });
+}
+
+/** @returns {boolean} true when a flat box under the matrix m shows its back */
+function facesAway(m) {
+    var flat = m[0] * m[4] - m[1] * m[3];
+    var whole = m[0] * (m[4] * m[8] - m[5] * m[7]) - m[3] * (m[1] * m[8] - m[2] * m[7]) + m[6] * (m[1] * m[5] - m[2] * m[4]);
+    return flat * whole < 0;
 }
 
 var SHAPES = "path,rect,circle,ellipse,line,polyline,polygon,text,image,use,foreignObject";
@@ -1221,6 +1342,9 @@ function createWireRecorder(options) {
             }
             var rect = el.getBoundingClientRect();
             var near = rect.bottom >= top && rect.top <= bottom;
+            if (near && isTurnedAway(el, style)) {
+                return;
+            }
             var layer = el === document.body ? null : layerOf(style, inFlex, near);
             var around = ratio;
             ratio = near ? ratioOf(el, style, rect, around) : around;
@@ -1294,6 +1418,11 @@ function createWireRecorder(options) {
             else if (style.position === "absolute") {
                 clip = outer;
             }
+            var clipPath = rect.bottom >= top && rect.top <= bottom ? style.clipPath : "none";
+            var inset = clipPath && clipPath !== "none" ? insetOf(clipPath, rect, ratio) : null;
+            if (inset) {
+                clip = overlapOf(clip, inset);
+            }
             // (what is in a hidden element can be set to be visible, so its children are still read)
             var inBand = rect.bottom >= top && rect.top <= bottom && rect.width > 0 && rect.height > 0 && style.visibility === "visible";
             // cut away whole, or but for less than a pixel
@@ -1311,7 +1440,7 @@ function createWireRecorder(options) {
                 icon = true;
                 kind = KIND.IMAGE;
             }
-            else if (inBand && kind === KIND.SURFACE && !el.firstElementChild && !el.shadowRoot && (isMasked(style) || /url\(/.test(style.backgroundImage))) {
+            else if (inBand && kind === KIND.SURFACE && !el.firstElementChild && !el.shadowRoot && (isMasked(style) || hasPicture(style.backgroundImage))) {
                 // written white space with a picture behind it is an editor's indent guide, not an icon
                 icon = !/\S/.test(el.textContent || "") && !(el.textContent && /^(pre|break)/.test(style.whiteSpace));
                 if (icon) {
@@ -1321,7 +1450,7 @@ function createWireRecorder(options) {
             // a closed <details> shows its summary only: the rest is laid out but not painted
             var closedDetails = tag === "DETAILS" && !el.open;
             // (what is not near the screen is not recorded: its text and its look are not read either)
-            var text = !inBand || icon || kind === KIND.FIELD || blocked || closedDetails || style.fontSize === "0px" ? "" : ownText(el);
+            var text = !inBand || icon || kind === KIND.FIELD || kind === KIND.MEDIA || blocked || closedDetails || style.fontSize === "0px" ? "" : ownText(el);
             // an input button's label is its value, which the page sets, not the user
             if (kind === KIND.BUTTON && el.tagName === "INPUT" && !text) {
                 text = String(el.value || "").replace(/\s+/g, " ").trim().slice(0, MAX_TEXT);
@@ -1350,6 +1479,12 @@ function createWireRecorder(options) {
                     // the value is never recorded; a placeholder is the page's text, not the user's
                     if (el.placeholder && !el.value) {
                         shown = nowMasked ? maskText(el.placeholder) : el.placeholder.slice(0, MAX_TEXT);
+                    }
+                    else if (tag === "SELECT") {
+                        var choice = el.options[el.selectedIndex];
+                        var label = choice ? String(choice.text).slice(0, MAX_TEXT) : "";
+                        // the first entry without a value is the page's "please select"; any other was chosen
+                        shown = (choice && el.selectedIndex === 0 && !el.value && !nowMasked ? label : maskText(label)) || null;
                     }
                     else if (el.value && el.type !== "checkbox" && el.type !== "radio") {
                         // only the length of what was typed, and not even that for a secret
@@ -1427,7 +1562,7 @@ function createWireRecorder(options) {
                     style.borderTopWidth !== "0px" && !(cutAt && cutAt.Top) ? style.borderTopWidth + " " + style.borderTopStyle + " " + style.borderTopColor : "",
                     boxed || kind !== KIND.SURFACE ? drawnSize(radiusOf(style, cutAt), ratio) : "0px", fontSize, style.fontWeight, font, style.textAlign,
                     style.opacity, style.boxShadow === "none" ? "" : style.boxShadow, lineHeight, decoration
-                ], [direction, cutAt && bordered ? sidesOf(style, cutAt) || ";;;" : sides, padding, turn, backdrop]);
+                ], [direction, cutAt && bordered ? sidesOf(style, cutAt) || ";;;" : sides, padding, turn, backdrop, shadowCutOf(style.boxShadow, seen, clip)]);
                 if (tag === "VIDEO") {
                     flags |= FLAG.VIDEO;
                 }
@@ -1600,7 +1735,8 @@ function createWireRecorder(options) {
             }
             var inner = clip;
             // a mask or a clip path shows nothing outside the element's box either, wherever it is placed
-            var shaped = inBand && (isMasked(style) || (!!style.clipPath && style.clipPath !== "none"));
+            // (an inset() is in clip already)
+            var shaped = inBand && (isMasked(style) || (!inset && !!clipPath && clipPath !== "none"));
             var cutsX = shaped || style.overflowX !== "visible";
             var cutsY = shaped || style.overflowY !== "visible";
             // (overflow does nothing to an inline element, nor to one without a box; a box of no height cuts all of it)
@@ -1614,7 +1750,7 @@ function createWireRecorder(options) {
                 inner.ellipsis = style.textOverflow === "ellipsis";
             }
             // what cuts an absolutely placed element: what cuts the element it is placed in
-            var holds = inner === outer || shaped || style.position !== "static" || (style.transform && style.transform !== "none") || (style.filter && style.filter !== "none");
+            var holds = inner === outer || shaped || !!inset || style.position !== "static" || (style.transform && style.transform !== "none") || (style.filter && style.filter !== "none");
             var innerOuter = holds ? inner : outer;
             var flex = /flex|grid/.test(style.display);
             // elements far outside the band can still have visible (e.g. fixed) children
@@ -1878,4 +2014,4 @@ function createWireRecorder(options) {
     };
 }
 
-export { createWireRecorder, maskedValue, linesOf, splitLines, decorationOf, sidesOf, generatedText, isCut, markerOf, isMirrored, isCopyOf, backgroundOf, inkOf, transformText, turnOf, movedOf, cutOf, pictureOf, radiusOf, backdropOf, layerOf, settle, animationsLeft, isClippedAway, shiftOf, ratioOf, drawnSize, hasPictureGround, KIND, FLAG };
+export { createWireRecorder, maskedValue, linesOf, splitLines, decorationOf, sidesOf, generatedText, isCut, markerOf, isMirrored, isCopyOf, backgroundOf, inkOf, transformText, turnOf, movedOf, cutOf, pictureOf, radiusOf, backdropOf, layerOf, settle, animationsLeft, isClippedAway, shiftOf, ratioOf, drawnSize, hasPictureGround, hasPicture, insetOf, shadowCutOf, matrixOf, productOf, facesAway, KIND, FLAG };
