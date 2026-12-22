@@ -1,7 +1,7 @@
 // How the wire recorder finds the lines of a text, and what it says of how a text is drawn.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { linesOf, splitLines, decorationOf, sidesOf, generatedText, isCut } from "../../modules/recording/wire.js";
+import { linesOf, splitLines, decorationOf, sidesOf, generatedText, isCut, markerOf, isMirrored, isCopyOf } from "../../modules/recording/wire.js";
 
 const rect = (left, top, width, height = 18) => ({ left, top, right: left + width, bottom: top + height, width, height });
 
@@ -56,4 +56,33 @@ test("a text is cut when it runs past the end of its box, which is on the left w
     // scrolled past its start: not a text cut at its end
     assert.equal(isCut(-50, 300, 0, 100, "ltr"), false);
     assert.equal(isCut(0, 300, -Infinity, Infinity, "ltr"), false);
+});
+
+test("a list item is drawn with its bullet, number or letter", () => {
+    assert.equal(markerOf("disc", 0), "\u2022");
+    assert.equal(markerOf("decimal", 12), "12.");
+    assert.deepEqual([1, 26, 27, 52].map((n) => markerOf("lower-alpha", n)), ["a.", "z.", "aa.", "az."]);
+    assert.equal(markerOf("none", 1), "");
+});
+
+test("a field that holds a text and draws it clear has a copy on the page; one that shows it, is empty or is a checkbox does not", () => {
+    const shown = { opacity: "1", color: "rgb(0, 0, 0)" };
+    const clear = { opacity: "1", color: "rgba(0, 0, 0, 0)" };
+    const input = { tagName: "INPUT", type: "text", value: "jane@example.com", getAttribute: () => null };
+    assert.equal(isMirrored(input, clear), true);
+    assert.equal(isMirrored(input, { opacity: "0", color: "rgb(0, 0, 0)" }), true);
+    assert.equal(isMirrored(input, shown), false);
+    assert.equal(isMirrored({ ...input, value: "" }, clear), false);
+    // a code view's cursor area, laid over the code
+    assert.equal(isMirrored({ ...input, tagName: "TEXTAREA", readOnly: true }, clear), false);
+    assert.equal(isMirrored({ ...input, tagName: "TEXTAREA", getAttribute: (name) => name === "aria-readonly" ? "true" : null }, clear), false);
+    assert.equal(isMirrored({ ...input, type: "checkbox" }, { opacity: "0", color: "rgb(0, 0, 0)" }), false);
+});
+
+test("a copy is a part of what was typed, or that text spaced another way, and not whatever is drawn there", () => {
+    assert.equal(isCopyOf("label", "is:issue state:open label"), true);
+    assert.equal(isCopyOf("4111 1111 1111", "4111111111111111"), true);
+    assert.equal(isCopyOf("labels", "label"), true);
+    assert.equal(isCopyOf(":", "is:issue"), true);
+    assert.equal(isCopyOf("queue after its checks failed", "is:issue state:open"), false);
 });

@@ -542,6 +542,11 @@ describe("Session Replay recording", () => {
                 h.style.cssText = "padding: 24px; margin: 0; font-size: 32px; line-height: 40px; background: #111; color: #eee";
                 h.innerHTML = "<span style=\"display: block\">Countly.</span>Product intelligence";
                 win.document.body.appendChild(h);
+                var d = win.document.createElement("h3");
+                d.id = "padded";
+                d.style.cssText = "padding: 24px; margin: 0; font-size: 32px; line-height: 40px";
+                d.textContent = "Padded title";
+                win.document.body.appendChild(d);
                 var p = win.document.createElement("p");
                 p.style.cssText = "margin: 0; font-size: 16px";
                 p.textContent = "Plain paragraph";
@@ -562,18 +567,20 @@ describe("Session Replay recording", () => {
                 expect(heading.text, "the heading itself carries no text").to.equal(null);
                 expect(text.x, "past the padding").to.be.within(heading.x + 22, heading.x + 26);
                 expect(text.y, "on the second line, under the block").to.be.within(block.y + block.h - 1, block.y + block.h + 1);
-                // room for a wider fallback font: a fifth more width, and a line more height
-                expect(text.h, "one line box and a line of room").to.be.within(80, 82);
+                // beside an element, a text has its line's own box, as a paragraph's lines have
+                expect(text.h, "its line box").to.be.within(40, 41);
+                // alone in its element, it has room for a wider fallback font: a fifth more width, and a line more height
+                expect(all.find((n) => n.text === "Padded title").h, "one line box and a line of room").to.be.within(80, 82);
                 expect(text.style[10], "the line height").to.equal("40px");
                 expect(text.style[0], "no background of its own").to.equal("rgba(0, 0, 0, 0)");
             });
             cy.window().then((win) => {
                 // the text's own width in the page
                 var range = win.document.createRange();
-                range.selectNodeContents(win.document.getElementById("mixed").lastChild);
+                range.selectNodeContents(win.document.getElementById("padded").firstChild);
                 return range.getBoundingClientRect().width;
             }).then((width) => sealedNodes().then((nodes) => {
-                var text = [...nodes.values()].find((n) => n.text === "Product intelligence");
+                var text = [...nodes.values()].find((n) => n.text === "Padded title");
                 expect(text.w, "the text's width, a fifth more and 6 px").to.be.within(Math.ceil(width) + Math.ceil(width * 0.2) + 5, Math.ceil(width) + Math.ceil(width * 0.2) + 7);
             }));
             sealedNodes().then((nodes) => {
@@ -639,6 +646,72 @@ describe("Session Replay recording", () => {
                 expect(named("[").x + named("[").w, "before the text").to.be.closeTo(edit.x, 2);
                 expect(named("]").x, "after the text").to.be.closeTo(edit.x + edit.w, 2);
                 expect(named("Underlined heading").style.slice(12), "its bottom border only").to.deep.equal(["", ";;2px solid rgb(1, 2, 3);"]);
+            });
+        });
+
+        it("masks the copy a page draws of what is typed in a field, and no other text that reads the same", () => {
+            var uploads = acceptUploads();
+            openPage(uploads, { recording: { keyframeInterval: 2 } }, true);
+            cy.window().its("Countly.recording").invoke("status").its("buffering").should("equal", true);
+            cy.window().then((win) => {
+                var box = win.document.createElement("div");
+                box.innerHTML = "<div style='position:relative;width:300px;height:30px'><div style='position:absolute;left:0;top:4px'>from:<span>janedoe</span></div>"
+                    + "<input value='from:janedoe' style='position:absolute;left:0;top:0;width:300px;height:30px;color:transparent;border:0'><i style='position:absolute;left:150px;top:4px;z-index:2'>A menu over it</i></div>"
+                    + "<div style='position:relative;height:40px'><code>let shown = 1;</code><textarea readonly style='position:absolute;inset:0;color:transparent'>let shown = 1;</textarea></div><p>Saved: <b>janedoe</b></p>";
+                win.document.body.appendChild(box);
+            });
+            cy.wait(2500);
+            sealedNodes().then((nodes) => {
+                var shown = texts(nodes);
+                expect(shown.filter((text) => text === "janedoe").length, "in the page's own text only").to.equal(1);
+                expect(shown, "what else is drawn there").to.include.members(["A menu over it", "let shown = 1;"]);
+                expect(shown, "the copy over the field").to.include("*******");
+                expect(shown.join(" "), "nor the rest of it").to.not.include("from:");
+            });
+        });
+
+        it("draws a web component from its own markup, what the page put in it, and what changes in it later", () => {
+            var uploads = acceptUploads();
+            openPage(uploads, { recording: { keyframeInterval: 2 } }, true);
+            cy.window().its("Countly.recording").invoke("status").its("buffering").should("equal", true);
+            cy.window().then((win) => {
+                var host = win.document.createElement("x-card");
+                host.innerHTML = "Slotted text<i slot='unused'>Never drawn</i>";
+                host.attachShadow({ mode: "open" }).innerHTML = "<p id='own'>Own text</p><slot></slot>";
+                win.document.body.appendChild(host);
+                win.setTimeout(() => {
+                    host.shadowRoot.getElementById("own").textContent = "Own text, changed";
+                }, 1000);
+            });
+            cy.wait(5000);
+            sealedNodes().then((nodes) => {
+                var shown = texts(nodes);
+                expect(shown).to.include("Slotted text");
+                expect(shown).to.include("Own text, changed");
+                expect(shown).to.not.include("Never drawn");
+            });
+        });
+
+        it("draws a text beside an element where it is, a list's markers, and code with its indent", () => {
+            var uploads = acceptUploads();
+            openPage(uploads, { recording: { keyframeInterval: 2 } }, true);
+            cy.window().its("Countly.recording").invoke("status").its("buffering").should("equal", true);
+            var forkLeft;
+            cy.window().then((win) => {
+                var box = win.document.createElement("div");
+                box.innerHTML = "<button id='fork' style='width:200px'>Fork <b>987</b></button><ol start='4'><li>Fourth</li></ol><ul><li>Any</li></ul><pre>if (a) {\n    b();\n}</pre>";
+                win.document.body.appendChild(box);
+                var range = win.document.createRange();
+                range.selectNodeContents(win.document.getElementById("fork").firstChild);
+                forkLeft = range.getBoundingClientRect().left + win.scrollX;
+            });
+            cy.wait(2500);
+            sealedNodes().then((nodes) => {
+                var all = [...nodes.values()];
+                var fork = all.find((n) => n.text === "Fork");
+                expect(fork.x, "the button's text, beside its count").to.be.closeTo(forkLeft, 1);
+                expect(texts(nodes)).to.include.members(["4.", "\u2022", "if (a) {", "    b();"]);
+                expect(all.find((n) => n.text === "4.").x).to.be.below(all.find((n) => n.text === "Fourth").x);
             });
         });
 

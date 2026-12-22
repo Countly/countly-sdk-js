@@ -21,7 +21,8 @@
 //     with links in it), gets one text node per line of each piece of its text, each where the
 //     page drew it: a replay cannot lay such a text out again, as it has neither the page's font
 //     nor what the text flowed around.
-//     Text and boxes a stylesheet adds to an element (::before, ::after) are nodes of their own.
+//     Text and boxes a stylesheet adds to an element (::before, ::after), and a list item's marker,
+//     are nodes of their own. A web component is drawn from its own markup (an open shadow root).
 //     flags: 1 fixed, 2 text masked, 4 field (value never recorded), 8 checked,
 //            16 text cut at the end of its box, 64 cut with an ellipsis
 //     A frame's nodes are in paint order: the page's flow in the order of its markup, then what it
@@ -40,6 +41,8 @@ var BAND = 1.5;
 
 var KIND = { SURFACE: 0, TEXT: 1, BUTTON: 2, FIELD: 3, IMAGE: 4, MEDIA: 5, BLOCKED: 6, FRAME: 7 };
 var FLAG = { FIXED: 1, MASKED: 2, FIELD: 4, CHECKED: 8, CLIP: 16, ELLIPSIS: 64 };
+
+var WATCH = { childList: true, subtree: true, attributes: true, characterData: true };
 
 var TRANSPARENT = /^(transparent|rgba\(0, 0, 0, 0\))$/;
 
@@ -70,15 +73,45 @@ function maskedValue(el) {
 }
 
 /**
+ * An element's children as the page draws them: a web component's own (its open shadow root), and
+ * in a slot what the page put there.
+ * @param {Element} el - element
+ * @returns {Object} a list of nodes
+ */
+function drawnChildren(el) {
+    if (el.shadowRoot) {
+        return el.shadowRoot.childNodes;
+    }
+    if (el.tagName === "SLOT" && typeof el.assignedNodes === "function") {
+        var assigned = el.assignedNodes();
+        if (assigned.length) {
+            return assigned;
+        }
+    }
+    return el.childNodes;
+}
+
+/**
+ * The range of a text node's text, without the white space around it, which its box may or may not hold.
+ * @param {Object} node - a text node with some text
+ * @param {Object} range - the range to set
+ */
+function selectText(node, range) {
+    range.setStart(node, node.nodeValue.search(/\S/));
+    range.setEnd(node, node.nodeValue.replace(/\s+$/, "").length);
+}
+
+/**
  * The element's own text: its direct text nodes, collapsed.
  * @param {Element} el - element
  * @returns {string} text, or ""
  */
 function ownText(el) {
     var text = "";
-    for (var child = el.firstChild; child; child = child.nextSibling) {
-        if (child.nodeType === 3) {
-            text += child.nodeValue;
+    var nodes = drawnChildren(el);
+    for (var i = 0; i < nodes.length; i++) {
+        if (nodes[i].nodeType === 3) {
+            text += nodes[i].nodeValue;
         }
     }
     return text.replace(/\s+/g, " ").trim().slice(0, MAX_TEXT);
@@ -102,11 +135,12 @@ function textBox(el, rect, style, range) {
     var bottom = -Infinity;
     var firstHeight = 0;
     var lastHeight = 0;
-    for (var child = el.firstChild; child; child = child.nextSibling) {
-        if (child.nodeType !== 3 || !/\S/.test(child.nodeValue)) {
+    var nodes = drawnChildren(el);
+    for (var c = 0; c < nodes.length; c++) {
+        if (nodes[c].nodeType !== 3 || !/\S/.test(nodes[c].nodeValue)) {
             continue;
         }
-        range.selectNodeContents(child);
+        selectText(nodes[c], range);
         var rects = range.getClientRects();
         for (var i = 0; i < rects.length; i++) {
             var r = rects[i];
@@ -198,6 +232,78 @@ function generatedText(content) {
         return part.slice(1, -1).replace(/\\(.)/g, "$1");
     }).join("").replace(/\s+/g, " ").slice(0, MAX_TEXT);
     return /\S/.test(text) && !/[\uE000-\uF8FF]/.test(text) ? text : "";
+}
+
+var BULLETS = { disc: "\u2022", circle: "\u25e6", square: "\u25aa", "disclosure-closed": "\u25b8", "disclosure-open": "\u25be" };
+
+/**
+ * The marker a list item is drawn with.
+ * @param {string} type - computed list-style-type
+ * @param {number} number - the item's number in its list
+ * @returns {string} e.g. "\u2022" or "3.", or "" for none and for a kind not known here
+ */
+function markerOf(type, number) {
+    if (BULLETS[type]) {
+        return BULLETS[type];
+    }
+    if (type === "decimal") {
+        return number + ".";
+    }
+    if (/^(lower|upper)-(alpha|latin)$/.test(type) && number > 0) {
+        var letters = "";
+        for (var n = number; n > 0; n = Math.floor((n - 1) / 26)) {
+            letters = String.fromCharCode(97 + (n - 1) % 26) + letters;
+        }
+        return (type.charAt(0) === "u" ? letters.toUpperCase() : letters) + ".";
+    }
+    return generatedText(type).trim();
+}
+
+/**
+ * @param {Element} item - a list item
+ * @returns {number} its number in its list
+ */
+function numberOf(item) {
+    var step = 0;
+    for (var el = item; el; el = el.previousElementSibling) {
+        if (el.tagName === "LI") {
+            if (el.hasAttribute("value")) {
+                return el.value + step;
+            }
+            step++;
+        }
+    }
+    var list = item.parentElement;
+    return (list && list.tagName === "OL" ? list.start : 1) + step - 1;
+}
+
+/**
+ * @param {string} text - a text drawn where a field is
+ * @param {string} value - what the field holds
+ * @returns {boolean} true when one is a part of the other, however the page spaces or punctuates it
+ */
+function isCopyOf(text, value) {
+    var plain = function(t) {
+        return t.replace(/[\s!-\/:-@[-`{-~]/g, "").toLowerCase();
+    };
+    var a = plain(text);
+    var b = plain(value);
+    return a && b ? b.indexOf(a) !== -1 || a.indexOf(b) !== -1 : value.indexOf(text) !== -1;
+}
+
+/**
+ * Whether a field holds typed text it does not show itself: the page draws a copy of it in the same
+ * place (a coloured search query), and that copy is as private as the field.
+ * @param {Element} el - element
+ * @param {Object} style - its computed style
+ * @returns {boolean} true when it does
+ */
+function isMirrored(el, style) {
+    if (!(el.tagName === "TEXTAREA" || (el.tagName === "INPUT" && !/^(checkbox|radio|button|submit|reset|file|range|color|image|hidden)$/i.test(el.type))) || !el.value || el.readOnly || el.getAttribute("aria-readonly") === "true") {
+        return false;
+    }
+    var clear = /^(transparent|rgba\(.*, 0\))$/;
+    return style.opacity === "0" || clear.test(style.color) || clear.test(String(style.webkitTextFillColor || ""));
 }
 
 /**
@@ -372,6 +478,8 @@ function createWireRecorder(options) {
     var lineTexts = new WeakMap();
     // what a stylesheet adds to an element: the scene ids of its ::before and ::after
     var generatedIds = new WeakMap();
+    // web components whose own markup is watched for changes
+    var watched = new WeakSet();
     // elements found to have neither, by the class they had: looked at again at the next keyframe
     var ungenerated = new WeakMap();
     var pen = null;
@@ -430,17 +538,21 @@ function createWireRecorder(options) {
      * @param {Object} node - a text node
      * @param {Array} lines - its lines (linesOf)
      * @param {Object} range - a range to measure with
-     * @returns {Array} the text of each line, collapsed
+     * @param {number} tab - how many spaces a tab is worth where the page keeps white space as written, 0 where it does not
+     * @returns {Array} the text of each line: collapsed, or as written but for what is before its first line
      */
-    function lineTextsOf(node, lines, range) {
-        var key = node.nodeValue + "\n" + lines.map(function(l) {
+    function lineTextsOf(node, lines, range, tab) {
+        var key = node.nodeValue + "\n" + tab + "\n" + lines.map(function(l) {
             return Math.round(l.right - l.left);
         }).join(",");
         var known = lineTexts.get(node);
         if (known && known.key === key) {
             return known.texts;
         }
-        var texts = (lines.length > 1 ? splitLines(node, lines, range) : [node.nodeValue]).map(function(piece) {
+        var texts = (lines.length > 1 ? splitLines(node, lines, range) : [node.nodeValue]).map(function(piece, at) {
+            if (tab && at) {
+                return piece.replace(/^[\r\n]+|\s+$/g, "").replace(/\t/g, new Array(tab + 1).join(" ")).slice(0, MAX_TEXT);
+            }
             return piece.replace(/\s+/g, " ").trim().slice(0, MAX_TEXT);
         });
         lineTexts.set(node, { key: key, texts: texts });
@@ -449,13 +561,13 @@ function createWireRecorder(options) {
 
     /**
      * @param {Element} el - element
-     * @param {number} which - 0 for ::before, 1 for ::after
+     * @param {number} which - 0 for ::before, 1 for ::after, 2 for a list item's marker
      * @returns {number} the stable scene id of that part
      */
     function generatedIdOf(el, which) {
         var pair = generatedIds.get(el);
         if (!pair) {
-            pair = [0, 0];
+            pair = [0, 0, 0];
             generatedIds.set(el, pair);
         }
         if (!pair[which]) {
@@ -513,7 +625,7 @@ function createWireRecorder(options) {
             var y = rect.top + parseFloat(style.borderTopWidth) + parseFloat(own.top) + parseFloat(own.marginTop);
             return width && height && !isNaN(x + y) ? { left: x, top: y, width: width, height: height, text: null, style: own } : null;
         }
-        if (!text || own.position !== "static" && own.position !== "relative" || own.cssFloat !== "none" || !/^inline/.test(own.display)) {
+        if (!text || own.position !== "static" && own.position !== "relative" || own.cssFloat !== "none" || !(/^inline/.test(own.display) || (/flex/.test(style.display) && /^row/.test(style.flexDirection)))) {
             return null;
         }
         range.selectNodeContents(el);
@@ -530,6 +642,7 @@ function createWireRecorder(options) {
         // before a text is on its left, and on its right where the page runs right to left
         var onLeft = which === 0 ? !rtl : rtl;
         var gap = parseFloat(onLeft ? own.marginRight : own.marginLeft) + parseFloat(onLeft ? own.paddingRight : own.paddingLeft) || 0;
+        gap += /flex/.test(style.display) && parseFloat(style.columnGap) || 0;
         return {
             left: onLeft ? next.left - gap - wide : next.right + gap,
             top: (next.top + next.bottom - high) / 2,
@@ -537,6 +650,39 @@ function createWireRecorder(options) {
             height: high,
             text: text,
             style: own
+        };
+    }
+
+    /**
+     * A list item's marker, which is not in the page's markup either: before the item's first line.
+     * @param {Element} el - a list item
+     * @param {CSSStyleDeclaration} style - its computed style
+     * @param {Object} range - a range to measure with
+     * @returns {Object|null} as generatedOf's
+     */
+    function listMarkerOf(el, style, range) {
+        var text = style.listStyleImage === "none" ? markerOf(style.listStyleType, style.listStyleType === "decimal" || /alpha|latin/.test(style.listStyleType) ? numberOf(el) : 0) : BULLETS.disc;
+        if (!text) {
+            return null;
+        }
+        range.selectNodeContents(el);
+        var first = Array.prototype.filter.call(range.getClientRects(), function(r) {
+            return r.width && r.height;
+        })[0];
+        if (!first) {
+            return null;
+        }
+        var size = parseFloat(style.fontSize) || 16;
+        var high = parseFloat(style.lineHeight) || size * 1.25;
+        var wide = widthOf(text, style);
+        var gap = size * (text.length > 1 ? 0.25 : 0.65);
+        return {
+            left: style.direction === "rtl" ? first.right + gap : first.left - gap - wide,
+            top: first.height > high ? first.top : (first.top + first.bottom - high) / 2,
+            width: Math.ceil(wide) + 1,
+            height: high,
+            text: text,
+            style: style
         };
     }
 
@@ -556,6 +702,7 @@ function createWireRecorder(options) {
         var count = 0;
         var range = document.createRange();
         var later = [];
+        var mirrored = [];
         var byLayer = function(a, b) {
             return a.layer - b.layer || a.at - b.at;
         };
@@ -577,6 +724,9 @@ function createWireRecorder(options) {
                 return;
             }
             var style = window.getComputedStyle(el);
+            if (isMirrored(el, style)) {
+                mirrored.push({ box: el.getBoundingClientRect(), value: String(el.value) });
+            }
             if (style.display === "none" || style.visibility === "hidden" || style.opacity === "0") {
                 return;
             }
@@ -588,6 +738,17 @@ function createWireRecorder(options) {
                 return;
             }
             var rect = el.getBoundingClientRect();
+            var content = drawnChildren(el);
+            if (el.shadowRoot && observer && !watched.has(el)) {
+                watched.add(el);
+                observer.observe(el.shadowRoot, WATCH);
+            }
+            // an element without a box of its own (a slot): its text's
+            var boxless = style.display === "contents";
+            if (boxless && ownText(el)) {
+                rect = textBox(el, rect, { lineHeight: style.lineHeight, overflowX: "visible", overflowY: "visible" }, range) || rect;
+                rect = { left: rect.left, top: rect.top, right: rect.right, bottom: rect.bottom, width: rect.right - rect.left, height: rect.bottom - rect.top };
+            }
             var isFixed = fixedAncestor || style.position === "fixed";
             var classList = el.classList;
             var blocked = classList && classList.contains("cly-block");
@@ -603,7 +764,7 @@ function createWireRecorder(options) {
             var kind = blocked ? KIND.BLOCKED : kindOf(el);
             // an icon: a mask in one colour, or a picture as the background of an empty element
             var icon = false;
-            if (inBand && kind === KIND.SURFACE && !el.firstElementChild && (isMasked(style) || /url\(/.test(style.backgroundImage))) {
+            if (inBand && kind === KIND.SURFACE && !el.firstElementChild && !el.shadowRoot && (isMasked(style) || /url\(/.test(style.backgroundImage))) {
                 icon = !/\S/.test(el.textContent || "");
                 if (icon) {
                     kind = KIND.IMAGE;
@@ -649,8 +810,10 @@ function createWireRecorder(options) {
                 var font = fontStack(style.fontFamily);
                 var decoration = decorationOf(style);
                 var direction = style.direction === "rtl" ? "rtl" : "";
-                var sides = sidesOf(style);
-                var padding = kind === KIND.FIELD && el.type !== "checkbox" && el.type !== "radio" ? Math.round(parseFloat(style.paddingLeft) || 0) + " " + Math.round(parseFloat(style.paddingRight) || 0) : "";
+                var isTick = el.type === "checkbox" || el.type === "radio";
+                // a field without a border says so: a player gives one that says nothing a border of its own
+                var sides = kind === KIND.FIELD && !isTick && !hasBorder(style) ? ";;;" : sidesOf(style);
+                var padding = kind === KIND.FIELD && !isTick ? Math.round(parseFloat(style.paddingLeft) || 0) + " " + Math.round(parseFloat(style.paddingRight) || 0) : "";
                 var styleKey = styleOf([
                     icon && isMasked(style) ? "rgba(0, 0, 0, 0)" : style.backgroundColor, style.color,
                     style.borderTopWidth !== "0px" ? style.borderTopWidth + " " + style.borderTopStyle + " " + style.borderTopColor : "",
@@ -665,13 +828,14 @@ function createWireRecorder(options) {
                 var pieces = null;
                 // the text runs on past the end of its box, where the page cuts it
                 var cutFlags = 0;
-                if (shown && kind === KIND.SURFACE) {
+                var beside = false;
+                if (shown && (kind === KIND.SURFACE || kind === KIND.BUTTON)) {
                     pieces = [];
-                    for (var part = el.firstChild; part; part = part.nextSibling) {
+                    for (var c = 0; c < content.length; c++) {
+                        var part = content[c];
+                        beside = beside || part.nodeType === 1;
                         if (part.nodeType === 3 && /\S/.test(part.nodeValue)) {
-                            // without the white space around it, which a line's box may or may not hold
-                            range.setStart(part, part.nodeValue.search(/\S/));
-                            range.setEnd(part, part.nodeValue.replace(/\s+$/, "").length);
+                            selectText(part, range);
                             var partLines = linesOf(range.getClientRects());
                             if (partLines.length) {
                                 pieces.push({ node: part, lines: partLines });
@@ -679,8 +843,9 @@ function createWireRecorder(options) {
                         }
                     }
                     // one piece on one line is drawn in the element's box, unless the element is inline: its
-                    // box is as high as its letters, not as its line, and the text would sit lower
-                    if (pieces.length < 2 && (!pieces.length || pieces[0].lines.length < 2) && (style.display !== "inline" || !pieces.length)) {
+                    // box is as high as its letters, not as its line, and the text would sit lower. Nor when
+                    // it shares the box with an element (a button's icon or count), which moves it aside
+                    if (!pieces.length || (pieces.length < 2 && pieces[0].lines.length < 2 && !beside && !boxless && (style.display !== "inline" || kind === KIND.BUTTON))) {
                         pieces = null;
                     }
                 }
@@ -702,13 +867,14 @@ function createWireRecorder(options) {
                 ]);
                 if (pieces) {
                     var clips = style.overflowX !== "visible" || style.overflowY !== "visible";
+                    var tab = /^(pre|pre-wrap|break-spaces)$/.test(style.whiteSpace) ? parseInt(style.tabSize, 10) || 8 : 0;
                     var leading = parseFloat(style.lineHeight) || 0;
                     var lineStyle = styleOf(["rgba(0, 0, 0, 0)", style.color, "", "0px", style.fontSize, style.fontWeight, font, direction ? "right" : "left", style.opacity, "", style.lineHeight, decoration], [direction, "", ""]);
                     var from = Math.max(clips ? rect.left : -Infinity, clip ? clip.left : -Infinity);
                     var to = Math.min(clips ? rect.right : Infinity, clip ? clip.right : Infinity);
                     var cutLine = FLAG.CLIP | (clips && style.textOverflow === "ellipsis" || clip && clip.ellipsis ? FLAG.ELLIPSIS : 0);
                     for (var p = 0; p < pieces.length; p++) {
-                        var texts = lineTextsOf(pieces[p].node, pieces[p].lines, range);
+                        var texts = lineTextsOf(pieces[p].node, pieces[p].lines, range, tab);
                         for (var l = 0; l < pieces[p].lines.length && count < MAX_NODES; l++) {
                             var line = pieces[p].lines[l];
                             if (!texts[l] || line.bottom < top || line.top > bottom) {
@@ -765,17 +931,33 @@ function createWireRecorder(options) {
                 }
                 count++;
             }
+            var parts = [];
+            if (inBand && style.display === "list-item" && style.listStyleType !== "none" && !blocked) {
+                parts[2] = listMarkerOf(el, style, range);
+            }
             var className = inBand && (kind === KIND.SURFACE || kind === KIND.BUTTON) && !closedDetails ? el.getAttribute("class") || "" : null;
             if (className !== null && (full || ungenerated.get(el) !== className)) {
                 var none = true;
                 for (var g = 0; g < 2; g++) {
                     var made = generatedOf(el, g, rect, style, range);
                     none = none && made === undefined;
+                    parts[g] = made;
+                }
+                if (none) {
+                    ungenerated.set(el, className);
+                }
+                else {
+                    ungenerated.delete(el);
+                }
+            }
+            if (parts.length) {
+                for (var m = 0; m < parts.length; m++) {
+                    made = parts[m];
                     if (!made || clip && (made.left + made.width <= clip.left || made.left >= clip.right || made.top + made.height <= clip.top || made.top >= clip.bottom)) {
                         continue;
                     }
                     var madeStyle = made.style;
-                    var madeId = generatedIdOf(el, g);
+                    var madeId = generatedIdOf(el, m);
                     var madeRtl = madeStyle.direction === "rtl" ? "rtl" : "";
                     scene.set(madeId, [
                         madeId, id, made.text === null ? KIND.SURFACE : KIND.TEXT,
@@ -783,21 +965,15 @@ function createWireRecorder(options) {
                         Math.round(made.top + (isFixed ? 0 : scrollY)),
                         Math.ceil(made.width), Math.ceil(made.height),
                         styleOf([
-                            madeStyle.backgroundColor, madeStyle.color,
-                            madeStyle.borderTopWidth !== "0px" ? madeStyle.borderTopWidth + " " + madeStyle.borderTopStyle + " " + madeStyle.borderTopColor : "",
+                            m === 2 ? "rgba(0, 0, 0, 0)" : madeStyle.backgroundColor, madeStyle.color,
+                            m !== 2 && madeStyle.borderTopWidth !== "0px" ? madeStyle.borderTopWidth + " " + madeStyle.borderTopStyle + " " + madeStyle.borderTopColor : "",
                             madeStyle.borderTopLeftRadius, madeStyle.fontSize, madeStyle.fontWeight, fontStack(madeStyle.fontFamily), madeRtl ? "right" : "left",
                             madeStyle.opacity, "", madeStyle.lineHeight, decorationOf(madeStyle)
-                        ], [madeRtl, sidesOf(madeStyle), ""]),
+                        ], [madeRtl, m === 2 ? "" : sidesOf(madeStyle), ""]),
                         made.text && nowMasked ? maskText(made.text) : made.text,
                         (isFixed ? FLAG.FIXED : 0) | (made.text && nowMasked ? FLAG.MASKED : 0)
                     ]);
                     count++;
-                }
-                if (none) {
-                    ungenerated.set(el, className);
-                }
-                else {
-                    ungenerated.delete(el);
                 }
             }
             if (blocked || kind === KIND.FIELD || kind === KIND.IMAGE || kind === KIND.MEDIA || kind === KIND.FRAME) {
@@ -813,8 +989,9 @@ function createWireRecorder(options) {
                 inner.ellipsis = style.textOverflow === "ellipsis";
             }
             // elements far outside the band can still have visible (e.g. fixed) children
-            for (var child = el.firstElementChild; child; child = child.nextElementSibling) {
-                if (closedDetails && child.tagName !== "SUMMARY") {
+            for (var k = 0; k < content.length; k++) {
+                var child = content[k];
+                if (child.nodeType !== 1 || (closedDetails && child.tagName !== "SUMMARY")) {
                     continue;
                 }
                 visit(child, id, nowMasked || maskAll, isFixed, inner, false);
@@ -829,6 +1006,18 @@ function createWireRecorder(options) {
                 visit(next.el, 0, next.masked, next.fixed, next.clip, true);
             }
         }
+        mirrored.forEach(function(copied) {
+            var field = copied.box;
+            scene.forEach(function(node) {
+                var fixed = node[9] & FLAG.FIXED;
+                var x = node[3] + node[5] / 2 - (fixed ? 0 : scrollX);
+                var y = node[4] + node[6] / 2 - (fixed ? 0 : scrollY);
+                if (node[8] && node[2] <= KIND.TEXT && !(node[9] & FLAG.MASKED) && y > field.top && y < field.bottom && x > field.left && x < field.right && isCopyOf(node[8], copied.value)) {
+                    node[8] = maskText(node[8]);
+                    node[9] |= FLAG.MASKED;
+                }
+            });
+        });
         return scene;
     }
 
@@ -911,11 +1100,12 @@ function createWireRecorder(options) {
         start: function(frameSink) {
             sink = frameSink;
             running = true;
+            watched = new WeakSet();
             previous = new Map();
             var Observer = zoneFree.mutationObserver();
             if (Observer) {
                 observer = new Observer(schedule);
-                observer.observe(document.documentElement, { childList: true, subtree: true, attributes: true, characterData: true });
+                observer.observe(document.documentElement, WATCH);
             }
             listen(window, "scroll", schedule);
             listen(window, "resize", schedule);
@@ -994,4 +1184,4 @@ function createWireRecorder(options) {
     };
 }
 
-export { createWireRecorder, maskedValue, linesOf, splitLines, decorationOf, sidesOf, generatedText, isCut, KIND, FLAG };
+export { createWireRecorder, maskedValue, linesOf, splitLines, decorationOf, sidesOf, generatedText, isCut, markerOf, isMirrored, isCopyOf, KIND, FLAG };
