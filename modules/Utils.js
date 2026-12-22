@@ -835,16 +835,26 @@ function get_page_coord(e) {
 }
 
 /**
+ *  The element whose size counts next to the root element's: the body, or the root element itself while the page has no
+ *  body yet, as when a script in the head measures it
+ *  @returns {HTMLElement} the body or the root element
+ */
+function getSizedElement() {
+    return document.body || document.documentElement;
+}
+
+/**
  *  Get height of whole document
  *  @memberof Countly._internals
  *  @returns {Number} height in pixels
  */
 function getDocHeight() {
     var D = document;
+    var sized = getSizedElement();
     return Math.max(
-        Math.max(D.body.scrollHeight, D.documentElement.scrollHeight),
-        Math.max(D.body.offsetHeight, D.documentElement.offsetHeight),
-        Math.max(D.body.clientHeight, D.documentElement.clientHeight)
+        Math.max(sized.scrollHeight, D.documentElement.scrollHeight),
+        Math.max(sized.offsetHeight, D.documentElement.offsetHeight),
+        Math.max(sized.clientHeight, D.documentElement.clientHeight)
     );
 }
 
@@ -855,10 +865,11 @@ function getDocHeight() {
  */
 function getDocWidth() {
     var D = document;
+    var sized = getSizedElement();
     return Math.max(
-        Math.max(D.body.scrollWidth, D.documentElement.scrollWidth),
-        Math.max(D.body.offsetWidth, D.documentElement.offsetWidth),
-        Math.max(D.body.clientWidth, D.documentElement.clientWidth)
+        Math.max(sized.scrollWidth, D.documentElement.scrollWidth),
+        Math.max(sized.offsetWidth, D.documentElement.offsetWidth),
+        Math.max(sized.clientWidth, D.documentElement.clientWidth)
     );
 }
 
@@ -869,9 +880,10 @@ function getDocWidth() {
  */
 function getViewportHeight() {
     var D = document;
+    var sized = getSizedElement();
     return Math.min(
-        Math.min(D.body.clientHeight, D.documentElement.clientHeight),
-        Math.min(D.body.offsetHeight, D.documentElement.offsetHeight),
+        Math.min(sized.clientHeight, D.documentElement.clientHeight),
+        Math.min(sized.offsetHeight, D.documentElement.offsetHeight),
         window.innerHeight
     );
 }
