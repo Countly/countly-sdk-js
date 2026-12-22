@@ -806,8 +806,8 @@ export function wireLegacyShim({ buildClient, userAgent, keepsCalls }) {
     set: (value) => {
       snippetIgnoreVisitor = value === true;
       if (!defaultInstance) return;
-      if (value === true) defaultInstance.opt_out();
-      else defaultInstance.opt_in();
+      if (value === true) defaultInstance.client.optOut();
+      else defaultInstance.client.optIn();
     },
   });
 

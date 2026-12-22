@@ -155,4 +155,15 @@ describe('bulk plugin', () => {
       }),
     });
   });
+
+  it('marks the device ID of a batch as given by the developer, whatever the ID of the client is', async () => {
+    const client = createTestClient({ deviceId: undefined }).use(bulk());
+    await client.ready;
+    const batch = client.bulk.batch({ deviceId: 'user-1' });
+    batch.events.track({ key: 'login' });
+    batch.request({ custom: 1 });
+    await batch.flush();
+    const sent = inspectRequests(client.config.transport).sent.filter((request) => request.payload.device_id === 'user-1');
+    expect(sent.map((request) => request.payload.t)).toEqual([0, 0]);
+  });
 });

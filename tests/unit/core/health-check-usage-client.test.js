@@ -206,6 +206,13 @@ describe('log codes of other features (guide § Health Checks, log codes)', () =
     expect((await counted(run)).lc).toMatchObject({ w700: 3, w121: 1 });
   });
 
+  it('a city without its country, or the other way round, records w770', async () => {
+    const run = await start({ location: { city: 'Berlin' } }, location());
+    run.client.location.setLocation('DE', undefined);
+    run.client.location.setLocation('DE', 'Berlin');
+    expect((await counted(run)).lc).toEqual({ w770: 2 });
+  });
+
   it('a storage fallback records w502', async () => {
     vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => { throw new Error('blocked'); });
     try {
@@ -228,8 +235,14 @@ describe('log codes of other features (guide § Health Checks, log codes)', () =
     const instance = Countly.init({ app_key: 'TEST_KEY', url: 'https://test.count.ly' });
     Countly.init({ app_key: 'TEST_KEY', url: 'https://test.count.ly' });
     instance.report_conversion('campaign');
+    instance.report_feedback({ widget_id: 'w', rating: 1 });
+    instance.show_feedback_popup('w');
+    instance.initialize_feedback_popups(['w']);
+    instance.enable_feedback({ widgets: ['w'] });
+    instance.opt_out();
+    instance.opt_in();
     const { lc } = await counted(run);
-    expect(lc).toMatchObject({ w110: 1, w120: 1 });
+    expect(lc).toMatchObject({ w110: 1, w120: 7 });
   });
 });
 

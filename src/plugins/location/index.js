@@ -70,6 +70,7 @@ export function location() {
         }
         if ((out.city !== undefined) !== (out.country_code !== undefined) && (out.city !== undefined || out.country_code !== undefined)) {
           ctx.logger.warn(`${fn}, city and country code should be given together; the server places a city only with its country`);
+          ctx.logger.code('w770');
         }
         return out;
       };

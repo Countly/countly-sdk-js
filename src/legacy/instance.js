@@ -231,6 +231,16 @@ export function createLegacyInstance(client, deps = {}) {
     if (typeof userData[op] === 'function') userData[op](...args);
   }
 
+  /**
+   * Log a call that has a successor, and count it for the health check.
+   * @param {string} name
+   * @param {string} successor
+   */
+  const deprecated = (name, successor) => {
+    logger()?.warn?.(`${name}, deprecated function call! use '${successor}' instead`);
+    logger()?.code?.('w120');
+  };
+
   const methods = {
     add_event(e) {
       drainQueue();
@@ -407,8 +417,7 @@ export function createLegacyInstance(client, deps = {}) {
       return client.attribution?.recordDirectAttribution?.({ campaign_id: cid, campaign_user: cuid });
     },
     report_conversion(cid, cuid) {
-      logger()?.warn?.("report_conversion, deprecated function call! use 'recordDirectAttribution' instead. redirecting now");
-      logger()?.code?.('w120');
+      deprecated('report_conversion', 'recordDirectAttribution');
       facade.recordDirectAttribution(cid, cuid);
     },
     report_trace(trace) { return client.apm?.recordTrace?.(trace); },
@@ -503,13 +512,13 @@ export function createLegacyInstance(client, deps = {}) {
     },
     /** Give the consent of every feature, as add_consent does. */
     add_all_consents() {
-      client.giveConsentAll?.();
+      client.giveAllConsents?.();
       drainQueue();
     },
     /** Remove the consent of every feature, as remove_consent does. */
-    remove_all_consents() { client.removeConsentAll?.(); },
+    remove_all_consents() { client.removeAllConsents?.(); },
     /** Log whether consent is required and the consent of every feature; it changes nothing. */
-    check_all_consents() { client.checkAllConsent?.(); },
+    check_all_consents() { client.checkAllConsents?.(); },
     enable_offline_mode() { return client.enableOfflineMode?.(); },
     disable_offline_mode(id) { return client.disableOfflineMode?.(id); },
     attempt_to_send_stored_requests() {
@@ -576,12 +585,30 @@ export function createLegacyInstance(client, deps = {}) {
     presentRatingWidgetWithID(id) { return client.starRating?.presentRatingWidgetWithID?.(id); },
     initializeRatingWidgets(ids) { return client.starRating?.initializeRatingWidgets?.(ids); },
     enableRatingWidgets(params) { return client.starRating?.enableRatingWidgets?.(params); },
-    report_feedback(rw) { return facade.recordRatingWidgetWithID(rw); },
-    show_feedback_popup(id) { return facade.presentRatingWidgetWithID(id); },
-    initialize_feedback_popups(ids) { return facade.initializeRatingWidgets(ids); },
-    enable_feedback(params) { return facade.enableRatingWidgets(params); },
-    opt_out() { client.optOut?.(); },
-    opt_in() { client.optIn?.(); },
+    report_feedback(rw) {
+      deprecated('report_feedback', 'recordRatingWidgetWithID');
+      return facade.recordRatingWidgetWithID(rw);
+    },
+    show_feedback_popup(id) {
+      deprecated('show_feedback_popup', 'presentRatingWidgetWithID');
+      return facade.presentRatingWidgetWithID(id);
+    },
+    initialize_feedback_popups(ids) {
+      deprecated('initialize_feedback_popups', 'initializeRatingWidgets');
+      return facade.initializeRatingWidgets(ids);
+    },
+    enable_feedback(params) {
+      deprecated('enable_feedback', 'enableRatingWidgets');
+      return facade.enableRatingWidgets(params);
+    },
+    opt_out() {
+      deprecated('opt_out', 'consent');
+      client.optOut?.();
+    },
+    opt_in() {
+      deprecated('opt_in', 'consent');
+      client.optIn?.();
+    },
     enable_push_notifications(opts) {
       return client.webPush ? client.webPush.enable(opts) : Promise.resolve({ subscribed: false, reason: 'unsupported' });
     },

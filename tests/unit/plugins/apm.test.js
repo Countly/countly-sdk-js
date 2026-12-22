@@ -196,4 +196,20 @@ describe('apm plugin', () => {
     await client.flush();
     expect(inspectRequests(client.config.transport).sent).toHaveLength(0);
   });
+
+  it('removing the consent cancels the traces and the network requests that run', async () => {
+    const client = createTestClient({ requireConsent: true }).use(apm());
+    await client.ready;
+    client.giveConsent('apm');
+    const trace = client.apm.startTrace({ name: 'checkout' });
+    client.apm.startNetworkRequest('api', 'r1');
+    client.removeConsent('apm');
+    client.giveConsent('apm');
+    client.apm.endTrace(trace);
+    client.apm.endNetworkRequest('r1', { statusCode: 200, payloadSize: 1 });
+    expect(client.snapshotQueues().rq.filter((request) => request.payload.apm)).toEqual([]);
+    const next = client.apm.startTrace({ name: 'later' });
+    client.apm.endTrace(next);
+    expect(client.snapshotQueues().rq.filter((request) => request.payload.apm)).toHaveLength(1);
+  });
 });
