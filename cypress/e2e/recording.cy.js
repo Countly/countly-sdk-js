@@ -480,11 +480,8 @@ describe("Session Replay recording", () => {
     });
 
     describe("the scene", () => {
-        /**
-         * The nodes of the chunks the buffer's mirror keeps, each as its last frame drew it.
-         * @returns {Cypress.Chainable<Map>} id -> {id, parent, kind, x, y, w, h, style, text, flags}
-         */
-        function sealedNodes() {
+        /** @returns {Cypress.Chainable<Array>} the chunks the buffer's mirror keeps, oldest first */
+        function sealedRows() {
             return cy.window().then((win) => new Cypress.Promise((resolve) => {
                 var req = win.indexedDB.open("countly_recordings");
                 req.onsuccess = () => {
@@ -494,9 +491,16 @@ describe("Session Replay recording", () => {
                         resolve(all.result);
                     };
                 };
-            })).then((rows) => {
+            })).then((rows) => rows.sort((a, b) => a.t0 - b.t0));
+        }
+        /**
+         * The nodes of the chunks the buffer's mirror keeps, each as its last frame drew it.
+         * @returns {Cypress.Chainable<Map>} id -> {id, parent, kind, x, y, w, h, style, text, flags}
+         */
+        function sealedNodes() {
+            return sealedRows().then((rows) => {
                 var nodes = new Map();
-                rows.sort((a, b) => a.t0 - b.t0).forEach((row) => {
+                rows.forEach((row) => {
                     var data = row.chunk.data;
                     data.frames.forEach((frame) => {
                         frame[5].forEach((id) => nodes.delete(id));
@@ -712,6 +716,38 @@ describe("Session Replay recording", () => {
                 expect(fork.x, "the button's text, beside its count").to.be.closeTo(forkLeft, 1);
                 expect(texts(nodes)).to.include.members(["4.", "\u2022", "if (a) {", "    b();"]);
                 expect(all.find((n) => n.text === "4.").x).to.be.below(all.find((n) => n.text === "Fourth").x);
+            });
+        });
+
+        it("says where a later element is painted, the page's own background, and draws an editor's text masked", () => {
+            var uploads = acceptUploads();
+            openPage(uploads, { recording: { keyframeInterval: 4 } }, true);
+            cy.window().its("Countly.recording").invoke("status").its("buffering").should("equal", true);
+            cy.window().then((win) => {
+                win.document.documentElement.style.background = "rgb(24, 25, 27)";
+                var box = win.document.createElement("div");
+                box.innerHTML = "<header style='position:sticky;top:0;z-index:5;background:#fff'>Bar on top</header><section id='flow'><p>First</p></section><div contenteditable='true'>My private draft</div>";
+                win.document.body.appendChild(box);
+                win.setTimeout(() => {
+                    var late = win.document.createElement("p");
+                    late.textContent = "Loaded later";
+                    win.document.getElementById("flow").appendChild(late);
+                }, 1000);
+            });
+            cy.wait(5000);
+            sealedRows().then((rows) => {
+                var data = rows.map((row) => row.chunk.data);
+                var nodes = data.flatMap((d) => d.frames.flatMap((f) => f[4].map((n) => ({ full: f[1], n: n, style: d.styles[n[7]] }))));
+                var idOf = (text) => nodes.find((x) => x.n[8] === text).n[0];
+                var late = nodes.find((x) => x.n[8] === "Loaded later");
+                expect(late.full, "it came in a diff").to.equal(0);
+                expect(late.n[10], "after what is before it on the page, not after the bar").to.equal(idOf("First"));
+                var page = nodes.filter((x) => x.style[0] === "rgb(24, 25, 27)").pop();
+                expect(page.n.slice(1, 5), "the page's background").to.deep.equal([0, 0, 0, 0]);
+                expect(page.n[10], "painted first").to.equal(0);
+                var shown = nodes.map((x) => x.n[8]);
+                expect(shown, "the editor's text, masked").to.include("** ******* *****");
+                expect(shown.filter((t) => /private|draft/.test(t || "")), "and nowhere as typed").to.deep.equal([]);
             });
         });
 

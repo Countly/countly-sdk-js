@@ -1,7 +1,7 @@
 // How the wire recorder finds the lines of a text, and what it says of how a text is drawn.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { linesOf, splitLines, decorationOf, sidesOf, generatedText, isCut, markerOf, isMirrored, isCopyOf } from "../../modules/recording/wire.js";
+import { linesOf, splitLines, decorationOf, sidesOf, generatedText, isCut, markerOf, isMirrored, isCopyOf, backgroundOf, inkOf, transformText, turnOf, movedOf } from "../../modules/recording/wire.js";
 
 const rect = (left, top, width, height = 18) => ({ left, top, right: left + width, bottom: top + height, width, height });
 
@@ -85,4 +85,41 @@ test("a copy is a part of what was typed, or that text spaced another way, and n
     assert.equal(isCopyOf("labels", "label"), true);
     assert.equal(isCopyOf(":", "is:issue"), true);
     assert.equal(isCopyOf("queue after its checks failed", "is:issue state:open"), false);
+});
+
+test("the nodes that moved are the fewest that explain the new order", () => {
+    assert.deepEqual(movedOf([0, 1, 4, 9]), {});
+    // the first went last
+    assert.deepEqual(movedOf([1, 2, 3, 0]), { 3: true });
+    // the last came first
+    assert.deepEqual(movedOf([3, 0, 1, 2]), { 0: true });
+});
+
+test("a background keeps its gradients and never an address, and letters filled with a gradient keep their colour", () => {
+    const style = { backgroundColor: "rgb(1, 2, 3)", backgroundImage: "none", backgroundPosition: "0% 0%", backgroundSize: "auto", backgroundRepeat: "repeat", color: "rgb(9, 9, 9)" };
+    const gradient = "linear-gradient(rgb(24, 25, 27) 0px, rgba(0, 0, 0, 0))";
+    assert.equal(backgroundOf(style), "rgb(1, 2, 3)");
+    assert.equal(backgroundOf({ ...style, backgroundImage: gradient }), `${gradient} 0% 0% / auto repeat rgb(1, 2, 3)`);
+    assert.equal(backgroundOf({ ...style, backgroundImage: `${gradient}, url("https://example.com/a.png")` }), "rgb(1, 2, 3)");
+    const letters = { ...style, backgroundImage: gradient, backgroundClip: "text", webkitTextFillColor: "rgba(0, 0, 0, 0)" };
+    assert.equal(backgroundOf(letters), "rgba(0, 0, 0, 0)");
+    assert.equal(inkOf(letters), "rgb(24, 25, 27)");
+    assert.equal(inkOf(style), "rgb(9, 9, 9)");
+});
+
+test("a text is recorded in the letters it is drawn in, in its own language", () => {
+    const in_ = (lang) => ({ closest: () => lang ? { getAttribute: () => lang } : null });
+    assert.equal(transformText("Widely available", "uppercase", in_("en")), "WIDELY AVAILABLE");
+    assert.equal(transformText("istanbul", "uppercase", in_("tr")), "\u0130STANBUL");
+    assert.equal(transformText("two words", "capitalize", in_("")), "Two Words");
+    assert.equal(transformText("As is", "none", in_("en")), "As is");
+    assert.equal(transformText("As is", "uppercase", in_("not a language")), "As is");
+});
+
+test("a text on its side says which way it runs", () => {
+    assert.equal(turnOf({ writingMode: "vertical-rl", transform: "none" }), "90");
+    assert.equal(turnOf({ writingMode: "vertical-rl", transform: "matrix(-1, 0, 0, -1, 0, 0)" }), "-90");
+    assert.equal(turnOf({ writingMode: "horizontal-tb", transform: "matrix(0, -1, 1, 0, 0, 0)" }), "-90");
+    assert.equal(turnOf({ writingMode: "horizontal-tb", transform: "matrix(0.99, 0.05, -0.05, 0.99, 0, 0)" }), "");
+    assert.equal(turnOf({ writingMode: "horizontal-tb", transform: "none" }), "");
 });

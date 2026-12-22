@@ -4,15 +4,19 @@
 //
 // Chunk data (one per chunk, see packChunk):
 //   { styles: [style...], frames: [[t, full, docW, docH, upserts, removes]] }
-//   upsert = [id, parent, kind, x, y, w, h, style, text, flags]
+//   upsert = [id, parent, kind, x, y, w, h, style, text, flags, after]
+//     after: only in a diff, for a node that is new or whose place in the paint order changed: the
+//            id of the node it is painted right after (0: it is painted first)
 //     kind:  0 surface, 1 text, 2 button, 3 field, 4 image, 5 media, 6 blocked, 7 frame
 //     x, y:  page coordinates (fixed elements: viewport coordinates, flag 1)
-//     style: index into styles: [background, color, border, radius, fontSize, fontWeight, fontFamily, textAlign, opacity, shadow, lineHeight, decoration, direction, sides, padding]
-//            (the fields from lineHeight on were added later, and the last three are left out when
-//            they say nothing: a player reads ten to fifteen fields)
+//     style: index into styles: [background, color, border, radius, fontSize, fontWeight, fontFamily, textAlign, opacity, shadow, lineHeight, decoration, direction, sides, padding, turn]
+//            (the fields from lineHeight on were added later, and the last four are left out when
+//            they say nothing: a player reads ten to sixteen fields)
+//            background: a CSS background, a colour or gradients over one; never an address
 //            border: the top one; sides: all four, "top;right;bottom;left", when they are not the same
 //            decoration: "italic", "underline", "line-through", space separated, or ""
 //            direction: "rtl", or "" for left to right; padding: a field's, "left right" in pixels
+//            turn: "90" for a text that runs downwards, "-90" for one that runs upwards
 //     text:  visible text, masked on the device when the privacy rules say so (null when none)
 //     An element whose own text does not start at its box's corner (padding, a child block on the
 //     first line, centred text) gets that text as a text node (kind 1) of its own, child of the
@@ -309,7 +313,7 @@ function isMirrored(el, style) {
 /**
  * A style as its fields, without the last ones that say nothing.
  * @param {Array} fields - the fields every style has
- * @param {Array} more - direction, sides, padding
+ * @param {Array} more - direction, sides, padding, turn
  * @returns {Array} the style
  */
 function styleOf(fields, more) {
@@ -405,6 +409,137 @@ function decorationOf(style) {
     return out.join(" ");
 }
 
+/** @returns {boolean} true when a mask or background image has a picture in it, not only gradients */
+function hasPicture(image) {
+    return /url\(/.test(String(image || ""));
+}
+
+/**
+ * What an element's box is filled with. Pictures are left out: their address never leaves the page.
+ * @param {Object} style - computed style
+ * @returns {string} a colour, or gradients over a colour, as a CSS background
+ */
+function backgroundOf(style) {
+    var image = String(style.backgroundImage || "none");
+    // gradients painted through the letters are the text's colour, not the box's
+    if (/text/.test(String(style.backgroundClip || style.webkitBackgroundClip || ""))) {
+        return "rgba(0, 0, 0, 0)";
+    }
+    if (image === "none" || !/gradient\(/.test(image) || hasPicture(image) || image.length > 600) {
+        return style.backgroundColor;
+    }
+    // one picture keeps its place and size; several are drawn over the whole box
+    var single = image.match(/gradient\(/g).length === 1;
+    var layer = single ? image + " " + style.backgroundPosition + " / " + style.backgroundSize + " " + style.backgroundRepeat : image;
+    return TRANSPARENT.test(style.backgroundColor) ? layer : layer + " " + style.backgroundColor;
+}
+
+/**
+ * The colour a text is drawn in.
+ * @param {Object} style - computed style
+ * @returns {string} a colour; for letters filled with a gradient, its first one
+ */
+function inkOf(style) {
+    var ink = style.webkitTextFillColor || style.color;
+    if (/text/.test(String(style.backgroundClip || style.webkitBackgroundClip || "")) && /^(transparent|rgba\(.*, 0\))$/.test(ink)) {
+        var first = /gradient\(.*?((?:rgba?|oklch|oklab|lab|lch|color)\([^)]*\))/.exec(String(style.backgroundImage || ""));
+        return first ? first[1] : ink;
+    }
+    return ink;
+}
+
+/**
+ * A text in the letters the page draws it in, which its markup may not have.
+ * @param {string} text - the text
+ * @param {string} transform - computed text-transform
+ * @param {Element} el - its element, for its language
+ * @returns {string} the text as drawn
+ */
+function transformText(text, transform, el) {
+    if (!text || !transform || transform === "none") {
+        return text;
+    }
+    var holder = el.closest ? el.closest("[lang]") : null;
+    var lang = holder && holder.getAttribute("lang") || undefined;
+    try {
+        if (/uppercase/.test(transform)) {
+            return text.toLocaleUpperCase(lang);
+        }
+        if (/lowercase/.test(transform)) {
+            return text.toLocaleLowerCase(lang);
+        }
+        if (/capitalize/.test(transform)) {
+            return text.replace(/(^|\s)(\S)/g, function(_all, space, letter) {
+                return space + letter.toLocaleUpperCase(lang);
+            });
+        }
+    }
+    catch (e) {
+        // a page can name a language there is none of
+    }
+    return text;
+}
+
+/**
+ * Which way a text is turned: by its writing mode, its element's rotation, or both.
+ * @param {Object} style - computed style
+ * @returns {string} "90", "-90", or "" for a text that is not turned by a right angle
+ */
+function turnOf(style) {
+    var angle = /^(vertical|sideways)-(rl|lr)$/.test(style.writingMode) ? (style.writingMode === "sideways-lr" ? -90 : 90) : 0;
+    var m = /^matrix\(([^,]+), ([^,]+)/.exec(String(style.transform || ""));
+    if (m) {
+        angle += Math.atan2(parseFloat(m[2]), parseFloat(m[1])) * 180 / Math.PI;
+    }
+    var turn = ((Math.round(angle) % 360) + 360) % 360;
+    return turn === 90 ? "90" : (turn === 270 ? "-90" : "");
+}
+
+/**
+ * Which of the nodes that stayed changed their place among each other: the fewest that, taken
+ * out, leave the rest in the order they were in.
+ * @param {Array} places - each node's place before, in the order they have now
+ * @returns {Object} the indexes in places of those that moved, as keys
+ */
+function movedOf(places) {
+    var moved = {};
+    var sorted = true;
+    for (var i = 1; i < places.length && sorted; i++) {
+        sorted = places[i] > places[i - 1];
+    }
+    if (sorted) {
+        return moved;
+    }
+    // the longest run that rises: tails[n] is the index that ends the best run of n + 1
+    var tails = [];
+    var before = [];
+    for (i = 0; i < places.length; i++) {
+        var lo = 0;
+        var hi = tails.length;
+        while (lo < hi) {
+            var mid = (lo + hi) >> 1;
+            if (places[tails[mid]] < places[i]) {
+                lo = mid + 1;
+            }
+            else {
+                hi = mid;
+            }
+        }
+        before[i] = lo ? tails[lo - 1] : -1;
+        tails[lo] = i;
+    }
+    var stays = {};
+    for (i = tails[tails.length - 1]; i >= 0; i = before[i]) {
+        stays[i] = true;
+    }
+    for (i = 0; i < places.length; i++) {
+        if (!stays[i]) {
+            moved[i] = true;
+        }
+    }
+    return moved;
+}
+
 /**
  * @param {Object} style - computed style
  * @returns {boolean} true when the element is drawn through a mask: an icon in one colour
@@ -447,7 +582,7 @@ function kindOf(el) {
     if (tag === "BUTTON" || (tag === "INPUT" && /^(button|submit|reset)$/i.test(el.type)) || el.getAttribute("role") === "button") {
         return KIND.BUTTON;
     }
-    if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || el.isContentEditable) {
+    if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") {
         return KIND.FIELD;
     }
     if (tag === "IMG" || tag === "PICTURE" || tag === "SVG" || tag === "svg") {
@@ -591,14 +726,14 @@ function createWireRecorder(options) {
     }
 
     /**
-     * What a stylesheet adds to an element (::before, ::after): its text, beside the element's
-     * contents, or its box, when it is placed inside the element (a tab's underline).
+     * What a stylesheet adds to an element (::before, ::after): its text or icon, beside the
+     * element's contents, or its box, when it is placed inside the element (a tab's underline).
      * @param {Element} el - element
      * @param {number} which - 0 for ::before, 1 for ::after
      * @param {DOMRect} rect - the element's box
      * @param {CSSStyleDeclaration} style - the element's computed style
      * @param {Object} range - a range to measure with
-     * @returns {Object|null} {left, top, width, height, text, style}, null when it draws nothing the scene can hold, undefined when there is none
+     * @returns {Object|null} {left, top, width, height, text, style, kind}, null when it draws nothing the scene can hold, undefined when there is none
      */
     function generatedOf(el, which, rect, style, range) {
         var own = window.getComputedStyle(el, which ? "::after" : "::before");
@@ -609,10 +744,16 @@ function createWireRecorder(options) {
             return null;
         }
         var text = generatedText(own.content);
+        // a picture, a mask, or a letter of an icon font (private use characters)
+        var glyph = !text && /^"[^"]*[\uE000-\uF8FF]/.test(own.content);
+        var icon = !text && (glyph || hasPicture(own.maskImage || own.webkitMaskImage) || hasPicture(own.backgroundImage) || hasPicture(own.content));
+        var width = parseFloat(own.width);
+        var height = parseFloat(own.height);
+        if (glyph && !(width > 0 && height > 0)) {
+            width = height = parseFloat(own.fontSize);
+        }
+        var paints = icon || !TRANSPARENT.test(backgroundOf(own)) || own.borderTopWidth !== "0px" || own.borderBottomWidth !== "0px";
         if (own.position === "absolute") {
-            var width = parseFloat(own.width);
-            var height = parseFloat(own.height);
-            var paints = !TRANSPARENT.test(own.backgroundColor) || own.borderTopWidth !== "0px" || own.borderBottomWidth !== "0px";
             // its place is known only from the element it is placed in
             if (text || !paints || style.position === "static" || own.transform !== "none" || parseInt(own.zIndex, 10) < 0 || !(width >= 0) || !(height >= 0)) {
                 return null;
@@ -623,9 +764,9 @@ function createWireRecorder(options) {
             }
             var x = rect.left + parseFloat(style.borderLeftWidth) + parseFloat(own.left) + parseFloat(own.marginLeft);
             var y = rect.top + parseFloat(style.borderTopWidth) + parseFloat(own.top) + parseFloat(own.marginTop);
-            return width && height && !isNaN(x + y) ? { left: x, top: y, width: width, height: height, text: null, style: own } : null;
+            return width && height && !isNaN(x + y) ? { left: x, top: y, width: width, height: height, text: null, style: own, kind: icon ? KIND.IMAGE : KIND.SURFACE } : null;
         }
-        if (!text || own.position !== "static" && own.position !== "relative" || own.cssFloat !== "none" || !(/^inline/.test(own.display) || (/flex/.test(style.display) && /^row/.test(style.flexDirection)))) {
+        if ((!text && !(paints && width > 0 && height > 0)) || own.position !== "static" && own.position !== "relative" || own.cssFloat !== "none" || !(/^inline/.test(own.display) || (/flex/.test(style.display) && /^row/.test(style.flexDirection)))) {
             return null;
         }
         range.selectNodeContents(el);
@@ -633,12 +774,13 @@ function createWireRecorder(options) {
             return r.width && r.height;
         });
         var next = beside[which ? beside.length - 1 : 0];
+        var wide = text ? widthOf(transformText(text, own.textTransform, el), own) : width;
         if (!next) {
-            return null;
+            // alone in its element: in the middle of it (an icon button)
+            return text ? null : { left: rect.left + (rect.width - wide) / 2, top: rect.top + (rect.height - height) / 2, width: wide, height: height, text: null, style: own, kind: icon ? KIND.IMAGE : KIND.SURFACE };
         }
-        var wide = widthOf(text, own);
         var rtl = style.direction === "rtl";
-        var high = parseFloat(own.lineHeight) || next.height;
+        var high = text ? parseFloat(own.lineHeight) || next.height : height;
         // before a text is on its left, and on its right where the page runs right to left
         var onLeft = which === 0 ? !rtl : rtl;
         var gap = parseFloat(onLeft ? own.marginRight : own.marginLeft) + parseFloat(onLeft ? own.paddingRight : own.paddingLeft) || 0;
@@ -646,10 +788,11 @@ function createWireRecorder(options) {
         return {
             left: onLeft ? next.left - gap - wide : next.right + gap,
             top: (next.top + next.bottom - high) / 2,
-            width: Math.ceil(wide) + 1,
+            width: text ? Math.ceil(wide) + 1 : wide,
             height: high,
-            text: text,
-            style: own
+            text: text ? transformText(text, own.textTransform, el) : null,
+            style: own,
+            kind: text ? KIND.TEXT : (icon ? KIND.IMAGE : KIND.SURFACE)
         };
     }
 
@@ -682,7 +825,8 @@ function createWireRecorder(options) {
             width: Math.ceil(wide) + 1,
             height: high,
             text: text,
-            style: style
+            style: style,
+            kind: KIND.TEXT
         };
     }
 
@@ -752,7 +896,8 @@ function createWireRecorder(options) {
             var isFixed = fixedAncestor || style.position === "fixed";
             var classList = el.classList;
             var blocked = classList && classList.contains("cly-block");
-            var nowMasked = masked || (classList && classList.contains("cly-mask"));
+            // an editor's text is typed, as a field's is: drawn masked, where it is
+            var nowMasked = masked || (classList && classList.contains("cly-mask")) || el.isContentEditable === true;
             // an element placed out of the flow is not cut by the boxes around it (a menu that drops out of a bar)
             if (clip && (style.position === "absolute" || style.position === "fixed")) {
                 clip = null;
@@ -764,7 +909,12 @@ function createWireRecorder(options) {
             var kind = blocked ? KIND.BLOCKED : kindOf(el);
             // an icon: a mask in one colour, or a picture as the background of an empty element
             var icon = false;
-            if (inBand && kind === KIND.SURFACE && !el.firstElementChild && !el.shadowRoot && (isMasked(style) || /url\(/.test(style.backgroundImage))) {
+            // (a mask cut from a picture is an icon whatever the element holds: a name for screen readers)
+            if (inBand && kind === KIND.SURFACE && hasPicture(style.maskImage || style.webkitMaskImage) && rect.width <= 200 && rect.height <= 200) {
+                icon = true;
+                kind = KIND.IMAGE;
+            }
+            else if (inBand && kind === KIND.SURFACE && !el.firstElementChild && !el.shadowRoot && (isMasked(style) || /url\(/.test(style.backgroundImage))) {
                 icon = !/\S/.test(el.textContent || "");
                 if (icon) {
                     kind = KIND.IMAGE;
@@ -773,7 +923,7 @@ function createWireRecorder(options) {
             // a closed <details> shows its summary only: the rest is laid out but not painted
             var closedDetails = tag === "DETAILS" && !el.open;
             // (what is not near the screen is not recorded: its text and its look are not read either)
-            var text = !inBand || kind === KIND.FIELD || blocked || closedDetails ? "" : ownText(el);
+            var text = !inBand || icon || kind === KIND.FIELD || blocked || closedDetails ? "" : ownText(el);
             // an input button's label is its value, which the page sets, not the user
             if (kind === KIND.BUTTON && el.tagName === "INPUT" && !text) {
                 text = String(el.value || "").replace(/\s+/g, " ").trim().slice(0, MAX_TEXT);
@@ -788,6 +938,7 @@ function createWireRecorder(options) {
                 }
                 var shown = null;
                 if (text) {
+                    text = transformText(text, style.textTransform, el);
                     shown = nowMasked ? maskText(text) : text;
                     if (nowMasked) {
                         flags |= FLAG.MASKED;
@@ -809,17 +960,20 @@ function createWireRecorder(options) {
                 }
                 var font = fontStack(style.fontFamily);
                 var decoration = decorationOf(style);
+                var ink = inkOf(style);
+                // a text turned on its side is drawn in its element's box
+                var turn = shown && kind === KIND.SURFACE && !el.firstElementChild ? turnOf(style) : "";
                 var direction = style.direction === "rtl" ? "rtl" : "";
                 var isTick = el.type === "checkbox" || el.type === "radio";
                 // a field without a border says so: a player gives one that says nothing a border of its own
                 var sides = kind === KIND.FIELD && !isTick && !hasBorder(style) ? ";;;" : sidesOf(style);
                 var padding = kind === KIND.FIELD && !isTick ? Math.round(parseFloat(style.paddingLeft) || 0) + " " + Math.round(parseFloat(style.paddingRight) || 0) : "";
                 var styleKey = styleOf([
-                    icon && isMasked(style) ? "rgba(0, 0, 0, 0)" : style.backgroundColor, style.color,
+                    icon && isMasked(style) ? "rgba(0, 0, 0, 0)" : backgroundOf(style), ink,
                     style.borderTopWidth !== "0px" ? style.borderTopWidth + " " + style.borderTopStyle + " " + style.borderTopColor : "",
                     style.borderTopLeftRadius, style.fontSize, style.fontWeight, font, style.textAlign,
                     style.opacity, style.boxShadow === "none" ? "" : style.boxShadow, style.lineHeight, decoration
-                ], [direction, sides, padding]);
+                ], [direction, sides, padding, turn]);
                 var offsetX = isFixed ? 0 : scrollX;
                 var offsetY = isFixed ? 0 : scrollY;
                 // a text that does not start at the box's corner is drawn where it is, as a node of its own
@@ -829,7 +983,7 @@ function createWireRecorder(options) {
                 // the text runs on past the end of its box, where the page cuts it
                 var cutFlags = 0;
                 var beside = false;
-                if (shown && (kind === KIND.SURFACE || kind === KIND.BUTTON)) {
+                if (shown && !turn && (kind === KIND.SURFACE || kind === KIND.BUTTON)) {
                     pieces = [];
                     for (var c = 0; c < content.length; c++) {
                         var part = content[c];
@@ -849,7 +1003,7 @@ function createWireRecorder(options) {
                         pieces = null;
                     }
                 }
-                if (shown && kind === KIND.SURFACE && !pieces) {
+                if (shown && kind === KIND.SURFACE && !pieces && !turn) {
                     var box = textBox(el, rect, style, range);
                     if (box && box.cut) {
                         cutFlags = FLAG.CLIP | (style.textOverflow === "ellipsis" ? FLAG.ELLIPSIS : 0);
@@ -869,7 +1023,7 @@ function createWireRecorder(options) {
                     var clips = style.overflowX !== "visible" || style.overflowY !== "visible";
                     var tab = /^(pre|pre-wrap|break-spaces)$/.test(style.whiteSpace) ? parseInt(style.tabSize, 10) || 8 : 0;
                     var leading = parseFloat(style.lineHeight) || 0;
-                    var lineStyle = styleOf(["rgba(0, 0, 0, 0)", style.color, "", "0px", style.fontSize, style.fontWeight, font, direction ? "right" : "left", style.opacity, "", style.lineHeight, decoration], [direction, "", ""]);
+                    var lineStyle = styleOf(["rgba(0, 0, 0, 0)", ink, "", "0px", style.fontSize, style.fontWeight, font, direction ? "right" : "left", style.opacity, "", style.lineHeight, decoration], [direction, "", ""]);
                     var from = Math.max(clips ? rect.left : -Infinity, clip ? clip.left : -Infinity);
                     var to = Math.min(clips ? rect.right : Infinity, clip ? clip.right : Infinity);
                     var cutLine = FLAG.CLIP | (clips && style.textOverflow === "ellipsis" || clip && clip.ellipsis ? FLAG.ELLIPSIS : 0);
@@ -891,6 +1045,7 @@ function createWireRecorder(options) {
                             }
                             var lineHeightPx = Math.max(leading, line.bottom - line.top);
                             var lineId = lineIdOf(pieces[p].node, l);
+                            var drawn = transformText(texts[l], style.textTransform, el);
                             var cut = isCut(line.left, line.right, from, to, style.direction);
                             var lineLeft = cut ? Math.max(line.left, from) : line.left;
                             var lineRight = cut ? Math.min(line.right, to) : line.right;
@@ -901,7 +1056,7 @@ function createWireRecorder(options) {
                                 Math.round(line.top - (lineHeightPx - (line.bottom - line.top)) / 2 + offsetY),
                                 Math.ceil(lineRight - lineLeft) + 1,
                                 Math.ceil(lineHeightPx),
-                                lineStyle, nowMasked ? maskText(texts[l]) : texts[l], flags & (FLAG.FIXED | FLAG.MASKED) | (cut ? cutLine : 0)
+                                lineStyle, nowMasked ? maskText(drawn) : drawn, flags & (FLAG.FIXED | FLAG.MASKED) | (cut ? cutLine : 0)
                             ]);
                             count++;
                         }
@@ -924,7 +1079,7 @@ function createWireRecorder(options) {
                         Math.round(textAt.top + offsetY),
                         Math.ceil(textWidth) + room,
                         Math.ceil(textAt.bottom - textAt.top + lineRoom),
-                        styleOf(["rgba(0, 0, 0, 0)", style.color, "", "0px", style.fontSize, style.fontWeight, font, style.textAlign, style.opacity, "", style.lineHeight, decoration], [direction, "", ""]),
+                        styleOf(["rgba(0, 0, 0, 0)", ink, "", "0px", style.fontSize, style.fontWeight, font, style.textAlign, style.opacity, "", style.lineHeight, decoration], [direction, "", ""]),
                         shown, flags & (FLAG.FIXED | FLAG.MASKED) | cutFlags
                     ]);
                     count++;
@@ -960,12 +1115,12 @@ function createWireRecorder(options) {
                     var madeId = generatedIdOf(el, m);
                     var madeRtl = madeStyle.direction === "rtl" ? "rtl" : "";
                     scene.set(madeId, [
-                        madeId, id, made.text === null ? KIND.SURFACE : KIND.TEXT,
+                        madeId, id, made.kind,
                         Math.round(made.left + (isFixed ? 0 : scrollX)),
                         Math.round(made.top + (isFixed ? 0 : scrollY)),
                         Math.ceil(made.width), Math.ceil(made.height),
                         styleOf([
-                            m === 2 ? "rgba(0, 0, 0, 0)" : madeStyle.backgroundColor, madeStyle.color,
+                            m === 2 || (made.kind === KIND.IMAGE && isMasked(madeStyle)) ? "rgba(0, 0, 0, 0)" : backgroundOf(madeStyle), inkOf(madeStyle),
                             m !== 2 && madeStyle.borderTopWidth !== "0px" ? madeStyle.borderTopWidth + " " + madeStyle.borderTopStyle + " " + madeStyle.borderTopColor : "",
                             madeStyle.borderTopLeftRadius, madeStyle.fontSize, madeStyle.fontWeight, fontStack(madeStyle.fontFamily), madeRtl ? "right" : "left",
                             madeStyle.opacity, "", madeStyle.lineHeight, decorationOf(madeStyle)
@@ -999,6 +1154,20 @@ function createWireRecorder(options) {
         }
 
         if (document.body) {
+            // the page's own background: the root element's, or the body's, which then fills the page too
+            var root = window.getComputedStyle(document.documentElement);
+            var canvas = backgroundOf(root);
+            if (TRANSPARENT.test(canvas)) {
+                canvas = backgroundOf(window.getComputedStyle(document.body));
+            }
+            if (!TRANSPARENT.test(canvas)) {
+                var canvasId = idOf(document.documentElement);
+                scene.set(canvasId, [
+                    canvasId, 0, KIND.SURFACE, 0, 0,
+                    Math.max(document.documentElement.scrollWidth, window.innerWidth), Math.max(document.documentElement.scrollHeight, vh),
+                    [canvas, root.color, "", "0px", root.fontSize, root.fontWeight, "", "left", "1", "", root.lineHeight, ""], null, 0
+                ]);
+            }
             visit(document.body, 0, maskAll, false, null, true);
             while (later.length) {
                 later.sort(byLayer);
@@ -1033,11 +1202,37 @@ function createWireRecorder(options) {
         var scene = readScene(full);
         var upserts = [];
         var removes = [];
+        var moved = {};
+        if (!full) {
+            var place = new Map();
+            previous.forEach(function(_node, id) {
+                place.set(id, place.size);
+            });
+            var stayed = [];
+            scene.forEach(function(_node, id) {
+                if (place.has(id)) {
+                    stayed.push(id);
+                }
+            });
+            Object.keys(movedOf(stayed.map(function(id) {
+                return place.get(id);
+            }))).forEach(function(at) {
+                moved[stayed[at]] = true;
+            });
+        }
+        var after = 0;
         scene.forEach(function(node, id) {
             var before = previous.get(id);
-            if (full || !before || JSON.stringify(before) !== JSON.stringify(node)) {
+            if (full) {
                 upserts.push(node);
             }
+            else if (!before || moved[id]) {
+                upserts.push(node.concat(after));
+            }
+            else if (JSON.stringify(before) !== JSON.stringify(node)) {
+                upserts.push(node);
+            }
+            after = id;
         });
         if (!full) {
             previous.forEach(function(_node, id) {
@@ -1173,7 +1368,8 @@ function createWireRecorder(options) {
                 styles: styles,
                 frames: frames.map(function(f) {
                     return [f.t, f.full ? 1 : 0, f.docW, f.docH, f.upserts.map(function(n) {
-                        return [n[0], n[1], n[2], n[3], n[4], n[5], n[6], styleIndex(n[7]), n[8], n[9]];
+                        var packed = [n[0], n[1], n[2], n[3], n[4], n[5], n[6], styleIndex(n[7]), n[8], n[9]];
+                        return n.length > 10 ? packed.concat(n[10]) : packed;
                     }), f.removes];
                 }),
                 captureMs: frames.reduce(function(sum, f) {
@@ -1184,4 +1380,4 @@ function createWireRecorder(options) {
     };
 }
 
-export { createWireRecorder, maskedValue, linesOf, splitLines, decorationOf, sidesOf, generatedText, isCut, markerOf, isMirrored, isCopyOf, KIND, FLAG };
+export { createWireRecorder, maskedValue, linesOf, splitLines, decorationOf, sidesOf, generatedText, isCut, markerOf, isMirrored, isCopyOf, backgroundOf, inkOf, transformText, turnOf, movedOf, KIND, FLAG };
