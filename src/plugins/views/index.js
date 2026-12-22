@@ -3,6 +3,7 @@ import { isReferrerUsable } from '../../legacy/utm-referrer.js';
 import { BusEvent } from '../../core/constants.js';
 import { sanitizeSegmentation } from '../../core/sanitize.js';
 import { limitKey, limitMap } from '../../core/limits.js';
+import { sdkAddListener, sdkRemoveListener } from '../../core/zone-free.js';
 
 /** Segmentation keys the SDK sets itself; the app's segmentation can't override them. */
 const RESERVED_KEYS = ['name', 'visit', 'start', 'segment', 'bounce', 'exit', 'view', 'domain', 'dur'];
@@ -32,7 +33,12 @@ const RESERVED_KEYS = ['name', 'visit', 'start', 'segment', 'bounce', 'exit', 'v
  * device ID change without merge stops them under the old ID, and automatic
  * view tracking then starts a view for the current route under the new ID.
  *
- * @param {{ ignoreList?: Array<string|RegExp> }} [opts]
+ * In a page, the time of the running views pauses while the page is hidden,
+ * and they end when the page is left.
+ *
+ * @param {{ ignoreList?: Array<string|RegExp>, classic?: boolean }} [opts] - with `classic`, two things are as in the
+ *   web SDK: with automatic sessions the time also pauses while the page does not have the focus, and the view that a
+ *   page records just before its session begins is the first one of the session
  */
 export function views(opts = {}) {
   return {
@@ -173,6 +179,19 @@ export function views(opts = {}) {
         return false;
       };
 
+      /**
+       * Make the open view the first one of the session that begins now, when
+       * it was recorded just before: a page often records its view before it
+       * starts the session.
+       * @returns {boolean} false without an open view, or when its event was sent already
+       */
+      const markOpenViewAsFirst = () => {
+        const waiting = typeof ctx.events.snapshot === 'function' ? ctx.events.snapshot() : [];
+        const event = waiting.filter((e) => e.key === '[CLY]_view' && e.id === lastViewId && running.has(e.id) && e.segmentation?.visit === 1)[0];
+        if (event) event.segmentation.start = 1;
+        return event !== undefined;
+      };
+
       ctx.onReady?.(() => { ready = true; });
       ctx.onHalt?.(() => {
         running.clear();
@@ -185,7 +204,7 @@ export function views(opts = {}) {
       });
       ctx.onSessionBegan?.((info) => {
         inSession = true;
-        firstViewPending = !(info && info.resumed === true) && !claimedBeforeSession;
+        firstViewPending = !(info && info.resumed === true) && !claimedBeforeSession && !(opts.classic === true && markOpenViewAsFirst());
         claimedBeforeSession = false;
       });
 
@@ -229,7 +248,27 @@ export function views(opts = {}) {
         ctx.events.push(ctx.request.formatEvent({ key: '[CLY]_view', id: view.id, count: 1, dur, pvid: view.pvid, segmentation }, requestCtx), { originalViewName: view.name });
       };
 
-      const elapsedSec = (view) => (view.startedAt === 0 ? 0 : Math.round((Date.now() - view.startedAt) / 1000));
+      /** When the visitor stopped to look at the page, 0 while they look at it: the time of the running views pauses meanwhile. */
+      let awaySince = 0;
+      const elapsedSec = (view) => (view.startedAt === 0 ? 0 : Math.max(0, Math.round(((awaySince || Date.now()) - view.startedAt) / 1000)));
+
+      /**
+       * Pause the time of the running views while the page is not looked at,
+       * and go on with it afterwards. No event is recorded for either.
+       * @param {boolean} away
+       */
+      const setAway = (away) => {
+        if (away === (awaySince !== 0)) return;
+        const now = Date.now();
+        if (away) {
+          awaySince = now;
+          return;
+        }
+        for (const view of running.values()) {
+          if (view.startedAt !== 0) view.startedAt += now - Math.max(awaySince, view.startedAt);
+        }
+        awaySince = 0;
+      };
 
       /**
        * Stop a running view: record its end event (unless the gates are
@@ -359,6 +398,30 @@ export function views(opts = {}) {
           if (view) stopView(view);
         }
       });
+
+      if (typeof window !== 'undefined' && typeof document !== 'undefined' && typeof document.addEventListener === 'function') {
+        const looksAway = () => document.hidden === true
+          || (opts.classic === true && client.sessions?.isAutomatic?.() === true && typeof document.hasFocus === 'function' && !document.hasFocus());
+        const update = () => setAway(looksAway());
+        const onPageHide = (event) => {
+          if (event && event.persisted === true) {
+            setAway(true);
+            return;
+          }
+          if (running.size && !gated()) {
+            stopAll();
+            client._persistQueuesNow?.();
+          }
+        };
+        const listeners = [
+          [document, 'visibilitychange', update], [window, 'focus', update], [window, 'blur', update], [window, 'pageshow', update], [window, 'pagehide', onPageHide],
+        ];
+        for (const [target, type, listener] of listeners) sdkAddListener(target, type, listener);
+        ctx.onDestroy(() => {
+          for (const [target, type, listener] of listeners) sdkRemoveListener(target, type, listener);
+        });
+        update();
+      }
 
       const api = {
         /**

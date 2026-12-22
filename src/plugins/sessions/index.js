@@ -427,9 +427,10 @@ export function sessions(opts = {}) {
             : false;
           syncAccrual();
         };
-        const onPageShow = () => {
-          if (!started || accruing) { onVisibilityChange(); return; }
+        const onPageShow = (e) => {
           onVisibilityChange();
+          // the browser shows the page again without loading it: the session goes on, or a new one begins after it expired
+          if (e && e.persisted === true && started && automatic()) extendOrRestart();
         };
         const onPageHide = (e) => {
           if (e && e.persisted === true) { hidden = true; syncAccrual(); return; }
