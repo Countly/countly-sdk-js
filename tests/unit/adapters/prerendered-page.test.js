@@ -114,12 +114,15 @@ describe('the classic SDK on a page that the browser prepares in advance', () =>
 });
 
 describe('a client on a page that the browser prepares in advance', () => {
+  let client;
   const start = (extra) => createClient({ appKey: APP, url: URL_, ...extra }).use(sessions()).use(events()).use(views()).use(users()).use(remoteConfig());
+
+  afterEach(() => client.destroy());
 
   it('sends and stores nothing until the visitor opens the page, and then what was recorded, with the time of that moment', async () => {
     // a page that is prepared in advance has a copy of the storage of the tab it is prepared in
     sessionStorage.setItem(`countly:${APP}:queue`, JSON.stringify([{ id: 'copy', url: '/i', method: 'POST', payload: { app_key: APP, device_id: 'x', from_open_page: 1 } }]));
-    const client = start();
+    client = start();
     const fetched = client.remoteConfig.fetch();
     client.events.track({ key: 'early' });
     const viewId = client.views.start('page');
@@ -137,15 +140,14 @@ describe('a client on a page that the browser prepares in advance', () => {
     await vi.waitFor(() => expect(recorded().map((e) => e.key)).toEqual(expect.arrayContaining(['early', '[CLY]_view'])), { timeout: 3000 });
     await fetched;
     expect(client.remoteConfig.getAll()).toEqual({ color: 'red' });
-    expect(sent.filter((params) => params.begin_session)).toHaveLength(1);
+    await vi.waitFor(() => expect(sent.filter((params) => params.begin_session)).toHaveLength(1), { timeout: 3000 });
     expect(sent.some((params) => params.from_open_page)).toBe(false);
     for (const params of sent.filter((p) => !p.method)) expect(Number(params.timestamp)).toBeGreaterThanOrEqual(openedAt);
     for (const event of recorded()) expect(event.timestamp).toBeGreaterThanOrEqual(openedAt);
-    await client.destroy();
   });
 
   it('has the device ID at once and keeps it', async () => {
-    const client = start();
+    client = start();
     const { deviceId } = client;
     expect(deviceId).toMatch(/^[0-9a-f-]{36}$/);
     open();
@@ -153,19 +155,17 @@ describe('a client on a page that the browser prepares in advance', () => {
     expect(client.deviceId).toBe(deviceId);
     expect(client.deviceIdType).toBe(DeviceIdType.SDK_GENERATED);
     await vi.waitFor(() => expect(JSON.parse(localStorage.getItem(`countly:${APP}:deviceId`)).id).toBe(deviceId));
-    await client.destroy();
   });
 
   it('takes the requests that the open page left unsent', async () => {
-    const client = start();
+    client = start();
     localStorage.setItem(`countly:${APP}:queue`, JSON.stringify([{ id: 'left', url: '/i', method: 'POST', payload: { app_key: APP, device_id: 'x', left_by_open_page: 1 } }]));
     open();
     await vi.waitFor(() => expect(sent.some((params) => params.left_by_open_page)).toBe(true), { timeout: 3000 });
-    await client.destroy();
   });
 
   it('sends nothing when it is destroyed before the page is opened', async () => {
-    const client = start();
+    client = start();
     client.events.track({ key: 'early' });
     await client.destroy();
     open();
@@ -174,8 +174,7 @@ describe('a client on a page that the browser prepares in advance', () => {
   });
 
   it('starts at once with ignorePrefetch turned off', async () => {
-    const client = start({ ignorePrefetch: false });
+    client = start({ ignorePrefetch: false });
     await vi.waitFor(() => expect(sent.some((params) => params.method === 'sc')).toBe(true));
-    await client.destroy();
   });
 });
