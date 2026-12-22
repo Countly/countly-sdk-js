@@ -1078,6 +1078,19 @@ describe("In-App Guides: moving through the Steps", () => {
         expect(guidePageUrl("https://evil.example.com/x", at)).to.equal("https://shop.example.com/x");
         expect(new URL(guidePageUrl("javascript:alert(1)", at)).origin).to.equal("https://shop.example.com");
     });
+    ["//evil.example.com/x", "/\\evil.example.com/x", "/\t/evil.example.com/x"].forEach((page) => {
+        it("never gives the site's navigate function a page of another site: " + JSON.stringify(page), () => {
+            var server = tour(["/pricing", page]);
+            openTour(server);
+            goTo("/pricing");
+            shows();
+            next("s1", page);
+            showsNothing().then((win) => {
+                expect(server.went).to.deep.equal([]);
+                expect(win.location.pathname).to.equal("/pricing");
+            });
+        });
+    });
     it("runs a two-page tour to completed in a single-page app, through the site's navigate function", () => {
         var server = tour(["/pricing", "/checkout"]);
         openTour(server);

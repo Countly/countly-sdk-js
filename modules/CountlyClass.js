@@ -55,7 +55,7 @@ import {
     parseUrlParts
 } from "./Utils.js";
 import { isBrowser, Countly } from "./Platform.js";
-import { Guides, guidePageOf, guidePageUrl, sameGuidePage } from "./Guides.js";
+import { Guides, guidePageOf, guidePageUrl, isPageOfThisSite, sameGuidePage } from "./Guides.js";
 
 // how long a guide call (claim, progress, close) waits for its answer, as the server's contract says
 const GUIDE_CALL_TIMEOUT_MS = 5000;
@@ -8746,6 +8746,11 @@ class CountlyClass {
             target = move.page;
         }
         var here = window.location.href;
+        if (target && !isPageOfThisSite(target)) {
+            // "//host/x" reads as another site: a navigate function that puts it in the address would leave this one
+            this.#log(logLevelEnums.WARNING, "guides, The page [" + target + "] is not a page of this site, not going there");
+            target = null;
+        }
         if (!target) {
             this.#log(logLevelEnums.INFO, "guides, The guide [" + shown.id + "] has no next Step on another page now, staying on this page");
             this.#endGuideMove(move);

@@ -80,6 +80,16 @@ function guidePageUrl(page, location) {
 }
 
 /**
+ * Whether a saved page, used as an address on its own, stays on the site the visitor is on. A browser reads "//host/path"
+ * and "/\host/path" as another site, also with a tab or a line break in between, which it leaves out
+ * @param {String} page - a saved page
+ * @returns {Boolean} false for a page that leads to another site
+ */
+function isPageOfThisSite(page) {
+    return !/^\/[\\/]/.test(guidePageOf(page).replace(/[\t\n\r]/g, ""));
+}
+
+/**
  * Whether the page the visitor is on matches a screen trigger. "is" (the default) compares pages by sameGuidePage.
  * "starts-with" and "contains" compare plain text without letter case, with one trailing slash of the trigger value
  * ignored (not on "/" or "#/"), against the page of the address (so its query string is ignored too)
@@ -486,4 +496,4 @@ class Guides {
     }
 }
 
-export { Guides, guidePageOf, guidePageUrl, sameGuidePage, pageMatchesScreen };
+export { Guides, guidePageOf, guidePageUrl, isPageOfThisSite, sameGuidePage, pageMatchesScreen };
