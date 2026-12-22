@@ -1,8 +1,6 @@
 import { isResponseValidStrict, isResponseValidBroad } from '../core/request-builder.js';
 import { BusEvent, DEVICE_ID_TYPE_TO_NUMERIC, CONSENT_FEATURES } from '../core/constants.js';
-import {
-  PRE_INIT_QUEUED_FUNCTIONS, PRE_INIT_VALUES as VALUES_BEFORE_INIT, PRE_INIT_CALL_LIMIT, preInitCalls, isPreInitStandIn, callsWaitForInit,
-} from './pre-init.js';
+import { PRE_INIT_VALUES as VALUES_BEFORE_INIT, PRE_INIT_CALL_LIMIT, preInitCalls, isPreInitStandIn, callsWaitForInit } from './pre-init.js';
 import { createLegacyStorage } from './storage.js';
 import { randomUUID, secureRandom21 } from '../core/runtime-uuid.js';
 import { isReferrerUsable } from './utm-referrer.js';
@@ -16,6 +14,7 @@ import { stripTrailingSlash } from '../adapters/shared/url-parts.js';
 import { coordinateTabs } from '../adapters/browser/tab-coordination.js';
 import { getGlobal } from '../core/global.js';
 import { formatLogLine } from '../core/logger.js';
+import { PRE_INIT_QUEUED_FUNCTIONS } from './pre-init.js';
 import { sdkSetInterval, sdkClearInterval } from '../core/zone-free.js';
 
 const instancesByAppKey = (instances) => {
@@ -163,6 +162,9 @@ const toWireShape = (envelope, appKey) => {
  */
 export function wireLegacyShim({ buildClient, userAgent, keepsCalls, prerender }) {
   const callsWait = typeof keepsCalls === 'boolean' ? keepsCalls : callsWaitForInit();
+  /** The instances of a page the visitor has not opened yet, by app key: { instance, stop, stored }. */
+  const waiting = new Map();
+  let openedAt = 0;
   /** @type {Map<string, any>} */
   const instances = new Map();
   /** @type {Map<string, { fn: Function | null }>} the log_listener of each instance, emptied at halt */
@@ -264,9 +266,6 @@ export function wireLegacyShim({ buildClient, userAgent, keepsCalls, prerender }
     if (typeof Countly[hook] !== 'function' || isPreInitStandIn(Countly[hook])) Countly[hook] = LEGACY_HOOK_DEFAULTS[hook];
   }
   let snippetIgnoreVisitor = Countly.ignore_visitor === true;
-  /** The instances of a page the visitor has not opened yet, by app key: { instance, stop, stored }. */
-  const waiting = new Map();
-  let openedAt = 0;
 
   /**
    * Run a global call on the default instance, or keep it in Countly.q until
@@ -289,16 +288,15 @@ export function wireLegacyShim({ buildClient, userAgent, keepsCalls, prerender }
    * call is ignored.
    * @param {string} name - the Countly.q method name
    * @param {any[]} args
-   * @param {string} [appKey] - the app whose instance the call is for, the default one without it
    */
-  const keepCall = (name, args, appKey) => {
+  const keepCall = (name, args) => {
     if (!callsWait) return;
     if (preInit.kept >= PRE_INIT_CALL_LIMIT) {
       preInit.ignored++;
       return;
     }
     preInit.kept++;
-    const call = appKey === undefined ? [name, ...args] : [appKey, name, ...args];
+    const call = [name, ...args];
     Object.defineProperty(call, 'clyCalledAt', { value: Date.now() });
     Countly.q.push(call);
   };
@@ -339,7 +337,10 @@ export function wireLegacyShim({ buildClient, userAgent, keepsCalls, prerender }
       }
       if (typeof stored[name] === 'function') return stored[name](...args);
       if (Object.prototype.hasOwnProperty.call(VALUES_BEFORE_INIT, name)) return VALUES_BEFORE_INIT[name];
-      return keepCall(name, args, appKey);
+      const kept = Countly.q.length;
+      const result = keepCall(name, args);
+      if (Countly.q.length > kept) Countly.q[kept].unshift(appKey);
+      return result;
     };
     for (const name of [...PRE_INIT_QUEUED_FUNCTIONS, ...Object.keys(VALUES_BEFORE_INIT)]) {
       const [group, method] = name.split('.');

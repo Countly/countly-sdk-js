@@ -232,6 +232,9 @@ const createCountly = () => wireLegacyShim({
         && userAgentSearchBotDetection()) {
       init.ignoreVisitor = true;
     }
+    if (init.ignoreVisitor !== true && init.ignorePrefetch !== false && isPrerendering()) {
+      init.ignoreVisitor = true;
+    }
     if (maybeLoadHeatmapPreview({ appKey: init.appKey, url: init.url, whitelist: init.heatmapWhitelist, namespace: init.namespace, isGlobal: true })) {
       init.ignoreVisitor = true;
     }
