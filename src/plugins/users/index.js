@@ -140,10 +140,22 @@ const truncateCustom = (custom, lkl, lvs, lsv, warn) => {
 };
 
 /**
- * @param {{ allowExtraFields?: boolean, maxPictureSize?: number }} [opts]
+ * True for an object or a list that JSON can encode.
+ * @param {any} value
+ * @returns {boolean}
+ */
+const isJsonObject = (value) => {
+  if (!value || typeof value !== 'object') return false;
+  try { return JSON.stringify(value) !== undefined; } catch { return false; }
+};
+
+/**
+ * @param {{ allowExtraFields?: boolean, maxPictureSize?: number, acceptObjects?: boolean }} [opts] - with
+ *   `acceptObjects`, a custom property can also be an object, as the web SDK sends it
  */
 export function users(opts = {}) {
   const maxPictureSize = opts.maxPictureSize ?? DEFAULT_MAX_PICTURE_SIZE;
+  const isPropertyValue = (value) => isSegmentationValue(value) || (opts.acceptObjects === true && isJsonObject(value));
 
   return {
     name: 'users',
@@ -339,7 +351,7 @@ export function users(opts = {}) {
                 ctx.logger.code('w700');
                 continue;
               }
-              if (cv !== null && pendingModifier(cv) === null && !isSegmentationValue(cv)) {
+              if (cv !== null && pendingModifier(cv) === null && !isPropertyValue(cv)) {
                 ctx.logger.warn(`setProperties, value of custom property:[${ck}] is not a string, number or boolean; ignored`);
                 ctx.logger.code('w700');
                 continue;
@@ -387,7 +399,7 @@ export function users(opts = {}) {
        * @returns {boolean}
        */
       const validModifierValue = (fn, key, value, numeric) => {
-        if (numeric ? (typeof value === 'number' && Number.isFinite(value)) : isSegmentationValue(value)) return true;
+        if (numeric ? (typeof value === 'number' && Number.isFinite(value)) : isPropertyValue(value)) return true;
         ctx.logger.warn(`${fn}, invalid value for property:[${key}]; ignored`);
         ctx.logger.code('w700');
         return false;
@@ -583,7 +595,7 @@ export function users(opts = {}) {
             return;
           }
           const given = value === null ? '' : value;
-          if (!isSegmentationValue(given)) {
+          if (!isPropertyValue(given)) {
             ctx.logger.warn(`setProperty, value of custom property:[${key}] is not a string, number or boolean; ignored`);
             ctx.logger.code('w700');
             return;
