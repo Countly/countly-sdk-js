@@ -1047,6 +1047,35 @@ describe("Session Replay recording", () => {
             });
         });
 
+        it("cuts an embedded page and a stylesheet's text to their box, and draws a veil fixed to the screen and a picture in its own size", () => {
+            var uploads = acceptUploads();
+            openPage(uploads, { recording: { keyframeInterval: 2 } }, true);
+            cy.window().its("Countly.recording").invoke("status").its("buffering").should("equal", true);
+            cy.window().then((win) => {
+                var css = win.document.createElement("style");
+                css.textContent = "#menu::after{content:'';position:fixed;inset:0;background:rgba(1,2,3,.5)}#chat{position:absolute;left:300px;top:300px;width:60px;height:60px;overflow:hidden}#chat::after{content:'Ask us anything';position:absolute;left:70px;top:10px}";
+                win.document.head.appendChild(css);
+                var box = win.document.createElement("div");
+                box.innerHTML = "<div id='menu'>Menu</div><div id='chat'>Chat</div>"
+                    + "<div style='position:absolute;left:20px;top:100px;width:200px;height:120px;overflow:hidden'><iframe style='border:0;width:200px;height:260px'></iframe></div>"
+                    + "<div id='card' style='position:absolute;left:400px;top:100px;width:250px;height:210px;background:url(data:image/gif;base64,R0lGODlhAQABAAAAACwAAAAAAQABAAA=) no-repeat'><b>On a card</b></div>";
+                win.document.body.appendChild(box);
+            });
+            cy.wait(2500);
+            sealedNodes().then((nodes) => {
+                var all = [...nodes.values()];
+                var frame = all.find((n) => n.kind === 7);
+                expect([frame.x, frame.y, frame.w, frame.h], "the embedded page, cut").to.deep.equal([20, 100, 200, 120]);
+                cy.window().then((win) => {
+                    var veil = all.find((n) => n.style[0] === "rgba(1, 2, 3, 0.5)");
+                    expect([veil.x, veil.y, veil.w, veil.h, veil.flags & 1], "the veil").to.deep.equal([0, 0, win.innerWidth, win.innerHeight, 1]);
+                });
+                expect(texts(nodes)).to.include("Chat");
+                expect(texts(nodes)).to.not.include("Ask us anything");
+                expect(all.find((n) => n.w === 250 && n.h === 210).flags & 256, "the card's picture").to.equal(256);
+            });
+        });
+
         it("keeps a text's font stack, so a site's own webfont still replays in its kind of face", () => {
             var uploads = acceptUploads();
             openPage(uploads, { recording: { keyframeInterval: 2 } }, true);

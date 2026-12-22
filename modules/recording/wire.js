@@ -816,14 +816,31 @@ function drawnSize(value, ratio) {
 
 /**
  * @param {Object} style - computed style
+ * @param {Object} [rect] - the element's box, for a picture in its own size
  * @returns {boolean} true when a picture is the ground of the element's contents: not a small one beside them
  */
-function hasPictureGround(style) {
+function hasPictureGround(style, rect) {
     if (!hasPicture(style.backgroundImage)) {
         return false;
     }
-    var share = /(\d+(?:\.\d+)?)%/.exec(String(style.backgroundSize || ""));
-    return /cover|contain/.test(style.backgroundSize) || (!!share && Number(share[1]) >= 50);
+    var size = String(style.backgroundSize || "");
+    var share = /(\d+(?:\.\d+)?)%/.exec(size);
+    if (/cover|contain/.test(size) || (!!share && Number(share[1]) >= 50)) {
+        return true;
+    }
+    // in its own size, which the page does not say: judged by where it is. Over a colour, the colour is the ground
+    if (!rect || !/^auto/.test(size) || !TRANSPARENT.test(style.backgroundColor)) {
+        return false;
+    }
+    if (/^(repeat|round|space)(,|$)/.test(style.backgroundRepeat)) {
+        return Math.min(rect.width, rect.height) >= 100 && rect.width * rect.height <= window.innerWidth * window.innerHeight / 2;
+    }
+    if (Math.min(rect.width, rect.height) < 200) {
+        return false;
+    }
+    // from the corner, with no more room on that side than on the other: an icon has its text next to it
+    return /^50% 50%/.test(style.backgroundPosition) || (/^(0%|0px) (0%|0px)/.test(style.backgroundPosition)
+        && parseFloat(style.paddingLeft) - parseFloat(style.paddingRight) < 24 && parseFloat(style.paddingTop) - parseFloat(style.paddingBottom) < 24);
 }
 
 /**
@@ -1190,16 +1207,24 @@ function createWireRecorder(options) {
             height = height > 0 ? Math.min(height, side) : side;
         }
         var paints = icon || !TRANSPARENT.test(backgroundOf(own)) || own.borderTopWidth !== "0px" || own.borderBottomWidth !== "0px";
-        if (own.position === "absolute") {
+        var onScreen = own.position === "fixed";
+        if (own.position === "absolute" || onScreen) {
             var shift = shiftOf(own.transform);
             if ((!text && !paints) || !shift || !(width >= 0) || !(height >= 0)) {
                 return null;
             }
-            var holder = placedIn(el, style);
+            // one fixed to the screen (a veil under a menu) is placed in the screen, unless what it is in is moved
+            for (var up = onScreen ? el : null; up; up = up.parentElement) {
+                var its = window.getComputedStyle(up);
+                if (its.transform !== "none" || (its.filter && its.filter !== "none")) {
+                    return null;
+                }
+            }
+            var holder = onScreen ? { el: null, style: { borderLeftWidth: "0px", borderTopWidth: "0px" } } : placedIn(el, style);
             if (!holder) {
                 return null;
             }
-            var place = holder.el === el ? rect : holder.el.getBoundingClientRect();
+            var place = onScreen ? { left: 0, top: 0 } : holder.el === el ? rect : holder.el.getBoundingClientRect();
             if (own.boxSizing !== "border-box") {
                 width += px(own.borderLeftWidth) + px(own.borderRightWidth) + px(own.paddingLeft) + px(own.paddingRight);
                 height += px(own.borderTopWidth) + px(own.borderBottomWidth) + px(own.paddingTop) + px(own.paddingBottom);
@@ -1207,7 +1232,7 @@ function createWireRecorder(options) {
             var x = place.left + px(holder.style.borderLeftWidth) + px(own.left) + px(own.marginLeft) + shift.x * ratio;
             var y = place.top + px(holder.style.borderTopWidth) + px(own.top) + px(own.marginTop) + shift.y * ratio + lower;
             return width && height && !isNaN(x + y) ? {
-                left: x, top: y, width: width, height: height, style: own, inside: holder.el === el, kind: icon ? KIND.IMAGE : KIND.SURFACE, z: parseInt(own.zIndex, 10) || 0,
+                left: x, top: y, width: width, height: height, style: own, inside: holder.el === el, fixed: onScreen, kind: icon ? KIND.IMAGE : KIND.SURFACE, z: parseInt(own.zIndex, 10) || 0,
                 text: text ? transformText(text.trim(), own.textTransform, el) : null,
                 // a badge's letter: in the middle of it
                 align: text && /flex|grid/.test(own.display) && own.justifyContent === "center" ? "center" : "",
@@ -1550,7 +1575,7 @@ function createWireRecorder(options) {
                     }
                 }
                 // a box an ancestor cuts: the part of it that shows, unless its text is laid out in it
-                var cutAt = (kind === KIND.SURFACE || kind === KIND.IMAGE || kind === KIND.MEDIA) && (!shown || textAt || pieces) ? cutOf(rect, clip) : null;
+                var cutAt = (kind === KIND.SURFACE || kind === KIND.IMAGE || kind === KIND.MEDIA || kind === KIND.FRAME || kind === KIND.BLOCKED) && (!shown || textAt || pieces) ? cutOf(rect, clip) : null;
                 var seen = cutAt ? { left: Math.max(rect.left, clip.left), top: Math.max(rect.top, clip.top), right: Math.min(rect.right, clip.right), bottom: Math.min(rect.bottom, clip.bottom) } : rect;
                 var fill = (icon && isMasked(style)) || (bodyIsCanvas && el === document.body) ? "rgba(0, 0, 0, 0)" : backgroundOf(style);
                 var bordered = hasBorder(style);
@@ -1566,7 +1591,7 @@ function createWireRecorder(options) {
                 if (tag === "VIDEO") {
                     flags |= FLAG.VIDEO;
                 }
-                if ((kind === KIND.SURFACE || kind === KIND.BUTTON) && hasPictureGround(style)) {
+                if ((kind === KIND.SURFACE || kind === KIND.BUTTON) && hasPictureGround(style, rect)) {
                     flags |= FLAG.PICTURE;
                 }
                 out.push([
@@ -1675,13 +1700,30 @@ function createWireRecorder(options) {
                     ungenerated.delete(el);
                 }
             }
+            var inner = clip;
+            // a mask or a clip path shows nothing outside the element's box either, wherever it is placed
+            // (an inset() is in clip already)
+            var shaped = inBand && (isMasked(style) || (!inset && !!clipPath && clipPath !== "none"));
+            var cutsX = shaped || style.overflowX !== "visible";
+            var cutsY = shaped || style.overflowY !== "visible";
+            // (overflow does nothing to an inline element, nor to one without a box; a box of no height cuts all of it)
+            if ((cutsX || cutsY) && el !== document.body && style.display !== "inline" && !boxless) {
+                inner = {
+                    left: Math.max(clip ? clip.left : -Infinity, cutsX ? rect.left : -Infinity),
+                    top: Math.max(clip ? clip.top : -Infinity, cutsY ? rect.top : -Infinity),
+                    right: Math.min(clip ? clip.right : Infinity, cutsX ? rect.right : Infinity),
+                    bottom: Math.min(clip ? clip.bottom : Infinity, cutsY ? rect.bottom : Infinity)
+                };
+                inner.ellipsis = style.textOverflow === "ellipsis";
+            }
             var generate = function(m) {
                 var made = parts[m];
                 if (!made) {
                     return;
                 }
-                // one placed in an ancestor is cut as that ancestor's contents are
-                var within = made.inside === false ? outer : clip;
+                // one placed in an ancestor is cut as that ancestor's contents are, any other as the element's
+                var within = made.fixed ? null : made.inside === false ? outer : inner;
+                var stays = isFixed || made.fixed;
                 if (within) {
                     var left = Math.max(made.left, within.left);
                     var right = Math.min(made.left + made.width, within.right);
@@ -1703,8 +1745,8 @@ function createWireRecorder(options) {
                 var placed = made.z !== undefined;
                 var node = [
                     madeId, placed ? context.id : id, made.kind,
-                    Math.round(made.left + (isFixed ? 0 : scrollX)),
-                    Math.round(made.top + (isFixed ? 0 : scrollY)),
+                    Math.round(made.left + (stays ? 0 : scrollX)),
+                    Math.round(made.top + (stays ? 0 : scrollY)),
                     Math.ceil(made.width), Math.ceil(made.height),
                     styleOf([
                         m >= 2 || (made.kind === KIND.IMAGE && isMasked(madeStyle)) ? "rgba(0, 0, 0, 0)" : backgroundOf(madeStyle), inkOf(madeStyle),
@@ -1713,7 +1755,7 @@ function createWireRecorder(options) {
                         madeStyle.opacity, m >= 2 || madeStyle.boxShadow === "none" ? "" : madeStyle.boxShadow, made.line || drawnSize(madeStyle.lineHeight, ratio), decorationOf(madeStyle)
                     ], [madeRtl, m >= 2 ? "" : sidesOf(madeStyle), ""]),
                     made.text && nowMasked ? maskText(made.text) : made.text,
-                    (isFixed ? FLAG.FIXED : 0) | (made.text && nowMasked ? FLAG.MASKED : 0)
+                    (stays ? FLAG.FIXED : 0) | (made.text && nowMasked ? FLAG.MASKED : 0)
                 ];
                 if (placed) {
                     context.layers.push({ z: made.z, nodes: [node] });
@@ -1732,22 +1774,6 @@ function createWireRecorder(options) {
             // contents that are laid out but not painted
             if (style.contentVisibility === "hidden") {
                 return;
-            }
-            var inner = clip;
-            // a mask or a clip path shows nothing outside the element's box either, wherever it is placed
-            // (an inset() is in clip already)
-            var shaped = inBand && (isMasked(style) || (!inset && !!clipPath && clipPath !== "none"));
-            var cutsX = shaped || style.overflowX !== "visible";
-            var cutsY = shaped || style.overflowY !== "visible";
-            // (overflow does nothing to an inline element, nor to one without a box; a box of no height cuts all of it)
-            if ((cutsX || cutsY) && el !== document.body && style.display !== "inline" && !boxless) {
-                inner = {
-                    left: Math.max(clip ? clip.left : -Infinity, cutsX ? rect.left : -Infinity),
-                    top: Math.max(clip ? clip.top : -Infinity, cutsY ? rect.top : -Infinity),
-                    right: Math.min(clip ? clip.right : Infinity, cutsX ? rect.right : Infinity),
-                    bottom: Math.min(clip ? clip.bottom : Infinity, cutsY ? rect.bottom : Infinity)
-                };
-                inner.ellipsis = style.textOverflow === "ellipsis";
             }
             // what cuts an absolutely placed element: what cuts the element it is placed in
             var holds = inner === outer || shaped || !!inset || style.position !== "static" || (style.transform && style.transform !== "none") || (style.filter && style.filter !== "none");

@@ -241,6 +241,28 @@ test("a picture that fills a box is its contents' ground, and a small one in it 
     assert.equal(hasPictureGround({ backgroundImage: "none", backgroundSize: "cover" }), false);
 });
 
+test("a picture in its own size is a ground by where it is, and an icon beside a text is not", () => {
+    globalThis.window = { innerWidth: 1440, innerHeight: 900 };
+    const own = (more, width = 540, height = 455) => hasPictureGround({
+        backgroundImage: 'url("https://example.com/a.png")', backgroundSize: "auto", backgroundRepeat: "no-repeat", backgroundPosition: "0% 0%",
+        backgroundColor: "rgba(0, 0, 0, 0)", paddingLeft: "0px", paddingRight: "0px", paddingTop: "0px", paddingBottom: "0px", ...more,
+    }, { width, height });
+    try {
+        assert.equal(own({}), true, "a card");
+        assert.equal(own({ paddingLeft: "30px", paddingRight: "30px", paddingTop: "30px", paddingBottom: "30px" }), true, "a card with room all around");
+        assert.equal(own({ backgroundPosition: "50% 50%", paddingLeft: "80px" }, 1440, 500), true, "a picture in the middle of a strip");
+        assert.equal(own({ backgroundRepeat: "round" }, 252, 181), true, "repeated over a small card");
+        assert.equal(own({ paddingLeft: "60px" }), false, "an icon with room for the text beside it");
+        assert.equal(own({}, 300, 40), false, "a bullet");
+        assert.equal(own({ backgroundPosition: "100% 100%" }), false, "a drawing in a corner");
+        assert.equal(own({ backgroundRepeat: "repeat" }, 1440, 4000), false, "a texture under the page");
+        assert.equal(own({ backgroundColor: "rgb(255, 255, 255)" }), false, "over a colour");
+    }
+    finally {
+        delete globalThis.window;
+    }
+});
+
 test("an address left empty is no picture", () => {
     assert.equal(hasPicture('url("")'), false);
     assert.equal(hasPicture("url()"), false);
