@@ -1,7 +1,7 @@
 // How the wire recorder finds the lines of a text, and what it says of how a text is drawn.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { linesOf, splitLines, decorationOf, sidesOf, generatedText, isCut, markerOf, isMirrored, isCopyOf, backgroundOf, inkOf, transformText, turnOf, movedOf, cutOf, radiusOf, backdropOf } from "../../modules/recording/wire.js";
+import { linesOf, splitLines, decorationOf, sidesOf, generatedText, isCut, markerOf, isMirrored, isCopyOf, backgroundOf, inkOf, transformText, turnOf, movedOf, cutOf, radiusOf, backdropOf, layerOf, settle } from "../../modules/recording/wire.js";
 
 const rect = (left, top, width, height = 18) => ({ left, top, right: left + width, bottom: top + height, width, height });
 
@@ -145,4 +145,24 @@ test("a see-through box says how it blurs what is behind it", () => {
     assert.equal(backdropOf({ webkitBackdropFilter: "blur(4px)" }), "blur(4px)");
     assert.equal(backdropOf({ backdropFilter: "none" }), "");
     assert.equal(backdropOf({ backdropFilter: 'url("x.svg#f")' }), "");
+});
+
+test("an element is painted out of the flow when it is placed, or layers what is in it on its own", () => {
+    const flow = { position: "static", zIndex: "auto", opacity: "1", transform: "none", filter: "none", isolation: "auto", mixBlendMode: "normal", willChange: "auto" };
+    assert.equal(layerOf(flow, false, true), null);
+    // z-index does nothing in the flow, unless the parent is a flex or grid container
+    assert.equal(layerOf({ ...flow, zIndex: "3" }, false, true), null);
+    assert.deepEqual(layerOf({ ...flow, zIndex: "3" }, true, true), { z: 3, context: true });
+    assert.deepEqual(layerOf({ ...flow, position: "relative" }, false, true), { z: 0, context: false });
+    assert.deepEqual(layerOf({ ...flow, position: "absolute", zIndex: "-1" }, false, true), { z: -1, context: true });
+    assert.deepEqual(layerOf({ ...flow, position: "fixed" }, false, true), { z: 0, context: true });
+    for (const reason of [{ opacity: "0.5" }, { transform: "matrix(1, 0, 0, 1, 0, 0)" }, { isolation: "isolate" }, { willChange: "transform" }]) {
+        assert.deepEqual(layerOf({ ...flow, ...reason }, false, true), { z: 0, context: true });
+    }
+});
+
+test("a context paints its box, what is behind its contents, its flow, then what is over it", () => {
+    const layers = [{ z: 2, nodes: ["two"] }, { z: -1, nodes: ["behind"] }, { z: 0, nodes: ["zero", "in it"] }, { z: 2, nodes: ["two, later"] }];
+    assert.deepEqual(settle(["box", "text"], 1, layers), ["box", "behind", "text", "zero", "in it", "two", "two, later"]);
+    assert.deepEqual(settle(["box"], 1, []), ["box"]);
 });

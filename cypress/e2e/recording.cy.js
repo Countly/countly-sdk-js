@@ -760,7 +760,8 @@ describe("Session Replay recording", () => {
                 var box = win.document.createElement("div");
                 var row = (name) => "<div style='position:relative;height:40px;background:rgb(7,7,7)'><b style='position:absolute;left:0;top:10px'>" + name + "</b></div>";
                 box.innerHTML = "<div id='list' style='position:relative;height:60px;overflow:hidden'>" + row("Row one") + row("Row two") + row("Row three") + "</div>"
-                    + "<div style='position:relative'><div style='height:20px;overflow:hidden'>Bar<div style='position:absolute;top:30px'>Dropped menu</div></div></div><div style='height:60px'></div>";
+                    + "<div style='position:relative'><div style='height:20px;overflow:hidden'>Bar<div style='position:absolute;top:30px'>Dropped menu</div></div></div><div style='height:60px'></div>"
+                    + "<div style='position:relative;height:20px;-webkit-mask-image:linear-gradient(#000,#000);mask-image:linear-gradient(#000,#000)'>Now<div style='position:absolute;top:20px'>Next, masked away</div></div>";
                 win.document.body.appendChild(box);
                 listBottom = Math.round(win.document.getElementById("list").getBoundingClientRect().bottom + win.scrollY);
             });
@@ -769,9 +770,41 @@ describe("Session Replay recording", () => {
                 var shown = texts(nodes);
                 expect(shown).to.include.members(["Row one", "Row two", "Dropped menu"]);
                 expect(shown, "under the list's edge").to.not.include("Row three");
+                expect(shown, "outside a mask").to.not.include("Next, masked away");
                 var rows = [...nodes.values()].filter((n) => n.style[0] === "rgb(7, 7, 7)");
                 expect(rows.map((n) => n.h), "the second row's visible part").to.deep.equal([40, 20]);
                 expect(rows[1].y + rows[1].h).to.equal(listBottom);
+            });
+        });
+
+        it("paints layers as the page does: an inner z-index counts only in its own context, and a box behind stays behind", () => {
+            var uploads = acceptUploads();
+            openPage(uploads, { recording: { keyframeInterval: 2 } }, true);
+            cy.window().its("Countly.recording").invoke("status").its("buffering").should("equal", true);
+            cy.window().then((win) => {
+                var css = win.document.createElement("style");
+                css.textContent = "#bar::after{content:'';position:absolute;inset:0;z-index:-1;background:rgb(5,5,5)}";
+                win.document.head.appendChild(css);
+                var box = win.document.createElement("div");
+                box.innerHTML = "<div style='position:relative;z-index:10;background:rgb(1,1,1)'>Menu<div style='position:absolute;z-index:1'>Menu item</div></div>"
+                    + "<div style='position:fixed;inset:0;z-index:5;background:rgba(2,2,2,.5)'></div>"
+                    + "<div style='position:relative;z-index:0'><div style='position:absolute;z-index:999'>Card label</div></div>"
+                    + "<nav id='bar' style='position:relative;z-index:1'>Bar text</nav>";
+                win.document.body.appendChild(box);
+            });
+            // the second chunk: its keyframe has all of it
+            cy.wait(4800);
+            sealedRows().then((rows) => {
+                var data = rows[rows.length - 1].chunk.data;
+                expect(data.ordered).to.equal(1);
+                var frame = data.frames[0][4];
+                var at = (test) => frame.findIndex((n) => test(n, data.styles[n[7]]));
+                var text = (t) => at((n) => n[8] === t);
+                var overlay = at((n, style) => style[0].indexOf("rgba(2, 2, 2") === 0);
+                expect(overlay, "the overlay").to.be.above(-1);
+                expect(text("Menu item"), "in a menu over the overlay").to.be.above(overlay);
+                expect(text("Card label"), "in a card under it, whatever its own z-index").to.be.below(overlay);
+                expect(at((n, style) => style[0] === "rgb(5, 5, 5)"), "the bar's ground").to.be.below(text("Bar text"));
             });
         });
 
