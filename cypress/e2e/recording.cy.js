@@ -951,6 +951,30 @@ describe("Session Replay recording", () => {
             });
         });
 
+        it("draws what is visible in a hidden element, not the element, and an icon beside a name for screen readers in its place", () => {
+            var uploads = acceptUploads();
+            openPage(uploads, { recording: { keyframeInterval: 2 } }, true);
+            cy.window().its("Countly.recording").invoke("status").its("buffering").should("equal", true);
+            cy.window().then((win) => {
+                var css = win.document.createElement("style");
+                css.textContent = "#icon{position:absolute;left:200px;top:300px;width:40px;height:40px;font:20px/40px icons}#icon::before{content:'\\e902'}";
+                win.document.head.appendChild(css);
+                var box = win.document.createElement("div");
+                box.innerHTML = "<div style='position:fixed;inset:0;visibility:hidden;background:rgb(4,4,9)'>Hidden text<button style='visibility:visible'>Support</button><p>Hidden too</p></div>"
+                    + "<a id='icon'><span style='position:absolute;left:30px;width:1px;height:1px;overflow:hidden'>Basket</span></a>";
+                win.document.body.appendChild(box);
+            });
+            cy.wait(2500);
+            sealedNodes().then((nodes) => {
+                var all = [...nodes.values()];
+                expect(texts(nodes)).to.include("Support");
+                expect(texts(nodes).filter((t) => /Hidden/.test(t))).to.deep.equal([]);
+                expect(all.some((n) => n.style[0] === "rgb(4, 4, 9)"), "the hidden element's box").to.equal(false);
+                var icon = all.find((n) => n.kind === 4);
+                expect([icon.x, icon.y, icon.w, icon.h], "the icon, in the middle").to.deep.equal([210, 310, 20, 20]);
+            });
+        });
+
         it("keeps a text's font stack, so a site's own webfont still replays in its kind of face", () => {
             var uploads = acceptUploads();
             openPage(uploads, { recording: { keyframeInterval: 2 } }, true);

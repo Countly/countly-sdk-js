@@ -637,6 +637,23 @@ function isDisplayed(el, within) {
 }
 
 /**
+ * @param {Element} el - an element
+ * @returns {boolean} true when it holds something laid out in it: not only what is placed apart (a name for screen readers)
+ */
+function hasFlow(el) {
+    var nodes = drawnChildren(el);
+    for (var i = 0; i < nodes.length; i++) {
+        if (nodes[i].nodeType === 3 ? /\S/.test(nodes[i].nodeValue) : nodes[i].nodeType === 1) {
+            var style = nodes[i].nodeType === 1 ? window.getComputedStyle(nodes[i]) : null;
+            if (!style || (style.display !== "none" && style.position !== "absolute" && style.position !== "fixed")) {
+                return true;
+            }
+        }
+    }
+    return false;
+}
+
+/**
  * How far a transform only moves a box.
  * @param {string} transform - computed transform
  * @returns {Object|null} {x, y}, or null when it turns, sizes or slants it too
@@ -985,8 +1002,13 @@ function createWireRecorder(options) {
         var icon = !text && (glyph || hasPicture(own.maskImage || own.webkitMaskImage) || hasPicture(own.backgroundImage) || hasPicture(own.content));
         var width = parseFloat(own.width);
         var height = parseFloat(own.height);
-        if (glyph && !(width > 0 && height > 0)) {
-            width = height = parseFloat(own.fontSize);
+        // an icon font's letter is as big as its font, in a box as high as its line
+        var side = parseFloat(own.fontSize);
+        var lower = 0;
+        if (glyph) {
+            lower = own.position === "absolute" && height > side ? (height - side) / 2 : 0;
+            width = width > 0 ? Math.min(width, side) : side;
+            height = height > 0 ? Math.min(height, side) : side;
         }
         var paints = icon || !TRANSPARENT.test(backgroundOf(own)) || own.borderTopWidth !== "0px" || own.borderBottomWidth !== "0px";
         if (own.position === "absolute") {
@@ -1004,7 +1026,7 @@ function createWireRecorder(options) {
                 height += parseFloat(own.borderTopWidth) + parseFloat(own.borderBottomWidth) + parseFloat(own.paddingTop) + parseFloat(own.paddingBottom);
             }
             var x = place.left + parseFloat(holder.style.borderLeftWidth) + parseFloat(own.left) + parseFloat(own.marginLeft) + shift.x;
-            var y = place.top + parseFloat(holder.style.borderTopWidth) + parseFloat(own.top) + parseFloat(own.marginTop) + shift.y;
+            var y = place.top + parseFloat(holder.style.borderTopWidth) + parseFloat(own.top) + parseFloat(own.marginTop) + shift.y + lower;
             return width && height && !isNaN(x + y) ? {
                 left: x, top: y, width: width, height: height, style: own, inside: holder.el === el, kind: icon ? KIND.IMAGE : KIND.SURFACE, z: parseInt(own.zIndex, 10) || 0,
                 text: text ? transformText(text.trim(), own.textTransform, el) : null,
@@ -1020,7 +1042,7 @@ function createWireRecorder(options) {
         var beside = Array.prototype.filter.call(range.getClientRects(), function(r) {
             return r.width && r.height;
         });
-        var next = beside[which ? beside.length - 1 : 0];
+        var next = hasFlow(el) ? beside[which ? beside.length - 1 : 0] : null;
         var wide = text ? widthOf(transformText(text, own.textTransform, el), own) : width;
         if (!next) {
             // alone in its element: in the middle of it (an icon button)
@@ -1119,7 +1141,7 @@ function createWireRecorder(options) {
             if (isMirrored(el, style)) {
                 mirrored.push({ box: el.getBoundingClientRect(), value: String(el.value) });
             }
-            if (style.display === "none" || style.visibility === "hidden" || style.opacity === "0" || isClippedAway(style)) {
+            if (style.display === "none" || style.opacity === "0" || isClippedAway(style)) {
                 return;
             }
             var rect = el.getBoundingClientRect();
@@ -1192,7 +1214,8 @@ function createWireRecorder(options) {
             else if (style.position === "absolute") {
                 clip = outer;
             }
-            var inBand = rect.bottom >= top && rect.top <= bottom && rect.width > 0 && rect.height > 0;
+            // (what is in a hidden element can be set to be visible, so its children are still read)
+            var inBand = rect.bottom >= top && rect.top <= bottom && rect.width > 0 && rect.height > 0 && style.visibility === "visible";
             // cut away whole, or but for less than a pixel
             if (clip && (Math.min(rect.bottom, clip.bottom) - Math.max(rect.top, clip.top) < Math.min(1, rect.height / 2) || Math.min(rect.right, clip.right) - Math.max(rect.left, clip.left) < Math.min(1, rect.width / 2))) {
                 inBand = false;
