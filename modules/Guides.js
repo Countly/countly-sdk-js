@@ -124,8 +124,8 @@ class Guides {
      *   fetchList(callback): gets the guide list (from the behavior settings answer, or by asking the server), then
      *     callback(error, guides);
      *   currentUrl(): the address of the page the visitor is on;
-     *   mayStartLater(): whether the guides, while they do not run, can still start with the first behavior settings
-     *     answer of the page load;
+     *   mayStartLater(): whether the guides, while they do not run, can still start: with the first behavior settings
+     *     answer of the page load, or as the content consent was given just now;
      *   showGuide(guide, how): the guide is due: how is { trigger, resume }, the trigger type that made it due and
      *     whether it resumes a run in progress (never claimed again). Returns false when it did not take the guide;
      *     otherwise the guide is on the screen until guideEnded is called;
@@ -205,7 +205,7 @@ class Guides {
      * was asked for before it is forgotten
      */
     settled() {
-        if (this.#running) {
+        if (this.#running || this.#host.mayStartLater()) {
             return;
         }
         var wanted = this.#manualWanted;
@@ -271,13 +271,13 @@ class Guides {
     }
 
     /**
-     * Forgets the guides of the previous user, after a device ID change without merge. The new user's list comes
-     * with the behavior settings answer the SDK asks for next, or from refresh when that is not asked for
+     * Forgets the guides of a user who leaves, with a device ID change without merge or with offline mode, and what was
+     * asked for while they were the user. The next user's list comes with the behavior settings answer the SDK asks for
+     * next, or from refresh when that is not asked for
      */
     userChanged() {
-        if (!this.#running) {
-            return;
-        }
+        this.#manualWanted = [];
+        this.#earlyEvents = [];
         this.#generation++;
         this.#fetching = false;
         this.#fetchAgain = false;
