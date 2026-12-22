@@ -42,7 +42,7 @@ const modern = (input, outDir, formats = ['esm', 'cjs']) => formats.map(fmt => (
     // extension forces CommonJS parsing regardless of the package type.
     file: `${outDir}/index.${fmt === 'esm' ? 'esm.js' : 'cjs'}`,
     format: fmt === 'esm' ? 'es' : 'cjs',
-    sourcemap: true,
+    sourcemap: 'hidden',
   },
   plugins: [versionInject(), resolve({ preferBuiltins: true }), esbuild({ target: 'es2020', minify: false })],
 }));
@@ -56,7 +56,7 @@ const modern = (input, outDir, formats = ['esm', 'cjs']) => formats.map(fmt => (
 const LEGACY_UMD_TARGETS = ['ie 11', 'chrome 54', 'firefox 52', 'safari 10.1', 'edge 14', 'ios 10.3'];
 const legacyUmd = (input, outFile, { minify = false } = {}) => ({
   input,
-  output: { file: outFile, format: 'umd', name: 'Countly', sourcemap: true, inlineDynamicImports: true },
+  output: { file: outFile, format: 'umd', name: 'Countly', sourcemap: 'hidden', inlineDynamicImports: true },
   plugins: [
     versionInject(), resolve(),
     babel({
@@ -71,7 +71,7 @@ const legacyUmd = (input, outFile, { minify = false } = {}) => ({
 
 const ie11 = (input, outFile) => ({
   input,
-  output: { file: outFile, format: 'umd', name: 'Countly', sourcemap: true, inlineDynamicImports: true },
+  output: { file: outFile, format: 'umd', name: 'Countly', sourcemap: 'hidden', inlineDynamicImports: true },
   plugins: [
     versionInject(), resolve(),
     // core-js is authored in CommonJS; commonjs() must inline it, else the

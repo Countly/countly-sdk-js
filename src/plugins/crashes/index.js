@@ -49,7 +49,7 @@ const NON_METRIC_KEYS = new Set(['_error', '_name', '_type', '_nonfatal', '_logs
 
 export function crashes(opts = {}) {
   return {
-    name: 'crashes',
+    name: /** @type {const} */ ('crashes'),
     consentFeatures: ['crashes'],
     install(client, ctx) {
       const breadcrumbs = [];

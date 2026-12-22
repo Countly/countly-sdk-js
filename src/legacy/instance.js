@@ -503,13 +503,13 @@ export function createLegacyInstance(client, deps = {}) {
     },
     /** Give the consent of every feature, as add_consent does. */
     add_all_consents() {
-      client.giveConsentAll?.();
+      client.giveAllConsents?.();
       drainQueue();
     },
     /** Remove the consent of every feature, as remove_consent does. */
-    remove_all_consents() { client.removeConsentAll?.(); },
+    remove_all_consents() { client.removeAllConsents?.(); },
     /** Log whether consent is required and the consent of every feature; it changes nothing. */
-    check_all_consents() { client.checkAllConsent?.(); },
+    check_all_consents() { client.checkAllConsents?.(); },
     enable_offline_mode() { return client.enableOfflineMode?.(); },
     disable_offline_mode(id) { return client.disableOfflineMode?.(id); },
     attempt_to_send_stored_requests() {

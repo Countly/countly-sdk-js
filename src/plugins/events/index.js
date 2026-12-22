@@ -23,7 +23,7 @@ const INTERNAL_KEY_CONSENT = /* @__PURE__ */ Object.freeze({
  */
 export function events(opts = {}) {
   return {
-    name: 'events',
+    name: /** @type {const} */ ('events'),
     consentFeatures: ['events'],
     install(client, ctx) {
       const limits = () => ({

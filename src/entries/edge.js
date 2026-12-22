@@ -1,10 +1,17 @@
 import { createClient as createCore } from '../core/client.js';
 import { edgeTransport, edgeStorage } from '../adapters/edge/index.js';
 
+/** @typedef {import('./client-types.js').CountlyConfig} CountlyConfig */
+/**
+ * @template [Plugins=unknown]
+ * @typedef {import('./client-types.js').CountlyClient<Plugins>} CountlyClient
+ */
+
 /**
  * Create an edge-runtime client. A missing config gives a client that did not
  * start, as for any invalid config.
- * @param {Record<string, any>} config
+ * @param {import('./client-types.js').CountlyConfig} config
+ * @returns {import('./client-types.js').CountlyClient}
  */
 export function createClient(config) {
   if (!config || typeof config !== 'object') config = {};

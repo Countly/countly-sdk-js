@@ -77,7 +77,7 @@ const isPlainObject = (v) => v !== null && typeof v === 'object' && !Array.isArr
  */
 export function remoteConfig(opts = {}) {
   return {
-    name: 'remote-config',
+    name: /** @type {const} */ ('remote-config'),
     consentFeatures: ['remote-config'],
     install(client, ctx) {
       const cfg = client.config;

@@ -52,8 +52,7 @@ async function initClient(config) {
   renderPills();
   client.on(BusEvent.DEVICE_ID_CHANGED, renderPills); // re-subscribe (old one died with destroy)
 
-  // Sessions do not auto-start; begin explicitly on (re-)init.
-  client.sessions.begin();
+  // The session begins by itself; the begin() button works with the option manualSessionControl.
   logLine('info', `client initialized — ${config.appKey} @ ${config.url}`);
 }
 

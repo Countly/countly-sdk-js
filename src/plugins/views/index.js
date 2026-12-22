@@ -36,7 +36,7 @@ const RESERVED_KEYS = ['name', 'visit', 'start', 'segment', 'bounce', 'exit', 'v
  */
 export function views(opts = {}) {
   return {
-    name: 'views',
+    name: /** @type {const} */ ('views'),
     consentFeatures: ['views'],
     requires: ['events'],
     install(client, ctx) {

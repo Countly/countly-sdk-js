@@ -40,7 +40,7 @@ const RATING_PROPS = ['rating', 'comment', 'contactMe', 'email', 'platform', 'ap
 export function starRating(opts = {}) {
   void opts;
   return {
-    name: 'star-rating',
+    name: /** @type {const} */ ('star-rating'),
     consentFeatures: ['star-rating'],
     requires: ['feedback'],
     install(client, ctx) {

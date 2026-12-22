@@ -28,7 +28,7 @@ const isNonEmptyString = (s) => typeof s === 'string' && s.length > 0;
 export function abTesting(opts = {}) {
   void opts;
   return {
-    name: 'ab-testing',
+    name: /** @type {const} */ ('ab-testing'),
     requires: ['remote-config'],
     consentFeatures: ['remote-config'],
     install(client, ctx) {

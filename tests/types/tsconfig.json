@@ -7,7 +7,9 @@
     "target": "ES2020",
     "lib": ["ES2020", "DOM"],
     "skipLibCheck": false,
-    "types": []
+    "types": [],
+    "allowJs": true,
+    "checkJs": false
   },
   "include": ["./*.ts"]
 }

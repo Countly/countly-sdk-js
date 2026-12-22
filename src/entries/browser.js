@@ -4,6 +4,7 @@ import { captureCampaignUrlParamsSync, readModernDeviceIdSync, readPersistedEven
 import { DeviceIdType, BusEvent } from '../core/constants.js';
 import { isUsableDeviceId } from '../core/device-id.js';
 import { maybeLoadHeatmapPreview } from '../adapters/browser/heatmap-preview.js';
+import { createServerClient, onServer } from './server-client.js';
 import { followDeviceIdAcrossTabs } from '../adapters/browser/cross-tab.js';
 import { sdkAddListener, sdkRemoveListener } from '../core/zone-free.js';
 
@@ -14,6 +15,19 @@ import { sdkAddListener, sdkRemoveListener } from '../core/zone-free.js';
  * @returns {boolean}
  */
 const isCoreStorage = (s) => !!s && typeof s === 'object' && typeof s.get === 'function' && typeof s.set === 'function';
+
+/** @typedef {import('./client-types.js').CountlyConfig} CountlyConfig */
+/** @typedef {import('./client-types.js').ConsentFeatureName} ConsentFeatureName */
+/** @typedef {import('./client-types.js').Segmentation} Segmentation */
+/**
+ * @template [Plugins=unknown]
+ * @typedef {import('./client-types.js').CountlyClient<Plugins>} CountlyClient
+ */
+/**
+ * @template {string} [Name=string]
+ * @template [Api=any]
+ * @typedef {import('./client-types.js').CountlyPlugin<Name, Api>} CountlyPlugin
+ */
 
 /** The running clients, by app key and namespace (an instance's identity). */
 const liveClients = new Map();
@@ -27,11 +41,15 @@ const liveClients = new Map();
  * warning; while several clients run, their log lines name their instance.
  * A site that moves from countly-sdk-web passes the exported `migrateLegacyData`
  * function as the `migrateLegacyData` option to take over the device ID, the
- * unsent requests and the events that countly-sdk-web stored.
- * @param {Record<string, any>} config
+ * unsent requests and the events that countly-sdk-web stored. On a server,
+ * where a framework renders the pages, the client does nothing; to record from
+ * a server or an edge function, use `countly-sdk-javascript/edge`.
+ * @param {import('./client-types.js').CountlyConfig} config
+ * @returns {import('./client-types.js').CountlyClient}
  */
 export function createClient(config) {
   const { storage: storageOption, migrateLegacyData: migrate, ...rest } = config && typeof config === 'object' ? config : {};
+  if (onServer() && !rest.transport) return createServerClient(rest);
   const identity = `${typeof rest.namespace === 'string' ? rest.namespace : ''}\u0000${rest.appKey}`;
   const running = liveClients.get(identity);
   if (running) {

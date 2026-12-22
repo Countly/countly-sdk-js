@@ -39,7 +39,7 @@ client.events.track({ key: 'foo' });
 ```
 
 First call creates and returns the client; subsequent calls return the same
-instance. The composable owns the lifecycle (session begin), so calling it
+instance. The composable owns the lifecycle (one client for the app), so calling it
 from any component is safe.
 
 ## Expected output

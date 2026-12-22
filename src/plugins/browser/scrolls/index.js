@@ -32,7 +32,7 @@ import { sdkAddListener, sdkRemoveListener } from '../../../core/zone-free.js';
 
 export function scrolls(opts = {}) {
   return {
-    name: 'scrolls',
+    name: /** @type {const} */ ('scrolls'),
     requires: ['events'],
     consentFeatures: ['scrolls'],
     install(client, ctx) {

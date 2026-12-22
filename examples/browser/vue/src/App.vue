@@ -19,7 +19,7 @@ const client = useCountly({
   url: 'https://api.count.ly',
   enableConsoleLogging: true,
   logLevel: 'info',
-  logger: (level, message, data) => logLine(level, data === undefined ? message : `${message} ${JSON.stringify(data)}`),
+  logger: (message, level, data) => logLine(level, data === undefined ? message : `${message} ${JSON.stringify(data)}`),
 });
 
 const count = ref(0);

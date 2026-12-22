@@ -30,7 +30,7 @@ const isPositiveInt = (n) => Number.isInteger(n) && n >= 0;
 export function apm(opts = {}) {
   void opts;
   return {
-    name: 'apm',
+    name: /** @type {const} */ ('apm'),
     consentFeatures: ['apm'],
     install(client, ctx) {
       ctx.logger.info('apm, initialized');

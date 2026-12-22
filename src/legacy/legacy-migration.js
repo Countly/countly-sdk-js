@@ -94,6 +94,7 @@ const removeLegacy = (store, key) => {
  * @param {string} appKey
  * @param {string} [namespace] - legacy `namespace` config (prefixes the key)
  * @param {{ serialize: Function, deserialize: Function }} [codec] - custom legacy storage codec
+ * @param {{ getItem: Function, setItem: Function, removeItem: Function } | null} [kv] - the storage backend, localStorage by default
  */
 export function seedModernDeviceIdFromLegacy(appKey, namespace, codec, kv) {
   try {
@@ -121,6 +122,8 @@ export function seedModernDeviceIdFromLegacy(appKey, namespace, codec, kv) {
  * callers read `get_device_id()` synchronously right after init; the core's
  * async rehydrate() alone resolves too late for them.
  * @param {string} appKey
+ * @param {{ serialize: Function, deserialize: Function } | null} [codec] - custom legacy storage codec
+ * @param {{ getItem: Function, setItem: Function, removeItem: Function } | null} [kv] - the storage backend, localStorage by default
  * @returns {{ id: string, type?: string } | null}
  */
 export function readModernDeviceIdSync(appKey, codec, kv) {
@@ -143,6 +146,8 @@ export function readModernDeviceIdSync(appKey, codec, kv) {
  * upgrade this key is populated by seedModernEventBufferFromLegacy (below),
  * which must run BEFORE this read.
  * @param {string} appKey
+ * @param {{ serialize: Function, deserialize: Function } | null} [codec] - custom legacy storage codec
+ * @param {{ getItem: Function, setItem: Function, removeItem: Function } | null} [kv] - the storage backend, localStorage by default
  * @returns {any[] | null}
  */
 export function readPersistedEventBufferSync(appKey, codec, kv) {
@@ -167,6 +172,8 @@ export function readPersistedEventBufferSync(appKey, codec, kv) {
  * url-provided id). Synchronous; legacy build only.
  * @param {string} appKey
  * @param {{ id: string, type?: string }} state
+ * @param {{ serialize: Function, deserialize: Function } | null} [codec] - custom legacy storage codec
+ * @param {{ getItem: Function, setItem: Function, removeItem: Function } | null} [kv] - the storage backend, localStorage by default
  */
 export function writeModernDeviceIdSync(appKey, state, codec, kv) {
   try {
@@ -209,6 +216,7 @@ export function readUrlDeviceIdSync(source) {
  * `cly_session` is cleared by the sessions plugin. Synchronous; legacy build only.
  * @param {string} appKey
  * @param {string} [namespace]
+ * @param {{ getItem: Function, setItem: Function, removeItem: Function } | null} [kv] - the storage backend, localStorage by default
  */
 export function clearLegacyDeviceIdKeys(appKey, namespace, kv) {
   try {
@@ -231,6 +239,8 @@ export function clearLegacyDeviceIdKeys(appKey, namespace, kv) {
  * ignored.
  * @param {string} appKey
  * @param {string} [namespace]
+ * @param {{ serialize: Function, deserialize: Function } | null} [codec] - custom legacy storage codec
+ * @param {{ getItem: Function, setItem: Function, removeItem: Function } | null} [kv] - the storage backend, localStorage by default
  */
 export function seedModernRemoteConfigFromLegacy(appKey, namespace, codec, kv) {
   try {
@@ -258,6 +268,8 @@ export function seedModernRemoteConfigFromLegacy(appKey, namespace, codec, kv) {
  * no-op. Legacy keys are left intact. Synchronous; legacy build only.
  * @param {string} appKey
  * @param {string} [namespace]
+ * @param {{ serialize: Function, deserialize: Function } | null} [codec] - custom legacy storage codec
+ * @param {{ getItem: Function, setItem: Function, removeItem: Function } | null} [kv] - the storage backend, localStorage by default
  */
 export function seedCampaignDataFromLegacy(appKey, namespace, codec, kv) {
   try {
@@ -297,6 +309,8 @@ export function seedCampaignDataFromLegacy(appKey, namespace, codec, kv) {
  * build only.
  * @param {string} appKey
  * @param {string} [namespace]
+ * @param {{ serialize: Function, deserialize: Function } | null} [codec] - custom legacy storage codec
+ * @param {{ getItem: Function, setItem: Function, removeItem: Function } | null} [kv] - the storage backend, localStorage by default
  */
 export function seedModernRequestQueueFromLegacy(appKey, namespace, codec, kv) {
   try {
@@ -339,6 +353,8 @@ export function seedModernRequestQueueFromLegacy(appKey, namespace, codec, kv) {
  * left intact. Synchronous; runs BEFORE createClient; legacy build only.
  * @param {string} appKey
  * @param {string} [namespace]
+ * @param {{ serialize: Function, deserialize: Function } | null} [codec] - custom legacy storage codec
+ * @param {{ getItem: Function, setItem: Function, removeItem: Function } | null} [kv] - the storage backend, localStorage by default
  */
 export function seedModernEventBufferFromLegacy(appKey, namespace, codec, kv) {
   try {
@@ -366,6 +382,8 @@ export function seedModernEventBufferFromLegacy(appKey, namespace, codec, kv) {
  * browser/legacy build only.
  * @param {string} appKey
  * @param {Function|string} [source]
+ * @param {{ serialize: Function, deserialize: Function } | null} [codec] - custom legacy storage codec
+ * @param {{ getItem: Function, setItem: Function, removeItem: Function } | null} [kv] - the storage backend, localStorage by default
  */
 export function captureCampaignUrlParamsSync(appKey, source, codec, kv) {
   try {
@@ -396,6 +414,8 @@ export function captureCampaignUrlParamsSync(appKey, source, codec, kv) {
  * `initialOptOut`, blocking the very first tracking call after init instead of
  * waiting for the async rehydrate.
  * @param {string} appKey
+ * @param {{ serialize: Function, deserialize: Function } | null} [codec] - custom legacy storage codec
+ * @param {{ getItem: Function, setItem: Function, removeItem: Function } | null} [kv] - the storage backend, localStorage by default
  * @returns {boolean}
  */
 export function readOptOutSync(appKey, codec, kv) {
@@ -413,6 +433,8 @@ export function readOptOutSync(appKey, codec, kv) {
  * `false`, which is not an opt-out. Idempotent; the legacy key is left in place.
  * @param {string} appKey
  * @param {string} [namespace] - legacy `namespace` config (prefixes the key)
+ * @param {{ serialize: Function, deserialize: Function } | null} [codec] - custom legacy storage codec
+ * @param {{ getItem: Function, setItem: Function, removeItem: Function } | null} [kv] - the storage backend, localStorage by default
  */
 export function seedModernOptOutFromLegacy(appKey, namespace, codec, kv) {
   try {

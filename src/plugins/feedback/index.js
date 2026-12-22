@@ -55,7 +55,7 @@ const WIDGET_DATA_PATH_BY_TYPE = {
 export function feedback(opts = {}) {
   void opts;
   return {
-    name: 'feedback',
+    name: /** @type {const} */ ('feedback'),
     consentFeatures: ['feedback'],
     install(client, ctx) {
       const presentation = sharedWidgetPresentation(ctx);
@@ -732,9 +732,20 @@ export function feedback(opts = {}) {
          * the widget list and present the first widget of the type, or the one
          * matching `nameIDorTag` (name, _id, or tag).
          * @param {string} [nameIDorTag]
+         * @param {{ onFinished?: (error: string|null) => void, onClosed?: () => void }} [callbacks]
          */
         showNPS(nameIDorTag, callbacks)    { showWidgetOfType('nps', nameIDorTag, callbacks); },
+        /**
+         * The same for a survey.
+         * @param {string} [nameIDorTag]
+         * @param {{ onFinished?: (error: string|null) => void, onClosed?: () => void }} [callbacks]
+         */
         showSurvey(nameIDorTag, callbacks) { showWidgetOfType('survey', nameIDorTag, callbacks); },
+        /**
+         * The same for a rating widget.
+         * @param {string} [nameIDorTag]
+         * @param {{ onFinished?: (error: string|null) => void, onClosed?: () => void }} [callbacks]
+         */
         showRating(nameIDorTag, callbacks) { showWidgetOfType('rating', nameIDorTag, callbacks); },
       };
       return api;

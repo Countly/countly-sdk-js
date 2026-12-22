@@ -40,7 +40,7 @@ const MODES = ['auto', 'history', 'hash'];
  */
 export function spaViews(opts = {}) {
   return {
-    name: 'spa-views',
+    name: /** @type {const} */ ('spa-views'),
     requires: ['views'],
     install(client, ctx) {
       const target = opts.target ?? (typeof window !== 'undefined' ? window : null);

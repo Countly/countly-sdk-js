@@ -26,7 +26,7 @@ import { DEFAULT_UTM_TAGS, parseUTMTags } from '../../legacy/utm-referrer.js';
 
 export function utm(opts = {}) {
   return {
-    name: 'utm',
+    name: /** @type {const} */ ('utm'),
     requires: ['users'],
     install(client, ctx) {
       ctx.logger.info('utm, initialized');

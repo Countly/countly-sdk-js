@@ -146,7 +146,7 @@ export function users(opts = {}) {
   const maxPictureSize = opts.maxPictureSize ?? DEFAULT_MAX_PICTURE_SIZE;
 
   return {
-    name: 'users',
+    name: /** @type {const} */ ('users'),
     consentFeatures: ['users'],
     install(client, ctx) {
       const requestCtx = {

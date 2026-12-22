@@ -1,5 +1,6 @@
 import {
   createClient,
+  metrics,
   sessions,
   events,
   views,
@@ -23,12 +24,11 @@ export function useCountly(config) {
   if (!config) throw new Error('useCountly: first call requires a config');
 
   client = createClient(config)
-    .use(sessions())
+    .use(metrics()) // device details with every session
+    .use(sessions()) // sessions are tracked automatically
     .use(events())
     .use(views())
     .use(users())
     .use(crashes());
-
-  client.sessions.begin();
   return client;
 }
