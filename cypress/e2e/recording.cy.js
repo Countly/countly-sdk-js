@@ -904,6 +904,26 @@ describe("Session Replay recording", () => {
             });
         });
 
+        it("does not keep reading a page that starts a new animation each time one ends", () => {
+            var uploads = acceptUploads();
+            openPage(uploads, { recording: { keyframeInterval: 4 } }, true);
+            cy.window().its("Countly.recording").invoke("status").its("buffering").should("equal", true);
+            cy.window().then((win) => {
+                var box = win.document.createElement("div");
+                box.style.cssText = "width:50px;height:50px;background:rgb(4,4,4)";
+                win.document.body.appendChild(box);
+                var again = () => {
+                    box.animate([{ transform: "translateX(0)" }, { transform: "translateX(200px)" }], 90).onfinish = again;
+                };
+                again();
+            });
+            cy.wait(9000);
+            sealedRows().then((rows) => {
+                expect(rows.length, "sealed chunks").to.be.at.least(2);
+                expect(rows[1].chunk.data.frames.length, "frames in the second one, with nothing else changing").to.be.at.most(3);
+            });
+        });
+
         it("keeps a text's font stack, so a site's own webfont still replays in its kind of face", () => {
             var uploads = acceptUploads();
             openPage(uploads, { recording: { keyframeInterval: 2 } }, true);

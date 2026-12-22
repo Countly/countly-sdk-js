@@ -55,6 +55,8 @@ var FLAG = { FIXED: 1, MASKED: 2, FIELD: 4, CHECKED: 8, CLIP: 16, ELLIPSIS: 64, 
 
 // an animation longer than this is part of the page (a slideshow), not something opening
 var LONGEST_ANIMATION = 3000;
+// how many times a change is looked at again for its animations: a page can start a new one each time one ends
+var MOST_LOOKS = 2;
 // how far a text can sit from its box's corner, in pixels, and still be drawn at it
 var TEXT_OFFSET = 1.5;
 // how text in a code editor is masked: its line numbers are left as they are
@@ -773,6 +775,7 @@ function createWireRecorder(options) {
     var observer = null;
     var pending = null;
     var settling = null;
+    var looks = 0;
     var shadowRoots = [];
     var running = false;
     var listeners = [];
@@ -1515,12 +1518,19 @@ function createWireRecorder(options) {
 
     /** What was read in the middle of an animation is read again once it ends. */
     function lookAgain() {
-        var left = animationsLeft([document].concat(shadowRoots));
         zoneFree.clearTimer(settling);
+        var left = looks < MOST_LOOKS ? animationsLeft([document].concat(shadowRoots)) : 0;
         settling = left ? zoneFree.setTimer(function() {
             settling = null;
+            looks++;
             schedule();
         }, left) : null;
+    }
+
+    /** Something on the page changed. */
+    function changed() {
+        looks = 0;
+        schedule();
     }
 
     /** Coalesce bursts of changes into one capture. */
@@ -1560,18 +1570,18 @@ function createWireRecorder(options) {
             previous = new Map();
             var Observer = zoneFree.mutationObserver();
             if (Observer) {
-                observer = new Observer(schedule);
+                observer = new Observer(changed);
                 observer.observe(document.documentElement, WATCH);
             }
-            listen(window, "scroll", schedule);
-            listen(window, "resize", schedule);
-            listen(document, "input", schedule);
-            listen(document, "change", schedule);
+            listen(window, "scroll", changed);
+            listen(window, "resize", changed);
+            listen(document, "input", changed);
+            listen(document, "change", changed);
             // a finished transition or animation changes no markup, but what it moved or faded in
             // is on screen now (a site's headline animated in at load); an infinite animation
             // never ends, so it does not keep the scene busy
-            listen(document, "transitionend", schedule);
-            listen(document, "animationend", schedule);
+            listen(document, "transitionend", changed);
+            listen(document, "animationend", changed);
             capture(true);
         },
 
