@@ -65,6 +65,10 @@
 * Mitigated an issue where the remaining request count (`rr`) sent with a request was one too high.
 * Mitigated an issue where a rating or NPS score that was not a whole number in its range was rounded or moved into the range and recorded, instead of being ignored with a warning.
 * Mitigated an issue where `feedback.showNPS`, `showSurvey` and `showRating` could show another widget than the one named: another widget of the type when nothing matched, or a name or tag match before the ID match. A widget without tags no longer stops the search.
+* Mitigated an issue where the answers recorded with `reportFeedbackWidgetManually` and `recordRatingWidgetWithID` had no platform, so the dashboard listed them under "undefined". They now have the platform "Web", as the answers given in a widget.
+* Mitigated an issue where `content.refreshContentZone` asked for content while content was on the page, which could add a second one.
+* Mitigated an issue where a click on a notification button without a link opened the link of the notification, and a click on a notification without a link showed nothing. Both now show the site: a page of it that is open, or its start page. The change is in `countly_sw.js`, so the hosted worker file has to be updated.
+* Mitigated an issue where `fetch_remote_config` with both keys to fetch and keys to leave out sent both lists. It now sends the keys that are left.
 * Mitigated an issue where crash reports had no `_name`, `_type` or `_cvid`, so a crash had no error type and could not be linked to the page view where it happened. A crash report now carries the error's message as `_name`, cut to the stack trace line length limit, its type as `_type`, and the ID of the current view as `_cvid`, where they exist.
 * Mitigated an issue where an event recorded with a negative count kept it, instead of counting once, and a negative duration was sent as given.
 * Mitigated an issue where only one trailing `/` was removed from the server URL given at init.
