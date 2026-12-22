@@ -61,6 +61,11 @@ import { Guides, guidePageOf, guidePageUrl, isPageOfThisSite, sameGuidePage } fr
 const GUIDE_CALL_TIMEOUT_MS = 5000;
 // how many failed progress and close calls are kept to send again
 const GUIDE_RETRIES_MAX = 20;
+// the guide events the embed records and the SDK forwards; the SDK itself records only GUIDE_CLOSED, when the visitor
+// leaves the page of a guide that ends on leaving, as the embed can not see that
+const GUIDE_ENGAGED = "[CLY]_guide_engaged";
+const GUIDE_COMPLETED = "[CLY]_guide_completed";
+const GUIDE_CLOSED = "[CLY]_guide_closed";
 
 class CountlyClass {
     #consentTimer;
@@ -8521,6 +8526,15 @@ class CountlyClass {
                     this.#removeGuideRetry(r);
                     return false;
                 }
+                if (r.left) {
+                    // the visitor did leave: the event is recorded here, once, however often the close is sent
+                    this.#removeGuideRetry(r);
+                    var left = r.left;
+                    delete r.left;
+                    delete r.not_on;
+                    this.#storeGuideRetry(r);
+                    this.#recordGuideLeft(r.guide_id, left.step, left.at);
+                }
                 return true;
             });
             if (retries.length) {
@@ -8630,9 +8644,14 @@ class CountlyClass {
             this.#dropGuideMove();
         }
         var askedOn = window.location.href;
-        // step: the Step on the screen; shownOn: the page it was shown on; progress: the last progress call;
+        if (how.resume && this.#isGuideListBehind(guide)) {
+            this.#log(logLevelEnums.INFO, "guides, The server does not know yet that the visitor is done with the Step of the guide [" + guide.id + "], not showing it again");
+            return false;
+        }
+        // step: the Step the server gave last; stepNumber: the number of the Step on the screen, from 1, as the embed's
+        // events give it; shownOn: the page it was shown on; progress: the last progress call;
         // moveTo: the page of the next Step once the embed asks for it; over, left: how the guide left the screen
-        var shown = { id: guide.id, step: guide.step || null, claimed: !!how.resume, endOnLeave: guide.leavePage === "end", shownOn: null, progress: null, moveTo: null, over: false, left: false };
+        var shown = { id: guide.id, step: guide.step || null, stepNumber: guide.step ? guide.step.index + 1 : 1, claimed: !!how.resume, endOnLeave: guide.leavePage === "end", shownOn: null, progress: null, moveTo: null, over: false, left: false };
         this.#guideOnScreen = shown;
         if (how.resume) {
             this.#log(logLevelEnums.INFO, "guides, Resuming the guide [" + guide.id + "] at Step [" + (guide.step ? guide.step.index : "") + "]");
@@ -8660,6 +8679,8 @@ class CountlyClass {
                 return;
             }
             shown.claimed = true;
+            // a new run: what was recorded for an earlier one does not count
+            this.#forgetGuideEngaged(guide.id);
             var here = window.location.href;
             if (!sameGuidePage(here, askedOn) && shown.step && shown.step.page && !sameGuidePage(here, shown.step.page)) {
                 this.#log(logLevelEnums.INFO, "guides, The visitor left the page while the guide [" + guide.id + "] was claimed, it shows when they are on its Step's page");
@@ -8764,8 +8785,7 @@ class CountlyClass {
         if (!sameGuidePage(here, move.from)) {
             this.#log(logLevelEnums.INFO, "guides, The visitor went to another page, not going to the page [" + target + "] of the guide [" + shown.id + "]");
             if (shown.endOnLeave) {
-                shown.over = true;
-                this.#guideCall("close", shown.id, { reason: "left page" }, () => {});
+                this.#closeLeftGuide(shown);
             }
             this.#endGuideMove(move);
             return;
@@ -8932,8 +8952,9 @@ class CountlyClass {
 
     /**
      * Keeps a progress or close call until it is answered, to send it again before a later guide list
-     * @param {Object} retry - { action, guide_id, extra, device_id, not_on? }: not_on are the pages on which the call is
-     *   dropped instead of sent (see #guidePageHidden)
+     * @param {Object} retry - { action, guide_id, extra, device_id, not_on?, left? }: not_on are the pages on which the
+     *   call is dropped instead of sent, and left is what the Closed event needs when it is sent: { step, at } (see
+     *   #guidePageHidden)
      */
     #storeGuideRetry = (retry) => {
         var stored = this.#getValueFromStorage("cly_guide_retries");
@@ -9059,13 +9080,13 @@ class CountlyClass {
      */
     #guidePageChanged = (fromPage, toPage) => {
         var shown = this.#guideOnScreen;
-        if (shown === null || shown.shownOn === null || sameGuidePage(shown.shownOn, toPage)) {
+        if (shown === null || shown.over || shown.shownOn === null || sameGuidePage(shown.shownOn, toPage)) {
+            // over: the embed said the run ended and closes next
             return;
         }
         if (shown.endOnLeave) {
             this.#log(logLevelEnums.INFO, "guides, The visitor left the page [" + shown.shownOn + "], closing the guide [" + shown.id + "]");
-            shown.over = true;
-            this.#guideCall("close", shown.id, { reason: "left page" }, () => {});
+            this.#closeLeftGuide(shown);
         }
         else if (shown.step && shown.step.page) {
             this.#log(logLevelEnums.INFO, "guides, The visitor left the page [" + shown.shownOn + "], the guide [" + shown.id + "] shows its Step again when they are back");
@@ -9078,9 +9099,107 @@ class CountlyClass {
     };
 
     /**
+     * The visitor left the page of a guide that ends on leaving: records Closed and closes the run on the server
+     * @param {Object} shown - the guide, as #guideOnScreen held it
+     */
+    #closeLeftGuide = (shown) => {
+        shown.over = true;
+        this.#recordGuideLeft(shown.id, shown.stepNumber);
+        this.#guideCall("close", shown.id, { reason: "left page" }, () => {});
+    };
+
+    /**
+     * Records the Closed event of a guide whose page the visitor left, in the way the embed's events are recorded
+     * @param {String} guideId - the guide
+     * @param {Number} step - the number of the Step that was on the screen, from 1
+     * @param {Number} [leftAt] - when the visitor left, in ms, for a page that is gone; absent for the current page
+     */
+    #recordGuideLeft = (guideId, step, leftAt) => {
+        this.#forgetGuideEngaged(guideId);
+        this.#add_cly_events({
+            key: GUIDE_CLOSED,
+            count: 1,
+            segmentation: this.#withGlobalContentSegmentation({ guide_id: guideId, step: step, reason: "left page" })
+        }, undefined, leftAt, leftAt !== undefined);
+    };
+
+    /**
+     * Looks at an event of the embed before it is forwarded. Keeps the number of the Step on the screen, and that the run
+     * ended. The embed records Engaged once per Step, but only knows what happened since it was loaded: after a reload,
+     * or when the visitor is back on the page, the same Step would count again
+     * @param {Object} event - the event the embed sent
+     * @returns {Boolean} true when the run of the guide on the screen has this event already, so it is not recorded
+     */
+    #isGuideEventRepeated = (event) => {
+        var shown = this.#guideOnScreen;
+        var segmentation = event && event.segmentation;
+        if (shown === null || !segmentation || segmentation.guide_id !== shown.id) {
+            return false;
+        }
+        if (typeof segmentation.step === "number") {
+            shown.stepNumber = segmentation.step;
+        }
+        if (event.key === GUIDE_COMPLETED || event.key === GUIDE_CLOSED) {
+            shown.over = true;
+            this.#forgetGuideEngaged(shown.id);
+        }
+        else if (event.key === GUIDE_ENGAGED) {
+            var engaged = this.#storedGuideEngaged();
+            var mine = engaged.filter((e) => e.guide_id === shown.id && e.device_id === this.device_id)[0];
+            if (!mine) {
+                mine = { guide_id: shown.id, device_id: this.device_id, steps: [] };
+                engaged.push(mine);
+            }
+            if (mine.steps.indexOf(segmentation.step) !== -1) {
+                this.#log(logLevelEnums.DEBUG, "guides, Engaged is recorded already for Step [" + segmentation.step + "] of the guide [" + shown.id + "]");
+                return true;
+            }
+            mine.steps.push(segmentation.step);
+            this.#setValueInStorage("cly_guide_engaged", engaged.slice(-GUIDE_RETRIES_MAX));
+        }
+        return false;
+    };
+
+    /**
+     * @returns {Array<Object>} the Steps with a recorded Engaged event, by run in progress: { guide_id, device_id, steps }
+     */
+    #storedGuideEngaged = () => {
+        var stored = this.#getValueFromStorage("cly_guide_engaged");
+        return Array.isArray(stored) ? stored.filter((e) => e && Array.isArray(e.steps)) : [];
+    };
+
+    /**
+     * Forgets the Engaged events of a guide's run: it ended, or a new one started
+     * @param {String} guideId - the guide
+     */
+    #forgetGuideEngaged = (guideId) => {
+        var stored = this.#storedGuideEngaged();
+        var left = stored.filter((e) => e.guide_id !== guideId || e.device_id !== this.device_id);
+        if (left.length === stored.length) {
+            return;
+        }
+        if (left.length) {
+            this.#setValueInStorage("cly_guide_engaged", left);
+        }
+        else {
+            this.#removeValueFromStorage("cly_guide_engaged");
+        }
+    };
+
+    /**
+     * Whether the guide list gives a Step the visitor is done with: the progress or the close that says so is still kept,
+     * as the server did not take it yet. Showing the Step again would record its events again
+     * @param {Object} guide - a run in progress, as the guide list gives it
+     * @returns {Boolean} true when the list is behind
+     */
+    #isGuideListBehind = (guide) => this.#storedGuideRetries().some((r) => r.guide_id === guide.id && !r.not_on
+        && (r.action === "close" || !!(guide.step && r.extra && r.extra.step === guide.step.id)));
+
+    /**
      * The page goes away (a link, a reload, a closed tab) while a guide that ends on leaving shows a Step. Which of
      * these it is can not be told here, and a reload must not close the guide. So the close is kept: the next page of
-     * the site sends it before its guide list, and drops it when it is the Step's page again
+     * the site records the Closed event and sends the close before its guide list, and drops both when it is the Step's
+     * page again
      */
     #guidePageHidden = () => {
         var move = this.#guideMove;
@@ -9088,7 +9207,7 @@ class CountlyClass {
         if (shown === null || !shown.endOnLeave || shown.over || shown.shownOn === null) {
             return;
         }
-        var kept = { action: "close", guide_id: shown.id, extra: { reason: "left page" }, device_id: this.device_id, not_on: [shown.shownOn] };
+        var kept = { action: "close", guide_id: shown.id, extra: { reason: "left page" }, device_id: this.device_id, not_on: [shown.shownOn], left: { step: shown.stepNumber, at: getMsTimestamp() } };
         if (move !== null && move.shown === shown) {
             kept.not_on.push(move.page);
         }
@@ -9112,7 +9231,7 @@ class CountlyClass {
      * @param {Object} kept - the close kept when the page went away
      */
     #guidePageRestored = (shown, kept) => {
-        if (this.#isGuideRetryStored(kept)) {
+        if (this.#storedGuideRetries().some((r) => r.guide_id === shown.id && r.not_on)) {
             this.#removeGuideRetry(kept);
             return;
         }
@@ -9828,6 +9947,9 @@ class CountlyClass {
             // event is expected to be an array of events
             for (var i = 0; i < events.length; i++) {
                 var contentEvent = events[i];
+                if (this.#isGuideEventRepeated(contentEvent)) {
+                    continue;
+                }
                 if (contentEvent && typeof contentEvent === "object") {
                     contentEvent.segmentation = this.#withGlobalContentSegmentation(contentEvent.segmentation);
                 }
