@@ -1,6 +1,6 @@
 import { isResponseValidStrict, isResponseValidBroad } from '../core/request-builder.js';
 import { BusEvent, DEVICE_ID_TYPE_TO_NUMERIC, CONSENT_FEATURES } from '../core/constants.js';
-import { PRE_INIT_VALUES as VALUES_BEFORE_INIT, PRE_INIT_CALL_LIMIT, preInitCalls, isPreInitStandIn, callsWaitForInit } from './pre-init.js';
+import { PRE_INIT_VALUES as VALUES_BEFORE_INIT, PRE_INIT_CALL_LIMIT, preInitCalls, isPreInitStandIn, earlierRelease, callsWaitForInit } from './pre-init.js';
 import { createLegacyStorage } from './storage.js';
 import { randomUUID, secureRandom21 } from '../core/runtime-uuid.js';
 import { isReferrerUsable } from './utm-referrer.js';
@@ -242,6 +242,10 @@ export function wireLegacyShim({ buildClient, userAgent, keepsCalls }) {
   };
 
   const existing = getGlobal().Countly;
+  if (earlierRelease(existing) === 'loaded') {
+    // what the page gave it stays, its functions are replaced
+    for (const name of ['init', 'halt', '_internals', 'content', 'feedback', 'remoteConfig', 'userData', ...LEGACY_HOOK_NAMES, ...LEGACY_INSTANCE_METHOD_NAMES]) delete existing[name];
+  }
   const reuseExisting = !!existing && typeof existing === 'object'
     && (typeof existing.init !== 'function' || isPreInitStandIn(existing.init));
   // The page's own snippet object is kept and completed in place (legacy
