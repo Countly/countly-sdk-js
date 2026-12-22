@@ -1,6 +1,6 @@
 import { chooseMethod, serializeWire, formFields } from './payload-encode.js';
-import { getGlobal } from './global.js';
 import { secureRandom21 } from './runtime-uuid.js';
+import { sha256Hex } from './sha256.js';
 import { DEVICE_ID_TYPE_TO_NUMERIC, isInternalEventKey } from './constants.js';
 
 // Non-enumerable carrier key for the prebuilt wire string (web salt form):
@@ -183,37 +183,23 @@ export function createRequestBuilder(cfg, logger) {
         }
       }
       if (cfg.salt) {
-        if (!hasSubtleDigest()) {
-          warn('salt configured but crypto.subtle.digest is unavailable (likely insecure HTTP context); omitting checksum256');
-        } else if (envelope.upload) {
+        if (envelope.upload) {
           const text = formFields(out).map(([k, v]) => `${k}=${v}`).join('&');
-          out.checksum256 = await sha256HexAsync(text + cfg.salt);
+          out.checksum256 = await sha256Hex(text + cfg.salt);
         } else if (saltFormat === 'web') {
           const canonical = serializeWire(out, { sorted: true });
-          out.checksum256 = await sha256HexAsync(canonical + cfg.salt);
+          out.checksum256 = await sha256Hex(canonical + cfg.salt);
           Object.defineProperty(out, WIRE_KEY, {
             value: `${canonical}&checksum256=${out.checksum256}`,
             enumerable: false,
           });
         } else {
-          out.checksum256 = await sha256HexAsync(JSON.stringify(out) + cfg.salt);
+          out.checksum256 = await sha256Hex(JSON.stringify(out) + cfg.salt);
         }
       }
       return out;
     },
   };
-}
-
-const hasSubtleDigest = () =>
-  typeof getGlobal().crypto?.subtle?.digest === 'function' && typeof getGlobal().TextEncoder === 'function';
-
-// SubtleCrypto-based SHA-256 as UPPERCASE hex, the web SDK's checksum256
-// format. Callers must check hasSubtleDigest() first.
-async function sha256HexAsync(input) {
-  const g = getGlobal();
-  const enc = new g.TextEncoder().encode(input);
-  const buf = await g.crypto.subtle.digest('SHA-256', enc);
-  return [...new Uint8Array(buf)].map(b => ('0' + b.toString(16)).slice(-2)).join('').toUpperCase();
 }
 
 /**
@@ -225,10 +211,6 @@ async function sha256HexAsync(input) {
  * string the checksum was computed over (transports prefer request.wire).
  *
  *   - no salt              → passthrough: { payload }.
- *   - SubtleCrypto missing → passthrough (never wedge a salted direct send).
- *                            The insecure-context warning is surfaced once by
- *                            stamp() on the queued /i path (which holds the
- *                            real logger); cfg here is the frozen client.config.
  *   - 'web'                → checksum256 = UPPERCASE sha256(sortedWire + salt);
  *                            wire = sortedWire + '&checksum256=' + HEX.
  *   - 'json'               → checksum256 = UPPERCASE sha256(JSON + salt); no wire.
@@ -241,16 +223,15 @@ async function sha256HexAsync(input) {
  */
 export async function applySalt(payload, cfg) {
   if (!cfg || !cfg.salt) return { payload };
-  if (!hasSubtleDigest()) return { payload };
   const sf = cfg.saltFormat ?? 'web';
   const saltFormat = (sf === 'web' || sf === 'json') ? sf : 'web';
   const out = { ...payload };
   if (saltFormat === 'web') {
     const canonical = serializeWire(out, { sorted: true });
-    out.checksum256 = await sha256HexAsync(canonical + cfg.salt);
+    out.checksum256 = await sha256Hex(canonical + cfg.salt);
     return { payload: out, wire: `${canonical}&checksum256=${out.checksum256}` };
   }
-  out.checksum256 = await sha256HexAsync(JSON.stringify(out) + cfg.salt);
+  out.checksum256 = await sha256Hex(JSON.stringify(out) + cfg.salt);
   return { payload: out };
 }
 
