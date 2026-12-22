@@ -1,12 +1,11 @@
 /* eslint-disable require-jsdoc */
 import { Guides, guidePageOf, guidePageUrl, sameGuidePage, pageMatchesScreen } from "../../modules/Guides.js";
 
-// Copied unchanged from the server's contract (countly-server, plugins/in-app-guides/contract/page-rules.json,
-// sdk-answers.json and bridge-messages.json, branch feat/in-app-guides-sdk-feedback at f3fe3230cd). The server runs the same files in its own tests, so the two sides agree. Copy them again when the
-// server changes them.
+// The contract the SDK, the server and the guide's embed agree on: what page an address is, what the server answers, and
+// what the embed sends. The values are copied unchanged from the server, which runs them in its own tests; only its
+// explaining texts are left out. Copy them again when the server changes them.
 var pageRules = require("../fixtures/guides_page_rules.json");
 var sdkAnswers = require("../fixtures/guides_sdk_answers.json");
-// countly-server, plugins/in-app-guides/contract/bridge-messages.json: what the guide embed sends the SDK
 var bridgeMessages = require("../fixtures/guides_bridge_messages.json");
 
 const fixture = "./cypress/fixtures/in_app_guides.html";
@@ -1500,7 +1499,7 @@ describe("In-App Guides: moving through the Steps", () => {
     describe("the guide events", () => {
         const ENGAGED_KEY = "GUIDES_APP_KEY/cly_guide_engaged";
 
-        // what the embed sends, in its order (ui/src/embed/guide-player.ts and the bridge contract)
+        // what the embed sends, in its order (the bridge contract)
         function send(win, key, segmentation) {
             fromEmbed(win, { event: [{ key: key, count: 1, segmentation: Object.assign({ guide_id: GUIDE_ID }, segmentation) }] });
         }
@@ -1743,6 +1742,306 @@ describe("In-App Guides: moving through the Steps", () => {
             cy.window().then((win) => win.Countly.opt_out());
             goTo("/help");
             expectEvents([["started", {}]]);
+        });
+    });
+});
+
+// Every case of the contract, with what the SDK must do for it. What is expected is written here, not read from the case,
+// so a changed case fails; a new case fails until it is added here.
+describe("In-App Guides: every case of the contract", () => {
+    const RETRIES_KEY = "GUIDES_APP_KEY/cly_guide_retries";
+
+    // the guide of the list samples, always with the embed of the sample that has one
+    function shownGuide(extra) {
+        return Object.assign({ embed: guideWithEmbed().embed }, JSON.parse(JSON.stringify(answers["list-new"].body.guides[0])), extra || {});
+    }
+
+    // a run in progress at a Step, with "End the tour" when the visitor leaves
+    function runAt(step) {
+        return shownGuide({ status: "in-progress", step: step });
+    }
+
+    // opens the page and goes to the page of the Step; the list has the guides once, as they are over after the test
+    function openAt(page, guides, calls, config) {
+        var asked = 0;
+        open({ settings: switchOn, guides: () => ({ guides: asked++ ? [] : guides }), calls: calls, config: config });
+        waitForList();
+        cy.window().then((win) => win.history.pushState({}, "", page));
+    }
+
+    function shows() {
+        return cy.window().should((win) => expect(frame(win), "the guide is shown").to.not.equal(null));
+    }
+
+    // the answer of a case, as the test page's server gives it
+    function answerOf(sample) {
+        return { httpStatus: sample.status, body: sample.body };
+    }
+
+    // the request has every field of the case's request with its value; the values each site has of its own only have to be there
+    function expectRequest(sent, sample, wrong) {
+        expect(sent.url).to.equal(SERVER + sample.request.path);
+        Object.keys(sample.request.body).forEach((field) => {
+            if (field === wrong) {
+                return;
+            }
+            if (["app_key", "device_id", "sdk_version", "resolution", "la"].indexOf(field) !== -1) {
+                expect(sent.params[field], field).to.be.a("string").and.not.equal("");
+            }
+            else {
+                expect(sent.params[field], field).to.equal(sample.request.body[field]);
+            }
+        });
+    }
+
+    function expectNothingKept(win) {
+        expect(win.localStorage.getItem(RETRIES_KEY), "no call is kept to be sent again").to.equal(null);
+    }
+
+    function logged(win, text) {
+        return win.guidesRun.logs.some((m) => m.indexOf(text) !== -1);
+    }
+
+    // the visitor leaves the page of the Step on the screen: the guide ends and the SDK records it
+    function expectLeftPage(step) {
+        cy.window().then((win) => win.history.pushState({}, "", "/help"));
+        cy.window().should((win) => {
+            expect(frame(win)).to.equal(null);
+            expect(calls(win, "close")).to.have.length(1);
+            expectRequest(calls(win, "close")[0], answers["close-left-page"]);
+            var last = guideEvents(win).pop();
+            expect(last.key).to.equal("[CLY]_guide_closed");
+            expect(last.segmentation).to.deep.equal({ guide_id: GUIDE_ID, step: step, reason: "left page" });
+        });
+    }
+
+    // on: the Guides switch in the app's settings; asks: whether the request asks for the guides; guides: how many come
+    function settingsCase(sample, must) {
+        var body = JSON.parse(JSON.stringify(sample.body));
+        expect((body.guides || []).length, "guides in the answer").to.equal(must.guides);
+        // "SETTINGS" stands for the app's settings
+        body.c = { eg: must.on };
+        open({ settings: body, guides: { guides: [] }, config: must.asks ? {} : { require_consent: true } });
+        cy.window().should((win) => expect(logged(win, "server_config, Config fetched successfully")).to.equal(true));
+        cy.wait(200);
+        cy.window().then((win) => {
+            var sent = win.guidesRun.requests.filter((r) => r.params && r.params.method === "sc");
+            expect(sent).to.have.length(1);
+            expectRequest(sent[0], sample);
+            expect(Object.prototype.hasOwnProperty.call(sent[0].params, "gd")).to.equal(must.asks);
+            expect(logged(win, "guides, The guide list has [" + must.guides + "] guides")).to.equal(must.guides > 0);
+            expect(guideRequests(win), "no list request of its own").to.have.length(0);
+        });
+    }
+
+    // page: where the guide is due; claims: how often it is claimed; step: the number of the Step that shows
+    function listCase(sample, must) {
+        var guides = JSON.parse(JSON.stringify(sample.body.guides)).map((g) => Object.assign({ embed: guideWithEmbed().embed }, g));
+        openAt(must.page, guides, contractCalls());
+        cy.window().then((win) => expectRequest(guideRequests(win)[0], sample));
+        if (!must.step) {
+            cy.wait(200);
+            cy.window().then((win) => {
+                expect(logged(win, "guides, The guide list has [0] guides")).to.equal(true);
+                expect(dueLogs(win)).to.deep.equal([]);
+            });
+            return;
+        }
+        shows().then((win) => expect(calls(win, "claim")).to.have.length(must.claims));
+        expectLeftPage(must.step);
+    }
+
+    function claimCase(sample, must) {
+        openAt("/pricing", [shownGuide()], contractCalls({ claim: answerOf(sample) }));
+        cy.window().should((win) => {
+            expect(calls(win, "claim")).to.have.length(1);
+            expect(logged(win, "was not claimed, not showing it")).to.equal(!must.shows);
+            expect(frame(win) !== null).to.equal(must.shows);
+        });
+        cy.window().then((win) => {
+            expectRequest(calls(win, "claim")[0], sample, must.wrong);
+            expectNothingKept(win);
+        });
+    }
+
+    // now: where the SDK takes the run to be; goes: the page it goes to when the embed asks to move on
+    function progressCase(sample, must) {
+        var went = [];
+        var step = { s2: answers["list-in-progress"].body.guides[0].step, s3: answers["progress-next-step-no-page"].body.step }[sample.request.body.step] || answers["list-new"].body.guides[0].step;
+        openAt(step.page || "/pricing", [runAt(step)], contractCalls({ progress: answerOf(sample) }), { guides: { navigate: (page) => {
+            went.push(page);
+        } } });
+        shows().then((win) => {
+            fromEmbed(win, { guide: "progress", guide_id: GUIDE_ID, step: step.id });
+            // the server's answer decides where to go, not the embed
+            fromEmbed(win, { guide: "move", guide_id: GUIDE_ID, page: "/embed" });
+            fromEmbed(win, { close: 1 });
+        });
+        cy.wait(300);
+        cy.window().then((win) => {
+            expect(calls(win, "progress")).to.have.length(1);
+            expectRequest(calls(win, "progress")[0], sample, must.wrong);
+            expect(logged(win, "guides, The guide [" + GUIDE_ID + "] is now [")).to.equal(must.now !== null);
+            if (must.now !== null) {
+                expect(logged(win, "guides, The guide [" + GUIDE_ID + "] is now " + must.now)).to.equal(true);
+            }
+            expect(went).to.deep.equal(must.goes);
+            expectNothingKept(win);
+        });
+    }
+
+    function closeCase(sample, must) {
+        openAt("/pricing", [runAt(answers["list-new"].body.guides[0].step)], contractCalls({ close: answerOf(sample) }));
+        shows().then((win) => {
+            if (must.leaves) {
+                win.history.pushState({}, "", "/help");
+                return;
+            }
+            fromEmbed(win, { guide: "close", guide_id: GUIDE_ID, reason: "closed" });
+            fromEmbed(win, { close: 1 });
+        });
+        cy.window().should((win) => {
+            expect(frame(win)).to.equal(null);
+            expect(calls(win, "close")).to.have.length(1);
+            expectRequest(calls(win, "close")[0], sample, must.wrong);
+            expectNothingKept(win);
+        });
+    }
+
+    // an action the server does not know: the SDK never asks for it
+    function unknownActionCase(sample) {
+        openAt("/pricing", [runAt(answers["list-new"].body.guides[0].step)], contractCalls());
+        shows().then((win) => fromEmbed(win, { guide: sample.request.path.split("/").pop(), guide_id: GUIDE_ID }));
+        cy.wait(200);
+        cy.window().then((win) => {
+            expect(logged(win, "guides, Ignoring an unknown guide message")).to.equal(true);
+            expect(win.guidesRun.requests.filter((r) => r.url === SERVER + sample.request.path)).to.have.length(0);
+        });
+    }
+
+    // wrong: the field that is wrong or missing in the case's request, which the SDK never sends that way
+    const answerCases = {
+        "list-switch-off": [listCase, { page: "/pricing", step: null }],
+        "settings-switch-off": [settingsCase, { on: false, asks: true, guides: 0 }],
+        "claim-switch-off": [claimCase, { shows: false }],
+        "progress-switch-off": [progressCase, { now: "[none]", goes: [] }],
+        "close-switch-off": [closeCase, {}],
+        "settings-guides": [settingsCase, { on: true, asks: true, guides: 1 }],
+        "settings-no-flag": [settingsCase, { on: true, asks: false, guides: 0 }],
+        "list-new": [listCase, { page: "/pricing", claims: 1, step: 1 }],
+        "list-new-embed": [listCase, { page: "/pricing", claims: 1, step: 1 }],
+        "claim-claimed": [claimCase, { shows: true }],
+        "claim-not-claimed": [claimCase, { shows: false }],
+        "progress-next-step": [progressCase, { now: "[in-progress] at Step [1]", goes: ["/checkout"] }],
+        "progress-repeated": [progressCase, { now: "[in-progress] at Step [1]", goes: ["/checkout"] }],
+        "list-in-progress": [listCase, { page: "/checkout", claims: 0, step: 2 }],
+        "progress-next-step-no-page": [progressCase, { now: "[in-progress] at Step [2]", goes: [] }],
+        "progress-completed": [progressCase, { now: "[completed]", goes: [] }],
+        "progress-completed-repeated": [progressCase, { now: "[completed]", goes: [] }],
+        "close-closed": [closeCase, {}],
+        "close-repeated": [closeCase, {}],
+        "close-left-page": [closeCase, { leaves: true }],
+        "progress-run-ended": [progressCase, { now: "[closed]", goes: [] }],
+        "error-unknown-action": [unknownActionCase, {}],
+        "error-guide-id": [claimCase, { shows: false, wrong: "guide_id" }],
+        "error-step": [progressCase, { now: null, goes: [], wrong: "step" }],
+        "error-reason": [closeCase, { wrong: "reason" }],
+        "error-progress-not-found": [progressCase, { now: null, goes: [], wrong: "guide_id" }],
+        "error-close-not-found": [closeCase, { wrong: "guide_id" }],
+    };
+
+    // events: what is recorded, in order; calls: the guide calls; links: the links opened; goes: the page the SDK goes to;
+    // step: the number of the Step that stays on the screen, null when the guide left it
+    const messageCases = {
+        "new-run-shows": { events: ["guide_started", "content_shown"], calls: ["claim"], links: [], goes: [], step: 1 },
+        "next-same-page": { events: ["content_shown", "guide_engaged", "content_shown"], calls: ["progress:s1"], links: [], goes: [], step: 2 },
+        "next-other-page": { events: ["content_shown", "guide_engaged"], calls: ["progress:s2"], links: [], goes: ["/next"], step: null },
+        "finish": { events: ["content_shown", "guide_engaged", "guide_completed"], calls: ["progress:s3"], links: [], goes: [], step: null },
+        "press-link": { events: ["content_shown", "content_interacted", "guide_engaged", "content_interacted"], calls: [], links: ["https://example.com/help", "https://example.com/help"], goes: [], step: 1 },
+        "close": { events: ["content_shown", "guide_engaged", "content_shown", "content_interacted", "guide_closed"], calls: ["progress:s1", "close:closed"], links: [], goes: [], step: null },
+    };
+
+    it("has no part this file does not test", () => {
+        expect(Object.keys(pageRules)).to.deep.equal(["pageOf", "samePage"]);
+        expect(Object.keys(sdkAnswers)).to.deep.equal(["ids", "answers"]);
+        expect(Object.keys(bridgeMessages)).to.deep.equal(["ids", "cases"]);
+        expect(Object.keys(answerCases).sort()).to.deep.equal(Object.keys(answers).sort());
+        expect(Object.keys(messageCases).sort()).to.deep.equal(Object.keys(bridgeMessages.cases).sort());
+        expect(bridgeMessages.ids.guide).to.equal(GUIDE_ID);
+    });
+
+    Object.keys(answers).forEach((name) => {
+        it("server answer " + name, () => {
+            expect(answerCases, "what the SDK must do for this case").to.have.property(name);
+            answerCases[name][0](answers[name], answerCases[name][1]);
+        });
+    });
+
+    Object.keys(bridgeMessages.cases).forEach((name) => {
+        it("embed messages " + name, () => {
+            expect(messageCases, "what the SDK must do for this case").to.have.property(name);
+            var must = messageCases[name];
+            var embed = bridgeMessages.cases[name].embed;
+            var sent = bridgeMessages.cases[name].sent;
+            var first = Object.assign({}, answers["list-new"].body.guides[0].step, { index: embed.steps[0].index, id: embed.steps[0].id });
+            var went = [];
+            var links = [];
+            openAt("/pricing", [embed.isNew ? shownGuide() : runAt(first)], contractCalls({ progress: (req) => {
+                var done = Number(req.params.step.slice(1));
+                return done >= embed.total ? { status: "completed" } : { status: "in-progress", step: Object.assign({}, first, { index: done, id: "s" + (done + 1), page: must.goes[0] || first.page }) };
+            } }), { guides: { navigate: (page) => {
+                went.push(page);
+            } } });
+            shows().then((win) => {
+                win.open = (link) => links.push(link);
+                sent.forEach((message) => {
+                    expect(frame(win), "the embed is there for every message it sends").to.not.equal(null);
+                    fromEmbed(win, JSON.parse(JSON.stringify(message)));
+                });
+                expect(frame(win) !== null).to.equal(must.step !== null);
+                // the events arrive as the embed sent them
+                var events = guideEvents(win);
+                expect(events.map((e) => e.key.replace("[CLY]_", ""))).to.deep.equal(must.events);
+                expect(events.map((e) => ({ key: e.key, count: e.count, segmentation: e.segmentation, dur: e.dur || 0 })))
+                    .to.deep.equal([].concat.apply([], sent.filter((m) => m.event).map((m) => m.event)).map((e) => ({ key: e.key, count: e.count, segmentation: e.segmentation, dur: e.dur || 0 })));
+                expect(links).to.deep.equal(must.links);
+            });
+            cy.window().should((win) => {
+                expect(went).to.deep.equal(must.goes);
+                var made = win.guidesRun.requests.filter((r) => r.url.indexOf("/o/sdk/guides/") !== -1);
+                expect(made.map((r) => r.url.split("/").pop() + (r.params.step || r.params.reason ? ":" + (r.params.step || r.params.reason) : ""))).to.deep.equal(must.calls);
+            });
+            if (must.step !== null) {
+                // the Step number the SDK records itself is the one of the embed's events
+                expectLeftPage(must.step);
+            }
+        });
+    });
+
+    it("sends the requests with the method of the contract, their fields in the form body", () => {
+        var sent = {};
+        cy.intercept(SERVER + "/**", (req) => {
+            var path = new URL(req.url).pathname;
+            sent[path] = { method: req.method, search: new URL(req.url).search, type: req.headers["content-type"], fields: new URLSearchParams(req.body) };
+            var body = { "/o/sdk": { c: { eg: true } }, "/o/sdk/guides": { guides: [shownGuide()] }, "/o/sdk/guides/claim": answers["claim-claimed"].body, "/o/sdk/guides/close": answers["close-closed"].body, "/o/sdk/guides/progress": answers["progress-next-step"].body }[path];
+            req.reply({ statusCode: 200, headers: { "access-control-allow-origin": "*" }, body: body || "" });
+        });
+        open({ config: { fake_request_handler: null } });
+        cy.window().should((win) => expect(logged(win, "guides, The guide list has [1] guides")).to.equal(true));
+        cy.window().then((win) => win.history.pushState({}, "", "/pricing"));
+        shows().then((win) => {
+            fromEmbed(win, { guide: "progress", guide_id: GUIDE_ID, step: "s1" });
+            fromEmbed(win, { guide: "close", guide_id: GUIDE_ID, reason: "closed" });
+        });
+        cy.window().should(() => {
+            ["list-new", "claim-claimed", "progress-next-step", "close-closed"].forEach((name) => {
+                var request = answers[name].request;
+                expect(sent, name).to.have.property(request.path);
+                expect(sent[request.path].method, name).to.equal(request.method);
+                expect(sent[request.path].search, name).to.equal("");
+                expect(sent[request.path].type, name).to.contain("application/x-www-form-urlencoded");
+                Object.keys(request.body).forEach((field) => expect(sent[request.path].fields.has(field), name + " " + field).to.equal(true));
+            });
         });
     });
 });
