@@ -1,0 +1,126 @@
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import Countly from '../../../src/legacy/index.js';
+import { createTestClient } from '../../../src/testing/index.js';
+import { events } from '../../../src/plugins/events/index.js';
+import { remoteConfig } from '../../../src/plugins/remote-config/index.js';
+import { scrolls } from '../../../src/plugins/browser/scrolls/index.js';
+import { isResponseValidStrict } from '../../../src/core/request-builder.js';
+
+const APP = 'CLASSIC_DIFFERENCES_KEY';
+let sent;
+const start = (extra) => Countly.init({
+  app_key: APP, url: 'https://try.count.ly', device_id: 'user', enable_orientation_tracking: false,
+  fake_request_handler: (request) => {
+    sent.push(request);
+    return { status: 200, responseText: request.params.method === 'rc' ? '{"color":"red"}' : '{"result":"Success"}' };
+  },
+  ...extra,
+});
+const queues = () => Countly._internals.getLocalQueues();
+
+beforeEach(() => { sent = []; localStorage.clear(); sessionStorage.clear(); });
+afterEach(() => {
+  Object.values(Countly.i ?? {}).forEach((instance) => instance.halt());
+  Countly.halt();
+  localStorage.clear();
+  sessionStorage.clear();
+});
+
+describe('the remote_config callback of init', () => {
+  it('hears the automatic downloads, and not the ones the page asks for', async () => {
+    const onDownload = vi.fn();
+    const instance = start({ remote_config: onDownload });
+    await vi.waitFor(() => expect(onDownload).toHaveBeenCalledTimes(1));
+    expect(onDownload.mock.calls[0][1]).toEqual({ color: 'red' });
+    const own = vi.fn();
+    Countly.fetch_remote_config(own);
+    await vi.waitFor(() => expect(own).toHaveBeenCalledTimes(1));
+    expect(onDownload).toHaveBeenCalledTimes(1);
+    Countly.change_id('next', false);
+    await vi.waitFor(() => expect(onDownload).toHaveBeenCalledTimes(2));
+    expect(instance.get_remote_config('color')).toBe('red');
+  });
+});
+
+describe('Countly.halt', () => {
+  it('stops only the default instance and keeps the device ID and what waits to be sent for the next init', async () => {
+    const first = start({ device_id: undefined, test_mode: true });
+    const second = start({ app_key: 'SECOND', test_mode: true });
+    await first.ready;
+    const id = Countly.get_device_id();
+    Countly.add_event({ key: 'waiting' });
+    Countly.halt();
+    second.add_event({ key: 'still_runs' });
+    expect(second.client.snapshotQueues().eq.map((e) => e.key)).toContain('still_runs');
+    second.halt();
+    start({ device_id: undefined, test_mode: true });
+    expect(Countly.get_device_id()).toBe(id);
+    expect(queues().eventQ.map((e) => e.key)).toContain('waiting');
+  });
+});
+
+describe('an answer of the server', () => {
+  it('counts as received also with an empty result', () => {
+    expect(isResponseValidStrict(200, '{"result":""}')).toBe(true);
+    expect(isResponseValidStrict(200, '{"result":"Success"}')).toBe(true);
+    expect(isResponseValidStrict(200, '{}')).toBe(false);
+    expect(isResponseValidStrict(200, '[]')).toBe(false);
+    expect(isResponseValidStrict(400, '{"result":"x"}')).toBe(false);
+  });
+});
+
+describe('a feedback widget', () => {
+  it('is told that the SDK supports the compact layout, and that it runs on a site', async () => {
+    start({ test_mode: true });
+    Countly.present_feedback_widget({ _id: '614871419f030e44be07d82f', type: 'nps', name: 'n' });
+    const frame = document.querySelector('iframe[id^="countly-surveys"]');
+    const params = new URL(frame.src).searchParams;
+    expect(params.get('platform')).toBe('Web');
+    expect(JSON.parse(params.get('custom'))).toMatchObject({ cm: 1, tc: 1 });
+    Countly.reportFeedbackWidgetManually({ _id: 'w', type: 'nps', name: 'n' }, {}, { rating: 3 });
+    Countly.recordRatingWidgetWithID({ widget_id: 'r', rating: 3 });
+    const recorded = [...queues().requestQ.filter((r) => r.events).flatMap((r) => JSON.parse(r.events)), ...queues().eventQ];
+    expect(recorded.map((e) => e.segmentation.platform)).toEqual(['Web', 'Web']);
+    document.querySelectorAll('[id^="countly-surveys"], #csbg').forEach((element) => element.remove());
+  });
+});
+
+describe('remote config keys', () => {
+  it('go out as one list when both the keys to fetch and the keys to leave out are given', async () => {
+    const requests = [];
+    const client = createTestClient({ transport: { send: async (request) => { requests.push(request.payload); return { ok: true, status: 200, body: '{}' }; } } }).use(remoteConfig());
+    await client.ready;
+    requests.length = 0;
+    await client.remoteConfig.fetch({ keys: ['a', 'b'], omit_keys: ['b', 'c'] });
+    await client.remoteConfig.fetch({ keys: ['a'], omit_keys: ['a'] });
+    expect(requests.filter((p) => p.method === 'rc').map((p) => [p.keys, p.omit_keys])).toEqual([['["a"]', undefined]]);
+    await client.destroy();
+  });
+});
+
+describe('track_scrolls with an element', () => {
+  it('records the depth of the page when it is left', async () => {
+    const client = createTestClient({ testMode: true, testModeEq: true }).use(events()).use(scrolls({ autoAttach: false }));
+    await client.ready;
+    const element = document.createElement('div');
+    client.scrolls.track(element);
+    element.dispatchEvent(new Event('scroll'));
+    window.dispatchEvent(new Event('pagehide'));
+    const recorded = client.snapshotQueues();
+    expect([...recorded.rq.flatMap((r) => r.payload.events ?? []), ...recorded.eq].filter((e) => e.key === '[CLY]_action')).toHaveLength(1);
+    await client.destroy();
+  });
+});
+
+describe('crash_filter_callback', () => {
+  it('sends a crash without the values that JSON cannot hold', async () => {
+    const loop = {};
+    loop.self = loop;
+    const instance = start({ test_mode: true, crash_filter_callback: (crash) => ({ ...crash, _custom: { plan: 'gold', amount: 10n, loop } }) });
+    await instance.ready;
+    expect(() => Countly.log_error(new Error('broken'))).not.toThrow();
+    const [crash] = queues().requestQ.filter((request) => request.crash).map((request) => JSON.parse(request.crash));
+    expect(crash._custom).toEqual({ plan: 'gold' });
+    expect(crash._ob).toBe(8);
+  });
+});

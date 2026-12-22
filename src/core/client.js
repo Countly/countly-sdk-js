@@ -1135,23 +1135,29 @@ export function createClient(userConfig) {
   /**
    * Test-only reset (guide § Halt): stops every timer, sends nothing, drops
    * the unsent events and requests and deletes everything this instance
-   * stored. Other instances keep their storage.
+   * stored. Other instances keep their storage. With `webSdkRules` what is
+   * stored stays, the device ID included, so that the next init continues.
    */
   client.halt = () => {
-    logger.warn('halt, this call is meant for tests: the SDK stops and deletes the data it has not sent');
+    const keepsStored = cfg.webSdkRules === true;
+    logger.warn(`halt, this call is meant for tests: the SDK stops${keepsStored ? '' : ' and deletes the data it has not sent'}`);
     halted = true;
     bus.emit(BusEvent.HALT);
     requestQueue.halt();
     if (heartbeatTimer) { sdkClearTimeout(heartbeatTimer); heartbeatTimer = null; }
     stopUpdateTimer();
     behaviorSettings.stopAutoRefresh();
-    eventQueue.clear();
+    if (keepsStored) eventQueue.leaveStored();
+    else {
+      eventQueue.clear();
+      eventQueue.pausePersist();
+    }
     requestQueue.clearAll();
-    eventQueue.pausePersist();
     consentMgr.reset();
     eventMetadata.reset();
     healthCheck.reset();
     backoff.reset();
+    if (keepsStored) return;
     // deleted before halt returns where the storage allows it, so the deletion can't remove what an instance started right after stores
     if (deleteInstanceStorageNow()) return;
     Promise.resolve(requestQueue.flushPersist())

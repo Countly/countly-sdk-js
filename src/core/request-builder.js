@@ -259,7 +259,7 @@ export function isResponseValidStrict(status, body) {
   try {
     const parsed = JSON.parse(body);
     if (Object.prototype.toString.call(parsed) !== '[object Object]') return false;
-    return !!parsed.result;
+    return Object.prototype.hasOwnProperty.call(parsed, 'result');
   } catch { return false; }
 }
 

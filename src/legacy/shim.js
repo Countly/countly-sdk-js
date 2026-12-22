@@ -394,6 +394,16 @@ export function wireLegacyShim({ buildClient, userAgent, keepsCalls }) {
         hooks: hookFns,
       });
       instances.set(init.appKey, instance);
+      client.on?.(BusEvent.HALT, () => {
+        if (instances.get(init.appKey) !== instance) return;
+        instances.delete(init.appKey);
+        const box = logListenerBoxes.get(init.appKey);
+        if (box) box.fn = null;
+        logListenerBoxes.delete(init.appKey);
+        if (defaultInstance === instance) defaultInstance = null;
+        if (!instances.size) stopShimHeartbeat();
+        Countly.i = instancesByAppKey(instances);
+      });
       if (refreshesDefault) {
         defaultInstance = instance;
         client.on?.(BusEvent.DESTROY, stopShimHeartbeat);
@@ -449,21 +459,18 @@ export function wireLegacyShim({ buildClient, userAgent, keepsCalls }) {
       return instance;
     },
 
+    /** Stop the default instance. The instances of other app keys keep running and are stopped with their own halt. */
     halt(preventProcessing) {
       stopShimHeartbeat();
       if (preventProcessing) defaultInstance?.config?.storage?.destroy?.();
-      for (const inst of instances.values()) {
-        try { inst?.halt?.(); } catch { /* teardown must never throw */ }
-      }
-      for (const box of logListenerBoxes.values()) box.fn = null;
-      logListenerBoxes.clear();
+      try { defaultInstance?.halt?.(); } catch { /* teardown must never throw */ }
       Countly.q = [];
       Countly.noHeartBeat = false;
       Countly.i = {};
       preInit.kept = 0;
       preInit.ignored = 0;
-      instances.clear();
       defaultInstance = null;
+      if (instances.size) startShimHeartbeat();
     },
 
     giveConsent(f)          { onDefault('giveConsent', [f], (inst) => inst.giveConsent(f)); },

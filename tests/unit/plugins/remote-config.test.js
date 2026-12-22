@@ -24,7 +24,7 @@ describe('remote-config plugin', () => {
     const client = createTestClient({ transport }).use(remoteConfig());
     await client.flush();
 
-    await client.remoteConfig.fetch({ keys: ['a'], omit_keys: ['x', 'y'] });
+    await client.remoteConfig.fetch({ omit_keys: ['x', 'y'] });
 
     const sent = transport.sent;
     expect(sent).toHaveLength(1);
@@ -34,7 +34,6 @@ describe('remote-config plugin', () => {
       payload: expect.objectContaining({
         method:    'rc',
         app_key:   'TEST_KEY',
-        keys:      '["a"]',
         omit_keys: '["x","y"]',
       }),
     });

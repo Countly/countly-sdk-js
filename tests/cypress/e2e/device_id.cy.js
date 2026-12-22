@@ -250,7 +250,8 @@ describe("Device ID init tests for request state", ()=>{
                     cy.fetch_local_request_queue().then((r2) => {
                         cy.log("request queue: " + r2);
                         const req2 = r2;
-                        expect(r2[0].old_device_id).to.be.ok;
+                        // the event recorded before the merge goes out first, under the ID it was recorded for
+                        expect(r2.map((r) => (r.old_device_id ? "merge" : r.events ? "events" : "other"))).to.deep.equal(["events", "merge"]);
                         assert.notDeepEqual(req1, req2);
                     });
                 });

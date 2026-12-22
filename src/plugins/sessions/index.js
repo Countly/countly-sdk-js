@@ -562,7 +562,11 @@ export function sessions(opts = {}) {
         isActive() { return started; },
       };
 
-      ctx.bus.on(BusEvent.END_SESSION_FOR_ID_CHANGE, () => { endInternal(); });
+      ctx.bus.on(BusEvent.END_SESSION_FOR_ID_CHANGE, () => {
+        endInternal();
+        // also when this page has not continued it yet: the next user must not continue the session of the previous one
+        clearSessionCookie();
+      });
 
       let sessionOfPreviousApp = null;
       ctx.bus.on(BusEvent.END_SESSION_FOR_APP_KEY_CHANGE, () => {

@@ -22,7 +22,7 @@
  * @param {{ crashFilter?: (crash: object) => boolean }} [opts]
  */
 import { getGlobal } from '../../core/global.js';
-import { sanitizeSegmentation } from '../../core/sanitize.js';
+import { safeStringify, sanitizeSegmentation } from '../../core/sanitize.js';
 import { limitMap } from '../../core/limits.js';
 import { sdkAddListener, sdkRemoveListener } from '../../core/zone-free.js';
 
@@ -338,7 +338,7 @@ export function crashes(opts = {}) {
         };
         breadcrumbs.length = 0;
         const before = {};
-        for (const field of Object.keys(OB_BITS)) before[field] = JSON.stringify(state[field]);
+        for (const field of Object.keys(OB_BITS)) before[field] = safeStringify(state[field]);
         const data = crashDataOf(state);
         try {
           let drop = false;
@@ -354,7 +354,7 @@ export function crashes(opts = {}) {
         }
         let ob = 0;
         for (const [field, bit] of Object.entries(OB_BITS)) {
-          if (JSON.stringify(state[field]) !== before[field]) ob |= bit;
+          if (safeStringify(state[field]) !== before[field]) ob |= bit;
         }
         state.description = limitTitle(state.description, l);
         state.stackTrace = limitStack(state.stackTrace, l);

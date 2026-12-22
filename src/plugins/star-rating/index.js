@@ -242,6 +242,7 @@ export function starRating(opts = {}) {
             if (ratingInfo[k] !== undefined) segmentation[k] = limitValue(ratingInfo[k], requestCtx.serverLimits(), ctx.logger, 'recordRatingWidgetWithID', k);
           }
           if (ratingInfo.widget_id !== undefined) segmentation.widget_id = ratingInfo.widget_id;
+          if (!segmentation.platform) segmentation.platform = cfg.platform ?? 'Web';
           if (cfg.appVersion !== undefined && segmentation.app_version === undefined) {
             segmentation.app_version = cfg.appVersion;
           }

@@ -52,7 +52,7 @@ describe('feedback widget iframe URL parity', () => {
     expect(p.get('device_id')).not.toBeNull();          // sdk-generated id present
     expect(p.get('sdk_name')).toBe('javascript_native_web');
     expect(p.get('sdk_version')).toBe('__SDK_VERSION__'); // build-time placeholder in unit tests
-    expect(p.get('platform')).toBe('web');               // cfg.platform unset → 'web' default
+    expect(p.get('platform')).toBe('Web');               // cfg.platform unset → the name the widget pages use for a site
     expect(p.get('app_version')).toBe('3.1');            // LONG key on the iframe URL
     expect(p.get('widget_v')).toBe('web');
 
