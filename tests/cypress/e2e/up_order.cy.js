@@ -7,6 +7,7 @@ Countly.q = Countly.q || [];
 
 function initMain() {
     Countly.init({
+        manual_session_control: true,
         app_key: "TEST_APP_KEY",
         url: "https://your.domain.count.ly",
         test_mode_eq: true,
@@ -93,19 +94,22 @@ describe("User properties order test", () => {
             Countly.add_event(eventObj);
             Countly.userData.set("name", "John Doe");
             Countly.user_details(userDetailObj);
-            cy.fetch_local_event_queue().then((eq) => {
-                expect(eq.length).to.equal(0);
-            });
-            cy.wait(500).then(() => {
+            cy.wait(1000).then(() => {
+                cy.fetch_local_event_queue().then((eq) => {
+                    expect(eq.length).to.equal(0);
+                });
                 cy.fetch_local_request_queue(hp.appKey).then((rq) => {
                     expect(rq.length).to.equal(6);
                     cy.log(rq);
                     cy.check_user_details(rq[0], custUP);
                     cy.check_session(rq[1]);
-                    cy.check_user_details(rq[2], custUP);
-                    cy.check_event(JSON.parse(rq[3].events)[1], eventObj, undefined, false);
-                    cy.check_user_details(rq[4], custUP);
+                    // each save first sends the events recorded before it: the orientation event of the session start
+                    expect(JSON.parse(rq[2].events)[0].key).to.equal("[CLY]_orientation");
+                    cy.check_user_details(rq[3], custUP);
+                    cy.check_event(JSON.parse(rq[4].events)[0], eventObj, undefined, false);
+                    // the pending custom change and the user details go out together, after the events before them
                     cy.check_user_details(rq[5], userDetailObj);
+                    expect(JSON.parse(rq[5].user_details).custom.name).to.equal("John Doe");
                 });
             });
         });
@@ -119,19 +123,22 @@ describe("User properties order test", () => {
             Countly.q.push(['add_event', eventObj]);
             Countly.q.push(['userData.set', "name", "John Doe"]);
             Countly.q.push(['user_details', userDetailObj]);
-            cy.fetch_local_event_queue().then((eq) => {
-                expect(eq.length).to.equal(0);
-            });
-            cy.wait(500).then(() => {
+            cy.wait(1000).then(() => {
+                cy.fetch_local_event_queue().then((eq) => {
+                    expect(eq.length).to.equal(0);
+                });
                 cy.fetch_local_request_queue(hp.appKey).then((rq) => {
                     expect(rq.length).to.equal(6);
                     cy.log(rq);
                     cy.check_user_details(rq[0], custUP);
                     cy.check_session(rq[1]);
-                    cy.check_user_details(rq[2], custUP);
-                    cy.check_event(JSON.parse(rq[3].events)[1], eventObj, undefined, false);
-                    cy.check_user_details(rq[4], custUP);
+                    // each save first sends the events recorded before it: the orientation event of the session start
+                    expect(JSON.parse(rq[2].events)[0].key).to.equal("[CLY]_orientation");
+                    cy.check_user_details(rq[3], custUP);
+                    cy.check_event(JSON.parse(rq[4].events)[0], eventObj, undefined, false);
+                    // the pending custom change and the user details go out together, after the events before them
                     cy.check_user_details(rq[5], userDetailObj);
+                    expect(JSON.parse(rq[5].user_details).custom.name).to.equal("John Doe");
                 });
             });
         });

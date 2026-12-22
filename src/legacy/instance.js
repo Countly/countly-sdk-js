@@ -357,11 +357,11 @@ export function createLegacyInstance(client, deps = {}) {
         facade.user_details(data);
       });
     },
+    /** The details wait with the other pending changes for the next save: userData.save, an event, the heartbeat or the end of the page. */
     user_details(d) {
-      sendEventsForced();
+      drainQueue();
       if (d && typeof d === 'object') d.custom = d.custom === undefined ? {} : jsonValues(d.custom);
       client.users?.set(d);
-      client.users?.save();
     },
     uploadUserProfilePicture(imageFile, uploadOpts) {
       return client.users?.uploadUserProfilePicture?.(imageFile, uploadOpts);

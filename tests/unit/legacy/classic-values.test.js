@@ -120,3 +120,22 @@ describe('starting a timed event that already runs', () => {
     expect(logs.filter((line) => line.startsWith('warning') && line.includes('timed'))).toHaveLength(1);
   });
 });
+
+describe('user_details', () => {
+  it('waits for the next save, together with the other changes', () => {
+    start();
+    Countly.user_details({ name: 'a' });
+    Countly.userData.set('plan', 'gold');
+    expect(queues().requestQ.filter((r) => r.user_details)).toEqual([]);
+    Countly.userData.save();
+    const saved = queues().requestQ.filter((r) => r.user_details).map((r) => JSON.parse(r.user_details));
+    expect(saved).toEqual([{ name: 'a', custom: { plan: 'gold' } }]);
+  });
+
+  it('and the other changes are saved on the heartbeat without a save', async () => {
+    start();
+    Countly.user_details({ name: 'a' });
+    Countly.userData.set('plan', 'gold');
+    await vi.waitFor(() => expect(queues().requestQ.filter((r) => r.user_details)).toHaveLength(1), { timeout: 1500 });
+  });
+});

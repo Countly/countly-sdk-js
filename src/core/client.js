@@ -671,6 +671,8 @@ export function createClient(userConfig) {
     if (heartbeatTimer) return;
     const tick = () => {
       if (destroyed) return;
+      // the web SDK saves the profile changes on its heartbeat, the modular API on the update timer
+      if (cfg.webSdkRules === true) flushPendingUserData();
       if (cfg.disableHeartbeatEventFold !== true && cfg.testModeEq !== true && !eventFoldSuspended) {
         try { eventQueue.flush(behaviorSettings.get('eqs')); }
         catch (e) { logger.error('heartbeat event-fold error', e); }

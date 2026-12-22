@@ -50,6 +50,7 @@ describe('legacy collect_from_forms and collect_from_facebook', () => {
     await inst.ready;
     Countly.collect_from_facebook({ city: 'location.name', tz: 'timezone', hometown: 'hometown.name' });
     expect(asked).toEqual(['/me']);
+    Countly.userData.save();
     const [profile] = details();
     expect(profile).toMatchObject({ name: 'Ada Lovelace', email: 'ada@example.com', gender: 'F', organization: 'Analytical Engines' });
     expect(String(profile.byear)).toBe('1815');

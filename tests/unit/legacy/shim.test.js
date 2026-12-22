@@ -481,6 +481,7 @@ describe('legacy shim', () => {
 
       Countly.userData.set('age', 30);
       Countly.user_details({ name: 'Alice', custom: { role: 'admin' } });
+      Countly.userData.save();
 
       const snap = client.snapshotQueues();
       const udEnvs = snap.rq.filter(e => e.payload.user_details !== undefined);
@@ -1279,6 +1280,8 @@ describe('cross-tab storage change (storage_change spec,)', () => {
     fire('K1/cly_id', 'tab-id');
     c1.user_details({ name: 'N1' });
     c2.user_details({ name: 'N2' });
+    c1.userData.save();
+    c2.userData.save();
     const rq1 = c1.snapshotQueues().rq;
     const rq2 = c2.snapshotQueues().rq;
     expect(rq1.length).toBe(1);

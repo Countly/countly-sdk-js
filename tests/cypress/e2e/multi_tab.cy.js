@@ -600,6 +600,28 @@ describe("Leaving a tab", () => {
         });
     });
 
+    it("enters offline mode with another tab, sends nothing under the placeholder, and leaves it with the ID that ends it", () => {
+        var sent = [];
+        hp.haltAndClearStorage(() => {
+            initRecording(sent);
+            cy.wait(500).then(() => {
+                triggerStorageChange(hp.appKey + "/cly_handover", JSON.stringify({ at: Date.now(), id: "[CLY]_temp_id", t: 2 }));
+                expect(Countly.get_device_id_type(), "the type in this tab").to.equal(Countly.DeviceIdType.TEMPORARY_ID);
+                Countly.add_event({ key: "while_other_tab_offline", count: 1 });
+            });
+            cy.wait(3000).then(() => {
+                expect(sent.filter((p) => p.device_id === "[CLY]_temp_id"), "sent under the placeholder").to.deep.equal([]);
+                triggerStorageChange(hp.appKey + "/cly_handover", JSON.stringify({ at: Date.now(), id: "signed in", t: 0 }));
+                expect(Countly.get_device_id(), "the device ID in this tab").to.equal("signed in");
+                expect(Countly.get_device_id_type(), "its type in this tab").to.equal(Countly.DeviceIdType.DEVELOPER_SUPPLIED);
+                Countly.add_event({ key: "after_offline_mode", count: 1 });
+            });
+            cy.wait(3500).then(() => {
+                expect(sent.filter((p) => requestsWithEvent([p], "after_offline_mode")).map((p) => p.device_id), "sent after offline mode").to.deep.equal(["signed in"]);
+            });
+        });
+    });
+
     it("sends nothing for a visitor who opted out", () => {
         var sent = [];
         hp.haltAndClearStorage(() => {
@@ -715,6 +737,7 @@ describe("Requests that change how the server treats what follows", () => {
                 sent.length = 0;
                 Countly.add_event({ key: "before_the_change", count: 1 });
                 Countly.user_details({ custom: { plan: "pro" } });
+                Countly.userData.save();
             });
             cy.wait(1000).then(() => {
                 expect(sent).to.deep.equal(["events", "profile"]);
@@ -762,7 +785,9 @@ describe("Requests that change how the server treats what follows", () => {
             cy.wait(1500).then(() => {
                 sent.length = 0;
                 Countly.user_details({ custom: { step: "one" } });
+                Countly.userData.save();
                 Countly.user_details({ custom: { step: "two" } });
+                Countly.userData.save();
             });
             cy.wait(2500).then(() => {
                 expect(sent).to.deep.equal(["profile", "profile"]);
@@ -947,6 +972,7 @@ describe("Device ID and profile changes with several tabs", () => {
                 sent.length = 0;
                 Countly.add_event({ key: "after_the_change", count: 1 });
                 Countly.user_details({ custom: { plan: "pro" } });
+                Countly.userData.save();
             });
             cy.wait(1000).then(() => {
                 expect(sent, "while the changing tab sends what was left before its change").to.deep.equal([]);
@@ -1015,6 +1041,7 @@ describe("Device ID and profile changes with several tabs", () => {
                 expect(Countly.get_device_id()).to.equal("this tab user");
                 sent.length = 0;
                 Countly.user_details({ custom: { plan: "pro" } });
+                Countly.userData.save();
             });
             cy.wait(1200).then(() => {
                 expect(sent, "no pause for a profile change").to.include("profile for this tab user");
@@ -1029,6 +1056,7 @@ describe("Device ID and profile changes with several tabs", () => {
             cy.wait(1500).then(() => {
                 sent.length = 0;
                 Countly.user_details({ custom: { plan: "pro" } });
+                Countly.userData.save();
                 expect(shared("cly_handover"), "the other tabs are told").to.have.property("at");
                 triggerStorageChange(hp.appKey + "/cly_queue", JSON.stringify([{ app_key: hp.appKey, device_id: "this tab user", t: 0, timestamp: Date.now(), events: JSON.stringify([{ key: "other_tab_before", count: 1 }]) }]));
             });
