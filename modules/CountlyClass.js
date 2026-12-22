@@ -7070,13 +7070,11 @@ class CountlyClass {
             segmentation: {}
         };
         event.segmentation = createNewObjectFromProperties(ratingWidget, props);
-        if (!event.segmentation.platform) {
-            event.segmentation.platform = widgetPlatform;
-        }
         if (!event.segmentation.app_version) {
             event.segmentation.app_version = this.metrics._app_version || this.app_version;
         }
         event.segmentation.rating = rating;
+        event.segmentation.platform = event.segmentation.platform || widgetPlatform;
         event.segmentation = this.#withGlobalContentSegmentation(event.segmentation);
         this.#log(logLevelEnums.INFO, "recordRatingWidgetWithID, Reporting Rating Widget: ", event);
         this.#add_cly_events(event);
