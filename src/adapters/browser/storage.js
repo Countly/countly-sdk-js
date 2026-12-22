@@ -249,5 +249,9 @@ export function browserStorage(backend = resolveStorageBackend()) {
       const all = backend.keys();
       return prefix ? all.filter((k) => k.indexOf(prefix) === 0) : all;
     },
+    ...(typeof backend.getList === 'function' ? {
+      getListSync: (key) => backend.getList(key),
+      setListSync: (key, list) => { backend.setList(key, list); },
+    } : {}),
   };
 }

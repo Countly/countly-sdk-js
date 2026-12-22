@@ -122,12 +122,14 @@ describe('legacy storage in the countly-sdk-js layout', () => {
     expect(Object.keys(localStorage)).toEqual([]);
   });
 
-  it('gives a storage object of the app the values as they are', () => {
+  it('gives a storage object of the app the values as text, as every other storage', () => {
     const store = {};
     const custom = { getItem: (k) => (k in store ? store[k] : null), setItem: (k, v) => { store[k] = v; }, removeItem: (k) => { delete store[k]; } };
     const { kv, tabKv } = createJsStorageLayout({ appKey: APP, mode: custom });
     kv.setItem(core('eventQueue'), JSON.stringify([{ key: 'obj' }]));
-    expect(store[`${APP}/cly_event`]).toEqual([{ key: 'obj' }]);
+    expect(store[`${APP}/cly_event`]).toBe('[{"key":"obj"}]');
+    store[`${APP}/cly_event`] = [{ key: 'from_26_8_1' }];
+    expect(JSON.parse(kv.getItem(core('eventQueue')))).toEqual([{ key: 'from_26_8_1' }]);
     expect(tabKv).toBeNull();
   });
 

@@ -28,7 +28,7 @@ describe('legacy entry — custom serialize/deserialize reach the SDK storage', 
     disable_sdk_behavior_settings_updates: true, serialize, deserialize, ...extra,
   });
 
-  it('persists the event buffer and the device id through the codec, under the countly-sdk-js keys', async () => {
+  it('persists the event buffer through the codec and the device id as it is, under the countly-sdk-js keys', async () => {
     const inst = init();
     await inst.ready;
     Countly.add_event({ key: 'encoded' });
@@ -37,8 +37,7 @@ describe('legacy entry — custom serialize/deserialize reach the SDK storage', 
     expect(rawEvents.startsWith('enc:')).toBe(true);
     expect(deserialize(rawEvents)).toEqual(expect.arrayContaining([expect.objectContaining({ key: 'encoded' })]));
     const rawId = localStorage.getItem(`${APP}/cly_id`);
-    expect(rawId.startsWith('enc:')).toBe(true);
-    expect(deserialize(rawId)).toBe(Countly.get_device_id());
+    expect(rawId).toBe(Countly.get_device_id());
   });
 
   it('a later init with the same codec reads the encoded identity and buffer back synchronously', async () => {
@@ -72,5 +71,22 @@ describe('legacy entry — custom serialize/deserialize reach the SDK storage', 
     Countly.add_event({ key: 'plain' });
     await sleep(250);
     expect(JSON.parse(sessionStorage.getItem(`${APP}/cly_event`))[0].key).toBe('plain');
+  });
+
+  it('uses the storage object of the page for the values of the page too, through the codec', async () => {
+    const stored = {};
+    const storage = {
+      getItem: (key) => (key in stored ? stored[key] : null),
+      setItem: (key, value) => { stored[key] = value; },
+      removeItem: (key) => { delete stored[key]; },
+    };
+    const inst = init({ storage });
+    await inst.ready;
+    Countly._internals.setValueInStorage('cly_test', { a: 1 });
+    expect(stored[`${APP}/cly_test`]).toBe(serialize({ a: 1 }));
+    expect(Countly._internals.getValueFromStorage('cly_test')).toEqual({ a: 1 });
+    expect(stored[`${APP}/cly_id`]).toBe(Countly.get_device_id());
+    Countly._internals.removeValueFromStorage('cly_test');
+    expect(stored).not.toHaveProperty(`${APP}/cly_test`);
   });
 });
