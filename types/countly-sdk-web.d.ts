@@ -585,17 +585,19 @@ declare module "countly-sdk-web" {
 
     /**
      * Report session duration. Ignored with a warning while the sessions are tracked automatically, which is the
-     * default; see manual_session_control
+     * default; see manual_session_control. Also ignored with a warning for a session begun without noHeartBeat, as
+     * the SDK then sends the session updates itself
      * @param {number} sec - amount of seconds to report for current session
      */
     function session_duration(sec: number): void;
 
     /**
-     * End current session. Ignored with a warning while the sessions are tracked automatically, which is the default;
-     * see manual_session_control. A device ID change without merge ends the automatic session, for example on logout
+     * End current session with an end_session request and clear the stored session, so the next begin_session begins a
+     * new session. Ignored with a warning while the sessions are tracked automatically, which is the default; see
+     * manual_session_control. A device ID change without merge ends the automatic session, for example on logout
      * @param {number|null} [sec] - amount of seconds to report for current session, before ending it; by default the
      * seconds since the last session update
-     * @param {boolean} [force] - force end session request even if session cookie is enabled
+     * @param {boolean} [force] - no longer needed, as the call always ends the session
      */
     function end_session(sec?: number | null, force?: boolean): void;
 
