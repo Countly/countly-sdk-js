@@ -134,6 +134,7 @@ class CountlyClass {
     #shouldSendHC;
     #disableHealthCheck;
     #consents;
+    #metricsConsentNamed = false;
     #generatedRequests;
     #contentEndPoint;
     #inContentZone;
@@ -2745,6 +2746,7 @@ class CountlyClass {
         for (var a = 0; a < Countly.features.length; a++) {
             this.#consents[Countly.features[a]] = {};
         }
+        this.#metricsConsentNamed = false;
 
         this.app_key = undefined;
         this.#storageAppKey = undefined;
@@ -2877,6 +2879,9 @@ class CountlyClass {
                         this.#log(logLevelEnums.WARNING, "group_features, Incorrect feature list for [" + i + "] value: [" + features[i] + "]");
                 this.#HealthCheck.recordLogCode("w700");
                     }
+                    if (this.#consents[i] && this.#consents[i].features.indexOf(featureEnums.METRICS) !== -1) {
+                        this.#leaveMetricsToItsGroup();
+                    }
                 }
                 else {
                     this.#log(logLevelEnums.WARNING, "group_features, Feature name [" + i + "] is already reserved");
@@ -2886,6 +2891,32 @@ class CountlyClass {
         else {
             this.#log(logLevelEnums.WARNING, "group_features, Incorrect features:[" + features + "]");
             this.#HealthCheck.recordLogCode("w700");
+        }
+    };
+
+    /**
+     * Gives or removes the metrics consent together with the sessions consent, until the site names "metrics" itself in a
+     * consent call, a consent init option or a feature group: the device metrics went with the sessions consent before they
+     * had one of their own, and a site that lists its features by name does not know the new name
+     * @param {Boolean} given - the new state of the sessions consent
+     */
+    #letMetricsFollowSessions = (given) => {
+        if (!this.#metricsConsentNamed) {
+            this.#consents[featureEnums.METRICS].optin = given;
+        }
+    };
+
+    /**
+     * Leaves the metrics consent to the feature group that lists it: what the sessions consent gave for it is taken back
+     */
+    #leaveMetricsToItsGroup = () => {
+        if (this.#metricsConsentNamed) {
+            return;
+        }
+        this.#metricsConsentNamed = true;
+        if (this.#consents[featureEnums.METRICS].optin) {
+            this.#consents[featureEnums.METRICS].optin = false;
+            this.#updateConsent();
         }
     };
 
@@ -2993,8 +3024,14 @@ class CountlyClass {
             }
             else {
                 // this is core feature
+                if (feature === featureEnums.METRICS) {
+                    this.#metricsConsentNamed = true;
+                }
                 if (this.#consents[feature].optin !== true) {
                     this.#consents[feature].optin = true;
+                    if (feature === featureEnums.SESSIONS) {
+                        this.#letMetricsFollowSessions(true);
+                    }
                     this.#releaseHeldLogLines();
                     this.#updateConsent();
                     sdkSetTimeout(() => {
@@ -3210,6 +3247,12 @@ class CountlyClass {
                     this.#reportViewDuration();
                 }
                 this.#consents[feature].optin = false;
+                if (feature === featureEnums.SESSIONS) {
+                    this.#letMetricsFollowSessions(false);
+                }
+                else if (feature === featureEnums.METRICS && enforceConsentUpdate) {
+                    this.#metricsConsentNamed = true;
+                }
                 if (wasOptedIn && this.#SCEnableConsentRequired) {
                     this.#reactToRemovedConsent(feature, enforceConsentUpdate);
                 }
