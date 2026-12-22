@@ -181,9 +181,11 @@ Visible on the wire:
   it nor break the chain. A `count` below 1 or not a whole number is recorded
   as 1, a negative `dur` or a `sum` that is not a number (such as a `BigInt`)
   as 0, and a `timestamp` of 0 or less as the current time, each with a
-  warning; `end_event` checks its values the same way. Segmentation and user
-  property values of other types (a `BigInt`, an object that refers back to
-  itself) are left out with a warning instead of stopping the sending. Events
+  warning; `end_event` checks its values the same way. Numbers given as text
+  are taken as numbers. In segmentation and user properties a `Date` and a
+  `BigInt` become text, and a value that JSON cannot hold, such as an object
+  that refers back to itself, is left out with a warning instead of stopping
+  the sending. A user property can be an object. Events
   no longer carry their own `tz` (the request carries it). A key that starts
   with `[CLY]_` but is not one of the SDK's own events is recorded as a custom
   event: the key length limit, `peid` and the server's event filters apply.
@@ -417,10 +419,10 @@ Methods:
   identity data; it reads hidden fields only with a `cly_user_{key}` class,
   takes an email or phone number only from a field holding one, and honours
   `cly_user_ignore` on an element containing fields.
-- **`user_details()` sends right away**, together with the pending `userData.*`
-  changes in one request (the old SDK sent them as two). **`userData.*`
-  operators** batch into a single `user_details` request on `save()` or the
-  next event, as before. Values are
+- **`user_details()` waits for the next save**, and goes out together with the
+  pending `userData.*` changes in one request (the old SDK sent two, and the
+  first at once). Besides `userData.save()` and the next event, as before, the
+  SDK saves them itself: every 500 ms and when the page is left. Values are
   truncated to the server limits at the time they are set. Two calls of the
   same operator on one property now combine (`increment` adds up, `multiply`
   multiplies, `max`/`min` keep the extreme, `setOnce` keeps the first); the old
