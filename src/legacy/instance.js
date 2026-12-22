@@ -1,8 +1,8 @@
 import { TEMPORARY_ID_VALUE, DEVICE_ID_TYPE_TO_NUMERIC, CONSENT_FEATURES } from '../core/constants.js';
+import { numberFrom, jsonValue, jsonValues, eventFrom, ratingFrom } from './values.js';
 import { isReferrerUsable } from './utm-referrer.js';
 import { LEGACY_HOOK_NAMES, LEGACY_HOOK_DEFAULTS } from './legacy-config.js';
 import { sdkAddListener } from '../core/zone-free.js';
-import { numberFrom, jsonValue, jsonValues, eventFrom, ratingFrom } from './values.js';
 
 /** Legacy `userData.*` operator names. */
 export const USER_DATA_OPERATIONS = /* @__PURE__ */ Object.freeze([
