@@ -3230,6 +3230,9 @@ class CountlyClass {
                 if (enforceConsentUpdate && wasOptedIn) {
                     this.#updateConsent();
                 }
+                if (wasOptedIn && feature === featureEnums.CLICKS && this.#frustrationClicks) {
+                    this.#frustrationClicks.stop();
+                }
                 if (wasOptedIn && feature === featureEnums.CONTENT) {
                     this.#exitContentZoneInternal();
                     this.#closeContentFrame();
@@ -6359,8 +6362,8 @@ class CountlyClass {
     * @param {Object=} parent - DOM object which children to track, by default it is document body
     * @param {Object=} options - frustration clicks to record too, each one off by default. Clicks inside an element with the cly_frustration_ignore class are never one
     * @param {boolean=} options.rage - record a rage click: 4 clicks in a row within 1 second and 30 pixels
-    * @param {boolean=} options.dead - record a dead click: a click on a link or a button after which the page does not respond for 2 seconds
-    * @param {boolean=} options.error - record an error click: a click that an uncaught error or an unhandled promise rejection follows within 2 seconds
+    * @param {boolean=} options.dead - record a dead click: a click on a link or a button after which the page does not respond for 2 seconds. The SDK can not see a sound, a response in an embedded page or one the browser itself shows, such as a date picker, so give such a control the class. While the page has a canvas, no click is checked
+    * @param {boolean=} options.error - record an error click: a click that an uncaught error or an unhandled promise rejection follows within 2 seconds. An error that a framework handles itself, as Angular does, is not seen
     * */
     track_clicks = (parent, options) => {
         if (!isBrowser) {
@@ -6458,7 +6461,8 @@ class CountlyClass {
             this.#frustrationClicks = new FrustrationClicks({
                 isAllowed: () => !this.#halted && this.check_consent(featureEnums.CLICKS),
                 view: () => this.getViewUrl(),
-                record: this.#recordFrustrationClick
+                record: this.#recordFrustrationClick,
+                log: (line) => this.#log(logLevelEnums.DEBUG, "track_clicks, " + line)
             });
         }
         this.#frustrationClicks.watch(parent, types);

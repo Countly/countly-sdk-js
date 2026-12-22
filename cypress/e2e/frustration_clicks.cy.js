@@ -68,36 +68,48 @@ function open(calls, query, withRealClock) {
 }
 
 /**
+ * Finds an element of the page
+ * @param {Window} win - the window of the page
+ * @param {String} selector - CSS selector of the element, or of a component and of the element in it with ">>>" between them
+ * @returns {Element} the element
+ */
+function find(win, selector) {
+    return selector.split(" >>> ").reduce((root, part) => (root.shadowRoot || root).querySelector(part), win.document);
+}
+
+/**
  * Clicks an element of the page with a dispatched click event
- * @param {String} selector - CSS selector of the element
+ * @param {String} selector - selector of the element, see find
  * @param {Object=} options - more MouseEvent options; "right" moves the click that many pixels to the right, and "times" repeats it at the same moment
  */
 function click(selector, options) {
     var given = Object.assign({ right: 0, times: 1 }, options);
     cy.window().then((win) => {
-        var element = win.document.querySelector(selector);
+        var element = find(win, selector);
         for (var i = 0; i < given.times; i++) {
             var box = element.getBoundingClientRect();
-            element.dispatchEvent(new win.MouseEvent("click", Object.assign({ bubbles: true, cancelable: true, view: win, button: 0, detail: i + 1, clientX: box.left + 5 + given.right, clientY: box.top + 5 }, given)));
+            element.dispatchEvent(new win.MouseEvent("click", Object.assign({ bubbles: true, composed: true, cancelable: true, view: win, button: 0, detail: i + 1, clientX: box.left + 5 + given.right, clientY: box.top + 5 }, given)));
         }
     });
 }
 
 /**
  * Presses and clicks an element, with the events a browser sends for it
- * @param {String} selector - CSS selector of the element
+ * @param {String} selector - selector of the element, see find
  */
 function press(selector) {
     cy.window().then((win) => {
-        var element = win.document.querySelector(selector);
-        element.dispatchEvent(new win.PointerEvent("pointerdown", { bubbles: true, pointerType: "mouse" }));
-        element.dispatchEvent(new win.MouseEvent("mousedown", { bubbles: true }));
+        var element = find(win, selector);
+        element.dispatchEvent(new win.PointerEvent("pointerdown", { bubbles: true, composed: true, pointerType: "mouse" }));
+        element.dispatchEvent(new win.MouseEvent("mousedown", { bubbles: true, composed: true }));
+        element.dispatchEvent(new win.FocusEvent("focusin", { bubbles: true, composed: true }));
     });
     cy.wait(60);
     cy.window().then((win) => {
-        win.document.querySelector(selector).dispatchEvent(new win.MouseEvent("mouseup", { bubbles: true }));
+        var element = find(win, selector);
+        element.dispatchEvent(new win.MouseEvent("mouseup", { bubbles: true, composed: true }));
+        element.dispatchEvent(new win.MouseEvent("click", { bubbles: true, composed: true, cancelable: true, view: win, button: 0, detail: 1 }));
     });
-    click(selector);
 }
 
 /**
@@ -198,7 +210,7 @@ describe("Frustration clicks", () => {
             expect(frustrationClicks()[0].segmentation.view).to.equal(VIEW);
         });
         var found = ["dead_click button#pay"];
-        ["a#placeholder", "a#noaddress", "a#script", "a#data"].forEach((link) => {
+        ["a#placeholder", "a#noaddress", "a#script", "a#data", "a#routed", "button#keeps"].forEach((link) => {
             found = found.concat("dead_click " + link);
             click(link);
             pass(2000);
@@ -207,6 +219,17 @@ describe("Frustration clicks", () => {
         click("#plain");
         pass(2000);
         check(found);
+        // the second press comes while the first click waits, and the pointer then moves over an element that fades
+        press("#pay");
+        cy.tick(100);
+        press("#pay");
+        cy.window().then((win) => {
+            win.document.getElementById("out").dispatchEvent(new win.TransitionEvent("transitionrun", { bubbles: true }));
+        });
+        pass(1900);
+        check(found.concat("dead_click button#pay"));
+        cy.tick(2000);
+        check(found.concat("dead_click button#pay"));
     });
 
     it("records no dead click when the page responds: a DOM change, another address, a scroll, a focus move, a popover or the browser's own message about a missing field", () => {
@@ -235,7 +258,7 @@ describe("Frustration clicks", () => {
                 }
             });
         });
-        ["#adds", "#checks", "#plays", "#pauses", "#enlarges", "#prints"].forEach((control) => {
+        ["#adds", "#checks", "#plays", "#pauses", "#mutes", "#enlarges", "#prints"].forEach((control) => {
             click(control);
             pass(2000);
             check([]);
@@ -250,7 +273,7 @@ describe("Frustration clicks", () => {
 
     it("records no dead click when the page responds to the press before the click, unless only the button itself looks pressed", () => {
         open();
-        ["#addsearly", "#unfolds"].forEach((control) => {
+        ["#addsearly", "#unfolds", "#likes", "#fades", "#spins"].forEach((control) => {
             press(control);
             pass(2000);
             check([]);
@@ -258,6 +281,95 @@ describe("Frustration clicks", () => {
         press("#presses");
         pass(2000);
         check(["dead_click button#presses"]);
+    });
+
+    it("sees a response in a component, and finds a dead click there whether the page or the component is watched", () => {
+        open([[null, { dead: true }]]);
+        press("#counts");
+        pass(2000);
+        check([]);
+        press("#counter >>> #idle");
+        pass(2000);
+        check(["dead_click button#idle"]);
+        cy.window().then((win) => {
+            win.Countly.track_clicks(win.document.getElementById("counter").shadowRoot, { dead: true });
+        });
+        press("#counter >>> #idle");
+        pass(2000);
+        check(["dead_click button#idle", "dead_click button#idle"]);
+    });
+
+    it("sees a response in a frame whose document is watched", () => {
+        open([[null]]);
+        cy.window().then((win) => {
+            var frame = win.document.body.appendChild(win.document.createElement("iframe"));
+            frame.contentDocument.body.innerHTML = "<button id='inframe' onclick='this.nextSibling.textContent = 1'>Works</button><b>0</b><button id='deadinframe'>Does nothing</button>";
+            win.Countly.track_clicks(frame.contentDocument, { dead: true });
+            frame.contentDocument.getElementById("inframe").dispatchEvent(new win.MouseEvent("click", { bubbles: true, detail: 1 }));
+        });
+        pass(2000);
+        check([]);
+        cy.window().then((win) => {
+            win.document.querySelector("iframe").contentDocument.getElementById("deadinframe").dispatchEvent(new win.MouseEvent("click", { bubbles: true, detail: 1 }));
+        });
+        pass(2000);
+        check(["dead_click button#deadinframe"]);
+    });
+
+    it("checks nothing for a response while the page has a canvas, whose content can not be seen", () => {
+        open([[null, { dead: true }]]);
+        cy.window().then((win) => {
+            win.document.body.appendChild(win.document.createElement("canvas")).id = "drawing";
+        });
+        press("#pay");
+        pass(2000);
+        check([]);
+        cy.window().then((win) => {
+            win.document.getElementById("drawing").remove();
+        });
+        press("#pay");
+        pass(2000);
+        check(["dead_click button#pay"]);
+    });
+
+    it("checks no tab, page or option that is chosen already", () => {
+        open([[null, { dead: true }]]);
+        ["#tab", "#current", "#option"].forEach((control) => {
+            press(control);
+            pass(2000);
+        });
+        check([]);
+    });
+
+    it("counts a click on a label once, though the browser passes it on to the field, and no event that only has the name of a click", () => {
+        open();
+        cy.window().then((win) => {
+            for (var i = 0; i < 4; i++) {
+                win.document.getElementById("plain").dispatchEvent(new win.CustomEvent("click", { bubbles: true, detail: { from: "a component" } }));
+            }
+        });
+        for (var i = 0; i < 3; i++) {
+            click("#label", { clientX: 40, clientY: 40 });
+            click("#switch", { clientX: 40, clientY: 40 });
+        }
+        check([]);
+        click("#label", { clientX: 40, clientY: 40 });
+        check(["rage_click label#label"]);
+    });
+
+    it("leaves the page alone when a form field hides a property of its form", () => {
+        open();
+        cy.window().then((win) => {
+            win.pageErrors = [];
+            win.addEventListener("error", (event) => win.pageErrors.push(event.message));
+        });
+        press("#inform");
+        pass(2000);
+        click("#plain", { times: 4 });
+        cy.window().should((win) => {
+            expect(frustrationClicks().pop().segmentation.sel).to.equal("div#plain");
+            expect(win.pageErrors).to.deep.equal([]);
+        });
     });
 
     it("records no dead click when a message box stopped the page, nor for a link to the address the page has already", () => {
@@ -281,13 +393,21 @@ describe("Frustration clicks", () => {
 
     [
         ["the Navigation API", (win) => win.addEventListener("beforeunload", (event) => event.stopImmediatePropagation())],
-        ["beforeunload", (win) => Object.defineProperty(win, "navigation", { value: undefined })]
+        ["beforeunload", (win) => Object.defineProperty(win, "navigation", { value: undefined })],
+        ["a link that no script cancelled, as older iPhones have no other sign", (win) => {
+            win.addEventListener("beforeunload", (event) => event.stopImmediatePropagation());
+            Object.defineProperty(win, "navigation", { value: undefined });
+        }],
+        ["a form that no script cancelled", (win) => {
+            win.addEventListener("beforeunload", (event) => event.stopImmediatePropagation());
+            Object.defineProperty(win, "navigation", { value: undefined });
+        }, "#submits"]
     ].forEach((sign) => {
         // in real time, as Cypress runs no command while a page loads
-        it("records no dead click for a link whose page takes longer than 2 s to answer, seen by " + sign[0], () => {
+        it("records no dead click for a page that takes longer than 2 s to answer, seen by " + sign[0], () => {
             cy.intercept("/slow-page*", { delay: 2500, headers: { "content-type": "text/html" }, body: "<html><body id='arrived'>Arrived</body></html>" });
             open(undefined, undefined, sign[1]);
-            click("#slow");
+            click(sign[2] || "#slow");
             cy.get("body#arrived", { timeout: hp.lWait });
             check([]);
         });
@@ -323,9 +443,17 @@ describe("Frustration clicks", () => {
         pass(2000);
         fail();
         check(["error_click button#breaks", "error_click button#rejects", "error_click button#throws", "error_click button#works"]);
+        // the first of two clicks still waits for a response when the error of both comes
+        click("#pay");
+        cy.tick(150);
+        click("#pay");
+        cy.tick(500);
+        fail();
+        pass(2000);
+        check(["error_click button#breaks", "error_click button#rejects", "error_click button#throws", "error_click button#works", "error_click button#pay"]);
     });
 
-    it("records no error click for a late error, an error without its object or a cancelled request", () => {
+    it("records no error click for a late error, an error without its object, a cancelled request or the error of a click that is left out", () => {
         open();
         fail();
         click("#works");
@@ -334,6 +462,14 @@ describe("Frustration clicks", () => {
         click("#opaque");
         cy.wait(60);
         click("#aborts");
+        cy.wait(60);
+        click("#cancels");
+        cy.wait(60);
+        click("#duplicates");
+        cy.wait(60);
+        click("#works");
+        cy.wait(60);
+        click("#stepperbreaks");
         cy.wait(60);
         check([]);
         click("#breaks");
@@ -385,6 +521,12 @@ describe("Frustration clicks", () => {
         cy.window().then((win) => {
             win.Countly.add_consent("clicks");
         });
+        click("#pay");
+        cy.window().then((win) => {
+            win.Countly.remove_consent("clicks");
+            win.Countly.add_consent("clicks");
+        });
+        pass(2000);
         check([]);
         click("#other", { times: 4 });
         check(["rage_click div#other"]);
