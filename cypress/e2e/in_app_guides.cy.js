@@ -1496,4 +1496,253 @@ describe("In-App Guides: moving through the Steps", () => {
             expect(win.guidesRun.logs.some((m) => m.indexOf("guides.navigate must be a function") !== -1)).to.equal(true);
         });
     });
+
+    describe("the guide events", () => {
+        const ENGAGED_KEY = "GUIDES_APP_KEY/cly_guide_engaged";
+
+        // what the embed sends, in its order (ui/src/embed/guide-player.ts and the bridge contract)
+        function send(win, key, segmentation) {
+            fromEmbed(win, { event: [{ key: key, count: 1, segmentation: Object.assign({ guide_id: GUIDE_ID }, segmentation) }] });
+        }
+        function stepShows(step, isNew) {
+            shows().then((win) => {
+                if (isNew) {
+                    send(win, "[CLY]_guide_started", {});
+                }
+                send(win, "[CLY]_content_shown", { content_id: "c" + step, step: step });
+            });
+        }
+        function press(step) {
+            cy.window().then((win) => send(win, "[CLY]_guide_engaged", { step: step }));
+        }
+        function finish(step) {
+            press(step);
+            cy.window().then((win) => {
+                fromEmbed(win, { guide: "progress", guide_id: GUIDE_ID, step: "s" + step });
+                send(win, "[CLY]_guide_completed", { steps: step, dur: 7 });
+                fromEmbed(win, { close: 1 });
+            });
+        }
+        function closeStep(step) {
+            cy.window().then((win) => {
+                send(win, "[CLY]_guide_closed", { step: step, reason: "closed" });
+                fromEmbed(win, { guide: "close", guide_id: GUIDE_ID, reason: "closed" });
+                fromEmbed(win, { close: 1 });
+            });
+        }
+        // the guide events recorded since the first page load, wherever the SDK holds them: a page that goes away leaves
+        // its events, in a request, to the next page
+        function allGuideEvents(win) {
+            var waiting = JSON.parse(win.localStorage.getItem("GUIDES_APP_KEY/cly_queue") || "[]");
+            var sent = waiting.concat(win.Countly._internals.getRequestQueue()).filter((r) => r.events).map((r) => JSON.parse(r.events));
+            return [].concat.apply([], sent).concat(win.Countly._internals.getEventQueue()).filter((e) => e.key.indexOf("[CLY]_guide_") === 0);
+        }
+        // the same, as [name, segments without guide_id]
+        function recorded(win) {
+            return allGuideEvents(win).map((e) => {
+                expect(e.count).to.equal(1);
+                expect(e.segmentation.guide_id).to.equal(GUIDE_ID);
+                var rest = Object.assign({}, e.segmentation);
+                delete rest.guide_id;
+                return [e.key.replace("[CLY]_guide_", ""), rest];
+            });
+        }
+        function expectEvents(expected) {
+            showsNothing().then((win) => expect(recorded(win)).to.deep.equal(expected));
+        }
+        function loaded(times) {
+            cy.window().should((win) => {
+                expect(win.loads).to.equal(times);
+                expect(win.guidesRun && win.guidesRun.logs.some((m) => m.indexOf("guides, The guide list has") !== -1)).to.equal(true);
+            });
+        }
+        const leftPage = (step) => ["closed", { step: step, reason: "left page" }];
+
+        [["in a single-page app", "/checkout", undefined], ["with a page load", HERE, {}]].forEach((c) => {
+            it("records each event of a two-page tour once, " + c[0], () => {
+                var server = tour(["/pricing", c[1]]);
+                openTour(server, c[2]);
+                goTo("/pricing");
+                stepShows(1, true);
+                press(1);
+                next("s1", c[1]);
+                if (c[2]) {
+                    loaded(2);
+                }
+                cy.location("pathname").should("equal", c[1]);
+                stepShows(2);
+                finish(2);
+                expectEvents([["started", {}], ["engaged", { step: 1 }], ["engaged", { step: 2 }], ["completed", { steps: 2, dur: 7 }]]);
+                cy.window().then((win) => {
+                    expect(server.status).to.equal("completed");
+                    expect(win.localStorage.getItem(ENGAGED_KEY)).to.equal(null);
+                });
+            });
+        });
+        it("records Closed with the Step on the screen when the visitor leaves the page in a single-page app, once", () => {
+            var server = tour(["/pricing", "/pricing", "/checkout"], "end");
+            // the Step on the screen comes from the embed, also while the server has not answered the progress
+            server.fail.progress = "no-answer";
+            openTour(server);
+            goTo("/pricing");
+            stepShows(1, true);
+            press(1);
+            cy.window().then((win) => {
+                win.Countly.content.setGlobalContentSegmentation({ plan: "pro" });
+                fromEmbed(win, { guide: "progress", guide_id: GUIDE_ID, step: "s1" });
+            });
+            stepShows(2);
+            goTo("/help");
+            showsNothing();
+            goTo("/pricing");
+            goTo("/help");
+            // with the global content segmentation, as the events of the embed
+            expectEvents([["started", {}], ["engaged", { step: 1 }], ["closed", { step: 2, reason: "left page", plan: "pro" }]]);
+            cy.window().then(() => expect(server.sent().filter((c) => c === "close:left page")).to.have.length(1));
+        });
+        it("keeps the run of a guide that resumes: leaving the page records nothing, and Engaged counts once per Step", () => {
+            var server = tour(["/pricing", "/checkout"]);
+            openTour(server);
+            goTo("/pricing");
+            stepShows(1, true);
+            press(1);
+            goTo("/help");
+            showsNothing();
+            goTo("/pricing");
+            stepShows(1);
+            press(1);
+            next("s1", "/checkout");
+            cy.location("pathname").should("equal", "/checkout");
+            stepShows(2);
+            closeStep(2);
+            expectEvents([["started", {}], ["engaged", { step: 1 }], ["closed", { step: 2, reason: "closed" }]]);
+        });
+        ["resume", "end"].forEach((leavePage) => {
+            it("records nothing again after a reload, leavePage " + leavePage, () => {
+                var server = tour([HERE, "/checkout"], leavePage);
+                openTour(server);
+                stepShows(1, true);
+                press(1);
+                cy.reload();
+                loaded(2);
+                stepShows(1);
+                press(1);
+                cy.window().then((win) => expect(recorded(win)).to.deep.equal([["started", {}], ["engaged", { step: 1 }]]));
+            });
+        });
+        it("records left page on the next page load, at the time the visitor left, and once when the close has to be sent again", () => {
+            var server = tour(["/pricing", "/checkout"], "end");
+            var leftAt;
+            openTour(server);
+            goTo("/pricing");
+            stepShows(1, true);
+            cy.window().then((win) => {
+                server.fail.close = { httpStatus: 503, body: { result: "Error" } };
+                leftAt = Date.now();
+                win.location.assign(HERE);
+            });
+            loaded(2);
+            cy.wait(1500);
+            cy.window().then((win) => {
+                expect(recorded(win)).to.deep.equal([["started", {}], leftPage(1)]);
+                var closed = allGuideEvents(win).filter((e) => e.key === "[CLY]_guide_closed")[0];
+                expect(closed.timestamp).to.be.within(leftAt, leftAt + 1000);
+                expect(closed.cvid).to.equal("");
+                expect(JSON.parse(win.localStorage.getItem(RETRIES_KEY))).to.deep.equal([{ action: "close", guide_id: GUIDE_ID, extra: { reason: "left page" }, device_id: "guides-device-1" }]);
+            });
+            // the server still has the run in progress: the closed guide does not show again
+            goTo("/pricing");
+            showsNothing().then(() => {
+                server.fail = {};
+            });
+            cy.visit(fixture);
+            cy.window().should((win) => {
+                expect(server.status).to.equal("closed");
+                expect(win.localStorage.getItem(RETRIES_KEY)).to.equal(null);
+            });
+            expectEvents([["started", {}], leftPage(1)]);
+        });
+        it("records left page once when another page closed the guide and the browser brings its page back", () => {
+            var server = tour(["/pricing", "/checkout"], "end");
+            openTour(server);
+            goTo("/pricing");
+            stepShows(1, true);
+            cy.window().then((win) => {
+                win.dispatchEvent(new win.PageTransitionEvent("pagehide", { persisted: true }));
+                // another page recorded the event, and its close failed: it is kept to be sent again
+                var kept = JSON.parse(win.localStorage.getItem(RETRIES_KEY));
+                expect(kept[0].left.step).to.equal(1);
+                delete kept[0].left;
+                delete kept[0].not_on;
+                win.localStorage.setItem(RETRIES_KEY, JSON.stringify(kept));
+                win.dispatchEvent(new win.PageTransitionEvent("pageshow", { persisted: true }));
+                expect(frame(win)).to.equal(null);
+            });
+            expectEvents([["started", {}]]);
+        });
+        it("records left page with the Step that was shown when the visitor goes elsewhere after Next", () => {
+            var server = tour(["/pricing", "/checkout"], "end");
+            server.fail.progress = "no-answer";
+            openTour(server);
+            goTo("/pricing");
+            stepShows(1, true);
+            press(1);
+            next("s1", "/checkout");
+            goTo("/help");
+            cy.wait(5500);
+            expectEvents([["started", {}], ["engaged", { step: 1 }], leftPage(1)]);
+        });
+        it("records one Closed when the visitor closes the guide and leaves the page at once", () => {
+            var server = tour(["/pricing", "/checkout"], "end");
+            openTour(server);
+            goTo("/pricing");
+            stepShows(1, true);
+            // the embed's Closed event is here, its close message is not yet
+            cy.window().then((win) => send(win, "[CLY]_guide_closed", { step: 1, reason: "closed" }));
+            goTo("/help");
+            cy.wait(200);
+            cy.window().then((win) => {
+                fromEmbed(win, { guide: "close", guide_id: GUIDE_ID, reason: "closed" });
+                fromEmbed(win, { close: 1 });
+            });
+            expectEvents([["started", {}], ["closed", { step: 1, reason: "closed" }]]);
+            cy.window().then(() => expect(server.sent()).to.deep.equal(["claim", "close:closed"]));
+        });
+        it("does not show a finished guide again while the server has not taken its last progress", () => {
+            var server = tour([HERE]);
+            server.fail.progress = { httpStatus: 503, body: { result: "Error" } };
+            openTour(server);
+            stepShows(1, true);
+            finish(1);
+            showsNothing();
+            cy.reload();
+            loaded(2);
+            expectEvents([["started", {}], ["engaged", { step: 1 }], ["completed", { steps: 1, dur: 7 }]]);
+            cy.window().then(() => expect(server.status).to.equal("in-progress"));
+        });
+        it("counts Engaged again in a new run of the guide", () => {
+            var server = tour([HERE, "/checkout"]);
+            openTour(server);
+            stepShows(1, true);
+            press(1);
+            cy.window().then(() => {
+                // the run ended on another device, and the guide may show again
+                server.status = "new";
+            });
+            cy.reload();
+            loaded(2);
+            stepShows(1, true);
+            press(1);
+            cy.window().then((win) => expect(recorded(win).map((e) => e[0])).to.deep.equal(["started", "engaged", "started", "engaged"]));
+        });
+        it("records no event of its own when the visitor opts out", () => {
+            var server = tour(["/pricing", "/checkout"], "end");
+            openTour(server);
+            goTo("/pricing");
+            stepShows(1, true);
+            cy.window().then((win) => win.Countly.opt_out());
+            goTo("/help");
+            expectEvents([["started", {}]]);
+        });
+    });
 });
