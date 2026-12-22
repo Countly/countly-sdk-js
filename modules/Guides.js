@@ -10,16 +10,21 @@ import { isBrowser } from "./Platform.js";
  * SDK asks for on every page load (or from /o/sdk/guides when that answer has none, and after a guide ends), and the
  * SDK matches their triggers in the page: app start, the page the
  * visitor is on (screen), a custom event the site records, and the site's own call (manual). A guide the user is in
- * the middle of resumes at its Step when the visitor is on that Step's page. Showing the Step is up to the host's
- * showGuide.
+ * the middle of resumes at its Step when the visitor is on that Step's page, and a new guide whose first Step names a
+ * page starts on that page. Showing the Step is up to the host's showGuide.
  */
+
+/**
+ * How many events recorded before the guide list arrives are kept for it
+ */
+const EARLY_EVENTS_MAX = 50;
 
 /**
  * The page of a URL or of a saved page value, as the server and the guide builder see it: the URL path, or the hash
  * route when the hash starts with "#/". The query string is ignored, and so is any other "#" part. A full URL is cut
  * to its page, a path without its leading slash gets one, and one trailing slash is dropped (not on "/" or "#/").
  * Letter case is kept; sameGuidePage ignores it. Encoded characters are kept as they are, not decoded.
- * Same rule as the server's guidePageOf (ui/src/shared/types/in-app-guides/page.ts in countly-server).
+ * Same rule as the server's.
  * @param {String} value - a URL, a path or a saved page
  * @returns {String} the page, or "" when the value names none
  */
@@ -111,6 +116,8 @@ class Guides {
     #handed = {};
     #manualWanted = [];
     #waiting = null;
+    #earlyEvents = [];
+    #due = {};
 
     /**
      * @param {Object} host - what the guides need from the SDK:
@@ -118,6 +125,8 @@ class Guides {
      *   fetchList(callback): gets the guide list (from the behavior settings answer, or by asking the server), then
      *     callback(error, guides);
      *   currentUrl(): the address of the page the visitor is on;
+     *   mayStartLater(): whether the guides, while they do not run, can still start with the first behavior settings
+     *     answer of the page load;
      *   showGuide(guide, how): the guide is due: how is { trigger, resume }, the trigger type that made it due and
      *     whether it resumes a run in progress (never claimed again). Returns false when it did not take the guide,
      *     "wait" when it can not show a guide now (retry asks again), and otherwise the guide is on the screen until
@@ -190,6 +199,22 @@ class Guides {
         this.#active = null;
         this.#manualWanted = [];
         this.#waiting = null;
+        this.#earlyEvents = [];
+        this.#due = {};
+    }
+
+    /**
+     * The first behavior settings answer of the page load was applied, or none comes: while the guides do not run, what
+     * was asked for before it is forgotten
+     */
+    settled() {
+        if (this.#running) {
+            return;
+        }
+        var wanted = this.#manualWanted;
+        this.#manualWanted = [];
+        this.#earlyEvents = [];
+        wanted.forEach((guideId) => this.startManual(guideId));
     }
 
     /**
@@ -264,6 +289,7 @@ class Guides {
         this.#active = null;
         this.#handed = {};
         this.#waiting = null;
+        this.#due = {};
     }
 
     /**
@@ -292,32 +318,46 @@ class Guides {
     }
 
     /**
-     * A custom event was recorded: starts a new guide whose event trigger has that key
-     * @param {String} key - the event key as the site gave it
+     * Whether the guide list is still to come: it is not loaded, and the guides run or may still start
+     * @returns {Boolean} true when what is asked for now waits for the list
      */
-    eventRecorded(key) {
-        if (!this.#running || !this.#listLoaded) {
-            return;
-        }
-        this.#startFirst((guide) => guide.trigger.type === "event" && guide.trigger.eventKey === key);
+    #listToCome() {
+        return !this.#listLoaded && (this.#running || this.#host.mayStartLater());
     }
 
     /**
-     * The site asks to start a guide whose trigger is manual. While the list is not loaded, the call waits for it
+     * A custom event was recorded: starts a new guide whose event trigger has that key. While the list is still to come,
+     * the event waits for it
+     * @param {String} key - the event key as the site gave it
+     */
+    eventRecorded(key) {
+        if (this.#listToCome()) {
+            if (this.#earlyEvents.length < EARLY_EVENTS_MAX && this.#earlyEvents.indexOf(key) === -1) {
+                this.#earlyEvents.push(key);
+            }
+            return;
+        }
+        if (this.#running) {
+            this.#startFirst((guide) => guide.trigger.type === "event" && guide.trigger.eventKey === key);
+        }
+    }
+
+    /**
+     * The site asks to start a guide whose trigger is manual. While the list is still to come, the call waits for it
      * @param {String} guideId - the guide's ID
      * @returns {Boolean} false when the guides are off
      */
     startManual(guideId) {
-        if (!this.#running) {
-            this.#host.log(logLevelEnums.WARNING, "guides, Guides are off, not starting the guide:[" + guideId + "]");
-            return false;
-        }
-        if (!this.#listLoaded) {
+        if (this.#listToCome()) {
             this.#host.log(logLevelEnums.DEBUG, "guides, The guide list is not loaded yet, the guide starts once it is:[" + guideId + "]");
             this.#manualWanted.push(guideId);
             return true;
         }
-        if (!this.#startFirst((guide) => guide.id === guideId && guide.trigger.type === "manual")) {
+        if (!this.#running) {
+            this.#host.log(logLevelEnums.WARNING, "guides, Guides are off, not starting the guide:[" + guideId + "]");
+            return false;
+        }
+        if (!this.#startFirst((guide) => guide.id === guideId && guide.trigger.type === "manual") && !this.#due[guideId]) {
             this.#host.log(logLevelEnums.WARNING, "guides, No guide with a manual trigger this user may start now has the ID:[" + guideId + "]");
         }
         return true;
@@ -341,12 +381,14 @@ class Guides {
     }
 
     /**
-     * Starts what is due with the list on hand: a run in progress on its Step's page first, then the app start
-     * trigger once per page load, then the manual starts that waited for the list, then a screen trigger
+     * Starts what is due with the list on hand: a run in progress on its Step's page first, then a guide that waited for
+     * the page of its first Step, then the app start trigger once per page load, then the manual starts and the events
+     * that waited for the list, then a screen trigger
      */
     #evaluate() {
         var url = this.#host.currentUrl();
         this.#startFirst((guide) => guide.status === "in-progress", true);
+        this.#startFirst((guide) => this.#due[guide.id] === true);
         if (!this.#appStartDone) {
             this.#appStartDone = true;
             this.#startFirst((guide) => guide.trigger.type === "app-start");
@@ -360,6 +402,9 @@ class Guides {
         for (var i = 0; i < wanted.length; i++) {
             this.startManual(wanted[i]);
         }
+        var early = this.#earlyEvents;
+        this.#earlyEvents = [];
+        early.forEach((key) => this.eventRecorded(key));
         this.#startFirst((guide) => guide.trigger.type === "screen" && pageMatchesScreen(url, guide.trigger.screen, guide.trigger.match));
     }
 
@@ -373,14 +418,13 @@ class Guides {
         if (this.#active !== null || this.#waiting !== null) {
             return false;
         }
-        var url = this.#host.currentUrl();
         for (var i = 0; i < this.#guides.length; i++) {
             var guide = this.#guides[i];
             if (!guide || typeof guide.id !== "string" || !guide.trigger || typeof guide.trigger !== "object") {
                 continue;
             }
             if (resume) {
-                if (guide.status !== "in-progress" || !guide.step || (guide.step.page && !sameGuidePage(url, guide.step.page))) {
+                if (guide.status !== "in-progress" || !guide.step || !this.isOnPage(guide)) {
                     continue;
                 }
             }
@@ -391,6 +435,11 @@ class Guides {
             if (this.#handed[this.#handedKey(guide, resume)] || !test(guide)) {
                 continue;
             }
+            if (!this.isOnPage(guide)) {
+                this.#waitForPage(guide);
+                continue;
+            }
+            delete this.#due[guide.id];
             this.#host.log(logLevelEnums.INFO, "guides, The guide [" + guide.id + "] is due" + (resume ? ", resuming at Step [" + guide.step.index + "]" : ", trigger [" + guide.trigger.type + "]"));
             // one guide at a time: a guide showGuide did not take is not replaced by the next one in the same pass
             return this.#offer(guide, { trigger: guide.trigger.type, resume: !!resume });
@@ -430,6 +479,27 @@ class Guides {
         }
         this.#active = guide.id;
         return true;
+    }
+
+    /**
+     * Whether the visitor is on the page of the guide's Step; a Step without a page shows on any page
+     * @param {Object} guide - the guide
+     * @returns {Boolean} true when the Step may show here
+     */
+    isOnPage(guide) {
+        return !guide.step || !guide.step.page || sameGuidePage(this.#host.currentUrl(), guide.step.page);
+    }
+
+    /**
+     * Keeps a guide whose trigger fired while the visitor is not on the page of its first Step: it starts there, in this
+     * page load
+     * @param {Object} guide - the guide
+     */
+    #waitForPage(guide) {
+        if (!this.#due[guide.id]) {
+            this.#due[guide.id] = true;
+            this.#host.log(logLevelEnums.DEBUG, "guides, The guide [" + guide.id + "] waits for the page of its first Step:[" + guide.step.page + "]");
+        }
     }
 }
 
