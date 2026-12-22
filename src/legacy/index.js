@@ -183,7 +183,7 @@ const createCountly = () => wireLegacyShim({
     if (init.ignoreVisitor !== true && init.ignorePrefetch !== false && isPrerendering()) {
       init.ignoreVisitor = true;
     }
-    if (maybeLoadHeatmapPreview({ appKey: init.appKey, url: init.url, whitelist: init.heatmapWhitelist, namespace: init.namespace, isGlobal: true })) {
+    if (maybeLoadHeatmapPreview({ appKey: init.appKey, url: init.url, whitelist: init.heatmapWhitelist, namespace: init.namespace, isGlobal: true, storage: hooks?.storage })) {
       init.ignoreVisitor = true;
     }
     const fakeHandlerBox = { handler: typeof init.fakeRequestHandler === 'function' ? init.fakeRequestHandler : null };
@@ -258,4 +258,8 @@ const Countly = runningCountly && typeof runningCountly === 'object' && runningC
   ? runningCountly
   : createCountly();
 if (callsWaitForInit()) globalObject.Countly = Countly;
+// `import` and `require()` give Countly itself. Code written as Countly.default.init, and what a compiler makes of a
+// default import without esModuleInterop, find it under `default`; neither shows when Countly is listed.
+Object.defineProperty(Countly, 'default', { value: Countly, enumerable: false, writable: true, configurable: true });
+Object.defineProperty(Countly, '__esModule', { value: true, enumerable: false, configurable: true });
 export default Countly;
