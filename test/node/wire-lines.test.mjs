@@ -1,7 +1,8 @@
 // How the wire recorder finds the lines of a text, and what it says of how a text is drawn.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { linesOf, splitLines, decorationOf, sidesOf, generatedText, isCut, markerOf, isMirrored, isCopyOf, backgroundOf, inkOf, transformText, turnOf, movedOf, cutOf, radiusOf, backdropOf, layerOf, settle } from "../../modules/recording/wire.js";
+import { linesOf, splitLines, decorationOf, sidesOf, generatedText, isCut, markerOf, isMirrored, isCopyOf, backgroundOf, inkOf, transformText, turnOf, movedOf, cutOf, pictureOf, radiusOf, backdropOf, layerOf, settle } from "../../modules/recording/wire.js";
+import { addressOf } from "../../modules/recording/capture.js";
 
 const rect = (left, top, width, height = 18) => ({ left, top, right: left + width, bottom: top + height, width, height });
 
@@ -165,4 +166,25 @@ test("a context paints its box, what is behind its contents, its flow, then what
     const layers = [{ z: 2, nodes: ["two"] }, { z: -1, nodes: ["behind"] }, { z: 0, nodes: ["zero", "in it"] }, { z: 2, nodes: ["two, later"] }];
     assert.deepEqual(settle(["box", "text"], 1, layers), ["box", "behind", "text", "zero", "in it", "two", "two, later"]);
     assert.deepEqual(settle(["box"], 1, []), ["box"]);
+});
+
+test("an address keeps the place in the site, and no value that follows it", () => {
+    const at = (hash) => addressOf({ pathname: "/shop", hash });
+    assert.equal(at(""), "/shop");
+    assert.equal(at("#/orders/5"), "/shop#/orders/5");
+    assert.equal(at("#reviews"), "/shop#reviews");
+    assert.equal(at("#access_token=abc123&expires_in=3600"), "/shop");
+    assert.equal(at("#/reset?token=abc123"), "/shop#/reset");
+    assert.equal(at("#%2Freset%3Ftoken%3Dabc123"), "/shop#%2Freset");
+    assert.equal(at("#/reset/token=abc123/now"), "/shop#/reset");
+    assert.equal(at("#home&id_token=abc123"), "/shop#home");
+    assert.equal(at("#map=14/40.99/29.01"), "/shop");
+});
+
+test("a button's own picture is drawn at its size, in the middle of the button", () => {
+    const rect = { left: 100, top: 10, right: 130, bottom: 40 };
+    const picture = 'url("data:image/svg+xml,x")';
+    assert.deepEqual(pictureOf({ backgroundImage: picture, backgroundSize: "14px" }, rect), { left: 108, top: 18, width: 14, height: 14 });
+    assert.deepEqual(pictureOf({ backgroundImage: picture, backgroundSize: "auto" }, rect), { left: 106, top: 16, width: 18, height: 18 });
+    assert.equal(pictureOf({ backgroundImage: "none" }, rect), null);
 });

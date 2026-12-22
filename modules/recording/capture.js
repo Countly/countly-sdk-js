@@ -8,6 +8,22 @@ var POINTER_INTERVAL = 50;
 var SCROLL_INTERVAL = 100;
 
 /**
+ * The address as a recording keeps it: the path, and of what follows a "#" only what names a place in
+ * the site ("#/orders/5"). Sites put keys there too ("#access_token=...", "#/reset?token=..."): it
+ * ends before the first part that holds a value.
+ * @param {Object} location - {pathname, hash}
+ * @returns {string} e.g. "/shop#/orders/5"
+ */
+function addressOf(location) {
+    var hash = String(location.hash || "").replace(/%3f/gi, "?").replace(/%26/g, "&").replace(/%3d/gi, "=").split("?")[0];
+    var value = hash.indexOf("=");
+    if (value !== -1) {
+        hash = hash.slice(0, Math.max(hash.lastIndexOf("/", value), hash.lastIndexOf("&", value), 0));
+    }
+    return location.pathname + (hash === "#" ? "" : hash);
+}
+
+/**
  * @param {Object} options - {recorder, keyframeInterval (s), clock, onChunk(chunk), screen}
  * @returns {Object} capture: start, stop, seal, isRunning, lastActivity
  */
@@ -107,7 +123,7 @@ function createCapture(options) {
 
     /** Address-bar track; also catches SPA navigations between captures. */
     function noteLocation() {
-        var href = window.location.pathname + window.location.hash;
+        var href = addressOf(window.location);
         if (current && href !== lastLocation) {
             lastLocation = href;
             current.overlay.location.push([clock(), href]);
@@ -229,4 +245,4 @@ function createCapture(options) {
     };
 }
 
-export { createCapture };
+export { createCapture, addressOf };

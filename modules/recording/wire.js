@@ -53,6 +53,8 @@ var BAND = 1.5;
 var KIND = { SURFACE: 0, TEXT: 1, BUTTON: 2, FIELD: 3, IMAGE: 4, MEDIA: 5, BLOCKED: 6, FRAME: 7 };
 var FLAG = { FIXED: 1, MASKED: 2, FIELD: 4, CHECKED: 8, CLIP: 16, ELLIPSIS: 64, VIDEO: 128 };
 
+// how far a text can sit from its box's corner, in pixels, and still be drawn at it
+var TEXT_OFFSET = 1.5;
 // how text in a code editor is masked: its line numbers are left as they are
 var IN_EDITOR = "editor";
 var WATCH = { childList: true, subtree: true, attributes: true, characterData: true };
@@ -642,6 +644,24 @@ function movedOf(places) {
 }
 
 /**
+ * The icon of a button that has no text, drawn as its background picture: in the middle of it.
+ * @param {Object} style - its computed style
+ * @param {Object} rect - its box
+ * @returns {Object|null} {left, top, width, height}, or null when it has none
+ */
+function pictureOf(style, rect) {
+    if (!hasPicture(style.backgroundImage)) {
+        return null;
+    }
+    // "14px" and "14px auto" say how big; "auto", "contain" and shares of the box do not
+    var said = /^([\d.]+)px(?: ([\d.]+)px)?/.exec(String(style.backgroundSize || ""));
+    var side = Math.min(rect.right - rect.left, rect.bottom - rect.top);
+    var width = Math.min(said ? parseFloat(said[1]) : side * 0.6, rect.right - rect.left);
+    var height = Math.min(said ? parseFloat(said[2] || said[1]) : side * 0.6, rect.bottom - rect.top);
+    return width > 0 && height > 0 ? { left: (rect.left + rect.right - width) / 2, top: (rect.top + rect.bottom - height) / 2, width: width, height: height } : null;
+}
+
+/**
  * @param {Object} style - computed style
  * @returns {boolean} true when the element is drawn through a mask: an icon in one colour
  */
@@ -797,7 +817,7 @@ function createWireRecorder(options) {
 
     /**
      * @param {Element} el - element
-     * @param {number} which - 0 for ::before, 1 for ::after, 2 for a list item's marker
+     * @param {number} which - 0 for ::before, 1 for ::after, 2 for a list item's marker, 3 for a button's own picture
      * @returns {number} the stable scene id of that part
      */
     function generatedIdOf(el, which) {
@@ -1150,7 +1170,7 @@ function createWireRecorder(options) {
                     if (box && box.cut) {
                         cutFlags = FLAG.CLIP | (style.textOverflow === "ellipsis" ? FLAG.ELLIPSIS : 0);
                     }
-                    if (box && (Math.abs(box.left - rect.left) > 4 || Math.abs(box.top - rect.top) > 4)) {
+                    if (box && (Math.abs(box.left - rect.left) > TEXT_OFFSET || Math.abs(box.top - rect.top) > TEXT_OFFSET)) {
                         textAt = box;
                     }
                 }
@@ -1254,6 +1274,14 @@ function createWireRecorder(options) {
             if (inBand && style.display === "list-item" && style.listStyleType !== "none" && !blocked) {
                 parts[2] = listMarkerOf(el, style, range);
             }
+            if (inBand && kind === KIND.BUTTON && !text && !el.firstElementChild) {
+                parts[3] = pictureOf(style, rect);
+                if (parts[3]) {
+                    parts[3].text = null;
+                    parts[3].style = style;
+                    parts[3].kind = KIND.IMAGE;
+                }
+            }
             var className = inBand && (kind === KIND.SURFACE || kind === KIND.BUTTON) && !closedDetails ? el.getAttribute("class") || "" : null;
             if (className !== null && (full || ungenerated.get(el) !== className)) {
                 var none = true;
@@ -1284,11 +1312,11 @@ function createWireRecorder(options) {
                     Math.round(made.top + (isFixed ? 0 : scrollY)),
                     Math.ceil(made.width), Math.ceil(made.height),
                     styleOf([
-                        m === 2 || (made.kind === KIND.IMAGE && isMasked(madeStyle)) ? "rgba(0, 0, 0, 0)" : backgroundOf(madeStyle), inkOf(madeStyle),
-                        m !== 2 && madeStyle.borderTopWidth !== "0px" ? madeStyle.borderTopWidth + " " + madeStyle.borderTopStyle + " " + madeStyle.borderTopColor : "",
+                        m >= 2 || (made.kind === KIND.IMAGE && isMasked(madeStyle)) ? "rgba(0, 0, 0, 0)" : backgroundOf(madeStyle), inkOf(madeStyle),
+                        m < 2 && madeStyle.borderTopWidth !== "0px" ? madeStyle.borderTopWidth + " " + madeStyle.borderTopStyle + " " + madeStyle.borderTopColor : "",
                         radiusOf(madeStyle), madeStyle.fontSize, madeStyle.fontWeight, fontStack(madeStyle.fontFamily), madeRtl ? "right" : "left",
-                        madeStyle.opacity, m === 2 || madeStyle.boxShadow === "none" ? "" : madeStyle.boxShadow, madeStyle.lineHeight, decorationOf(madeStyle)
-                    ], [madeRtl, m === 2 ? "" : sidesOf(madeStyle), ""]),
+                        madeStyle.opacity, m >= 2 || madeStyle.boxShadow === "none" ? "" : madeStyle.boxShadow, madeStyle.lineHeight, decorationOf(madeStyle)
+                    ], [madeRtl, m >= 2 ? "" : sidesOf(madeStyle), ""]),
                     made.text && nowMasked ? maskText(made.text) : made.text,
                     (isFixed ? FLAG.FIXED : 0) | (made.text && nowMasked ? FLAG.MASKED : 0)
                 ];
@@ -1300,6 +1328,7 @@ function createWireRecorder(options) {
                 }
                 count++;
             };
+            generate(3);
             generate(2);
             generate(0);
             if (blocked || kind === KIND.FIELD || kind === KIND.IMAGE || kind === KIND.MEDIA || kind === KIND.FRAME) {
@@ -1560,4 +1589,4 @@ function createWireRecorder(options) {
     };
 }
 
-export { createWireRecorder, maskedValue, linesOf, splitLines, decorationOf, sidesOf, generatedText, isCut, markerOf, isMirrored, isCopyOf, backgroundOf, inkOf, transformText, turnOf, movedOf, cutOf, radiusOf, backdropOf, layerOf, settle, KIND, FLAG };
+export { createWireRecorder, maskedValue, linesOf, splitLines, decorationOf, sidesOf, generatedText, isCut, markerOf, isMirrored, isCopyOf, backgroundOf, inkOf, transformText, turnOf, movedOf, cutOf, pictureOf, radiusOf, backdropOf, layerOf, settle, KIND, FLAG };

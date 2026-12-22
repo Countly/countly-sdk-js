@@ -851,6 +851,31 @@ describe("Session Replay recording", () => {
             });
         });
 
+        it("keeps no key from the address, draws a close button's cross, and a slightly padded text where it is", () => {
+            var uploads = acceptUploads();
+            openPage(uploads, { recording: { keyframeInterval: 2 } }, true);
+            cy.window().its("Countly.recording").invoke("status").its("buffering").should("equal", true);
+            cy.window().then((win) => {
+                var box = win.document.createElement("div");
+                box.innerHTML = "<button aria-label='Close' style='position:absolute;left:40px;top:300px;width:30px;height:30px;border:0;padding:0;background:url(data:image/gif;base64,R0lGODlhAQABAAAAACwAAAAAAQABAAA=) center/14px no-repeat'></button>"
+                    + "<div style='position:absolute;left:100px;top:300px;padding:4px;font:16px/20px Arial'>Slightly padded</div>";
+                win.document.body.appendChild(box);
+                win.location.hash = "#/account?access_token=topsecret";
+            });
+            cy.wait(2500);
+            sealedNodes().then((nodes) => {
+                var cross = [...nodes.values()].find((n) => n.kind === 4);
+                expect([cross.x, cross.y, cross.w, cross.h]).to.deep.equal([48, 308, 14, 14]);
+                var text = [...nodes.values()].find((n) => n.text === "Slightly padded");
+                expect([text.x, text.y]).to.deep.equal([104, 304]);
+            });
+            sealedRows().then((rows) => {
+                var places = rows.flatMap((row) => row.chunk.overlay.location.map((entry) => entry[1]));
+                expect(places.some((place) => /#\/account$/.test(place)), "the place in the site").to.equal(true);
+                expect(JSON.stringify(rows)).to.not.include("topsecret");
+            });
+        });
+
         it("keeps a text's font stack, so a site's own webfont still replays in its kind of face", () => {
             var uploads = acceptUploads();
             openPage(uploads, { recording: { keyframeInterval: 2 } }, true);
