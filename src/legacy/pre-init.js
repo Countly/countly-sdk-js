@@ -60,6 +60,45 @@ export const PRE_INIT_VALUES = /* @__PURE__ */ Object.freeze({
 });
 
 /**
+ * The legacy `Countly.*` functions that give a promise, with the flag of the
+ * result that is false when the call did not run.
+ */
+const PROMISE_RESULT_FLAGS = /* @__PURE__ */ Object.freeze({
+  enable_push_notifications: 'subscribed',
+  disable_push_notifications: 'unsubscribed',
+});
+
+/** Why a call made before init was not kept, as the error text of its result. */
+export const NOT_KEPT = /* @__PURE__ */ Object.freeze({
+  noInit: 'The SDK is not initialized, so this call is ignored',
+  tooMany: `${PRE_INIT_CALL_LIMIT} calls made before init are waiting already, so this call is ignored`,
+});
+
+/**
+ * What a function gives for a call made before init that does not run.
+ * @param {string} name - the function's name
+ * @param {string} why - why the call does not run
+ * @returns {Promise<Record<string, any>>|undefined} a promise of the failed result, undefined for a function that gives nothing
+ */
+export function notRunResult(name, why) {
+  const flag = PROMISE_RESULT_FLAGS[name];
+  return flag && typeof Promise === 'function' ? Promise.resolve({ reason: 'error', error: why, [flag]: false }) : undefined;
+}
+
+/**
+ * What a function gives for a call made before init that waits.
+ * @param {string} name - the function's name
+ * @returns {{ result: Promise<any>|undefined, settle: (value: any) => void }} the promise for a function that gives
+ *   one, and the function that settles it with what the call gave once it ran
+ */
+export function waitingResult(name) {
+  if (!PROMISE_RESULT_FLAGS[name] || typeof Promise !== 'function') return { result: undefined, settle() { /* nothing waits */ } };
+  let resolve;
+  const result = new Promise((done) => { resolve = done; });
+  return { result, settle: (value) => resolve(value || notRunResult(name, 'The call did not run')) };
+}
+
+/**
  * Mark a function as a stand-in that the SDK replaces with its own, so that
  * a queued call never runs it a second time.
  * @param {Function} fn - the stand-in
@@ -110,7 +149,8 @@ export function callsWaitForInit() {
  * SDK replaces them with its own. A function that returns a value returns
  * the one it has before init. A call to any other one waits in `Countly.q`,
  * with the time it was made, which the events it records carry, up to
- * PRE_INIT_CALL_LIMIT calls. Functions that are already there are kept.
+ * PRE_INIT_CALL_LIMIT calls. A function that gives a promise gives one here
+ * too. Functions that are already there are kept.
  * @param {Record<string, any>} countly - the Countly object the loader makes or finds
  * @param {boolean} keepsCalls - whether calls wait for init, as they do in a page or a web worker
  */
@@ -128,20 +168,27 @@ export function addPreInitFunctions(countly, keepsCalls) {
     }
     if (typeof owner[name] === 'function') continue;
     owner[name] = markPreInit((...args) => {
-      if (!keepsCalls) return;
+      if (!keepsCalls) return notRunResult(path, NOT_KEPT.noInit);
       if (counts.kept >= PRE_INIT_CALL_LIMIT) {
         counts.ignored++;
-        return;
+        return notRunResult(path, NOT_KEPT.tooMany);
       }
       counts.kept++;
+      const { result, settle } = waitingResult(path);
       const call = () => {
         const target = group ? countly[group] : countly;
         const fn = target && target[name];
-        if (typeof fn === 'function' && !isPreInitStandIn(fn)) fn.apply(target, args);
+        let value;
+        try {
+          if (typeof fn === 'function' && !isPreInitStandIn(fn)) value = fn.apply(target, args);
+        } finally {
+          settle(value);
+        }
       };
       call.clyCalledAt = Date.now();
       call.clyName = path;
       countly.q.push(call);
+      return result;
     });
   }
   for (const path of Object.keys(PRE_INIT_VALUES)) {
