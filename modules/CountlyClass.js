@@ -1595,7 +1595,8 @@ class CountlyClass {
                     if (this.passed_data.purpose === "heatmap") {
                         this.ignore_visitor = true;
                         showLoader();
-                        loadJS(this.passed_data.url + "/views/heatmap.js", hideLoader);
+                        // servers let browsers keep this file for a year, so each SDK version asks for it under its own address
+                        loadJS(this.passed_data.url + "/views/heatmap.js?v=" + SDK_VERSION, hideLoader);
                     }
                 }
             }

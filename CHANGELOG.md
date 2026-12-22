@@ -61,6 +61,7 @@
 * Mitigated an issue where, with automatic sessions, the session time since the last update was lost when a page was left without `beforeunload`, as phone browsers often leave a page, so each such visit could lose up to a minute. The SDK now also sends it on `pagehide`, once, except when the page is kept for the back and forward buttons.
 * Mitigated an issue where, in a single-page app, the scroll depth of a page was recorded under the address and the size of the page that the app moved to.
 * Mitigated an issue where calling `track_clicks` again for the same element recorded every click once more.
+* Mitigated an issue where a browser that had opened a heatmap before could keep using the old heatmap script of the server for up to a year. The script is now loaded with the SDK version in its address.
 * Mitigated an issue where a request the server answered with an empty `result` was sent again.
 * Mitigated an issue where the request queue kept one request more than `queue_size`, and a queue far over a lowered limit shrank by only one request at a time.
 * Mitigated an issue where `queue_size`, `max_events`, `session_update` and `fail_timeout` were used as given, so a 0 kept no request in the queue or sent empty event requests on every heartbeat. A value that is not a whole number of at least 1 is now ignored with a warning, and the default applies.
