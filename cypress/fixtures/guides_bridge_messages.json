@@ -1,11 +1,4 @@
 {
-  "about": "The messages the content embed sends the SDK while it plays a guide (SER-2962), in the order it sends them, for each thing the user does. Each case sets up the embed (`embed`: the guide's Steps on this page, as the render page injects them) and lists what the user does (`actions`) and every message the embed sends the SDK (`sent`), exactly as the web SDK receives them with postMessage. Size messages (`resize_me`, `cly_content_height`) are left out. Ids are examples, listed in `ids`. Checked by ui/src/embed/guide-embed.test.tsx, which plays the embed and fails when what it sends differs.",
-  "decided": "Decided with the SDK team (SER-2962 design, decisions 1 and 2, and the SDK team's review). (1) The SDK gets the embed's address from the guide list: each web guide carries `embed` ({html, schemaVersion, placementMode, placementSettings, geo}, the shape of /o/sdk/content) when the list request sends `resolution`; see the sample `list-new-embed` in sdk-answers.json. One embed plays the guide's Steps on the same page. (2) The SDK, not the embed, calls the server, with its own app_key and device_id: on `{guide:'progress'}` it calls /o/sdk/guides/progress, on `{guide:'close'}` /close. On `{guide:'move'}` it loads the page (the customer's navigate function, else location.assign; same site only), then shows the Step the next list gives. (3) Claim first: for a guide the list gives as `new`, the SDK calls /o/sdk/guides/claim before it shows the embed, and shows it only when the answer is `claimed: true`; the embed never asks for the claim. A guide in progress was claimed already and shows at once.",
-  "transport": {
-    "web": "window.parent.postMessage(message, cly_origin), as the other embed messages (`event`, `link`, `close`, `resize_me`).",
-    "mobile": "The embed navigates to https://countly_action_event?cly_x_action_event=1&action=guide&guide=<message as encoded JSON>. Events and close use the existing mobile actions. No mobile SDK plays guides yet."
-  },
-  "sdkRecords": "Closed with reason `left page` is recorded by the SDK ([CLY]_guide_closed {guide_id, step, reason: 'left page'}) when the user leaves the Step's page and the guide says End the tour: the embed cannot see it. The SDK never sends Targeted.",
   "ids": {
     "guide": "6763a1f0c0ffee0000000001",
     "content": [
@@ -16,7 +9,6 @@
   },
   "cases": {
     "new-run-shows": {
-      "about": "A new run's first Step shows: the embed records Started, then the Step's shown event. The SDK claimed the run before it showed the Step, so the embed does not ask for the claim.",
       "embed": {
         "total": 3,
         "steps": [
@@ -60,7 +52,6 @@
       ]
     },
     "next-same-page": {
-      "about": "Next on a Step whose next Step is on the same page: progress, and the next Step shows in the same embed.",
       "embed": {
         "total": 3,
         "steps": [
@@ -130,7 +121,6 @@
       ]
     },
     "next-other-page": {
-      "about": "Next on a Step whose next Step is on another page: progress, then the move message with that page, then close.",
       "embed": {
         "total": 3,
         "steps": [
@@ -190,7 +180,6 @@
       ]
     },
     "finish": {
-      "about": "Finish on the guide's last Step: progress, Completed with the guide's Steps and the run's seconds (from the run's start, 42 s here), then close.",
       "embed": {
         "total": 3,
         "steps": [
@@ -257,7 +246,6 @@
       ]
     },
     "press-link": {
-      "about": "A press on a link button in the Step's message: the content event with the guide and Step, Engaged once, then the link. Engaged is not sent again for a second press or for Next on the same Step.",
       "embed": {
         "total": 3,
         "steps": [
@@ -342,7 +330,6 @@
       ]
     },
     "close": {
-      "about": "The user closes the Step (the message's close or dismiss button, Esc, a click outside, swipe or auto-dismiss): the content dismissed event, Closed with reason closed, the close message for the run, then close.",
       "embed": {
         "total": 3,
         "steps": [

@@ -1,5 +1,4 @@
 {
-  "about": "Sample answers of the SDK guide routes, exactly as the server sends them. Each case is one request and its answer. The guide in the samples is a web tour with three Steps (s1 on /pricing, s2 on /checkout, s3 with no page), a page trigger and 'End the tour' when the user leaves a Step's page. Ids are examples. Every request is a POST with its fields in the body (form-encoded, as the SDK sends other requests; GET with the same fields in the query answers the same), and also needs app_key and device_id; sdk_name and sdk_version let the server leave out guides the SDK cannot show. Source: plugins/in-app-guides/api/v2/sdk-routes.ts and sdk.service.ts. The server's plugin test (plugins/in-app-guides/tests.js) makes these requests and fails when an answer differs.",
   "ids": {
     "guide": "6763a1f0c0ffee0000000001",
     "content": "6763a1f0c0ffee00000000c1",
@@ -7,7 +6,6 @@
   },
   "answers": {
     "list-switch-off": {
-      "about": "The app's Guides switch (SDK Manager) is off: no guides.",
       "request": {
         "method": "POST",
         "path": "/o/sdk/guides",
@@ -24,7 +22,6 @@
       }
     },
     "settings-switch-off": {
-      "about": "The SDK Behavior Settings request with gd=tour while the Guides switch is off: the answer has no `guides` key. `t` is the server time and `c` the app's settings, as without gd.",
       "request": {
         "method": "POST",
         "path": "/o/sdk",
@@ -45,7 +42,6 @@
       }
     },
     "claim-switch-off": {
-      "about": "The switch is off: nothing is claimed.",
       "request": {
         "method": "POST",
         "path": "/o/sdk/guides/claim",
@@ -63,7 +59,6 @@
       }
     },
     "progress-switch-off": {
-      "about": "The switch is off: no run.",
       "request": {
         "method": "POST",
         "path": "/o/sdk/guides/progress",
@@ -82,7 +77,6 @@
       }
     },
     "close-switch-off": {
-      "about": "The switch is off: no run.",
       "request": {
         "method": "POST",
         "path": "/o/sdk/guides/close",
@@ -101,7 +95,6 @@
       }
     },
     "settings-guides": {
-      "about": "The SDK Behavior Settings request (method=sc) with gd=tour, the guide kinds the SDK can show (a comma list), while the app's Guides switch is on and the user has content consent: the answer adds `guides`, the same entries as the `guides` of the list answer (sample list-new), so the SDK needs no list request at start. Without gd the answer has no `guides` key and is the answer SDKs got before (sample settings-no-flag). When the guides are not ready within one second the key is left out. `t` is the server time and `c` the app's settings.",
       "request": {
         "method": "POST",
         "path": "/o/sdk",
@@ -144,7 +137,6 @@
       }
     },
     "settings-no-flag": {
-      "about": "The same request without gd, as released SDKs send it: no `guides` key.",
       "request": {
         "method": "POST",
         "path": "/o/sdk",
@@ -164,7 +156,6 @@
       }
     },
     "list-new": {
-      "about": "A guide this user may start, at its first Step. A Step without a page has no page field.",
       "request": {
         "method": "POST",
         "path": "/o/sdk/guides",
@@ -202,7 +193,6 @@
       }
     },
     "list-new-embed": {
-      "about": "Decided with the SDK team (SER-2962): with `resolution` (and, when it has them, `la`, `cly_ws`, `cly_origin`), the values the content request sends, a web guide also carries `embed`, the shape /o/sdk/content gives: the address of the embed (`html`) and where it shows (`placementMode`, `placementSettings`, `geo`). Show it as a content message. The embed plays the guide's Steps on this page; its messages are in bridge-messages.json. In `html`, APP_USER_ID, UID and SIGNATURE stand for values the server makes per user (`sig` is signed with a server secret), and https://YOUR_COUNTLY_SERVER for the server's address; pass `html` on as it is.",
       "request": {
         "method": "POST",
         "path": "/o/sdk/guides",
@@ -262,7 +252,6 @@
       }
     },
     "claim-claimed": {
-      "about": "The SDK claims a new run before it shows the first Step, and shows it only when the answer is claimed: true. The answer gives the Step to show.",
       "request": {
         "method": "POST",
         "path": "/o/sdk/guides/claim",
@@ -288,7 +277,6 @@
       }
     },
     "claim-not-claimed": {
-      "about": "The claim is refused: another request claimed the run first, the run is in progress already, or the show policy or the audience no longer allow it. The SDK does not show the guide. A repeated claim answers this too; the next list gives the run in progress at its Step.",
       "request": {
         "method": "POST",
         "path": "/o/sdk/guides/claim",
@@ -306,7 +294,6 @@
       }
     },
     "progress-next-step": {
-      "about": "Step s1 is done: show the next Step.",
       "request": {
         "method": "POST",
         "path": "/o/sdk/guides/progress",
@@ -333,7 +320,6 @@
       }
     },
     "progress-repeated": {
-      "about": "The same progress again (a retry after a failed request): nothing changes, and the answer is the run as it is.",
       "request": {
         "method": "POST",
         "path": "/o/sdk/guides/progress",
@@ -360,7 +346,6 @@
       }
     },
     "list-in-progress": {
-      "about": "A run in progress comes back at its next Step, on any device of the user. Runs in progress come first.",
       "request": {
         "method": "POST",
         "path": "/o/sdk/guides",
@@ -398,7 +383,6 @@
       }
     },
     "progress-next-step-no-page": {
-      "about": "Step s2 is done; the next Step has no page.",
       "request": {
         "method": "POST",
         "path": "/o/sdk/guides/progress",
@@ -424,7 +408,6 @@
       }
     },
     "progress-completed": {
-      "about": "The last Step is done: the run is completed.",
       "request": {
         "method": "POST",
         "path": "/o/sdk/guides/progress",
@@ -443,7 +426,6 @@
       }
     },
     "progress-completed-repeated": {
-      "about": "The last Step's progress again after the run completed: nothing changes, and the answer is the run as it is.",
       "request": {
         "method": "POST",
         "path": "/o/sdk/guides/progress",
@@ -462,7 +444,6 @@
       }
     },
     "close-closed": {
-      "about": "The user closed the run. It counts as dismissed.",
       "request": {
         "method": "POST",
         "path": "/o/sdk/guides/close",
@@ -481,7 +462,6 @@
       }
     },
     "close-repeated": {
-      "about": "The same close again (a retry after a failed request): nothing changes, and the answer is the run as it is.",
       "request": {
         "method": "POST",
         "path": "/o/sdk/guides/close",
@@ -500,7 +480,6 @@
       }
     },
     "close-left-page": {
-      "about": "The user left the Step's page and the guide says End the tour. It does not count as dismissed.",
       "request": {
         "method": "POST",
         "path": "/o/sdk/guides/close",
@@ -519,7 +498,6 @@
       }
     },
     "progress-run-ended": {
-      "about": "A report after the run ended: the run as it is now (closed, completed or none); nothing changes.",
       "request": {
         "method": "POST",
         "path": "/o/sdk/guides/progress",
@@ -538,7 +516,6 @@
       }
     },
     "error-unknown-action": {
-      "about": "An action other than claim, progress or close.",
       "request": {
         "method": "POST",
         "path": "/o/sdk/guides/other",
@@ -556,7 +533,6 @@
       }
     },
     "error-guide-id": {
-      "about": "guide_id is missing or is not a 24-character hex id.",
       "request": {
         "method": "POST",
         "path": "/o/sdk/guides/claim",
@@ -574,7 +550,6 @@
       }
     },
     "error-step": {
-      "about": "step is missing, empty or longer than 64 characters.",
       "request": {
         "method": "POST",
         "path": "/o/sdk/guides/progress",
@@ -592,7 +567,6 @@
       }
     },
     "error-reason": {
-      "about": "reason is not closed or left page.",
       "request": {
         "method": "POST",
         "path": "/o/sdk/guides/close",
@@ -611,7 +585,6 @@
       }
     },
     "error-progress-not-found": {
-      "about": "The app has no such guide, or the guide has no such Step.",
       "request": {
         "method": "POST",
         "path": "/o/sdk/guides/progress",
@@ -630,7 +603,6 @@
       }
     },
     "error-close-not-found": {
-      "about": "The app has no such guide.",
       "request": {
         "method": "POST",
         "path": "/o/sdk/guides/close",

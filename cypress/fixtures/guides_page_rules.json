@@ -1,5 +1,4 @@
 {
-  "about": "The page of a web guide: what each URL is as a page (guidePageOf), and whether two values are the same page (sameGuidePage). The builder saves a Step's page and a page trigger by this rule; the web SDK compares the current URL with it. Source of the rule: ui/src/shared/types/in-app-guides/page.ts. Both sides run this file in their tests.",
   "pageOf": [
     { "url": "/", "page": "/", "why": "the root" },
     { "url": "", "page": "", "why": "empty: no page" },
