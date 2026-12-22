@@ -109,7 +109,7 @@ export function metrics(opts = {}) {
                 apply('os',        os);
                 apply('osVersion', hints.windowsVersion ?? hints.platformVersion);
               }
-              if (Object.keys(patch).length > 0) {
+              if (Object.keys(patch).length > 0 && ctx.consent.has('metrics')) {
                 ctx.queue.patchQueuedMetrics?.(patch);
                 ctx.logger.debug(`clientHints, applied high-entropy metrics:[${JSON.stringify(patch)}]`);
               }

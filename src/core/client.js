@@ -208,7 +208,7 @@ export function createClient(userConfig) {
 
   const consentMgr = createConsentManager({
     appKey: cfg.appKey, storage: cfg.storage, bus, logger: logger.child('ModuleConsent'),
-    requireConsent: behaviorSettings.get('cr'),
+    requireConsent: behaviorSettings.get('cr'), webSdkRules: cfg.webSdkRules === true,
   });
   healthCheck.setAreaAllowed((area) => !consentMgr.isRequired() || consentMgr.has(area));
 
@@ -626,7 +626,8 @@ export function createClient(userConfig) {
   })().then(() => {
     if (destroyed || halted) return;
     giveInitialConsent();
-    if (consentMgr.isRequired()) scheduleConsentState();
+    // a site gives the consent anew on every page, often a moment after init: without it nothing is known to tell yet
+    if (consentMgr.isRequired() && cfg.webSdkRules !== true) scheduleConsentState();
     if (!deviceIdMgr.isTemporary()) {
       requestQueue.rewriteDeviceId(deviceIdMgr.current().id, DEVICE_ID_TYPE_TO_NUMERIC[deviceIdMgr.current().type]);
     }

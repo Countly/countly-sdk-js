@@ -10,13 +10,33 @@ import { BusEvent, CONSENT_FEATURES } from './constants.js';
  * change (device ID change without merge, offline mode) lets the features
  * reset their own state without sending anything.
  *
- * @param {{ bus: any, requireConsent?: boolean, logger?: any }} cfg
+ * With `webSdkRules`, as in the drop-in build, two rules are those of the web
+ * SDK. Consent given while it is not required is remembered, for a server that
+ * starts to require it later. And the metrics consent follows the sessions
+ * consent until the app names "metrics" itself, in a call, an init option or a
+ * group: the device metrics went with the sessions consent before they had one
+ * of their own, and a site that lists its features does not know the new name.
+ *
+ * @param {{ bus: any, requireConsent?: boolean, webSdkRules?: boolean, logger?: any }} cfg
  */
 export function createConsentManager(cfg) {
   const { bus, logger } = cfg;
   const registered = new Set(CONSENT_FEATURES);
   let required = cfg.requireConsent === true;
   let granted = new Set();
+  const remembers = cfg.webSdkRules === true;
+  let metricsFollowSessions = cfg.webSdkRules === true;
+
+  /**
+   * The features of a call, with "metrics" next to "sessions" while it
+   * follows them.
+   * @param {string[]} names
+   * @returns {string[]}
+   */
+  const withMetrics = (names) => {
+    if (names.includes('metrics')) metricsFollowSessions = false;
+    return metricsFollowSessions && names.includes('sessions') ? [...names, 'metrics'] : names;
+  };
 
   const current = () => (required ? [...granted] : [...registered]);
 
@@ -37,6 +57,22 @@ export function createConsentManager(cfg) {
     const afterSet = new Set(after);
     const same = before.length === after.length && before.every((x) => afterSet.has(x));
     if (!same) bus.emit(BusEvent.CONSENT_CHANGED, { before, after, silent: false, ...extra });
+  };
+
+  /**
+   * Make a list of features the ones that have consent, and announce the
+   * change while consent is required.
+   * @param {string[]} after
+   */
+  const change = (after) => {
+    if (!required) {
+      granted = new Set(after);
+      return;
+    }
+    announce(after);
+    const before = [...granted];
+    granted = new Set(after);
+    emitIfChanged(before, after);
   };
 
   /** @type {Map<string, string[]>} */
@@ -102,6 +138,9 @@ export function createConsentManager(cfg) {
       const names = known('createFeatureGroup', features);
       if (!names || !names.length) return;
       groups.set(name, names);
+      if (!metricsFollowSessions || !names.includes('metrics')) return;
+      metricsFollowSessions = false;
+      if (granted.has('metrics')) change([...granted].filter((f) => f !== 'metrics'));
     },
 
     /**
@@ -110,17 +149,14 @@ export function createConsentManager(cfg) {
      * @param {string | string[]} input - a feature name, a group, a list, or 'all'
      */
     giveConsent(input) {
-      if (!required) {
+      if (!required && !remembers) {
         logger?.info?.('giveConsent, consent is not required; call ignored');
         return;
       }
       const names = known('giveConsent', input);
       if (!names) return;
       logger?.info?.(`giveConsent, adding consent for:[${names.join(', ')}]`);
-      announce([...new Set([...granted, ...names])]);
-      const before = [...granted];
-      for (const f of names) granted.add(f);
-      emitIfChanged(before, [...granted]);
+      change([...new Set([...granted, ...withMetrics(names)])]);
     },
 
     /**
@@ -129,17 +165,15 @@ export function createConsentManager(cfg) {
      * @param {string | string[]} input - a feature name, a list, or 'all'
      */
     removeConsent(input) {
-      if (!required) {
+      if (!required && !remembers) {
         logger?.info?.('removeConsent, consent is not required; call ignored');
         return;
       }
-      const names = known('removeConsent', input);
-      if (!names) return;
-      logger?.info?.(`removeConsent, removing consent for:[${names.join(', ')}]`);
-      announce([...granted].filter((f) => !names.includes(f)));
-      const before = [...granted];
-      for (const f of names) granted.delete(f);
-      emitIfChanged(before, [...granted]);
+      const given = known('removeConsent', input);
+      if (!given) return;
+      logger?.info?.(`removeConsent, removing consent for:[${given.join(', ')}]`);
+      const names = withMetrics(given);
+      change([...granted].filter((f) => !names.includes(f)));
     },
 
     /**
@@ -151,10 +185,11 @@ export function createConsentManager(cfg) {
     setRequired(value) {
       const want = value === true;
       if (want === required) return;
-      announce(want ? [] : [...registered], { source: 'requirement' });
+      const kept = remembers ? granted : new Set();
+      announce(want ? [...kept] : [...registered], { source: 'requirement' });
       const before = current();
       required = want;
-      granted = new Set();
+      granted = kept;
       emitIfChanged(before, current(), { source: 'requirement' });
     },
 
