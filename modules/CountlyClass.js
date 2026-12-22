@@ -1,5 +1,6 @@
-import { DeviceIdTypeInternalEnums, SDK_NAME, SDK_VERSION, configurationDefaultValues, contentReservedSegmentationKeys, contentReservedSegmentationPrefix, contentTriggerGaps, contentTriggerKeys, featureEnums, featureList, healthCheckCounterEnum, internalEventKeyEnums, internalEventKeyEnumsArray, logGatheringDefaultValues, logLevelEnums, logLevelToListenerName, logLevelToWireChar, logLineConsent, pushConstants, pushMessageTypes, pushStorageKeys, pushWorkerParams, requestCompressionValues, reservedViewKeys, tabHandoverTimes, urlParseRE } from "./Constants.js";
+import { DeviceIdTypeInternalEnums, SDK_NAME, SDK_VERSION, configurationDefaultValues, contentReservedSegmentationKeys, contentReservedSegmentationPrefix, contentTriggerGaps, contentTriggerKeys, featureEnums, featureList, healthCheckCounterEnum, internalEventKeyEnums, internalEventKeyEnumsArray, logGatheringDefaultValues, logLevelEnums, logLevelToListenerName, logLevelToWireChar, logLineConsent, pushConstants, pushMessageTypes, pushStorageKeys, pushWorkerParams, requestCompressionValues, tabHandoverTimes, urlParseRE } from "./Constants.js";
 import { runConnectionTest, probeViaFetch, capReport } from "./ConnectionTest.js";
+import { isPrerendered } from "./Prerender.js";
 import {
     isSafeActionUrl,
     isSensitiveFieldName,
@@ -55,7 +56,6 @@ import {
     parseUrlParts
 } from "./Utils.js";
 import { isBrowser, Countly } from "./Platform.js";
-import { isPrerendered } from "./Prerender.js";
 
 class CountlyClass {
     #consentTimer;
@@ -6178,7 +6178,7 @@ class CountlyClass {
     #withoutReservedViewKeys = (segmentation) => {
         var own = {};
         var removed = [];
-        reservedViewKeys.forEach((key) => {
+        ["name", "visit", "start", "segment", "bounce", "exit", "view", "domain", "dur"].forEach((key) => {
             if (typeof segmentation[key] !== "undefined") {
                 removed.push(key);
             }
@@ -6258,6 +6258,8 @@ class CountlyClass {
             return;
         }
 
+        viewSegments = viewSegments && this.#withoutReservedViewKeys(viewSegments);
+
         if (ignoreList && ignoreList.length) {
             for (var i = 0; i < ignoreList.length; i++) {
                 try {
@@ -6332,7 +6334,6 @@ class CountlyClass {
         }
 
         if (viewSegments) {
-            viewSegments = this.#withoutReservedViewKeys(viewSegments);
             viewSegments = truncateObject(viewSegments, this.#SCLimitKeyLength, this.#SCLimitValueSize , this.#SCLimitSegmentationValues, "track_pageview", this.#log);
 
             for (var key in viewSegments) {
