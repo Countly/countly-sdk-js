@@ -55,7 +55,7 @@ import {
     parseUrlParts
 } from "./Utils.js";
 import { isBrowser, Countly } from "./Platform.js";
-import { Guides } from "./Guides.js";
+import { Guides, guidePageOf, guidePageUrl, sameGuidePage } from "./Guides.js";
 
 // how long a guide call (claim, progress, close) waits for its answer, as the server's contract says
 const GUIDE_CALL_TIMEOUT_MS = 5000;
@@ -193,11 +193,14 @@ class CountlyClass {
     #SCEnableGuides;
     #guides;
     #guidesReady;
-    // the guide being claimed or shown in the content frame: { id, stepId, claimed }, or null
+    // the guide being claimed or shown in the content frame (see #showGuide), or null
     #guideOnScreen = null;
     // guide calls (claim, progress, close) still on their way, and the guide whose end waits for them
     #guideCalls = 0;
     #guideEndAfterCalls = null;
+    // the move to the page of the guide's next Step: { shown, page, from, gone, listAsked, timer }, or null
+    #guideMove = null;
+    #guidesNavigate = null;
     // when the content request on its way was sent (ms), or null: a guide waits for its answer, as /o/sdk/content
     // marks an item delivered once it answers, so an item held back for a guide would be lost
     #contentRequestSentAt = null;
@@ -528,6 +531,7 @@ class CountlyClass {
             add_event_listener(window, "pagehide", () => {
                 this.userData.save();
                 this.#HealthCheck.saveState(true);
+                this.#guidePageHidden();
             });
             add_event_listener(document, "visibilitychange", () => {
                 if (document.visibilityState === "hidden") {
@@ -1510,6 +1514,12 @@ class CountlyClass {
         }
         this.heatmapWhitelist = getConfig("heatmap_whitelist", ob, []);
         this.contentWhitelist = getConfig("content_whitelist", ob, []);
+        var guidesConfig = getConfig("guides", ob, null);
+        var guidesNavigate = guidesConfig && guidesConfig.navigate;
+        if (guidesNavigate && typeof guidesNavigate !== "function") {
+            this.#log(logLevelEnums.WARNING, "initialize, guides.navigate must be a function, ignoring it:[" + guidesNavigate + "]");
+        }
+        this.#guidesNavigate = typeof guidesNavigate === "function" ? guidesNavigate : null;
         var globalContentSegmentation = getConfig("global_content_segmentation", ob, null);
         if (globalContentSegmentation !== null) {
             this.#setGlobalContentSegmentation(globalContentSegmentation, "initialize");
@@ -2702,6 +2712,7 @@ class CountlyClass {
         this.#guideOnScreen = null;
         this.#guideCalls = 0;
         this.#guideEndAfterCalls = null;
+        this.#dropGuideMove();
         this.#contentRequestSentAt = null;
         this.#contentWaitsForGuide = false;
         this.#guideRetriesSent = false;
@@ -3446,6 +3457,7 @@ class CountlyClass {
             this.#shouldSendHC = false;
         }
         // the guides could not be asked for while the device ID was temporary: the settings answer brings them
+        this.#dropGuideMove();
         this.#guides.userChanged();
         if (!this.#getAndSetServerConfig()) {
             this.#guides.refresh();
@@ -3726,6 +3738,7 @@ class CountlyClass {
         this.#handlePushOnDeviceIdChange(merge, oldId);
         if (!merge) {
             // the guide list belongs to the previous user; the settings answer brings the new user's
+            this.#dropGuideMove();
             this.#guides.userChanged();
         }
         // the behavior settings and remote config can differ for the new ID. A fetch creates the user of an ID the server has not seen,
@@ -8394,7 +8407,7 @@ class CountlyClass {
         fetchList: (callback) => this.#fetchGuideList(callback),
         currentUrl: () => window.location.href,
         showGuide: (guide, how) => this.#showGuide(guide, how),
-        pageChanged: (fromPage, toPage, activeGuideId) => this.#guidePageChanged(fromPage, toPage, activeGuideId),
+        pageChanged: (fromPage, toPage) => this.#guidePageChanged(fromPage, toPage),
     });
 
     /**
@@ -8423,6 +8436,7 @@ class CountlyClass {
         }
         else {
             this.#guides.stop(why);
+            this.#dropGuideMove();
             if (this.#guideOnScreen !== null) {
                 // the guide being claimed or shown goes with the guides
                 var stopped = this.#guideOnScreen;
@@ -8431,8 +8445,8 @@ class CountlyClass {
                     this.#closeContentFrame();
                 }
                 this.#log(logLevelEnums.DEBUG, "guides, Closed the guide [" + stopped.id + "] as guides are off");
-                this.#contentAfterGuide();
             }
+            this.#contentAfterGuide();
             // a list kept for the start is for this moment only
             this.#settingsGuides = null;
         }
@@ -8500,7 +8514,14 @@ class CountlyClass {
         }
         if (!this.#guideRetriesSent) {
             this.#guideRetriesSent = true;
-            var retries = this.#storedGuideRetries();
+            var retries = this.#storedGuideRetries().filter((r) => {
+                if (Array.isArray(r.not_on) && r.not_on.some((page) => sameGuidePage(page, window.location.href))) {
+                    this.#log(logLevelEnums.DEBUG, "guides, The visitor is on the page of the guide [" + r.guide_id + "] again, not closing it");
+                    this.#removeGuideRetry(r);
+                    return false;
+                }
+                return true;
+            });
             if (retries.length) {
                 // the list must see them: a list the settings answer gave, or is bringing, may be older
                 this.#settingsGuides = null;
@@ -8603,10 +8624,18 @@ class CountlyClass {
             }
             this.#contentRequestSentAt = null;
         }
-        var shown = { id: guide.id, stepId: guide.step ? guide.step.id : null, claimed: !!how.resume };
+        if (this.#guideMove !== null && this.#guideMove.shown.id === guide.id) {
+            // the next Step shows: the move is done
+            this.#dropGuideMove();
+        }
+        var askedOn = window.location.href;
+        // step: the Step on the screen; shownOn: the page it was shown on; progress: the last progress call;
+        // moveTo: the page of the next Step once the embed asks for it; over, left: how the guide left the screen
+        var shown = { id: guide.id, step: guide.step || null, claimed: !!how.resume, endOnLeave: guide.leavePage === "end", shownOn: null, progress: null, moveTo: null, over: false, left: false };
         this.#guideOnScreen = shown;
         if (how.resume) {
             this.#log(logLevelEnums.INFO, "guides, Resuming the guide [" + guide.id + "] at Step [" + (guide.step ? guide.step.index : "") + "]");
+            shown.shownOn = guidePageOf(askedOn);
             this.#showContentFrame(embed);
             return true;
         }
@@ -8618,18 +8647,28 @@ class CountlyClass {
             if (error || !answer || answer.claimed !== true) {
                 this.#log(logLevelEnums.INFO, "guides, The guide [" + guide.id + "] was not claimed, not showing it");
                 this.#guideOnScreen = null;
-                this.#endGuide(guide.id);
+                this.#endGuide(shown);
                 this.#contentAfterGuide();
                 return;
             }
-            if (answer.step && shown.stepId !== null && answer.step.id !== shown.stepId) {
-                this.#log(logLevelEnums.WARNING, "guides, The claim of the guide [" + guide.id + "] gave the Step [" + answer.step.id + "], not the list's [" + shown.stepId + "], not showing it");
+            if (answer.step && shown.step && answer.step.id !== shown.step.id) {
+                this.#log(logLevelEnums.WARNING, "guides, The claim of the guide [" + guide.id + "] gave the Step [" + answer.step.id + "], not the list's [" + shown.step.id + "], not showing it");
                 this.#guideOnScreen = null;
-                this.#endGuide(guide.id);
+                this.#endGuide(shown);
                 this.#contentAfterGuide();
                 return;
             }
             shown.claimed = true;
+            var here = window.location.href;
+            if (!sameGuidePage(here, askedOn) && shown.step && shown.step.page && !sameGuidePage(here, shown.step.page)) {
+                this.#log(logLevelEnums.INFO, "guides, The visitor left the page while the guide [" + guide.id + "] was claimed, it shows when they are on its Step's page");
+                shown.left = true;
+                this.#guideOnScreen = null;
+                this.#endGuide(shown);
+                this.#contentAfterGuide();
+                return;
+            }
+            shown.shownOn = guidePageOf(here);
             this.#log(logLevelEnums.INFO, "guides, Showing the guide [" + guide.id + "]");
             this.#showContentFrame(embed);
         });
@@ -8656,36 +8695,132 @@ class CountlyClass {
                 this.#log(logLevelEnums.WARNING, "guides, A progress message without a Step, ignoring it");
                 return;
             }
-            this.#guideCall("progress", shown.id, { step: data.step }, (error, answer) => {
+            var report = { answer: null, unanswered: false };
+            shown.progress = report;
+            this.#guideCall("progress", shown.id, { step: data.step }, (error, answer, keptForRetry) => {
                 if (error || !answer) {
+                    report.unanswered = !!keptForRetry;
                     return;
                 }
+                report.answer = answer;
                 this.#log(logLevelEnums.DEBUG, "guides, The guide [" + shown.id + "] is now [" + answer.status + "]" + (answer.step ? " at Step [" + answer.step.index + "]" : ""));
-                if (answer.step && this.#guideOnScreen === shown) {
-                    shown.stepId = answer.step.id;
+                // answers may come in another order than the calls: the Step only moves forward
+                if (answer.step && (!shown.step || answer.step.index > shown.step.index)) {
+                    shown.step = answer.step;
                 }
             });
             return;
         }
         if (data.guide === "close") {
+            shown.over = true;
             this.#guideCall("close", shown.id, { reason: "closed" }, () => {});
             return;
         }
         if (data.guide === "move") {
-            this.#guideMove(shown.id, data.page);
+            if (typeof data.page !== "string" || !guidePageOf(data.page)) {
+                this.#log(logLevelEnums.WARNING, "guides, A move message without a page, ignoring it");
+                return;
+            }
+            // the embed closes next; the SDK goes there once the progress is answered
+            shown.moveTo = data.page;
             return;
         }
         this.#log(logLevelEnums.WARNING, "guides, Ignoring an unknown guide message:[" + data.guide + "]");
     };
 
     /**
-     * The embed asks to go to the page of the guide's next Step. Going there comes with a later version; until then
-     * the guide continues when the visitor opens that page
-     * @param {String} guideId - the guide
-     * @param {String} page - the page of the next Step
+     * The guide left the screen for its next Step on another page, and its calls were answered: goes to that page. The
+     * page is the one the server gave with the progress. Without an answer it is the one the embed named: the kept
+     * progress is sent again before the next guide list. The visitor stays when the run does not go on, or when they
+     * went to another page meanwhile
+     * @param {Object} move - the move, as #guideMove holds it
      */
-    #guideMove = (guideId, page) => {
-        this.#log(logLevelEnums.INFO, "guides, The guide [" + guideId + "] continues on the page [" + page + "]");
+    #goToGuidePage = (move) => {
+        var shown = move.shown;
+        var report = shown.progress;
+        var target = null;
+        if (report && report.answer) {
+            target = report.answer.status === "in-progress" && report.answer.step ? report.answer.step.page : null;
+        }
+        else if (report && report.unanswered) {
+            target = move.page;
+        }
+        var here = window.location.href;
+        if (!target) {
+            this.#log(logLevelEnums.INFO, "guides, The guide [" + shown.id + "] has no next Step on another page now, staying on this page");
+            this.#endGuideMove(move);
+            return;
+        }
+        if (sameGuidePage(here, target)) {
+            this.#endGuideMove(move);
+            return;
+        }
+        if (!sameGuidePage(here, move.from)) {
+            this.#log(logLevelEnums.INFO, "guides, The visitor went to another page, not going to the page [" + target + "] of the guide [" + shown.id + "]");
+            if (shown.endOnLeave) {
+                shown.over = true;
+                this.#guideCall("close", shown.id, { reason: "left page" }, () => {});
+            }
+            this.#endGuideMove(move);
+            return;
+        }
+        this.#log(logLevelEnums.INFO, "guides, The guide [" + shown.id + "] continues on the page [" + target + "], going there");
+        move.gone = true;
+        // content waits for the next Step; when no Step shows (the visitor stayed, or the page takes long), not for good
+        move.timer = sdkSetTimeout(() => {
+            if (this.#guideMove === move) {
+                this.#log(logLevelEnums.DEBUG, "guides, The next Step of the guide [" + shown.id + "] did not show yet, it shows when the visitor is on its page");
+                this.#endGuideMove(move);
+            }
+        }, GUIDE_CALL_TIMEOUT_MS);
+        var url = guidePageUrl(target, window.location);
+        var newPageLoad = false;
+        try {
+            if (this.#guidesNavigate) {
+                if (this.#guidesNavigate(guidePageOf(target)) === false) {
+                    this.#log(logLevelEnums.INFO, "guides, The site did not go to the page [" + target + "], the guide [" + shown.id + "] waits for it");
+                    this.#endGuideMove(move);
+                    return;
+                }
+            }
+            else {
+                newPageLoad = url.indexOf("#") === -1;
+                window.location.assign(url);
+            }
+        }
+        catch (ex) {
+            this.#log(logLevelEnums.ERROR, "guides, Could not go to the page [" + target + "], the guide [" + shown.id + "] waits for it: " + ex);
+            this.#endGuideMove(move);
+            return;
+        }
+        if (!newPageLoad && this.#guideMove === move) {
+            // the same page load goes on: the new list gives the next Step
+            move.listAsked = true;
+            this.#guides.guideEnded(shown.id);
+        }
+    };
+
+    /**
+     * The move to the next Step's page is over without that Step on the screen: the guide list is asked for, unless it
+     * was, and content may show
+     * @param {Object} move - the move
+     */
+    #endGuideMove = (move) => {
+        this.#dropGuideMove();
+        if (!move.listAsked) {
+            this.#endGuide(move.shown);
+        }
+        this.#contentAfterGuide();
+    };
+
+    /**
+     * Forgets the move to the next Step's page: the Step shows, or the guides stop
+     */
+    #dropGuideMove = () => {
+        if (this.#guideMove !== null) {
+            sdkClearTimeout(this.#guideMove.timer);
+            this.#guideMove = null;
+        }
     };
 
     /**
@@ -8693,7 +8828,7 @@ class CountlyClass {
      * @param {String} action - "claim", "progress" or "close"
      * @param {String} guideId - the guide
      * @param {Object} extra - more parameters: step or reason
-     * @param {Function} callback - gets an error flag and the parsed answer
+     * @param {Function} callback - gets an error flag, the parsed answer, and whether the call was kept to be sent again
      */
     #guideCall = (action, guideId, extra, callback) => {
         if (this.#serverCallsOmitted()) {
@@ -8711,6 +8846,10 @@ class CountlyClass {
         this.#guideCalls++;
         this.#log(logLevelEnums.DEBUG, "guides, Sending the guide " + action + " for [" + guideId + "]");
         var retry = action === "progress" || action === "close" ? { action: action, guide_id: guideId, extra: extra, device_id: this.device_id } : null;
+        if (retry) {
+            // kept until it is answered: the visitor may leave the page before that
+            this.#storeGuideRetry(retry);
+        }
         var settled = false;
         var settle = (failed, answer, keepForRetry) => {
             if (settled) {
@@ -8719,14 +8858,17 @@ class CountlyClass {
             settled = true;
             sdkClearTimeout(timer);
             if (retry && keepForRetry) {
-                this.#storeGuideRetry(retry);
+                this.#log(logLevelEnums.DEBUG, "guides, Keeping the guide " + action + " for [" + guideId + "] to send it again before the next guide list");
             }
-            callback(failed, answer);
+            else if (retry) {
+                this.#removeGuideRetry(retry);
+            }
+            callback(failed, answer, !!(retry && keepForRetry));
             this.#guideCalls--;
             if (this.#guideCalls === 0 && this.#guideEndAfterCalls !== null) {
                 var ended = this.#guideEndAfterCalls;
                 this.#guideEndAfterCalls = null;
-                this.#guides.guideEnded(ended);
+                this.#guideLeftScreen(ended);
             }
         };
         // no answer in time: a claim is not shown, a progress or close is sent again on the next page load
@@ -8783,8 +8925,9 @@ class CountlyClass {
     };
 
     /**
-     * Keeps a failed progress or close call, to send it again on the next page load
-     * @param {Object} retry - { action, guide_id, extra, device_id }
+     * Keeps a progress or close call until it is answered, to send it again before a later guide list
+     * @param {Object} retry - { action, guide_id, extra, device_id, not_on? }: not_on are the pages on which the call is
+     *   dropped instead of sent (see #guidePageHidden)
      */
     #storeGuideRetry = (retry) => {
         var stored = this.#getValueFromStorage("cly_guide_retries");
@@ -8794,7 +8937,6 @@ class CountlyClass {
             // a few calls at most: one guide shows at a time
             stored.push(retry);
             this.#setValueInStorage("cly_guide_retries", stored.slice(-GUIDE_RETRIES_MAX));
-            this.#log(logLevelEnums.DEBUG, "guides, Keeping the guide " + retry.action + " for [" + retry.guide_id + "] to send it again on the next page load");
         }
     };
 
@@ -8860,7 +9002,7 @@ class CountlyClass {
      * The guide left the screen: a content request skipped while it was claimed or shown is sent now
      */
     #contentAfterGuide = () => {
-        if (!this.#contentWaitsForGuide || this.#guideOnScreen !== null) {
+        if (!this.#contentWaitsForGuide || this.#guideOnScreen !== null || this.#guideMove !== null) {
             return;
         }
         this.#contentWaitsForGuide = false;
@@ -8869,30 +9011,115 @@ class CountlyClass {
     };
 
     /**
-     * The guide left the screen. The next guide list is asked for once the guide's calls have been answered, so that
-     * it says where the guide stands
-     * @param {String} guideId - the guide
+     * The guide left the screen. What comes next (its next Step's page, or the guide list) waits until the guide's calls
+     * have been answered, so that the list says where the guide stands
+     * @param {Object} shown - the guide, as #guideOnScreen held it
      */
-    #endGuide = (guideId) => {
+    #endGuide = (shown) => {
         if (this.#guideCalls > 0) {
-            this.#guideEndAfterCalls = guideId;
+            this.#guideEndAfterCalls = shown;
             return;
         }
-        this.#guides.guideEnded(guideId);
+        this.#guideLeftScreen(shown);
     };
 
     /**
-     * The visitor moved to another page while the guides run. The leave-page rule of the guide on the screen comes
-     * with showing guides
+     * The guide left the screen and its calls were answered: goes to its next Step's page, or asks for the guide list
+     * @param {Object} shown - the guide, as #guideOnScreen held it
+     */
+    #guideLeftScreen = (shown) => {
+        if (shown.progress && shown.progress.unanswered) {
+            // the next list must see the progress the server did not get
+            this.#guideRetriesSent = false;
+        }
+        var move = this.#guideMove;
+        if (move !== null && move.shown === shown && !move.gone) {
+            this.#goToGuidePage(move);
+            return;
+        }
+        if (shown.left) {
+            this.#guides.guideLeft(shown.id);
+            return;
+        }
+        this.#guides.guideEnded(shown.id, shown.over);
+    };
+
+    /**
+     * The visitor moved to another page in the same page load. When that leaves the page a Step was shown on, the Step
+     * leaves the screen: a guide that ends on leaving (leavePage "end") is closed, any other run goes on, and its Step
+     * shows again when the visitor is back. A Step without a page may show on any page, so it stays
      * @param {String} fromPage - the page the visitor left
      * @param {String} toPage - the page the visitor is on
-     * @param {String|null} activeGuideId - the guide on the screen, or null
      */
-    #guidePageChanged = (fromPage, toPage, activeGuideId) => {
-        if (activeGuideId) {
-            this.#log(logLevelEnums.DEBUG, "guides, The visitor left [" + fromPage + "] for [" + toPage + "] during the guide [" + activeGuideId + "]");
+    #guidePageChanged = (fromPage, toPage) => {
+        var shown = this.#guideOnScreen;
+        if (shown === null || shown.shownOn === null || sameGuidePage(shown.shownOn, toPage)) {
+            return;
         }
+        if (shown.endOnLeave) {
+            this.#log(logLevelEnums.INFO, "guides, The visitor left the page [" + shown.shownOn + "], closing the guide [" + shown.id + "]");
+            shown.over = true;
+            this.#guideCall("close", shown.id, { reason: "left page" }, () => {});
+        }
+        else if (shown.step && shown.step.page) {
+            this.#log(logLevelEnums.INFO, "guides, The visitor left the page [" + shown.shownOn + "], the guide [" + shown.id + "] shows its Step again when they are back");
+            shown.left = true;
+        }
+        else {
+            return;
+        }
+        this.#closeContentFrame();
     };
+
+    /**
+     * The page goes away (a link, a reload, a closed tab) while a guide that ends on leaving shows a Step. Which of
+     * these it is can not be told here, and a reload must not close the guide. So the close is kept: the next page of
+     * the site sends it before its guide list, and drops it when it is the Step's page again
+     */
+    #guidePageHidden = () => {
+        var move = this.#guideMove;
+        var shown = this.#guideOnScreen || (move !== null && !move.gone ? move.shown : null);
+        if (shown === null || !shown.endOnLeave || shown.over || shown.shownOn === null) {
+            return;
+        }
+        var kept = { action: "close", guide_id: shown.id, extra: { reason: "left page" }, device_id: this.device_id, not_on: [shown.shownOn] };
+        if (move !== null && move.shown === shown) {
+            kept.not_on.push(move.page);
+        }
+        this.#storeGuideRetry(kept);
+        if (!this.#isGuideRetryStored(kept)) {
+            return;
+        }
+        var onShow = (event) => {
+            remove_event_listener(window, "pageshow", onShow);
+            if (event.persisted && this.#guideOnScreen === shown) {
+                this.#guidePageRestored(shown, kept);
+            }
+        };
+        add_event_listener(window, "pageshow", onShow);
+    };
+
+    /**
+     * The browser's back or forward button brought this page back as it was, with the guide still on the screen: the
+     * visitor is on the Step's page again, unless another page closed the guide meanwhile
+     * @param {Object} shown - the guide
+     * @param {Object} kept - the close kept when the page went away
+     */
+    #guidePageRestored = (shown, kept) => {
+        if (this.#isGuideRetryStored(kept)) {
+            this.#removeGuideRetry(kept);
+            return;
+        }
+        this.#log(logLevelEnums.INFO, "guides, The guide [" + shown.id + "] was closed when the visitor left this page");
+        shown.over = true;
+        this.#closeContentFrame();
+    };
+
+    /**
+     * @param {Object} retry - { action, guide_id, extra, device_id }
+     * @returns {Boolean} true when the call is kept
+     */
+    #isGuideRetryStored = (retry) => this.#storedGuideRetries().some((r) => r.action === retry.action && r.guide_id === retry.guide_id && JSON.stringify(r.extra) === JSON.stringify(retry.extra));
 
     remoteConfig = {
         /**
@@ -9362,7 +9589,7 @@ class CountlyClass {
             finalizeContentRequest(false);
             return;
         }
-        if (this.#guideOnScreen !== null) {
+        if (this.#guideOnScreen !== null || this.#guideMove !== null) {
             // no request at all: the server marks an item delivered once it answers
             this.#log(logLevelEnums.DEBUG, "sendContentRequest, A guide is on the screen, content waits until it ends");
             this.#contentWaitsForGuide = true;
@@ -9666,11 +9893,14 @@ class CountlyClass {
             this.#log(logLevelEnums.DEBUG, "interpretContentMessage, removed iframe");
             var endedGuide = this.#guideOnScreen;
             this.#guideOnScreen = null;
+            if (endedGuide && endedGuide.moveTo !== null) {
+                this.#guideMove = { shown: endedGuide, page: endedGuide.moveTo, from: guidePageOf(window.location.href), gone: false, listAsked: false, timer: null };
+            }
             if (this.#inContentZone) { // if user did not exit content zone, re-enter
                 this.#enterContentZoneInternal(true);
             }
             if (endedGuide) {
-                this.#endGuide(endedGuide.id);
+                this.#endGuide(endedGuide);
                 this.#contentAfterGuide();
             }
             else {

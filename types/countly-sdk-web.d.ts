@@ -198,6 +198,13 @@ declare module "countly-sdk-web" {
       content_whitelist?: string[];
       /** Seconds between a content zone's checks for new content, a whole number of at least 15; other values are ignored with a warning. (default: 30) */
       content_zone_timer_interval?: number;
+
+      /**
+       * In-App Guides. navigate goes to the page of a guide's next Step in a single-page app; it gets the page as the guide
+       * has it, a path ("/checkout") or a hash route ("#/checkout"), and returns false when it does not go there. Without
+       * it the SDK loads the page, or changes the hash for a hash route. (default: none)
+       */
+      guides?: { navigate?: (page: string) => unknown };
       /** Theme of the content the SDK shows, or false for no theme at all. (default: the page's theme) */
       content_theme?: "light" | "dark" | false | null;
       /** Segmentation recorded with every content and feedback widget event, as content.setGlobalContentSegmentation sets it. */

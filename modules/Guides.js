@@ -65,6 +65,21 @@ function sameGuidePage(a, b) {
 }
 
 /**
+ * The address of a saved page on the site the visitor is on. The page only gives a path or a hash route, so the
+ * address never leads to another site. A hash route keeps the path and the query string the visitor is on
+ * @param {String} page - a saved page
+ * @param {Location} location - the address of the page the visitor is on
+ * @returns {String} the full address
+ */
+function guidePageUrl(page, location) {
+    var path = guidePageOf(page);
+    if (path.charAt(0) === "#") {
+        return location.href.split("#")[0] + path;
+    }
+    return location.protocol + "//" + location.host + path;
+}
+
+/**
  * Whether the page the visitor is on matches a screen trigger. "is" (the default) compares pages by sameGuidePage.
  * "starts-with" and "contains" compare plain text without letter case, with one trailing slash of the trigger value
  * ignored (not on "/" or "#/"), against the page of the address (so its query string is ignored too)
@@ -111,6 +126,8 @@ class Guides {
     #handed = {};
     #manualWanted = [];
     #waiting = null;
+    #over = {};
+    #pageCheckDue = false;
 
     /**
      * @param {Object} host - what the guides need from the SDK:
@@ -121,8 +138,8 @@ class Guides {
      *   showGuide(guide, how): the guide is due: how is { trigger, resume }, the trigger type that made it due and
      *     whether it resumes a run in progress (never claimed again). Returns false when it did not take the guide,
      *     "wait" when it can not show a guide now (retry asks again), and otherwise the guide is on the screen until
-     *     guideEnded is called;
-     *   pageChanged(fromPage, toPage, activeGuideId): the visitor moved to another page
+     *     guideEnded or guideLeft is called;
+     *   pageChanged(fromPage, toPage): the visitor moved to another page
      */
     constructor(host) {
         this.#host = host;
@@ -214,6 +231,10 @@ class Guides {
             if (!error) {
                 this.#useList(guides);
             }
+            else if (this.#pageCheckDue && this.#listLoaded) {
+                // the page changed meanwhile, and only the list on hand can tell what is due there
+                this.#evaluate();
+            }
             if (this.#fetchAgain) {
                 this.#fetchAgain = false;
                 this.refresh();
@@ -263,6 +284,7 @@ class Guides {
         this.#listLoaded = false;
         this.#active = null;
         this.#handed = {};
+        this.#over = {};
         this.#waiting = null;
     }
 
@@ -270,8 +292,13 @@ class Guides {
      * The guide on the screen ended (completed, closed, refused or not shown): another guide may start, and the list
      * is asked for again
      * @param {String} guideId - the guide that ended
+     * @param {Boolean} [over] - true when its run is over, closed by the visitor or by the leave-page rule: it does not
+     *   resume in this page load, even when the server did not get the close yet
      */
-    guideEnded(guideId) {
+    guideEnded(guideId, over) {
+        if (over) {
+            this.#over[guideId] = true;
+        }
         if (this.#active === guideId) {
             this.#active = null;
         }
@@ -279,8 +306,24 @@ class Guides {
     }
 
     /**
+     * The visitor left the page of the guide's Step and the run goes on: the Step shows again when the visitor is back
+     * on its page, each time
+     * @param {String} guideId - the guide
+     */
+    guideLeft(guideId) {
+        Object.keys(this.#handed).forEach((key) => {
+            // the key of a new guide (no Step) stays: a guide starts once per page load
+            if (key.indexOf(guideId + "/") === 0 && key !== guideId + "/") {
+                delete this.#handed[key];
+            }
+        });
+        this.guideEnded(guideId);
+    }
+
+    /**
      * What kept a guide from showing has gone, for example a content item closed: the guide that waited is offered
-     * again, before anything else
+     * again, before anything else. When the visitor moved away from its Step's page meanwhile, it is not: what is due
+     * on this page is
      */
     retry() {
         if (!this.#running || this.#active !== null || this.#waiting === null) {
@@ -288,6 +331,11 @@ class Guides {
         }
         var waiting = this.#waiting;
         this.#waiting = null;
+        var stepPage = waiting.guide.step && waiting.guide.step.page;
+        if (!sameGuidePage(waiting.page, this.#page) && stepPage && !sameGuidePage(stepPage, this.#page)) {
+            this.#evaluate();
+            return;
+        }
         this.#offer(waiting.guide, waiting.how);
     }
 
@@ -334,8 +382,12 @@ class Guides {
         var from = this.#page;
         this.#page = page;
         this.#host.log(logLevelEnums.DEBUG, "guides, The page changed from [" + from + "] to [" + page + "]");
-        this.#host.pageChanged(from, page, this.#active);
-        if (this.#listLoaded) {
+        this.#host.pageChanged(from, page);
+        if (this.#fetching) {
+            // the list on its way says where the guides stand now, and what is due is checked once it is here
+            this.#pageCheckDue = true;
+        }
+        else if (this.#listLoaded) {
             this.#evaluate();
         }
     }
@@ -345,6 +397,7 @@ class Guides {
      * trigger once per page load, then the manual starts that waited for the list, then a screen trigger
      */
     #evaluate() {
+        this.#pageCheckDue = false;
         var url = this.#host.currentUrl();
         this.#startFirst((guide) => guide.status === "in-progress", true);
         if (!this.#appStartDone) {
@@ -380,7 +433,7 @@ class Guides {
                 continue;
             }
             if (resume) {
-                if (guide.status !== "in-progress" || !guide.step || (guide.step.page && !sameGuidePage(url, guide.step.page))) {
+                if (guide.status !== "in-progress" || this.#over[guide.id] || !guide.step || (guide.step.page && !sameGuidePage(url, guide.step.page))) {
                     continue;
                 }
             }
@@ -421,7 +474,7 @@ class Guides {
         if (taken === "wait") {
             // the guide is not handed yet: it is offered again when retry is called
             delete this.#handed[key];
-            this.#waiting = { guide: guide, how: how };
+            this.#waiting = { guide: guide, how: how, page: this.#page };
             this.#host.log(logLevelEnums.DEBUG, "guides, The guide [" + guide.id + "] waits until it can show");
             return false;
         }
@@ -433,4 +486,4 @@ class Guides {
     }
 }
 
-export { Guides, guidePageOf, sameGuidePage, pageMatchesScreen };
+export { Guides, guidePageOf, guidePageUrl, sameGuidePage, pageMatchesScreen };

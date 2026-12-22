@@ -1,5 +1,5 @@
 /* eslint-disable require-jsdoc */
-import { Guides, guidePageOf, sameGuidePage, pageMatchesScreen } from "../../modules/Guides.js";
+import { Guides, guidePageOf, guidePageUrl, sameGuidePage, pageMatchesScreen } from "../../modules/Guides.js";
 
 // Copied unchanged from the server's contract (countly-server, plugins/in-app-guides/contract/page-rules.json,
 // sdk-answers.json and bridge-messages.json, branch feat/in-app-guides-sdk-feedback at f3fe3230cd). The server runs the same files in its own tests, so the two sides agree. Copy them again when the
@@ -727,8 +727,8 @@ describe("In-App Guides: claiming and showing a guide", () => {
 
 describe("In-App Guides: the embed's messages (bridge contract)", () => {
     // plays the messages of a contract case from the embed of a shown guide
-    function play(caseName, calls) {
-        showNewGuide({ calls: calls || contractCalls() });
+    function play(caseName, extra) {
+        showNewGuide(extra);
         cy.window().should((win) => expect(frame(win)).to.not.equal(null));
         return cy.window().then((win) => {
             bridgeMessages.cases[caseName].sent.forEach((message) => {
@@ -762,10 +762,13 @@ describe("In-App Guides: the embed's messages (bridge contract)", () => {
         });
     });
     it("next-other-page: reports progress, takes the move, closes, then asks for the list after the progress answer", () => {
-        play("next-other-page");
+        var went = [];
+        play("next-other-page", { calls: contractCalls({ progress: answers["progress-next-step"].body }), config: { guides: { navigate: (page) => {
+            went.push(page);
+        } } } });
         cy.window().should((win) => {
             expect(calls(win, "progress")).to.have.length(1);
-            expect(win.guidesRun.logs.some((m) => m.indexOf("guides, The guide [" + GUIDE_ID + "] continues on the page [/checkout]") !== -1)).to.equal(true);
+            expect(went).to.deep.equal(["/checkout"]);
             expect(frame(win)).to.equal(null);
             var urls = win.guidesRun.requests.map((r) => r.url);
             var progressAt = urls.lastIndexOf(SERVER + "/o/sdk/guides/progress");
@@ -981,6 +984,433 @@ describe("In-App Guides: timeouts and calls sent again", () => {
         waitForList();
         cy.window().then((win) => {
             expect(calls(win, "close")).to.have.length(0);
+        });
+    });
+});
+
+describe("In-App Guides: moving through the Steps", () => {
+    const HERE = "/cypress/fixtures/in_app_guides.html";
+    const RETRIES_KEY = "GUIDES_APP_KEY/cly_guide_retries";
+    const contentAnswer = { html: SERVER + "/_external/content?id=content-1", geo: { l: { x: 1, y: 2, w: 100, h: 100 }, p: { x: 1, y: 2, w: 100, h: 100 } } };
+
+    // a server that keeps one user's run of a guide with a Step on each page, over page loads
+    function tour(pages, leavePage) {
+        var server = { status: "new", at: 0, log: [], fail: {}, went: [] };
+        var stepAt = (i) => Object.assign({ index: i, id: "s" + (i + 1), content: { id: "c" + (i + 1) } }, pages[i] ? { page: pages[i] } : {});
+        server.list = () => {
+            server.log.push("list");
+            return { guides: server.status === "new" || server.status === "in-progress" ? [guideWithEmbed({ trigger: { type: "screen", screen: pages[0], match: "is" }, leavePage: leavePage || "resume", status: server.status, steps: pages.length, step: stepAt(server.at) })] : [] };
+        };
+        server.calls = (action, req) => {
+            server.log.push(action + (req.params.step ? ":" + req.params.step : "") + (req.params.reason ? ":" + req.params.reason : ""));
+            if (server.fail[action]) {
+                return server.fail[action];
+            }
+            if (action === "claim") {
+                server.status = "in-progress";
+                return { claimed: true, step: stepAt(0) };
+            }
+            if (server.status !== "in-progress") {
+                return { status: server.status };
+            }
+            if (action === "close") {
+                server.status = "closed";
+                return { status: "closed" };
+            }
+            server.at = Math.max(server.at, Number(req.params.step.slice(1)));
+            if (server.at >= pages.length) {
+                server.status = "completed";
+                return { status: "completed" };
+            }
+            return { status: "in-progress", step: stepAt(server.at) };
+        };
+        // without the lists, which come more often than the test cares for
+        server.sent = () => server.log.filter((l) => l !== "list");
+        return server;
+    }
+
+    // opens the fixture, on this load and every later one, with the server; an app with a router of its own by default
+    function openTour(server, config, extra) {
+        var first = true;
+        cy.on("window:before:load", (win) => {
+            win.guidesTest = Object.assign({ settings: switchOn, guides: server.list, calls: server.calls, keepStorage: !first, config: config || {
+                guides: { navigate: (page) => {
+                    server.went.push(page);
+                    win.history.pushState({}, "", page);
+                } }
+            } }, extra || {});
+            win.loads = first ? 1 : 2;
+            first = false;
+        });
+        cy.visit(fixture);
+        waitForList();
+    }
+
+    function goTo(page) {
+        cy.window().then((win) => win.history.pushState({}, "", page));
+    }
+
+    function shows() {
+        return cy.window().should((win) => expect(frame(win), "a Step is shown").to.not.equal(null));
+    }
+
+    function showsNothing() {
+        cy.wait(300);
+        return cy.window().should((win) => expect(frame(win), "nothing is shown").to.equal(null));
+    }
+
+    // Next on the Step of this page, as the embed sends it when the next Step is on another page
+    function next(step, page) {
+        cy.window().then((win) => {
+            fromEmbed(win, { guide: "progress", guide_id: GUIDE_ID, step: step });
+            fromEmbed(win, page ? { guide: "move", guide_id: GUIDE_ID, page: page } : { close: 1 });
+            if (page) {
+                fromEmbed(win, { close: 1 });
+            }
+        });
+    }
+
+    it("makes an address on the site itself from any saved page", () => {
+        var at = new URL("https://shop.example.com/app/?a=1#/home");
+        expect(guidePageUrl("/checkout", at)).to.equal("https://shop.example.com/checkout");
+        expect(guidePageUrl("#/checkout", at)).to.equal("https://shop.example.com/app/?a=1#/checkout");
+        expect(guidePageUrl("//evil.example.com/x", at)).to.equal("https://shop.example.com//evil.example.com/x");
+        expect(guidePageUrl("https://evil.example.com/x", at)).to.equal("https://shop.example.com/x");
+        expect(new URL(guidePageUrl("javascript:alert(1)", at)).origin).to.equal("https://shop.example.com");
+    });
+    it("runs a two-page tour to completed in a single-page app, through the site's navigate function", () => {
+        var server = tour(["/pricing", "/checkout"]);
+        openTour(server);
+        goTo("/pricing");
+        shows();
+        next("s1", "/checkout");
+        cy.location("pathname").should("equal", "/checkout");
+        shows();
+        next("s2");
+        showsNothing().then(() => {
+            expect(server.went).to.deep.equal(["/checkout"]);
+            expect(server.sent()).to.deep.equal(["claim", "progress:s1", "progress:s2"]);
+            expect(server.status).to.equal("completed");
+        });
+    });
+    it("runs a two-page tour to completed with a normal page load, and claims it once", () => {
+        var server = tour(["/pricing", HERE]);
+        openTour(server, {});
+        goTo("/pricing");
+        shows();
+        next("s1", HERE);
+        cy.window().should((win) => {
+            expect(win.loads).to.equal(2);
+            expect(win.location.pathname).to.equal(HERE);
+            expect(win.guidesRun).to.not.equal(undefined);
+            expect(frame(win)).to.not.equal(null);
+        });
+        next("s2");
+        showsNothing().then(() => {
+            expect(server.sent()).to.deep.equal(["claim", "progress:s1", "progress:s2"]);
+            expect(server.status).to.equal("completed");
+        });
+    });
+    it("goes to a hash route without a page load when the site gives no navigate function", () => {
+        var server = tour(["#/pricing", "#/checkout"]);
+        openTour(server, {});
+        cy.window().then((win) => {
+            win.location.hash = "#/pricing";
+        });
+        shows();
+        next("s1", "#/checkout");
+        cy.location("hash").should("equal", "#/checkout");
+        shows().then((win) => {
+            expect(win.loads).to.equal(1);
+            expect(server.sent()).to.deep.equal(["claim", "progress:s1"]);
+        });
+    });
+    ["resume", "end"].forEach((leavePage) => {
+        it("resumes at the same Step after a reload, leavePage " + leavePage, () => {
+            var server = tour([HERE, HERE, "/checkout"], leavePage);
+            openTour(server);
+            shows();
+            cy.window().then((win) => fromEmbed(win, { guide: "progress", guide_id: GUIDE_ID, step: "s1" }));
+            cy.reload();
+            cy.window().should((win) => {
+                expect(win.loads).to.equal(2);
+                expect(win.guidesRun.logs.some((m) => m.indexOf("resuming at Step [1]") !== -1)).to.equal(true);
+                expect(frame(win)).to.not.equal(null);
+                expect(win.localStorage.getItem(RETRIES_KEY)).to.equal(null);
+            }).then(() => {
+                expect(server.sent()).to.deep.equal(["claim", "progress:s1"]);
+                expect(server.status).to.equal("in-progress");
+            });
+        });
+    });
+    it("closes a guide that ends on leaving when the visitor leaves its page in a single-page app, and not on a new query string", () => {
+        var server = tour(["/pricing", "/checkout"], "end");
+        openTour(server);
+        goTo("/pricing");
+        shows();
+        goTo("/pricing?plan=2");
+        cy.wait(200);
+        shows();
+        goTo("/checkout");
+        showsNothing();
+        goTo("/pricing");
+        showsNothing().then(() => {
+            expect(server.sent()).to.deep.equal(["claim", "close:left page"]);
+            expect(server.status).to.equal("closed");
+        });
+    });
+    it("closes a guide that ends on leaving on the next page load, before the list, when that is another page", () => {
+        var server = tour(["/pricing", "/checkout"], "end");
+        openTour(server);
+        goTo("/pricing");
+        shows().then((win) => win.location.assign(HERE));
+        cy.window().should((win) => {
+            expect(win.loads).to.equal(2);
+            expect(server.log.slice(-2)).to.deep.equal(["close:left page", "list"]);
+            expect(win.localStorage.getItem(RETRIES_KEY)).to.equal(null);
+        });
+        showsNothing().then(() => expect(server.status).to.equal("closed"));
+    });
+    it("keeps a guide that ends on leaving when the browser brings its page back as it was, unless another page closed it", () => {
+        var server = tour(["/pricing", "/checkout"], "end");
+        openTour(server);
+        goTo("/pricing");
+        shows().then((win) => {
+            var leaveAndReturn = (meanwhile) => {
+                win.dispatchEvent(new win.PageTransitionEvent("pagehide", { persisted: true }));
+                expect(JSON.parse(win.localStorage.getItem(RETRIES_KEY))).to.have.length(1);
+                meanwhile();
+                win.dispatchEvent(new win.PageTransitionEvent("pageshow", { persisted: true }));
+            };
+            leaveAndReturn(() => {});
+            expect(win.localStorage.getItem(RETRIES_KEY)).to.equal(null);
+            expect(frame(win)).to.not.equal(null);
+            leaveAndReturn(() => {
+                // another page of the site sent the close
+                win.localStorage.removeItem(RETRIES_KEY);
+                server.status = "closed";
+            });
+            expect(frame(win)).to.equal(null);
+            expect(server.sent()).to.deep.equal(["claim"]);
+        });
+    });
+    it("keeps the run when the visitor leaves the page, and shows the Step again each time they are back", () => {
+        var server = tour(["/pricing", "/checkout"]);
+        openTour(server);
+        goTo("/pricing");
+        shows();
+        goTo("/help");
+        showsNothing();
+        cy.window().then((win) => win.history.back());
+        shows();
+        cy.window().then((win) => win.history.forward());
+        showsNothing();
+        cy.window().then((win) => win.history.back());
+        shows().then(() => expect(server.sent()).to.deep.equal(["claim"]));
+    });
+    it("shows the next Step again after back and forward, and nothing on the page of the Step that is done", () => {
+        var server = tour(["/pricing", "/checkout"]);
+        openTour(server);
+        goTo("/pricing");
+        shows();
+        next("s1", "/checkout");
+        shows();
+        cy.window().then((win) => win.history.back());
+        cy.location("pathname").should("equal", "/pricing");
+        showsNothing();
+        cy.window().then((win) => win.history.forward());
+        shows().then(() => expect(server.sent()).to.deep.equal(["claim", "progress:s1"]));
+    });
+    it("keeps a Step without a page on the screen on every page, unless the guide ends on leaving", () => {
+        var server = tour(["/pricing", null]);
+        openTour(server);
+        goTo("/pricing");
+        shows();
+        cy.window().then((win) => fromEmbed(win, { guide: "progress", guide_id: GUIDE_ID, step: "s1" }));
+        goTo("/help");
+        cy.wait(300);
+        shows();
+        next("s2");
+        showsNothing().then(() => expect(server.status).to.equal("completed"));
+    });
+    it("moves on once when Next is pressed twice", () => {
+        var server = tour(["/pricing", "/checkout"]);
+        openTour(server);
+        goTo("/pricing");
+        shows().then((win) => {
+            [{ guide: "progress", guide_id: GUIDE_ID, step: "s1" }, { guide: "progress", guide_id: GUIDE_ID, step: "s1" }, { guide: "move", guide_id: GUIDE_ID, page: "/checkout" }, { guide: "move", guide_id: GUIDE_ID, page: "/checkout" }, { close: 1 }].forEach((m) => fromEmbed(win, m));
+        });
+        shows().then((win) => {
+            expect(win.location.pathname).to.equal("/checkout");
+            expect(server.went).to.deep.equal(["/checkout"]);
+            expect(server.status).to.equal("in-progress");
+            expect(server.at).to.equal(1);
+        });
+    });
+    [{ httpStatus: 503, body: { result: "Error" } }, "no-answer"].forEach((failure) => {
+        it("goes on after a failed progress and sends it again before the list: " + JSON.stringify(failure), () => {
+            var server = tour(["/pricing", "/checkout"]);
+            server.fail.progress = failure;
+            openTour(server, { guides: { navigate: (page) => {
+                // the server is back by then
+                server.fail = {};
+                server.went.push(page);
+                cy.state("window").history.pushState({}, "", page);
+            } } });
+            goTo("/pricing");
+            shows();
+            next("s1", "/checkout");
+            cy.window({ timeout: 8000 }).should((win) => {
+                expect(server.went).to.deep.equal(["/checkout"]);
+                expect(frame(win)).to.not.equal(null);
+                expect(win.localStorage.getItem(RETRIES_KEY)).to.equal(null);
+            }).then(() => {
+                expect(server.log.slice(-3)).to.deep.equal(["progress:s1", "progress:s1", "list"]);
+            });
+        });
+    });
+    [{ status: "closed" }, { status: "completed" }, { status: "none" }, { httpStatus: 404, body: { result: "Guide or Step not found" } }].forEach((answer) => {
+        it("stays when the progress answer is " + JSON.stringify(answer), () => {
+            var server = tour(["/pricing", "/checkout"]);
+            server.fail.progress = answer;
+            openTour(server);
+            goTo("/pricing");
+            shows().then(() => {
+                // the list agrees with the answer: the run is not there any more
+                server.status = "gone";
+            });
+            next("s1", "/checkout");
+            showsNothing().then((win) => {
+                expect(server.went).to.deep.equal([]);
+                expect(win.location.pathname).to.equal("/pricing");
+            });
+        });
+    });
+    ["resume", "end"].forEach((leavePage) => {
+        it("does not take the visitor along when they went to another page before the progress was answered, leavePage " + leavePage, () => {
+            var server = tour(["/pricing", "/checkout"], leavePage);
+            server.fail.progress = "no-answer";
+            openTour(server);
+            goTo("/pricing");
+            shows();
+            next("s1", "/checkout");
+            goTo("/help");
+            cy.wait(5500);
+            cy.window().then((win) => {
+                expect(win.location.pathname).to.equal("/help");
+                expect(server.went).to.deep.equal([]);
+                expect(frame(win)).to.equal(null);
+                expect(server.sent().indexOf("close:left page") !== -1).to.equal(leavePage === "end");
+            });
+        });
+    });
+    it("closes the guide while a progress has no answer yet, and does not show it again", () => {
+        var server = tour(["/pricing", "/pricing"]);
+        server.fail = { progress: "no-answer", close: { httpStatus: 503, body: { result: "Error" } } };
+        openTour(server);
+        goTo("/pricing");
+        shows().then((win) => {
+            fromEmbed(win, { guide: "progress", guide_id: GUIDE_ID, step: "s1" });
+            fromEmbed(win, { guide: "close", guide_id: GUIDE_ID, reason: "closed" });
+            fromEmbed(win, { close: 1 });
+        });
+        cy.wait(11000);
+        // the server never got the close, so its list still has the run in progress on this page
+        cy.window().then((win) => {
+            expect(server.log[server.log.length - 1]).to.equal("list");
+            expect(server.status).to.equal("in-progress");
+            expect(frame(win)).to.equal(null);
+        });
+    });
+    var refusals = {
+        "returns false": () => false,
+        "throws": () => {
+            throw new Error("not now");
+        },
+        "does nothing": () => undefined
+    };
+    Object.keys(refusals).forEach((name) => {
+        it("keeps the run when navigate " + name + ", and shows the Step once the visitor opens that page", () => {
+            var server = tour(["/pricing", "/checkout"]);
+            openTour(server, { guides: { navigate: refusals[name] } });
+            goTo("/pricing");
+            shows();
+            next("s1", "/checkout");
+            showsNothing().then((win) => {
+                expect(win.location.pathname).to.equal("/pricing");
+                expect(win.loads).to.equal(1);
+            });
+            goTo("/checkout");
+            shows().then(() => expect(server.sent()).to.deep.equal(["claim", "progress:s1"]));
+        });
+    });
+    it("does not go to the next page when the visitor opts out meanwhile", () => {
+        var server = tour(["/pricing", "/checkout"]);
+        server.fail.progress = "no-answer";
+        openTour(server);
+        goTo("/pricing");
+        shows();
+        next("s1", "/checkout");
+        cy.window().then((win) => win.Countly.opt_out());
+        cy.wait(5500);
+        cy.window().then((win) => {
+            expect(server.went).to.deep.equal([]);
+            expect(win.location.pathname).to.equal("/pricing");
+            expect(frame(win)).to.equal(null);
+        });
+    });
+    it("does not show a Step on another page when the visitor moved on while it was claimed", () => {
+        var server = tour(["/pricing", "/checkout"]);
+        server.fail.claim = "no-answer";
+        openTour(server);
+        goTo("/pricing");
+        cy.window().should(() => expect(server.sent()).to.deep.equal(["claim"]));
+        goTo("/help");
+        cy.window().then(() => {
+            // the claim did reach the server
+            server.status = "in-progress";
+        });
+        cy.wait(5500);
+        showsNothing();
+        goTo("/pricing");
+        shows().then(() => expect(server.sent()).to.deep.equal(["claim"]));
+    });
+    it("holds the content that waited until the next Step has shown", () => {
+        var server = tour(["/pricing", "/checkout"]);
+        openTour(server, undefined, { content: contentAnswer });
+        goTo("/pricing");
+        shows().then((win) => win.Countly.content.enterContentZone());
+        cy.wait(5000);
+        next("s1", "/checkout");
+        cy.window().should((win) => {
+            expect(win.location.pathname).to.equal("/checkout");
+            expect(frame(win)).to.not.equal(null);
+            expect(frame(win).src).to.contain("guideId=");
+        });
+        next("s2");
+        cy.window().should((win) => {
+            expect(server.status).to.equal("completed");
+            expect(frame(win)).to.not.equal(null);
+            expect(frame(win).src).to.contain("content-1");
+        });
+    });
+    it("shows the content that waited when the visitor stays", () => {
+        var server = tour(["/pricing", "/checkout"]);
+        openTour(server, { guides: { navigate: () => undefined } }, { content: contentAnswer });
+        goTo("/pricing");
+        shows().then((win) => win.Countly.content.enterContentZone());
+        cy.wait(5000);
+        next("s1", "/checkout");
+        cy.window({ timeout: 8000 }).should((win) => {
+            expect(frame(win)).to.not.equal(null);
+            expect(frame(win).src).to.contain("content-1");
+        });
+    });
+    it("ignores a navigate option that is not a function", () => {
+        var server = tour(["#/pricing", "#/checkout"]);
+        openTour(server, { guides: { navigate: "/checkout" } });
+        cy.window().then((win) => {
+            expect(win.guidesRun.logs.some((m) => m.indexOf("guides.navigate must be a function") !== -1)).to.equal(true);
         });
     });
 });
