@@ -1,4 +1,4 @@
-import { DeviceIdTypeInternalEnums, SDK_NAME, SDK_VERSION, configurationDefaultValues, contentReservedSegmentationKeys, contentReservedSegmentationPrefix, contentTriggerGaps, contentTriggerKeys, featureEnums, featureList, healthCheckCounterEnum, internalEventKeyEnums, internalEventKeyEnumsArray, logGatheringDefaultValues, logLevelEnums, logLevelToListenerName, logLevelToWireChar, logLineConsent, pushConstants, pushMessageTypes, pushStorageKeys, pushWorkerParams, requestCompressionValues, tabHandoverTimes, urlParseRE } from "./Constants.js";
+import { DeviceIdTypeInternalEnums, SDK_NAME, SDK_VERSION, configurationDefaultValues, contentReservedSegmentationKeys, contentReservedSegmentationPrefix, contentTriggerGaps, contentTriggerKeys, featureEnums, featureList, healthCheckCounterEnum, internalEventKeyEnums, internalEventKeyEnumsArray, logGatheringDefaultValues, logLevelEnums, logLevelToListenerName, logLevelToWireChar, logLineConsent, pushConstants, pushMessageTypes, pushStorageKeys, pushWorkerParams, requestCompressionValues, reservedViewKeys, tabHandoverTimes, urlParseRE } from "./Constants.js";
 import { runConnectionTest, probeViaFetch, capReport } from "./ConnectionTest.js";
 import {
     isSafeActionUrl,
@@ -55,6 +55,7 @@ import {
     parseUrlParts
 } from "./Utils.js";
 import { isBrowser, Countly } from "./Platform.js";
+import { isPrerendered } from "./Prerender.js";
 
 class CountlyClass {
     #consentTimer;
@@ -6169,6 +6170,31 @@ class CountlyClass {
     };
 
     /**
+     * A copy of the segmentation the site gives for a view, without the keys the SDK sets itself: the server reads them, for
+     * example "bounce" and "exit", to tell how visits went
+     * @param {Object} segmentation - the segmentation
+     * @returns {Object} the copy
+     */
+    #withoutReservedViewKeys = (segmentation) => {
+        var own = {};
+        var removed = [];
+        reservedViewKeys.forEach((key) => {
+            if (typeof segmentation[key] !== "undefined") {
+                removed.push(key);
+            }
+        });
+        for (var key in segmentation) {
+            if (removed.indexOf(key) === -1) {
+                own[key] = segmentation[key];
+            }
+        }
+        if (removed.length) {
+            this.#log(logLevelEnums.WARNING, "track_pageview, The SDK sets these segmentation keys itself, so they are left out:[" + removed.join(", ") + "]");
+        }
+        return own;
+    };
+
+    /**
     * Track page views user visits
     * @param {string=} page - optional name of the page, by default uses current url path
     * @param {array=} ignoreList - optional array of strings or regexps to test for the url/view name to ignore and not report
@@ -6306,6 +6332,7 @@ class CountlyClass {
         }
 
         if (viewSegments) {
+            viewSegments = this.#withoutReservedViewKeys(viewSegments);
             viewSegments = truncateObject(viewSegments, this.#SCLimitKeyLength, this.#SCLimitValueSize , this.#SCLimitSegmentationValues, "track_pageview", this.#log);
 
             for (var key in viewSegments) {
@@ -8247,7 +8274,7 @@ class CountlyClass {
      */
     #checkIgnore = () => {
         this.#log(logLevelEnums.INFO, "checkIgnore, Checking if user or visit should be ignored");
-        if (this.ignore_prefetch && isBrowser && typeof document.visibilityState !== "undefined" && document.visibilityState === "prerender") {
+        if (this.ignore_prefetch && isPrerendered()) {
             this.ignore_visitor = true;
             this.#log(logLevelEnums.DEBUG, "checkIgnore, Ignoring visit due to prerendering");
         }
@@ -9119,7 +9146,7 @@ class CountlyClass {
     #notifyLoaders = () => {
         // notify load waiters
         var i;
-        if (typeof this.onload !== "undefined" && this.onload.length > 0) {
+        if (!(this.ignore_prefetch && isPrerendered()) && typeof this.onload !== "undefined" && this.onload.length > 0) {
             for (i = 0; i < this.onload.length; i++) {
                 if (typeof this.onload[i] === "function") {
                     this.onload[i](this);
@@ -10113,6 +10140,41 @@ class CountlyClass {
         }
         return generateUUID();
     }
+
+    /**
+     *  What a page that is not opened yet can already ask for: the device ID its visitor will have, with its type, and the
+     *  stored remote config. A new visitor gets their ID now, which the start then finds in the storage. With
+     *  clear_stored_id only the start can tell the ID, as the page that is still open uses the stored one
+     *  @param {Object} conf - the init options
+     *  @returns {Object} the three functions
+     */
+    #storedForVisitor = (conf) => {
+        var visitor = () => {
+            var id = this.#getValueFromStorage("cly_id");
+            if (this.clearStoredId) {
+                return {};
+            }
+            if (id) {
+                return { id: id, type: this.#getValueFromStorage("cly_id_type") || DeviceIdTypeInternalEnums.DEVELOPER_SUPPLIED };
+            }
+            var given = getConfig("device_id", conf, undefined);
+            if (given) {
+                return { id: String(given), type: DeviceIdTypeInternalEnums.DEVELOPER_SUPPLIED };
+            }
+            id = generateUUID();
+            this.#setDeviceIdInStorage(id);
+            this.#setValueInStorage("cly_id_type", DeviceIdTypeInternalEnums.SDK_GENERATED);
+            return { id: id, type: DeviceIdTypeInternalEnums.SDK_GENERATED };
+        };
+        return {
+            get_device_id: () => visitor().id,
+            get_device_id_type: () => visitor().type,
+            get_remote_config: (key) => {
+                var values = this.#getValueFromStorage("cly_remote_configs") || {};
+                return typeof key === "undefined" ? values : values[key];
+            }
+        };
+    };
 
     /**
      *  The device ID and type stored when offline mode started after init, which disable_offline_mode returns to
@@ -12086,6 +12148,7 @@ class CountlyClass {
         add_event_listener(window, "pageshow", (event) => {
             if (event && event.persisted && !document.hidden) {
                 this.#takeHandedOver(true);
+                this.#continueRestoredPage();
             }
         });
         add_event_listener(document, "visibilitychange", () => {
@@ -12096,6 +12159,21 @@ class CountlyClass {
                 this.#takeHandedOver(true);
             }
         });
+    };
+
+    /**
+     *  Go on after the browser shows this page again for the back or the forward button, without loading it: with
+     *  automatic sessions the session continues, or begins when the earlier one expired, and with automatic view tracking
+     *  the page is a new visit, as on a page load
+     */
+    #continueRestoredPage = () => {
+        if (this.#autoSessionTracking && !this.#sessionStarted) {
+            // the time until the page was left has been reported
+            this.#storedDuration = 0;
+            this.#beginSession(undefined, undefined, true);
+        }
+        this.#lastViewUrl = null;
+        this.#trackAutomaticView();
     };
 
     /**
@@ -12257,6 +12335,7 @@ class CountlyClass {
         getToken: this.#getToken,
         showLoader: showLoader,
         hideLoader: hideLoader,
+        storedForVisitor: this.#storedForVisitor,
         setValueInStorage: this.#setValueInStorage,
         getValueFromStorage: this.#getValueFromStorage,
         removeValueFromStorage: this.#removeValueFromStorage,

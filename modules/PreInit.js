@@ -50,10 +50,16 @@ function preInitCalls(countly) {
  * Functions that are already there, such as those of the quick async loader, are kept.
  * @param {Object} countly - the Countly object, the SDK's or the one the loader makes
  * @param {boolean} keepsCalls - whether calls wait for init, as they do in a page or a web worker
+ * @param {Object} [later] - for an object that stands for an instance that starts later: "countly", whose q its calls
+ * wait in, and "find", which gives the instance once it runs; from then on the functions run on it at once
  */
-function addPreInitFunctions(countly, keepsCalls) {
-    var counts = preInitCalls(countly);
-    countly.q = countly.q || [];
+function addPreInitFunctions(countly, keepsCalls, later) {
+    var waitsIn = later ? later.countly : countly;
+    var find = later ? later.find : function () {
+        return countly;
+    };
+    var counts = preInitCalls(waitsIn);
+    waitsIn.q = waitsIn.q || [];
     preInitQueuedFunctions.forEach(function (path) {
         var parts = path.split(".");
         var name = parts.pop();
@@ -66,6 +72,11 @@ function addPreInitFunctions(countly, keepsCalls) {
             return;
         }
         owner[name] = markPreInit(function () {
+            var started = later && find();
+            if (started) {
+                var startedOwner = group ? started[group] : started;
+                return startedOwner[name].apply(startedOwner, arguments);
+            }
             if (!keepsCalls) {
                 if (countly.debug) {
                     console.warn("[WARNING] [Countly] " + path + ", The SDK is not initialized, so this call is ignored");
@@ -86,7 +97,13 @@ function addPreInitFunctions(countly, keepsCalls) {
                 settle = resolve;
             }) : undefined;
             var call = function () {
-                var target = group ? countly[group] : countly;
+                var instance = find();
+                if (!instance) {
+                    // the instance of another app started first
+                    waitsIn.q.push(call);
+                    return;
+                }
+                var target = group ? instance[group] : instance;
                 var fn = target && target[name];
                 var value;
                 try {
@@ -102,7 +119,7 @@ function addPreInitFunctions(countly, keepsCalls) {
             };
             call.clyCalledAt = Date.now();
             call.clyName = path;
-            countly.q.push(call);
+            waitsIn.q.push(call);
             return result;
         });
     });
@@ -116,6 +133,11 @@ function addPreInitFunctions(countly, keepsCalls) {
         }
         if (typeof owner[name] !== "function") {
             owner[name] = markPreInit(function () {
+                var started = later && find();
+                if (started) {
+                    var startedOwner = group ? started[group] : started;
+                    return startedOwner[name].apply(startedOwner, arguments);
+                }
                 return preInitValueFunctions[path];
             });
         }

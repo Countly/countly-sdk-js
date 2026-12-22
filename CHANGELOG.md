@@ -59,6 +59,9 @@
 * Mitigated an issue where the scroll depth of a page could be lost on phones, whose browsers often leave a page without `beforeunload`.
 * Mitigated an issue where, with automatic sessions, the session time since the last update was lost when a page was left without `beforeunload`, as phone browsers often leave a page, so each such visit could lose up to a minute. The SDK now also sends it on `pagehide`, once, except when the page is kept for the back and forward buttons.
 * Mitigated an issue where, in a single-page app, the scroll depth of a page was recorded under the address and the size of the page that the app moved to.
+* Mitigated an issue where a page that the browser prerendered was counted although the visitor never opened it, and the unsent events of the page that was open were sent twice. The SDK now starts when the visitor opens such a page; the calls made until then wait. `get_device_id` and `get_remote_config` answer at once. With `ignore_prefetch: false` the SDK starts right away, as before.
+* Mitigated an issue where the time after a visitor came back to a page with the back or forward button was not added to the session, and, with automatic view tracking, that visit had no view.
+* Mitigated an issue where the segmentation of a view could hold keys that only the SDK sets, such as `bounce` and `exit`. The SDK now leaves them out with a warning.
 * Mitigated an issue where a request the server answered with an empty `result` was sent again.
 * Mitigated an issue where the request queue kept one request more than `queue_size`, and a queue far over a lowered limit shrank by only one request at a time.
 * Mitigated an issue where `queue_size`, `max_events`, `session_update` and `fail_timeout` were used as given, so a 0 kept no request in the queue or sent empty event requests on every heartbeat. A value that is not a whole number of at least 1 is now ignored with a warning, and the default applies.

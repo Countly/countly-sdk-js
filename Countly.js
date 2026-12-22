@@ -1,10 +1,12 @@
 import CountlyClass from "./modules/CountlyClass.js";
 import { featureList, DeviceIdTypeInternalEnums, CDN, logLevelEnums, preInitCallLimit } from "./modules/Constants.js";
-import { add_event_listener, sdkClearInterval, sdkSetInterval, stripTrailingSlash } from "./modules/Utils.js";
+import { add_event_listener, getConfig, sdkClearInterval, sdkSetInterval, stripTrailingSlash } from "./modules/Utils.js";
 import { isBrowser, Countly } from "./modules/Platform.js";
-import { addPreInitFunctions, preInitCalls } from "./modules/PreInit.js";
+import { addPreInitFunctions, markPreInit, preInitCalls } from "./modules/PreInit.js";
+import { isPrerendered, onceOpened } from "./modules/Prerender.js";
 
 var apmLibrariesNotLoaded = true; // used to prevent loading apm scripts multiple times.
+var waitingInstances = {}; // the instances of a page the visitor has not opened yet, by app key
 
 Countly.features = featureList.slice();
 Countly.q = Countly.q || [];
@@ -19,6 +21,9 @@ Countly.init = function (conf) {
         return;
     }
     var appKey = conf.app_key || Countly.app_key;
+    if (isPrerendered() && getConfig("ignore_prefetch", conf, true)) {
+        return initOnceOpened(conf, appKey);
+    }
     if (!Countly.i || !Countly.i[appKey]) {
         var inst = new CountlyClass(conf);
         if (!Countly.i) {
@@ -50,6 +55,62 @@ Countly.init = function (conf) {
     }
     return Countly.i[appKey];
 };
+
+/**
+ * Starts the SDK once the visitor opens a page that the browser only prepares in advance. Calls made until then wait, as
+ * calls made before init do, but they count from the moment the page is opened. The device ID is there at once, as pages
+ * put it in links
+ * @param {Object} conf - the init options
+ * @param {String} appKey - the app key
+ * @returns {Object} the functions of the instance, which run on it once it has started
+ */
+function initOnceOpened(conf, appKey) {
+    if (waitingInstances[appKey]) {
+        return waitingInstances[appKey];
+    }
+    var idle = null;
+    var find = function () {
+        return Countly.i && Countly.i[appKey];
+    };
+    var instance = {};
+    ["get_device_id", "get_device_id_type", "get_remote_config"].forEach(function (name) {
+        instance[name] = markPreInit(function (key) {
+            if (find()) {
+                return find()[name](key);
+            }
+            idle = idle || new CountlyClass(conf);
+            return idle._internals.storedForVisitor(conf)[name](key);
+        });
+    });
+    addPreInitFunctions(instance, true, { countly: Countly, find: find });
+    var stopWaiting = onceOpened(function () {
+        delete waitingInstances[appKey];
+        Countly.q.forEach(function (call) {
+            if (typeof call === "function") {
+                call.clyCalledAt = null;
+            }
+        });
+        Countly.init(conf);
+    });
+    instance.halt = markPreInit(function () {
+        if (find()) {
+            find().halt();
+        }
+        else {
+            stopWaiting();
+            delete waitingInstances[appKey];
+            Countly.q.length = 0;
+        }
+    });
+    if (!Countly.i && !Object.keys(waitingInstances).length) {
+        // the first instance is the one the Countly object stands for, as once it has started
+        for (var key in instance) {
+            Countly[key] = instance[key];
+        }
+    }
+    waitingInstances[appKey] = instance;
+    return instance;
+}
 
 /**
  * Runs the consent calls waiting in Countly.q ahead of the other calls there, so that the consent an app gave before init
