@@ -538,8 +538,8 @@ export function wireLegacyShim({ buildClient, userAgent, keepsCalls, prerender }
     check_consent(f)        { return defaultInstance?.check_consent?.(f) ?? false; },
     check_any_consent()     { return defaultInstance?.check_any_consent?.() ?? false; },
     cancel_event(key)       { return defaultInstance?.cancel_event?.(key) === true; },
-    get_device_id_type()   { return defaultInstance ? defaultInstance.get_device_id_type() : valueBeforeStart('get_device_id_type', []); },
-    get_remote_config(key)  { return defaultInstance ? defaultInstance.get_remote_config(key) : valueBeforeStart('get_remote_config', [key]); },
+    get_device_id_type()   { return defaultInstance ? defaultInstance.get_device_id_type() : VALUES_BEFORE_INIT.get_device_id_type; },
+    get_remote_config(key)  { return defaultInstance ? defaultInstance.get_remote_config(key) : VALUES_BEFORE_INIT.get_remote_config; },
     recordMetrics()         { onDefault('recordMetrics', [], (inst) => inst.metrics?.record()); },
     content: {
       enterContentZone(f)  { onDefault('content.enterContentZone', [f], (inst) => inst.content?.enterContentZone?.(f)); },
@@ -591,10 +591,16 @@ export function wireLegacyShim({ buildClient, userAgent, keepsCalls, prerender }
     if (name in Countly && !isPreInitStandIn(Countly[name])) continue;
     Countly[name] = (...args) => {
       if (defaultInstance) return defaultInstance[name]?.(...args);
-      if (Object.prototype.hasOwnProperty.call(VALUES_BEFORE_INIT, name)) return valueBeforeStart(name, args);
+      if (Object.prototype.hasOwnProperty.call(VALUES_BEFORE_INIT, name)) return VALUES_BEFORE_INIT[name];
       keepCall(name, args);
       return undefined;
     };
+  }
+
+  // a page the visitor has not opened yet can already ask for these
+  for (const name of ['get_device_id', 'get_device_id_type', 'get_remote_config']) {
+    const ask = Countly[name];
+    Countly[name] = (...args) => (defaultInstance ? ask(...args) : valueBeforeStart(name, args));
   }
 
   Countly._internals = {
