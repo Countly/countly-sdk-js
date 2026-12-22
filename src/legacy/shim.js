@@ -538,7 +538,7 @@ export function wireLegacyShim({ buildClient, userAgent, keepsCalls, prerender }
     check_consent(f)        { return defaultInstance?.check_consent?.(f) ?? false; },
     check_any_consent()     { return defaultInstance?.check_any_consent?.() ?? false; },
     cancel_event(key)       { return defaultInstance?.cancel_event?.(key) === true; },
-    get_device_id_type()   { return defaultInstance ? defaultInstance.get_device_id_type() : VALUES_BEFORE_INIT.get_device_id_type; },
+    get_device_id_type()    { return defaultInstance ? defaultInstance.get_device_id_type() : VALUES_BEFORE_INIT.get_device_id_type; },
     get_remote_config(key)  { return defaultInstance ? defaultInstance.get_remote_config(key) : VALUES_BEFORE_INIT.get_remote_config; },
     recordMetrics()         { onDefault('recordMetrics', [], (inst) => inst.metrics?.record()); },
     content: {
