@@ -2890,24 +2890,6 @@ class CountlyClass {
     };
 
     /**
-     * The features a name stands for: the feature itself, or the features of a group and of the groups in it
-     * @param {String} name - name of a feature or a group
-     * @param {Array<String>} [seen] - the names already looked at, as groups can contain each other
-     * @returns {Array<String>} names of features, without the ones the SDK does not know
-     */
-    #featuresOf = (name, seen) => {
-        seen = seen || [];
-        if (!this.#consents[name] || seen.indexOf(name) !== -1) {
-            return [];
-        }
-        seen.push(name);
-        if (!this.#consents[name].features) {
-            return [name];
-        }
-        return this.#consents[name].features.reduce((all, feature) => all.concat(this.#featuresOf(feature, seen)), []);
-    };
-
-    /**
     * Check if consent is given for specific feature (either core feature of from custom feature group)
     * @param {string} feature - name of the feature, possible values, "sessions","events","views","scrolls","clicks","forms","crashes","attribution","users" or custom provided through {@link Countly.group_features}
     * @returns {Boolean} true if consent was given for the feature, or for every feature of the group, and false if it was not
@@ -10512,6 +10494,24 @@ class CountlyClass {
         }
         return need ? this.#hasConsent(need) : this.#hasConsent(featureEnums.EVENTS) && this.#hasConsent(featureEnums.USERS);
     }
+
+    /**
+     * The features a name stands for: the feature itself, or the features of a group and of the groups in it
+     * @param {String} name - name of a feature or a group
+     * @param {Array<String>} [seen] - the names already looked at, as groups can contain each other
+     * @returns {Array<String>} names of features, without the ones the SDK does not know
+     */
+    #featuresOf = (name, seen) => {
+        seen = seen || [];
+        if (!this.#consents[name] || seen.indexOf(name) !== -1) {
+            return [];
+        }
+        seen.push(name);
+        if (!this.#consents[name].features) {
+            return [name];
+        }
+        return this.#consents[name].features.reduce((all, feature) => all.concat(this.#featuresOf(feature, seen)), []);
+    };
 
     /**
      * Tells whether consent is given for a feature, without the log line check_consent writes. Before the consents are
