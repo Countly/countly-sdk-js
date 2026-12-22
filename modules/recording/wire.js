@@ -40,6 +40,7 @@
 // The format's renderer is in the Countly dashboard (session-replays plugin).
 
 import * as zoneFree from "./zone-free.js";
+import { isTypedEditor, isEditorGutter } from "../CodeEditors.js";
 
 var VERSION = "0.1.0";
 // a page of text is a node per line: a long article in the band is over a thousand of them
@@ -52,6 +53,8 @@ var BAND = 1.5;
 var KIND = { SURFACE: 0, TEXT: 1, BUTTON: 2, FIELD: 3, IMAGE: 4, MEDIA: 5, BLOCKED: 6, FRAME: 7 };
 var FLAG = { FIXED: 1, MASKED: 2, FIELD: 4, CHECKED: 8, CLIP: 16, ELLIPSIS: 64, VIDEO: 128 };
 
+// how text in a code editor is masked: its line numbers are left as they are
+var IN_EDITOR = "editor";
 var WATCH = { childList: true, subtree: true, attributes: true, characterData: true };
 
 var TRANSPARENT = /^(transparent|rgba\(0, 0, 0, 0\))$/;
@@ -683,7 +686,7 @@ function kindOf(el) {
     if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") {
         return KIND.FIELD;
     }
-    if (tag === "IMG" || tag === "PICTURE" || tag === "SVG" || tag === "svg") {
+    if (tag === "IMG" || tag === "SVG" || tag === "svg") {
         return KIND.IMAGE;
     }
     if (tag === "VIDEO" || tag === "CANVAS" || tag === "AUDIO") {
@@ -949,7 +952,7 @@ function createWireRecorder(options) {
         /**
          * @param {Element} el - element to visit
          * @param {number} parentId - nearest recorded ancestor
-         * @param {boolean} masked - inside cly-mask (or all text masked)
+         * @param {boolean|string} masked - inside cly-mask (or all text masked), or IN_EDITOR
          * @param {boolean} fixedAncestor - inside a fixed element
          * @param {Object|null} clip - the box an ancestor cuts its contents to ({left, top, right, bottom}), if any
          * @param {Object|null} outer - the same for an absolutely placed element in it, which only the
@@ -1028,7 +1031,11 @@ function createWireRecorder(options) {
             var classList = el.classList;
             var blocked = classList && classList.contains("cly-block");
             // an editor's text is typed, as a field's is: drawn masked, where it is
-            var nowMasked = masked || (classList && classList.contains("cly-mask")) || el.isContentEditable === true;
+            var nowMasked = masked === true || (classList && classList.contains("cly-mask")) || el.isContentEditable === true;
+            // a code editor draws what is typed as page text: masked, but for its line numbers
+            if (!nowMasked) {
+                nowMasked = (masked === IN_EDITOR || isTypedEditor(el)) && !isEditorGutter(el) ? IN_EDITOR : false;
+            }
             if (style.position === "fixed") {
                 clip = outer = null;
             }
@@ -1049,7 +1056,8 @@ function createWireRecorder(options) {
                 kind = KIND.IMAGE;
             }
             else if (inBand && kind === KIND.SURFACE && !el.firstElementChild && !el.shadowRoot && (isMasked(style) || /url\(/.test(style.backgroundImage))) {
-                icon = !/\S/.test(el.textContent || "");
+                // written white space with a picture behind it is an editor's indent guide, not an icon
+                icon = !/\S/.test(el.textContent || "") && !(el.textContent && /^(pre|break)/.test(style.whiteSpace));
                 if (icon) {
                     kind = KIND.IMAGE;
                 }

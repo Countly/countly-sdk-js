@@ -808,6 +808,49 @@ describe("Session Replay recording", () => {
             });
         });
 
+        it("masks a code editor that is typed in through a hidden field, and shows its line numbers and one that is read only", () => {
+            var uploads = acceptUploads();
+            openPage(uploads, { recording: { keyframeInterval: 2 } }, true);
+            cy.window().its("Countly.recording").invoke("status").its("buffering").should("equal", true);
+            cy.window().then((win) => {
+                var editor = (text, attr) => "<div class='ace_editor'><textarea style='opacity:0;width:2px;height:1px' " + attr + "></textarea>"
+                    + "<div class='ace_gutter'><div>77</div></div><div class='ace_content'><div class='ace_line'>" + text + "</div></div></div>";
+                var box = win.document.createElement("div");
+                box.innerHTML = editor("typed secret", "") + editor("shown code", "readonly");
+                win.document.body.appendChild(box);
+                var line = win.document.querySelector(".ace_line");
+                win.Countly.track_clicks();
+                line.click();
+            });
+            cy.wait(2500);
+            sealedNodes().then((nodes) => {
+                var shown = texts(nodes);
+                expect(shown).to.include.members(["***** ******", "shown code"]);
+                expect(shown.filter((t) => t === "77").length, "both editors' line numbers").to.equal(2);
+                expect(shown).to.not.include("typed secret");
+            });
+            cy.wait(1000);
+            queuedEvents().then((events) => {
+                expect(JSON.stringify(events), "nor in the click's label").to.not.include("typed secret");
+            });
+        });
+
+        it("draws a picture element's image at the image's own size", () => {
+            var uploads = acceptUploads();
+            openPage(uploads, { recording: { keyframeInterval: 2 } }, true);
+            cy.window().its("Countly.recording").invoke("status").its("buffering").should("equal", true);
+            cy.window().then((win) => {
+                var box = win.document.createElement("div");
+                box.innerHTML = "<picture><img width='210' height='130' src='data:image/gif;base64,R0lGODlhAQABAAAAACwAAAAAAQABAAA='></picture>";
+                win.document.body.appendChild(box);
+            });
+            cy.wait(2500);
+            sealedNodes().then((nodes) => {
+                var images = [...nodes.values()].filter((n) => n.kind === 4);
+                expect(images.map((n) => [n.w, n.h])).to.deep.equal([[210, 130]]);
+            });
+        });
+
         it("keeps a text's font stack, so a site's own webfont still replays in its kind of face", () => {
             var uploads = acceptUploads();
             openPage(uploads, { recording: { keyframeInterval: 2 } }, true);

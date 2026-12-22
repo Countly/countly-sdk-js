@@ -3,6 +3,7 @@
 // Used by track_clicks and track_inputs, with or without Session Replay. Its timers and
 // listeners run outside any zone.js zone, like the SDK's own (Utils.getZoneJsOriginal).
 import { getZoneJsOriginal, sdkSetTimeout } from "./Utils.js";
+import { inTypedEditor } from "./CodeEditors.js";
 
 var TEXT_LIMIT = 64;
 var SELECTOR_LIMIT = 128;
@@ -76,7 +77,7 @@ function labelOf(el, maskAllText) {
         return undefined;
     }
     var tag = el.tagName && el.tagName.toLowerCase();
-    if (tag === "textarea" || el.isContentEditable) {
+    if (tag === "textarea" || el.isContentEditable || inTypedEditor(el)) {
         return undefined;
     }
     if (tag === "input") {
