@@ -198,15 +198,14 @@ class CountlyClass {
     // guide calls (claim, progress, close) still on their way, and the guide whose end waits for them
     #guideCalls = 0;
     #guideEndAfterCalls = null;
-    // when the content request on its way was sent (ms), or null: a guide waits for its answer, as /o/sdk/content
-    // marks an item delivered once it answers, so an item held back for a guide would be lost
-    #contentRequestSentAt = null;
+    // when each content request on its way was sent (ms): a guide waits for their answers, as /o/sdk/content marks an
+    // item delivered once it answers, so an item held back for a guide would be lost
+    #contentRequestsSent = [];
     // a content request was skipped while a guide was claimed or shown: it is sent once the guide ends
     #contentWaitsForGuide = false;
-    // the stored progress and close calls that failed were sent again in this page load
-    #guideRetriesSent = false;
-    // a guide list in a behavior settings answer whose request was sent before this time (ms) is not used
-    #guideListFreshAfter = 0;
+    // a guide list for this device ID in a behavior settings answer whose request was sent before this time (ms) is not
+    // used
+    #guideListFresh = { deviceId: null, after: 0 };
     #settingsGuidesFor;
     #settingsGuides;
     #waitingGuideList;
@@ -1104,11 +1103,7 @@ class CountlyClass {
         if (asksGuides) {
             params.gd = "tour";
             // what the server needs to add each guide's embed, as the guide list request sends it
-            var display = this.#contentDisplayParams();
-            params.resolution = display.resolution;
-            params.la = display.la;
-            params.cly_ws = display.cly_ws;
-            params.cly_origin = display.cly_origin;
+            Object.assign(params, this.#contentDisplayParams());
             this.#settingsGuidesFor = this.device_id;
         }
         var scStart = Date.now();
@@ -1131,7 +1126,7 @@ class CountlyClass {
                 var config = JSON.parse(responseText);
                 // the guides belong to this user and this moment: kept out of the stored settings
                 if (config && typeof config === "object" && Object.prototype.hasOwnProperty.call(config, "guides")) {
-                    if (scStart < this.#guideListFreshAfter) {
+                    if (params.device_id === this.#guideListFresh.deviceId && scStart < this.#guideListFresh.after) {
                         // asked before guide calls were sent again: the list that follows them replaces it
                         gotGuides = "old";
                     }
@@ -2702,10 +2697,9 @@ class CountlyClass {
         this.#guideOnScreen = null;
         this.#guideCalls = 0;
         this.#guideEndAfterCalls = null;
-        this.#contentRequestSentAt = null;
+        this.#contentRequestsSent = [];
         this.#contentWaitsForGuide = false;
-        this.#guideRetriesSent = false;
-        this.#guideListFreshAfter = 0;
+        this.#guideListFresh = { deviceId: null, after: 0 };
         this.#settingsGuidesFor = null;
         this.#settingsGuides = null;
         this.#waitingGuideList = null;
@@ -3753,7 +3747,8 @@ class CountlyClass {
     /**
      *  Close what belongs to the user who leaves with a device ID change without merge, or with offline mode that starts
      *  after init: their view, events and pending profile changes go out under their device ID, their session ends,
-     *  their timed events, consents and content zone state are cleared, and their push token is taken back
+     *  their timed events, consents and content zone state are cleared, a guide being claimed for them does not show, and
+     *  their push token is taken back
      */
     #leaveCurrentUser = () => {
         // process async queue before sending events
@@ -3783,6 +3778,7 @@ class CountlyClass {
         this.#contentZoneWanted = false;
         this.#exitContentZoneInternal();
         this.#closeContentFrame();
+        this.#guideOnScreen = null;
         this.#releasePushTokenOfLeavingUser();
     };
 
@@ -8360,11 +8356,17 @@ class CountlyClass {
         refreshContentZone: () => {
             this.#refreshContentZoneInternal();
         },
+        /**
+         * Exits the content zone and closes the content on the screen. A guide on the screen stays, as guides do not
+         * belong to the content zone
+         */
         exitContentZone: () => {
             this.#contentZoneWanted = false;
             this.#contentZoneExited = true;
             this.#exitContentZoneInternal();
-            this.#closeContentFrame();
+            if (this.#guideOnScreen === null) {
+                this.#closeContentFrame();
+            }
         },
         setGlobalContentSegmentation: (segmentation) => {
             this.#setGlobalContentSegmentation(segmentation, "content.setGlobalContentSegmentation");
@@ -8478,7 +8480,7 @@ class CountlyClass {
         if (gotGuides) {
             // the guides took it when the settings started them; otherwise it replaces the list of the running
             // guides, or waits for their start
-            if (this.#settingsGuides && this.#guides.listArrived(this.#settingsGuides.guides)) {
+            if (this.#settingsGuides && this.#guides.listArrived(this.#withoutUnsentCalls(this.#settingsGuides.guides))) {
                 this.#settingsGuides = null;
             }
             return;
@@ -8503,19 +8505,20 @@ class CountlyClass {
             callback(true, []);
             return;
         }
-        if (!this.#guideRetriesSent) {
-            this.#guideRetriesSent = true;
-            var retries = this.#storedGuideRetries();
-            if (retries.length) {
-                // the list must see them: a list the settings answer gave, or is bringing, may be older
-                this.#settingsGuides = null;
-                this.#guideListFreshAfter = Infinity;
-                this.#sendGuideRetries(retries, () => {
-                    this.#guideListFreshAfter = Date.now();
-                    this.#requestGuideList(callback);
-                });
-                return;
-            }
+        var retries = this.#storedGuideRetries();
+        if (retries.length) {
+            // the list must see them: a list the settings answer gave, or is bringing, may be older
+            var fresh = this.#guideListFresh = { deviceId: this.device_id, after: Infinity };
+            this.#settingsGuides = null;
+            this.#sendGuideRetries(retries, () => {
+                fresh.after = Date.now();
+                if (fresh.deviceId !== this.device_id) {
+                    callback(true, []);
+                    return;
+                }
+                this.#requestGuideList(callback);
+            });
+            return;
         }
         if (this.#settingsGuides && this.#settingsGuides.deviceId === this.device_id) {
             var fromSettings = this.#settingsGuides.guides;
@@ -8533,25 +8536,25 @@ class CountlyClass {
     };
 
     /**
+     * Leaves out the guides that have a stored progress or close call: the server does not know yet where the visitor
+     * left them, so they would show again at a Step the visitor finished or closed
+     * @param {Array<Object>} guides - the guides of an answer
+     * @returns {Array<Object>} the guides without them
+     */
+    #withoutUnsentCalls = (guides) => {
+        var unsent = this.#storedGuideRetries();
+        return guides.filter((guide) => !guide || !unsent.some((retry) => retry.guide_id === guide.id));
+    };
+
+    /**
      * Asks /o/sdk/guides for the guides this user may see
      * @param {Function} callback - gets an error flag and the guides
      */
     #requestGuideList = (callback) => {
         this.#settingsGuides = null;
-        var params = {
-            app_key: this.app_key,
-            device_id: this.device_id,
-            sdk_name: this.#sdkName,
-            sdk_version: this.#sdkVersion,
-            t: this.#deviceIdType,
-            timestamp: getMsTimestamp(),
-        };
         // with these, the server adds the embed that shows each web guide (its address and where it shows)
-        var display = this.#contentDisplayParams();
-        params.resolution = display.resolution;
-        params.la = display.la;
-        params.cly_ws = display.cly_ws;
-        params.cly_origin = display.cly_origin;
+        var params = this.#contentDisplayParams();
+        this.#prepareRequest(params);
         var sentDeviceId = this.device_id;
         this.#makeNetworkRequest("guides,", this.url + this.#readPath + "/guides", params, (err, sentParams, responseText) => {
             if (err) {
@@ -8576,7 +8579,7 @@ class CountlyClass {
                 callback(true, []);
                 return;
             }
-            callback(false, answer.guides);
+            callback(false, this.#withoutUnsentCalls(answer.guides));
         }, true);
     };
 
@@ -8598,15 +8601,15 @@ class CountlyClass {
             this.#log(logLevelEnums.DEBUG, "guides, Content is on the screen, the guide [" + guide.id + "] waits until it closes");
             return "wait";
         }
-        if (this.#contentRequestSentAt !== null) {
-            var left = this.#contentRequestSentAt + this.#requestTimeoutDuration + 1000 - Date.now();
+        if (this.#contentRequestsSent.length) {
+            var left = this.#contentRequestsSent[this.#contentRequestsSent.length - 1] + this.#requestTimeoutDuration + 1000 - Date.now();
             if (left > 0) {
                 this.#log(logLevelEnums.DEBUG, "guides, A content request is on its way, the guide [" + guide.id + "] waits for its answer");
                 // an answer that never comes (the request was not sent) does not keep the guide waiting for good
                 sdkSetTimeout(() => this.#guides.retry(), left);
                 return "wait";
             }
-            this.#contentRequestSentAt = null;
+            this.#contentRequestsSent = [];
         }
         var shown = { id: guide.id, stepId: guide.step ? guide.step.id : null, claimed: !!how.resume };
         this.#guideOnScreen = shown;
@@ -8629,6 +8632,13 @@ class CountlyClass {
             }
             if (answer.step && shown.stepId !== null && answer.step.id !== shown.stepId) {
                 this.#log(logLevelEnums.WARNING, "guides, The claim of the guide [" + guide.id + "] gave the Step [" + answer.step.id + "], not the list's [" + shown.stepId + "], not showing it");
+                this.#guideOnScreen = null;
+                this.#endGuide(guide.id);
+                this.#contentAfterGuide();
+                return;
+            }
+            if (!this.#guides.isOnPage(guide)) {
+                this.#log(logLevelEnums.DEBUG, "guides, The visitor left the page of the guide [" + guide.id + "] while it was claimed, it shows once they are back");
                 this.#guideOnScreen = null;
                 this.#endGuide(guide.id);
                 this.#contentAfterGuide();
@@ -8684,8 +8694,8 @@ class CountlyClass {
     };
 
     /**
-     * The embed asks to go to the page of the guide's next Step. Going there comes with a later version; until then
-     * the guide continues when the visitor opens that page
+     * The embed asks to go to the page of the guide's next Step. The SDK does not open it: the guide continues when the
+     * visitor opens that page
      * @param {String} guideId - the guide
      * @param {String} page - the page of the next Step
      */
@@ -8706,13 +8716,6 @@ class CountlyClass {
             callback(true, null);
             return;
         }
-        var params = Object.assign({
-            app_key: this.app_key,
-            device_id: this.device_id,
-            sdk_name: this.#sdkName,
-            sdk_version: this.#sdkVersion,
-            guide_id: guideId,
-        }, extra);
         this.#guideCalls++;
         this.#log(logLevelEnums.DEBUG, "guides, Sending the guide " + action + " for [" + guideId + "]");
         var retry = action === "progress" || action === "close" ? { action: action, guide_id: guideId, extra: extra, device_id: this.device_id } : null;
@@ -8739,7 +8742,7 @@ class CountlyClass {
             this.#log(logLevelEnums.WARNING, "guides, The guide " + action + " for [" + guideId + "] got no answer in " + (GUIDE_CALL_TIMEOUT_MS / 1000) + " seconds");
             settle(true, null, true);
         }, GUIDE_CALL_TIMEOUT_MS);
-        this.#sendGuideCall(action, params, (failed, answer, keepForRetry) => {
+        this.#sendGuideCall(action, guideId, extra, (failed, answer, keepForRetry) => {
             if (settled) {
                 // a late answer: the call reached the server after all
                 if (retry && !failed) {
@@ -8754,11 +8757,14 @@ class CountlyClass {
     /**
      * Sends one guide call
      * @param {String} action - "claim", "progress" or "close"
-     * @param {Object} params - the request fields
+     * @param {String} guideId - the guide
+     * @param {Object} extra - more parameters: step or reason
      * @param {Function} callback - gets (failed, answer, keepForRetry): keepForRetry when there was no answer or a
      *   server error (5xx), so the same call may succeed later; never after a 4xx, which will not
      */
-    #sendGuideCall = (action, params, callback) => {
+    #sendGuideCall = (action, guideId, extra, callback) => {
+        var params = Object.assign({ guide_id: guideId }, extra);
+        this.#prepareRequest(params);
         this.#makeNetworkRequest("guides_" + action + ",", this.url + this.#readPath + "/guides/" + action, params, (err, sentParams, statusOrAnswer) => {
             if (err) {
                 var status = Number(statusOrAnswer);
@@ -8823,40 +8829,35 @@ class CountlyClass {
 
     /**
      * Sends the stored progress and close calls again, in order, before the guide list. The server changes nothing
-     * for a call it already has. Each call that gets an answer, or a 4xx, is forgotten; one that fails again stays
+     * for a call it already has. Each call that gets an answer, or a 4xx, is forgotten; one that fails again stays.
+     * When the device ID changes meanwhile, the calls that are left stay too
      * @param {Array<Object>} retries - the stored calls of this device ID
      * @param {Function} done - called when all were sent
      */
     #sendGuideRetries = (retries, done) => {
         var next = (i) => {
-            if (i >= retries.length) {
+            if (i >= retries.length || retries[i].device_id !== this.device_id) {
                 done();
                 return;
             }
             var retry = retries[i];
             this.#log(logLevelEnums.INFO, "guides, Sending the guide " + retry.action + " for [" + retry.guide_id + "] again");
-            this.#removeGuideRetry(retry);
-            var params = Object.assign({
-                app_key: this.app_key,
-                device_id: this.device_id,
-                sdk_name: this.#sdkName,
-                sdk_version: this.#sdkVersion,
-                guide_id: retry.guide_id,
-            }, retry.extra);
             var finished = false;
-            var finish = (keep) => {
+            var finish = () => {
                 if (finished) {
                     return;
                 }
                 finished = true;
                 sdkClearTimeout(timer);
-                if (keep) {
-                    this.#storeGuideRetry(retry);
-                }
                 next(i + 1);
             };
-            var timer = sdkSetTimeout(() => finish(true), GUIDE_CALL_TIMEOUT_MS);
-            this.#sendGuideCall(retry.action, params, (failed, answer, keepForRetry) => finish(failed && keepForRetry));
+            var timer = sdkSetTimeout(finish, GUIDE_CALL_TIMEOUT_MS);
+            this.#sendGuideCall(retry.action, retry.guide_id, retry.extra, (failed, answer, keepForRetry) => {
+                if (!failed || !keepForRetry) {
+                    this.#removeGuideRetry(retry);
+                }
+                finish();
+            });
         };
         next(0);
     };
@@ -8887,8 +8888,7 @@ class CountlyClass {
     };
 
     /**
-     * The visitor moved to another page while the guides run. The leave-page rule of the guide on the screen comes
-     * with showing guides
+     * The visitor moved to another page while the guides run. A guide on the screen stays
      * @param {String} fromPage - the page the visitor left
      * @param {String} toPage - the page the visitor is on
      * @param {String|null} activeGuideId - the guide on the screen, or null
@@ -9265,6 +9265,7 @@ class CountlyClass {
         if (!forced) {
             this.#sendContentRequest();
         }
+        sdkClearInterval(this.#contentZoneTimer);
         this.#contentZoneTimer = sdkSetInterval(() => {
             this.#sendContentRequest();
         }, this.#SCIntervalContent);
@@ -9314,36 +9315,30 @@ class CountlyClass {
 
     #prepareContentRequest = () => {
         this.#log(logLevelEnums.DEBUG, "prepareContentRequest, forming content request");
-        var params = Object.assign({ method: "queue" }, this.#contentDisplayParams());
+        var params = Object.assign({ method: "queue", dt: userAgentDeviceDetection() }, this.#contentDisplayParams());
 
         this.#prepareRequest(params);
         return params;
     };
 
     /**
-     * What the server needs to place content on this screen: the language, the screen size in both orientations,
-     * that the page shows it in an iframe, the page's origin and the device type
+     * What the server needs to place content on this screen: that the page shows it in an iframe, the page's origin, and,
+     * when the browser gives them, the language and the screen size in both orientations
      * @returns {Object} the parameters
      */
     #contentDisplayParams = () => {
+        var params = { cly_ws: 1, cly_origin: window.location.origin };
         const resInfo = this.#getResolution(true);
-        var resToSend = { l: {}, p: {} };
-        const lWidthPHeight = Math.max(resInfo.width, resInfo.height);
-        const lHeightPWidth = Math.min(resInfo.width, resInfo.height);
-        resToSend.l.w = lWidthPHeight;
-        resToSend.l.h = lHeightPWidth;
-        resToSend.p.w = lHeightPWidth;
-        resToSend.p.h = lWidthPHeight;
-
+        if (resInfo) {
+            const lWidthPHeight = Math.max(resInfo.width, resInfo.height);
+            const lHeightPWidth = Math.min(resInfo.width, resInfo.height);
+            params.resolution = JSON.stringify({ l: { w: lWidthPHeight, h: lHeightPWidth }, p: { w: lHeightPWidth, h: lWidthPHeight } });
+        }
         const local = navigator.language || navigator.browserLanguage || navigator.systemLanguage || navigator.userLanguage;
-        const language = local.split('-')[0];
-        return {
-            la: language,
-            resolution: JSON.stringify(resToSend),
-            cly_ws: 1,
-            cly_origin: window.location.origin,
-            dt: userAgentDeviceDetection(),
-        };
+        if (local) {
+            params.la = local.split('-')[0];
+        }
+        return params;
     };
 
     #sendContentRequest = (callback) => {
@@ -9376,11 +9371,12 @@ class CountlyClass {
         }
         var params = this.#prepareContentRequest();
         var sentAt = Date.now();
-        this.#contentRequestSentAt = sentAt;
+        this.#contentRequestsSent.push(sentAt);
         var whenAnswered = finalizeContentRequest;
         finalizeContentRequest = (success) => {
-            if (this.#contentRequestSentAt === sentAt) {
-                this.#contentRequestSentAt = null;
+            var sent = this.#contentRequestsSent.indexOf(sentAt);
+            if (sent !== -1) {
+                this.#contentRequestsSent.splice(sent, 1);
             }
             whenAnswered(success);
             if (!success) {

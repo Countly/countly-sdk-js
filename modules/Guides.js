@@ -306,7 +306,7 @@ class Guides {
 
     /**
      * What kept a guide from showing has gone, for example a content item closed: the guide that waited is offered
-     * again, before anything else
+     * again, before anything else. When the visitor left its Step's page meanwhile, it waits for that page
      */
     retry() {
         if (!this.#running || this.#active !== null || this.#waiting === null) {
@@ -314,7 +314,14 @@ class Guides {
         }
         var waiting = this.#waiting;
         this.#waiting = null;
-        this.#offer(waiting.guide, waiting.how);
+        if (this.isOnPage(waiting.guide)) {
+            this.#offer(waiting.guide, waiting.how);
+            return;
+        }
+        if (!waiting.how.resume) {
+            this.#waitForPage(waiting.guide);
+        }
+        this.#evaluate();
     }
 
     /**
@@ -357,7 +364,9 @@ class Guides {
             this.#host.log(logLevelEnums.WARNING, "guides, Guides are off, not starting the guide:[" + guideId + "]");
             return false;
         }
-        if (!this.#startFirst((guide) => guide.id === guideId && guide.trigger.type === "manual") && !this.#due[guideId]) {
+        var started = this.#startFirst((guide) => guide.id === guideId && guide.trigger.type === "manual");
+        var waits = this.#due[guideId] || (this.#waiting !== null && this.#waiting.guide.id === guideId);
+        if (!started && !waits) {
             this.#host.log(logLevelEnums.WARNING, "guides, No guide with a manual trigger this user may start now has the ID:[" + guideId + "]");
         }
         return true;

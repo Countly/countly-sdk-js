@@ -1066,7 +1066,7 @@ declare module "countly-sdk-web" {
        */
       refreshContentZone(): void;
       /**
-       * Exits content zone
+       * Exits content zone and closes the content on the screen. An In-App Guide on the screen stays
        */
       exitContentZone(): void;
       /**
