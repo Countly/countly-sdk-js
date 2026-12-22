@@ -1,5 +1,6 @@
 import { DeviceIdTypeInternalEnums, SDK_NAME, SDK_VERSION, configurationDefaultValues, contentReservedSegmentationKeys, contentReservedSegmentationPrefix, contentTriggerGaps, contentTriggerKeys, featureEnums, featureList, healthCheckCounterEnum, internalEventKeyEnums, internalEventKeyEnumsArray, logGatheringDefaultValues, logLevelEnums, logLevelToListenerName, logLevelToWireChar, logLineConsent, pushConstants, pushMessageTypes, pushStorageKeys, pushWorkerParams, requestCompressionValues, tabHandoverTimes, urlParseRE } from "./Constants.js";
 import { runConnectionTest, probeViaFetch, capReport } from "./ConnectionTest.js";
+import { FrustrationClicks } from "./FrustrationClicks.js";
 import {
     isSafeActionUrl,
     isSensitiveFieldName,
@@ -274,6 +275,8 @@ class CountlyClass {
     #idBeforeOfflineMode;
     #passwordFields = new WeakMap();
     #passwordWatchRoots = new WeakMap();
+    #clickParents = new WeakMap();
+    #frustrationClicks = null;
     #encodedCookiePrefix = "~cly~";
     /** App key the stored values are kept under: the init key, also after change_app_key */
     #storageAppKey;
@@ -2628,6 +2631,9 @@ class CountlyClass {
         this.#halted = true;
         this.#stopAutomaticViewTracking();
         this.#detachAutomaticSessions();
+        if (this.#frustrationClicks) {
+            this.#frustrationClicks.stop();
+        }
         this.#autoSessionTracking = false;
         this.#autoSessionReady = false;
         this.#developerAutoSessions = false;
@@ -6349,10 +6355,14 @@ class CountlyClass {
     };
 
     /**
-    * Track all clicks on this page
+    * Track all clicks on this page. A second call for the same parent adds its options and records no click twice
     * @param {Object=} parent - DOM object which children to track, by default it is document body
+    * @param {Object=} options - frustration clicks to record too, each one off by default. Clicks inside an element with the cly_frustration_ignore class are never one
+    * @param {boolean=} options.rage - record a rage click: 4 clicks in a row within 1 second and 30 pixels
+    * @param {boolean=} options.dead - record a dead click: a click on a link or a button after which the page does not respond for 2 seconds
+    * @param {boolean=} options.error - record an error click: a click that an uncaught error or an unhandled promise rejection follows within 2 seconds
     * */
-    track_clicks = (parent) => {
+    track_clicks = (parent, options) => {
         if (!isBrowser) {
             this.#log(logLevelEnums.WARNING, "track_clicks, window object is not available. Not tracking clicks.");
             return;
@@ -6365,6 +6375,12 @@ class CountlyClass {
             this.#log(logLevelEnums.INFO, "track_clicks, Tracking the specified children:[" + parent + "]");
         }
         parent = parent || document;
+        this.#trackFrustrationClicks(parent, options);
+        if (this.#clickParents.has(parent)) {
+            this.#log(logLevelEnums.DEBUG, "track_clicks, These clicks are tracked already");
+            return;
+        }
+        this.#clickParents.set(parent, true);
         var shouldProcess = true;
         /**
          *  Process click information
@@ -6408,6 +6424,66 @@ class CountlyClass {
         }
         // add any events you want
         add_event_listener(parent, "click", processClick);
+    };
+
+    /**
+     * Starts to look for the frustration clicks a track_clicks call asks for
+     * @param {Object} parent - DOM object whose clicks to look at
+     * @param {Object=} options - { rage, dead, error }, true for each type to record; an option that is not a boolean is ignored
+     */
+    #trackFrustrationClicks = (parent, options) => {
+        if (typeof options === "undefined" || options === null) {
+            return;
+        }
+        if (typeof options !== "object") {
+            this.#log(logLevelEnums.WARNING, "track_clicks, The options must be an object, ignoring:[" + options + "]");
+            this.#HealthCheck.recordLogCode("w700");
+            return;
+        }
+        var types = {};
+        ["rage", "dead", "error"].forEach((type) => {
+            if (options[type] === true) {
+                types[type] = true;
+            }
+            else if (typeof options[type] !== "undefined" && options[type] !== false) {
+                this.#log(logLevelEnums.WARNING, "track_clicks, The option [" + type + "] must be true or false, ignoring:[" + options[type] + "]");
+                this.#HealthCheck.recordLogCode("w700");
+            }
+        });
+        if (!Object.keys(types).length) {
+            return;
+        }
+        this.#log(logLevelEnums.INFO, "track_clicks, Looking for these frustration clicks too:[" + Object.keys(types) + "]");
+        if (!this.#frustrationClicks) {
+            this.#frustrationClicks = new FrustrationClicks({
+                isAllowed: () => !this.#halted && this.check_consent(featureEnums.CLICKS),
+                view: () => this.getViewUrl(),
+                record: this.#recordFrustrationClick
+            });
+        }
+        this.#frustrationClicks.watch(parent, types);
+    };
+
+    /**
+     * Records a frustration click as a "[CLY]_action" event of its own type, with the time of the click
+     * @param {String} type - "rage_click", "dead_click" or "error_click"
+     * @param {Object} click - { time, x, y, view, sel } of the click
+     */
+    #recordFrustrationClick = (type, click) => {
+        this.#log(logLevelEnums.INFO, "track_clicks, Recording a [" + type + "] on [" + click.sel + "]");
+        var segments = {
+            type: type,
+            x: click.x,
+            y: click.y,
+            width: getDocWidth(),
+            height: getDocHeight(),
+            view: click.view,
+            sel: click.sel
+        };
+        if (this.track_domains) {
+            segments.domain = window.location.hostname;
+        }
+        this.#add_cly_events({ key: internalEventKeyEnums.ACTION, segmentation: segments }, undefined, click.time);
     };
 
     /**

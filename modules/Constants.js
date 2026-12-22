@@ -252,6 +252,27 @@ var configurationDefaultValues = {
 };
 
 /**
+ * Rules of the frustration clicks that track_clicks records when asked to
+ * RAGE_CLICKS: how many clicks in a row make a rage click
+ * RAGE_MS: the time these clicks fall within, and the longest pause between two of them, in milliseconds
+ * RAGE_PX: how far a click can be from the first of them, in CSS pixels
+ * RESPONSE_MS: how long the page has to respond to a click before it is a dead click, and how long after a click an
+ * uncaught error makes it an error click, in milliseconds
+ * MAX_PER_VIEW: how many events of each type are recorded while the page path stays the same
+ * SELECTOR_LENGTH: how long the name of the clicked element can be
+ * IGNORE_CLASS: the class of elements whose clicks are left out
+ */
+var frustrationClickRules = Object.freeze({
+    RAGE_CLICKS: 4,
+    RAGE_MS: 1000,
+    RAGE_PX: 30,
+    RESPONSE_MS: 2000,
+    MAX_PER_VIEW: 10,
+    SELECTOR_LENGTH: 128,
+    IGNORE_CLASS: "cly_frustration_ignore",
+});
+
+/**
  * Request compression: bodies of at least MIN_BYTES and at most MAX_BYTES are sent gzip-compressed, with URL_MARKER as
  * the URL query. The server refuses a compressed body that is larger than MAX_BYTES once decoded.
  */
@@ -450,4 +471,4 @@ var preInitValueFunctions = {
     sdk_version: SDK_VERSION
 };
 
-export { CDN, DeviceIdTypeInternalEnums, SDK_NAME, SDK_VERSION, configurationDefaultValues, contentReservedSegmentationKeys, contentReservedSegmentationPrefix, contentTriggerGaps, contentTriggerKeys, featureEnums, featureList, healthCheckCounterEnum, internalEventKeyEnums, internalEventKeyEnumsArray, logGatheringDefaultValues, logLevelEnums, logLevelToListenerName, logLevelToWireChar, logLineConsent, preInitCallLimit, preInitPromiseResults, preInitQueuedFunctions, preInitValueFunctions, pushConstants, pushMessageTypes, pushStorageKeys, pushWorkerParams, requestCompressionValues, tabHandoverTimes, urlParseRE };
+export { CDN, DeviceIdTypeInternalEnums, SDK_NAME, SDK_VERSION, configurationDefaultValues, contentReservedSegmentationKeys, contentReservedSegmentationPrefix, contentTriggerGaps, contentTriggerKeys, featureEnums, featureList, frustrationClickRules, healthCheckCounterEnum, internalEventKeyEnums, internalEventKeyEnumsArray, logGatheringDefaultValues, logLevelEnums, logLevelToListenerName, logLevelToWireChar, logLineConsent, preInitCallLimit, preInitPromiseResults, preInitQueuedFunctions, preInitValueFunctions, pushConstants, pushMessageTypes, pushStorageKeys, pushWorkerParams, requestCompressionValues, tabHandoverTimes, urlParseRE };
