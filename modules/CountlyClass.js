@@ -1,4 +1,5 @@
 import { DeviceIdTypeInternalEnums, SDK_NAME, SDK_VERSION, configurationDefaultValues, contentReservedSegmentationKeys, contentReservedSegmentationPrefix, contentTriggerGaps, contentTriggerKeys, featureEnums, featureList, healthCheckCounterEnum, internalEventKeyEnums, internalEventKeyEnumsArray, logGatheringDefaultValues, logLevelEnums, logLevelToListenerName, logLevelToWireChar, logLineConsent, pushConstants, pushMessageTypes, pushStorageKeys, pushWorkerParams, requestCompressionValues, tabHandoverTimes, urlParseRE } from "./Constants.js";
+import { changedCrashFields, crashFieldTexts, crashTextLimit } from "./CrashFields.js";
 import { runConnectionTest, probeViaFetch, capReport } from "./ConnectionTest.js";
 import {
     isSafeActionUrl,
@@ -5746,8 +5747,8 @@ class CountlyClass {
 
             // error handling for 'uncaught rejections'
             add_event_listener(window, "unhandledrejection", (event) => {
-                // true indicates non fatal error (as in non_fatal: true)
-                dispatchErrors(new Error("Unhandled rejection (reason: " + (event.reason && event.reason.stack ? this.#stackWithMessage(event.reason) : event.reason) + ")."), true);
+                // no code of the page handled it, so it is a fatal error (as in non_fatal: false)
+                dispatchErrors(new Error("Unhandled rejection (reason: " + (event.reason && event.reason.stack ? this.#stackWithMessage(event.reason) : event.reason) + ")."), false);
             });
         }
     };
@@ -8142,6 +8143,10 @@ class CountlyClass {
                     cut = true;
                 }
             }
+            if (errorLines.join("\n").length > crashTextLimit) {
+                errorLines = [errorLines.join("\n").substring(0, crashTextLimit)];
+                cut = true;
+            }
             if (cut) {
                 this.#log(logLevelEnums.WARNING, "record_error, The error text is longer than the stack trace limits allow, so it is cut");
                 this.#HealthCheck.recordLogCode("w205", "crashes");
@@ -8211,14 +8216,19 @@ class CountlyClass {
                 this.#log(logLevelEnums.ERROR, "Could not get the experimental-webgl context: " + ex);
             }
 
+            obj._ob = 0;
+
             // send userAgent string with the crash object incase it gets removed by a gateway
             var req = {};
             req.metrics = JSON.stringify({ _ua: metrics._ua });
             
             if (this.#crashFilterCallback && typeof this.#crashFilterCallback === "function") {
                 this.#log(logLevelEnums.VERBOSE, "recordError, Applying crash filter to:[" + JSON.stringify(obj)+ "]");
+                var fieldsBefore = crashFieldTexts(obj);
                 try {
-                    obj = this.#crashFilterCallback(obj);
+                    var filtered = this.#crashFilterCallback(obj);
+                    // a filter can also change the crash it gets and return true to keep it
+                    obj = filtered && typeof filtered !== "object" ? obj : filtered;
                 }
                 catch (filterError) {
                     // the filter may exist to remove personal data, so a crash it could not handle is not sent
@@ -8226,6 +8236,9 @@ class CountlyClass {
                     return;
                 }
                 obj = makeJsonSafe(obj, "recordError", this.#log);
+                if (obj) {
+                    obj._ob = changedCrashFields(fieldsBefore, crashFieldTexts(obj));
+                }
                 this.#log(logLevelEnums.VERBOSE, "recordError, Filtered crash object:[" + JSON.stringify(obj)+ "]");
             }
             
