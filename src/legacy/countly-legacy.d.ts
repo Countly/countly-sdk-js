@@ -61,6 +61,12 @@ declare namespace Countly {
     consents?: string[];
     /** Gives consent for every feature at init while consent is required, as consents does for a list. (default: false) */
     give_all_consents?: boolean;
+    /**
+     * With `require_consent`: record from the start, but keep everything in memory and send nothing until the visitor
+     * decides. `add_all_consents` stores and sends it, `remove_all_consents` deletes it. With this option consent is
+     * given and removed for all features at once only. Default false
+     */
+    enable_temp_consent_mode?: boolean;
     /** Records nothing for this visitor. (default: false) */
     ignore_visitor?: boolean;
     /** Records nothing for known bots and crawlers. (default: true) */

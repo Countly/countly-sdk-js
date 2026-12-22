@@ -54,8 +54,9 @@ export function createEventQueue({ maxEventBatchSize, bus, pushRequest, buildReq
   const persistent = !!storage && !!appKey;
   let persistTimer = null;
 
+  let inMemoryOnly = false;
   const schedulePersist = () => {
-    if (!persistent) return;
+    if (!persistent || inMemoryOnly) return;
     if (persistDelay === 0) {
       if (persistTimer) { sdkClearTimeout(persistTimer); persistTimer = null; }
       Promise.resolve(storage.set(storageKey(appKey), JSON.stringify(buffer))).catch(() => { /* best-effort */ });
@@ -98,6 +99,20 @@ export function createEventQueue({ maxEventBatchSize, bus, pushRequest, buildReq
       if (IMMEDIATE_FLUSH_KEYS.has(event.key) || buffer.length >= resolveMaxBatch() || buffer.length >= MAX_EVENTS) flush();
     },
     flush,
+    /**
+     * Keep the events that come from now on in memory only, or store them
+     * again. The events recorded before go into a request first.
+     * @param {boolean} value
+     */
+    keepInMemory(value) {
+      if (value === inMemoryOnly) return;
+      if (value && (buffer.length || persistTimer)) {
+        flush();
+        this.pausePersist();
+      }
+      inMemoryOnly = value;
+      if (!value) schedulePersist();
+    },
     /** Discard buffered events without flushing. Used by flushQueues(). */
     clear() { buffer.length = 0; schedulePersist(); },
 
@@ -183,7 +198,7 @@ export function createEventQueue({ maxEventBatchSize, bus, pushRequest, buildReq
      */
     pausePersist() {
       if (persistTimer) { sdkClearTimeout(persistTimer); persistTimer = null; }
-      if (!persistent) return;
+      if (!persistent || inMemoryOnly) return;
       try { Promise.resolve(storage.set(storageKey(appKey), JSON.stringify(buffer))).catch(() => { /* best-effort */ }); }
       catch { /* best-effort */ }
     },
@@ -210,7 +225,7 @@ export function createEventQueue({ maxEventBatchSize, bus, pushRequest, buildReq
      */
     async destroy() {
       if (persistTimer) { sdkClearTimeout(persistTimer); persistTimer = null; }
-      if (!persistent) return;
+      if (!persistent || inMemoryOnly) return;
       try { await storage.set(storageKey(appKey), JSON.stringify(buffer)); }
       catch { /* best-effort final persist */ }
     },

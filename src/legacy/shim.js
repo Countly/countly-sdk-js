@@ -30,7 +30,7 @@ const CONSENT_CALL_NAMES = ['group_features', 'add_consent', 'remove_consent'];
 const CONFIG_FIELD_MAP = {
   app_key: 'appKey', url: 'url', device_id: 'deviceId', app_version: 'appVersion',
   debug: undefined,                          // → enableConsoleLogging + logLevel (translate loop)
-  require_consent: 'requireConsent', consents: 'consent', give_all_consents: 'giveAllConsents',
+  require_consent: 'requireConsent', consents: 'consent', give_all_consents: 'giveAllConsents', enable_temp_consent_mode: 'enableTempConsentMode',
   max_events: 'maxEventBatchSize', queue_size: 'maxQueueSize',
   interval: 'heartbeatMs', force_post: 'forcePost',
   sdk_name: 'sdkName', sdk_version: 'sdkVersion',

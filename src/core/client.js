@@ -2,6 +2,7 @@ import { createBus }            from './bus.js';
 import { createLogger } from './logger.js';
 import { createDeviceIdManager, isUsableDeviceId } from './device-id.js';
 import { createConsentManager } from './consent.js';
+import { withTempConsent } from './temp-consent.js';
 import { createBackoff }        from './backoff.js';
 import { createRequestQueue }   from './request-queue.js';
 import { createEventQueue }     from './event-queue.js';
@@ -202,14 +203,22 @@ export function createClient(userConfig) {
     requestCompression: cfg.enableRequestCompression === true,
     disableContentTriggers: cfg.disableAutoContentTriggers === true,
     offlineMode: () => cfg.offlineMode,
-    blocked: () => tracking.blocked(),
+    blocked: () => tracking.blocked() || undecided(),
     queueLength: () => requestQueue.length(),
   });
 
-  const consentMgr = createConsentManager({
+  const givenConsent = createConsentManager({
     appKey: cfg.appKey, storage: cfg.storage, bus, logger: logger.child('ModuleConsent'),
     requireConsent: behaviorSettings.get('cr'),
   });
+  /** The consent for the features: the given one, or before a decision of the visitor what the temporary mode allows. */
+  const consentMgr = cfg.enableTempConsentMode === true
+    ? withTempConsent({
+      consent: givenConsent, bus, logger: logger.child('ModuleConsent'), decided: cfg.giveAllConsents === true, remembers: cfg.webSdkRules === true,
+      onUndecided: () => keepInMemory(), onAccepted: () => storeAndSend(), onRefused: (...args) => forget(...args),
+    })
+    : givenConsent;
+  const undecided = () => cfg.enableTempConsentMode === true && consentMgr.isUndecided();
   healthCheck.setAreaAllowed((area) => !consentMgr.isRequired() || consentMgr.has(area));
 
   let bootstrapDeferred = false;
@@ -219,7 +228,7 @@ export function createClient(userConfig) {
     initialOptOut: cfg.initialOptOut === true,
     logger: logger.child('ModuleConsent'),
     onChange: (optedOut) => {
-      if (optedOut || tracking.blocked() || !bootstrapDeferred) return;
+      if (optedOut || tracking.blocked() || undecided() || !bootstrapDeferred) return;
       bootstrapDeferred = false;
       runBootstrapSends();
     },
@@ -314,6 +323,10 @@ export function createClient(userConfig) {
         if (tracking.blocked()) {
           logger.debug?.('transport send suppressed: tracking blocked for this visitor', { functionName: req?.functionName });
           return Promise.resolve({ ok: false, status: 0, body: '', durationMs: 0, blockedByTrackingGate: true });
+        }
+        if (undecided() && req?.queued !== true) {
+          logger.debug?.('transport send suppressed: the visitor has not decided about the consent yet', { functionName: req?.functionName });
+          return Promise.resolve({ ok: false, status: 0, body: '', durationMs: 0 });
         }
         if (behaviorSettings.get('networking') === false && req?.functionName !== 'server_config') {
           logger.debug?.('transport send suppressed by SBS networking=false', { functionName: req?.functionName });
@@ -508,7 +521,7 @@ export function createClient(userConfig) {
    */
   const sendConsentState = () => {
     if (consentSendTimer) { sdkClearTimeout(consentSendTimer); consentSendTimer = null; }
-    if (destroyed || halted || !consentMgr.isRequired()) return;
+    if (destroyed || halted || !consentMgr.isRequired() || undecided()) return;
     const afterSet = new Set(consentMgr.getConsent());
     const consentRecord = {};
     for (const f of consentMgr.getRegistered()) consentRecord[f] = afterSet.has(f);
@@ -632,7 +645,7 @@ export function createClient(userConfig) {
     }
     isReady = true;
     bus.emit(BusEvent.READY);
-    if (tracking.blocked()) bootstrapDeferred = true;
+    if (tracking.blocked() || undecided()) bootstrapDeferred = true;
     else runBootstrapSends();
     requestQueue.start();
     if (!destroyed && cfg.disableHeartbeat !== true) {
@@ -642,6 +655,49 @@ export function createClient(userConfig) {
   }).catch((e) => {
     logger.error('client ready failed', e);
   });
+
+  /** Keep what is recorded from now on in memory, until the visitor decides about the consent. */
+  const keepInMemory = () => {
+    eventQueue.keepInMemory(true);
+    requestQueue.holdNew();
+    cfg.storageHold?.hold();
+    logger.info('the visitor has not decided about the consent yet; what is recorded stays in memory and is not sent');
+  };
+  /** Ask the server for what the features waited for. */
+  const catchUp = () => {
+    if (!isReady || tracking.blocked()) return;
+    if (bootstrapDeferred) {
+      bootstrapDeferred = false;
+      runBootstrapSends();
+    } else if (!cfg.disableSBSUpdates) Promise.resolve(behaviorSettings.fetchNow()).catch(() => { /* logged via bus */ });
+  };
+  /** The visitor accepted: store what was recorded and send it. */
+  const storeAndSend = () => {
+    logger.info('the visitor gave the consent; what was recorded before is stored and sent');
+    cfg.storageHold?.release();
+    requestQueue.releaseNew();
+    eventQueue.keepInMemory(false);
+    catchUp();
+  };
+  /**
+   * The visitor refused, or another one came: delete what was recorded.
+   * @param {() => void} resetFeatures
+   * @param {boolean} nextVisitor - true when the consent of the next visitor is not known either
+   */
+  const forget = (resetFeatures, nextVisitor) => {
+    logger.info('the visitor did not give the consent; what was recorded is deleted');
+    cfg.storageHold?.drop();
+    resetFeatures();
+    eventQueue.clear();
+    requestQueue.dropNew();
+    healthCheck.reset();
+    if (nextVisitor) return;
+    eventQueue.keepInMemory(false);
+    scheduleConsentState();
+    catchUp();
+  };
+  if (undecided()) keepInMemory();
+  else cfg.storageHold?.release();
 
   let eventFoldSuspended = false;
   let heartbeatTimer = null;
@@ -779,14 +835,14 @@ export function createClient(userConfig) {
 
   client.giveConsent   = (f) => consentMgr.giveConsent(f);
   client.removeConsent = (f) => consentMgr.removeConsent(f);
-  client.hasConsent    = (f) => consentMgr.has(f);
+  client.hasConsent    = (f) => givenConsent.has(f);
   /**
    * The consent state: of one feature or group when a name is given,
    * otherwise the list of features that have consent.
    * @param {string} [feature]
    * @returns {boolean | string[]} the state of the feature, or the features that have consent
    */
-  client.getConsent    = (feature) => (typeof feature === 'string' ? consentMgr.has(feature) : consentMgr.getConsent());
+  client.getConsent    = (feature) => (typeof feature === 'string' ? givenConsent.has(feature) : givenConsent.getConsent());
   /** Give consent for every feature. */
   client.giveConsentAll = () => { consentMgr.giveConsent('all'); };
   /** Remove consent for every feature. */

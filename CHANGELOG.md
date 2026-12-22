@@ -136,6 +136,18 @@ you switch packages, and what you should expect to behave differently.
   the server's behavior settings start requiring consent. The consent is in
   force when `init()` returns, so the calls made right after `init()` are
   kept. Modern API: `consent` and `giveAllConsents`.
+- **Temporary consent mode:** `enable_temp_consent_mode` (default `false`;
+  modern API: `enableTempConsentMode`). While consent is required and the
+  visitor has not decided yet, the SDK records as with consent, but keeps
+  everything in memory, up to the queue size, and sends nothing; only the
+  device ID is stored. `add_all_consents()` stores and sends what was recorded,
+  `remove_all_consents()` deletes it, and so does leaving the page without a
+  decision. With this option consent is given and removed for all features at
+  once: a call for single features is ignored with a warning, and one with
+  `Countly.features` counts as all. Features that work with answers of the
+  server (remote config, content, feedback and rating widgets, push) start
+  with the consent. After a device ID change without merge the next visitor
+  decides anew.
 - **`countly-sdk-javascript/loader`:** a small module that has all of the
   legacy `Countly.*` functions and loads the SDK itself only when `init` is
   called, so that a page can leave the SDK out of its first download. The

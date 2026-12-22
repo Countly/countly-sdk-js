@@ -2,6 +2,7 @@ import { createClient as createCore } from '../core/client.js';
 import { browserTransport, browserStorage, resolveStorageBackend, resolveTabStorageBackend, isBot, isPrerendering, currentUserAgentString, currentUserAgentDataString } from '../adapters/browser/index.js';
 import { captureCampaignUrlParamsSync, readModernDeviceIdSync, readPersistedEventBufferSync, seedModernOptOutFromLegacy, readOptOutSync, readUrlDeviceIdSync, writeModernDeviceIdSync } from '../legacy/legacy-migration.js';
 import { DeviceIdType, BusEvent } from '../core/constants.js';
+import { holdWrites } from '../adapters/browser/held-writes.js';
 import { isUsableDeviceId } from '../core/device-id.js';
 import { maybeLoadHeatmapPreview } from '../adapters/browser/heatmap-preview.js';
 import { followDeviceIdAcrossTabs } from '../adapters/browser/cross-tab.js';
@@ -61,7 +62,9 @@ export function createClient(config) {
   }
   const pre = { storageMode: typeof storageOption === 'string' ? storageOption : (storageOption ? 'custom' : 'default'), startupWarnings };
   if (!coreStorage) {
-    const kv = resolveStorageBackend(storageOption, rest.namespace, { warn: (message, code) => startupWarnings.push(code ? { message, code } : message) });
+    const backend = resolveStorageBackend(storageOption, rest.namespace, { warn: (message, code) => startupWarnings.push(code ? { message, code } : message) });
+    if (rest.enableTempConsentMode === true) pre.storageHold = holdWrites(backend);
+    const kv = pre.storageHold ? pre.storageHold.backend : backend;
     pre.storage = browserStorage(kv);
     const tabKv = resolveTabStorageBackend(storageOption, rest.namespace);
     if (tabKv) pre.tabStorage = browserStorage(tabKv);
