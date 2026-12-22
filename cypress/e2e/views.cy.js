@@ -382,4 +382,38 @@ describe("The first view flag of a session (start)", () => {
             });
         });
     });
+
+    it("gives the flag to the view a page recorded just before it calls track_sessions", () => {
+        hp.haltAndClearStorage(() => {
+            Countly.init({ app_key: "TEST_APP_KEY", url: "https://your.domain.count.ly", test_mode: true, test_mode_eq: true });
+            Countly.track_view("first page");
+            Countly.track_sessions();
+            Countly.track_view("second page");
+            cy.wait(1500).then(() => {
+                expect(viewStarts()).to.deep.equal(["first page start", "second page"]);
+            });
+        });
+    });
+
+    it("gives the flag to the first automatic view, which init records before track_sessions is called", () => {
+        hp.haltAndClearStorage(() => {
+            Countly.init({ app_key: "TEST_APP_KEY", url: "https://your.domain.count.ly", test_mode: true, test_mode_eq: true, enable_automatic_view_tracking: true, getViewName: () => "page" });
+            Countly.track_sessions();
+            cy.wait(1500).then(() => {
+                expect(viewStarts()).to.deep.equal(["page start"]);
+            });
+        });
+    });
+
+    it("gives no view the flag when the session continues", () => {
+        hp.haltAndClearStorage(() => {
+            localStorage.setItem("TEST_APP_KEY/cly_session", String(Math.floor(Date.now() / 1000) + 600));
+            Countly.init({ app_key: "TEST_APP_KEY", url: "https://your.domain.count.ly", test_mode: true, test_mode_eq: true });
+            Countly.track_view("first page");
+            Countly.track_sessions();
+            cy.wait(1500).then(() => {
+                expect(viewStarts()).to.deep.equal(["first page"]);
+            });
+        });
+    });
 });

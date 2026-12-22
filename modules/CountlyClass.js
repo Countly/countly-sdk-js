@@ -3437,7 +3437,7 @@ class CountlyClass {
                 this.#log(logLevelEnums.VERBOSE, "begin_session, Session state, forced: [" + force + "], useSessionCookie: [" + this.#useSessionCookie + "], seconds to expire: [" + (expire - this.#lastBeat) + "], expired: [" + (parseInt(expire) <= getTimestamp()) + "] ");
                 if (force || !this.#useSessionCookie || !expire || parseInt(expire) <= getTimestamp()) {
                     this.#log(logLevelEnums.INFO, "begin_session, Session started");
-                    this.#firstView = !this.#viewStartClaimedBeforeSession;
+                    this.#firstView = !this.#viewStartClaimedBeforeSession && !this.#markOpenViewAsFirst();
                     this.#viewStartClaimedBeforeSession = false;
                     var req = {};
                     req.begin_session = 1;
@@ -3458,6 +3458,21 @@ class CountlyClass {
             this.#lastParams.begin_session = [noHeartBeat, force, bySdk];
         }
         return false;
+    };
+
+    /**
+     * Makes the open view the first one of the session that begins now, when the page recorded it just before: a page often
+     * calls track_pageview, or lets the SDK record its views, before track_sessions
+     * @returns {boolean} true when the open view got the flag, false without one or when its event was sent already
+     */
+    #markOpenViewAsFirst = () => {
+        var event = this.#lastView && this.#eventQueue.filter((e) => e.key === internalEventKeyEnums.VIEW && e.id === this.#currentViewId && e.segmentation && e.segmentation.visit === 1)[0];
+        if (!event) {
+            return false;
+        }
+        event.segmentation.start = 1;
+        this.#saveEventQueue();
+        return true;
     };
 
     /**
