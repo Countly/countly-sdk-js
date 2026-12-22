@@ -1,13 +1,17 @@
 import { frustrationClickRules } from "./Constants.js";
-import { add_event_listener, get_event_target, get_page_coord, remove_event_listener, sdkClearTimeout, sdkSetTimeout } from "./Utils.js";
+import { add_event_listener, get_event_target, get_page_coord, remove_event_listener, sdkClearInterval, sdkClearTimeout, sdkSetInterval, sdkSetTimeout } from "./Utils.js";
 
 /**
  * Events that show the page responded to a click even when its DOM did not change: "focusin" for a script that moves the
- * focus, "invalid" for the browser's own message about a form field, "toggle" for a popover, "beforeunload" for a page
- * that is being left while the next one is still loading, and "blur" for a new tab, a dialog or a file picker
+ * focus, "invalid" for the browser's own message about a form field, "toggle" for a popover, "play" and "pause" for
+ * media, "fullscreenchange", "beforeunload" for a page that is being left while the next one is still loading,
+ * "beforeprint" for the print dialog, and "blur" for a new tab, a dialog or a file picker
  */
-var documentResponses = ["scroll", "focusin", "invalid", "toggle"];
-var windowResponses = ["beforeunload", "pagehide", "blur"];
+var documentResponses = ["scroll", "focusin", "invalid", "toggle", "play", "pause", "fullscreenchange"];
+var windowResponses = ["beforeunload", "pagehide", "blur", "beforeprint"];
+
+/** Every change of the DOM */
+var domChanges = { childList: true, subtree: true, attributes: true, characterData: true };
 
 /**
  * Tells whether a click on an element is meant to do something
@@ -27,18 +31,35 @@ function isControl(element) {
 }
 
 /**
- * Tells whether a link opens outside this page, where the page itself shows no response
+ * Tells whether a link does its work without a response of this page
  * @param {Element} control - the clicked link or button
- * @returns {Boolean} true for a download, a link to another tab or window, or one that another app opens, such as "mailto:"
+ * @returns {Boolean} true for a download, a link to another tab or window, one that another app opens, such as "mailto:",
+ * and one to the address the page has already, such as its own link in a menu
  */
-function opensElsewhere(control) {
-    if (control.tagName.toLowerCase() !== "a") {
+function needsNoResponse(control) {
+    if (control.tagName.toLowerCase() !== "a" || !control.hasAttribute("href")) {
         return false;
     }
     var target = (control.getAttribute("target") || "").toLowerCase();
     return control.hasAttribute("download")
         || ["", "_self", "_parent", "_top"].indexOf(target) === -1
-        || ["http:", "https:", "javascript:", "data:", "vbscript:", window.location.protocol].indexOf(control.protocol) === -1;
+        || ["http:", "https:", "javascript:", "data:", "vbscript:", window.location.protocol].indexOf(control.protocol) === -1
+        || (control.getAttribute("href") !== "#" && control.href === window.location.href);
+}
+
+/**
+ * Sums up what the form fields hold, which a script can change without a change of the DOM. Password fields are not read
+ * @returns {Number} a number that differs when a field does, so that no text of a field is kept
+ */
+function sumOfFields() {
+    var sum = 0;
+    document.querySelectorAll("input:not([type='password']), select, textarea").forEach((field) => {
+        var state = field.checked + field.value;
+        for (var i = 0; i < state.length; i++) {
+            sum = (sum * 31 + state.charCodeAt(i)) | 0;
+        }
+    });
+    return sum;
 }
 
 /**
@@ -87,6 +108,7 @@ class FrustrationClicks {
     #types = new WeakMap();
     #seen = new WeakSet();
     #burst = null;
+    #press = null;
     #waits = [];
     #observer = null;
     #lastClick = null;
@@ -111,6 +133,9 @@ class FrustrationClicks {
     watch = (root, types) => {
         this.#types.set(root, Object.assign(this.#types.get(root) || {}, types));
         add_event_listener(root, "click", this.#onClick, true);
+        if (types.dead) {
+            add_event_listener(root, "pointerdown", this.#onPress, true);
+        }
         if (types.error && !this.#watchesErrors) {
             this.#watchesErrors = true;
             add_event_listener(window, "error", this.#onError);
@@ -124,6 +149,7 @@ class FrustrationClicks {
     stop = () => {
         this.#burst = null;
         this.#lastClick = null;
+        this.#endPress();
         this.#endWaits();
     };
 
@@ -198,17 +224,49 @@ class FrustrationClicks {
     };
 
     /**
+     * Looks at the page from the moment the button goes down on a link or a button, as some pages respond to that and not
+     * to the click after it. A change of the link or button itself is only its pressed look
+     * @param {PointerEvent} event - the start of the press
+     */
+    #onPress = (event) => {
+        this.#endPress();
+        var found = this.#lookUp(get_event_target(event));
+        if (typeof MutationObserver !== "function" || !found.types.dead || !found.control || found.ignored || !this.#host.isAllowed()) {
+            return;
+        }
+        var press = this.#press = { control: found.control, fields: sumOfFields(), responded: false };
+        press.observer = new MutationObserver((changes) => {
+            press.responded = press.responded || changes.some((change) => !press.control.contains(change.target));
+        });
+        press.observer.observe(document, domChanges);
+        press.timer = sdkSetTimeout(this.#endPress, frustrationClickRules.RESPONSE_MS);
+    };
+
+    /**
+     * Stops looking at the page for a press: its click came, or none did
+     */
+    #endPress = () => {
+        if (this.#press) {
+            sdkClearTimeout(this.#press.timer);
+            this.#press.observer.disconnect();
+            this.#press = null;
+        }
+    };
+
+    /**
      * Gives the page 2 seconds to respond to a click on a link or a button. One click at a time waits for each of them
      * @param {Object} click - the click
      * @param {Element} control - the link or button
      */
     #waitForResponse = (click, control) => {
-        if (typeof MutationObserver !== "function" || opensElsewhere(control) || this.#waits.some((wait) => wait.control === control)) {
+        var press = this.#press && this.#press.control === control ? this.#press : null;
+        this.#endPress();
+        if (typeof MutationObserver !== "function" || needsNoResponse(control) || (press && press.responded) || this.#waits.some((wait) => wait.control === control)) {
             return;
         }
         if (!this.#waits.length) {
             this.#observer = new MutationObserver(this.#endWaits);
-            this.#observer.observe(document, { childList: true, subtree: true, attributes: true, characterData: true });
+            this.#observer.observe(document, domChanges);
             documentResponses.forEach((name) => add_event_listener(document, name, this.#endWaits, true));
             windowResponses.forEach((name) => add_event_listener(window, name, this.#endWaits));
             if (window.navigation) {
@@ -216,17 +274,36 @@ class FrustrationClicks {
             }
         }
         var address = pageAddress();
+        var fields = press ? press.fields : sumOfFields();
+        var checked = click.time;
         var wait = { control: control };
-        wait.timer = sdkSetTimeout(() => {
-            this.#waits = this.#waits.filter((item) => item !== wait);
-            if (!this.#waits.length) {
-                this.#stopWatchingPage();
+        wait.timer = sdkSetInterval(() => {
+            var now = Date.now();
+            var wasStopped = now - checked > frustrationClickRules.STOPPED_MS;
+            checked = now;
+            if (wasStopped) {
+                this.#endWaits();
             }
-            if (pageAddress() === address && !click.failed) {
-                this.#record("dead_click", click);
+            else if (now - click.time >= frustrationClickRules.RESPONSE_MS) {
+                this.#endWait(wait);
+                if (pageAddress() === address && sumOfFields() === fields && !click.failed) {
+                    this.#record("dead_click", click);
+                }
             }
-        }, frustrationClickRules.RESPONSE_MS);
+        }, frustrationClickRules.CHECK_MS);
         this.#waits.push(wait);
+    };
+
+    /**
+     * Ends one wait
+     * @param {Object} wait - the wait
+     */
+    #endWait = (wait) => {
+        sdkClearInterval(wait.timer);
+        this.#waits = this.#waits.filter((item) => item !== wait);
+        if (!this.#waits.length) {
+            this.#stopWatchingPage();
+        }
     };
 
     /**
@@ -244,11 +321,7 @@ class FrustrationClicks {
      * Ends every wait without a dead click: the page responded, or it is being left
      */
     #endWaits = () => {
-        if (this.#waits.length) {
-            this.#waits.forEach((wait) => sdkClearTimeout(wait.timer));
-            this.#waits = [];
-            this.#stopWatchingPage();
-        }
+        this.#waits.forEach(this.#endWait);
     };
 
     /**

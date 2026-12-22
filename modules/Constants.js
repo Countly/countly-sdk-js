@@ -258,6 +258,9 @@ var configurationDefaultValues = {
  * RAGE_PX: how far a click can be from the first of them, in CSS pixels
  * RESPONSE_MS: how long the page has to respond to a click before it is a dead click, and how long after a click an
  * uncaught error makes it an error click, in milliseconds
+ * CHECK_MS: how often a click that waits for a response looks at the clock, in milliseconds
+ * STOPPED_MS: when two of these looks are further apart, a message box or the print dialog stopped the page, which is a
+ * response, in milliseconds
  * MAX_PER_VIEW: how many events of each type are recorded while the page path stays the same
  * SELECTOR_LENGTH: how long the name of the clicked element can be
  * IGNORE_CLASS: the class of elements whose clicks are left out
@@ -267,6 +270,8 @@ var frustrationClickRules = Object.freeze({
     RAGE_MS: 1000,
     RAGE_PX: 30,
     RESPONSE_MS: 2000,
+    CHECK_MS: 250,
+    STOPPED_MS: 750,
     MAX_PER_VIEW: 10,
     SELECTOR_LENGTH: 128,
     IGNORE_CLASS: "cly_frustration_ignore",

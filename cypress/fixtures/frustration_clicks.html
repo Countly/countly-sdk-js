@@ -45,9 +45,22 @@
   <button id="opens" popovertarget="tip">Opens a popover</button>
   <div id="tip" popover>Popover</div>
   <form><input id="needed" required><button id="sends">Asks for the missing field</button></form>
+  <div>
+    <button id="adds" onclick="amount.value = +amount.value + 1">Changes a number field</button>
+    <button id="addsearly" onmousedown="amount.value = +amount.value + 1">Changes it when the button goes down</button>
+    <button id="checks" onclick="choice.checked = !choice.checked">Changes a checkbox</button>
+    <button id="unfolds" onmousedown="document.getElementById('out').textContent = 'unfolded'">Changes the DOM when the button goes down</button>
+    <button id="presses" onmousedown="this.classList.add('pressed')" onmouseup="this.classList.remove('pressed')">Only looks pressed</button>
+    <button id="plays" onclick="clip.dispatchEvent(new Event('play'))">Plays a clip</button>
+    <button id="pauses" onclick="clip.dispatchEvent(new Event('pause'))">Pauses a clip</button>
+    <button id="enlarges" onclick="document.dispatchEvent(new Event('fullscreenchange'))">Goes full screen</button>
+    <button id="prints" onclick="window.dispatchEvent(new Event('beforeprint'))">Prints</button>
+    <input id="amount" type="number" value="1"><input id="choice" type="checkbox"><input id="secret" type="password"><video id="clip" width="10" height="10"></video>
+  </div>
   <a id="placeholder" href="#">Placeholder link</a>
   <a id="slow" href="/slow-page">Slow page</a>
   <a id="newtab" href="https://example.com/" target="_blank" onclick="event.preventDefault()">New tab</a>
+  <a id="noaddress" role="button">Button made of a link</a>
   <a id="script" href="javascript:void(0)">Script</a>
   <a id="data" href="data:text/plain,x" onclick="event.preventDefault()">Data</a>
   <a id="download" href="/file.txt" download onclick="event.preventDefault()">Download</a>

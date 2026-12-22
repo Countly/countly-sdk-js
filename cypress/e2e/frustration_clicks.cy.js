@@ -84,6 +84,23 @@ function click(selector, options) {
 }
 
 /**
+ * Presses and clicks an element, with the events a browser sends for it
+ * @param {String} selector - CSS selector of the element
+ */
+function press(selector) {
+    cy.window().then((win) => {
+        var element = win.document.querySelector(selector);
+        element.dispatchEvent(new win.PointerEvent("pointerdown", { bubbles: true, pointerType: "mouse" }));
+        element.dispatchEvent(new win.MouseEvent("mousedown", { bubbles: true }));
+    });
+    cy.wait(60);
+    cy.window().then((win) => {
+        win.document.querySelector(selector).dispatchEvent(new win.MouseEvent("mouseup", { bubbles: true }));
+    });
+    click(selector);
+}
+
+/**
  * Makes the page report an uncaught error, as the browser does when a script throws
  */
 function fail() {
@@ -181,7 +198,7 @@ describe("Frustration clicks", () => {
             expect(frustrationClicks()[0].segmentation.view).to.equal(VIEW);
         });
         var found = ["dead_click button#pay"];
-        ["a#placeholder", "a#script", "a#data"].forEach((link) => {
+        ["a#placeholder", "a#noaddress", "a#script", "a#data"].forEach((link) => {
             found = found.concat("dead_click " + link);
             click(link);
             pass(2000);
@@ -206,6 +223,60 @@ describe("Frustration clicks", () => {
         click("#pay");
         pass(2000);
         check(["dead_click button#pay"]);
+    });
+
+    it("records no dead click when the response is no DOM change: a form field, media, full screen or the print dialog", () => {
+        open();
+        cy.window().then((win) => {
+            Object.defineProperty(win.document.getElementById("secret"), "value", {
+                get: () => {
+                    win.readPassword = true;
+                    return "";
+                }
+            });
+        });
+        ["#adds", "#checks", "#plays", "#pauses", "#enlarges", "#prints"].forEach((control) => {
+            click(control);
+            pass(2000);
+            check([]);
+        });
+        click("#pay");
+        pass(2000);
+        check(["dead_click button#pay"]);
+        cy.window().then((win) => {
+            expect(win.readPassword, "a password field was read").to.equal(undefined);
+        });
+    });
+
+    it("records no dead click when the page responds to the press before the click, unless only the button itself looks pressed", () => {
+        open();
+        ["#addsearly", "#unfolds"].forEach((control) => {
+            press(control);
+            pass(2000);
+            check([]);
+        });
+        press("#presses");
+        pass(2000);
+        check(["dead_click button#presses"]);
+    });
+
+    it("records no dead click when a message box stopped the page, nor for a link to the address the page has already", () => {
+        open();
+        click("#pay");
+        cy.clock().then((clock) => {
+            // the page's time goes on while its timers wait
+            clock.setSystemTime(START + 1000);
+        });
+        pass(2000);
+        check([]);
+        cy.window().then((win) => {
+            win.document.getElementById("slow").href = win.location.href;
+            win.document.getElementById("slow").addEventListener("click", (event) => event.preventDefault());
+        });
+        cy.wait(60);
+        click("#slow");
+        pass(2000);
+        check([]);
     });
 
     [
