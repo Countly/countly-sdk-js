@@ -370,6 +370,7 @@ describe("The first view flag of a session (start)", () => {
     it("gives the first view of each session the flag, also of a session that begins in the same page", () => {
         hp.haltAndClearStorage(() => {
             Countly.init({ app_key: "TEST_APP_KEY", url: "https://your.domain.count.ly", test_mode: true, test_mode_eq: true });
+            Countly.track_sessions();
             cy.wait(500).then(() => {
                 Countly.track_view("first page");
                 Countly.track_view("second page");
