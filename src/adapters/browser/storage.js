@@ -34,6 +34,19 @@ export function localStorageBackend() {
 }
 
 /**
+ * Whether scripts may use the cookies of this page. In a sandboxed frame
+ * without its own origin, reading `document.cookie` throws.
+ * @returns {boolean}
+ */
+export function canUseCookies() {
+  try {
+    return typeof document !== 'undefined' && typeof document.cookie === 'string';
+  } catch {
+    return false;
+  }
+}
+
+/**
  * Cookies as a backend, kept for 30 days. Names and values are URI-encoded.
  * `getRawItem` and `removeRawItem` read and delete a cookie by its name as it
  * is stored, for cookies that another script wrote without this encoding.
@@ -41,7 +54,7 @@ export function localStorageBackend() {
  *   null when the page has no cookie access
  */
 export function cookieBackend() {
-  if (typeof document === 'undefined' || typeof document.cookie !== 'string') return null;
+  if (!canUseCookies()) return null;
   const all = () => {
     const out = {};
     for (const part of document.cookie.split(';')) {

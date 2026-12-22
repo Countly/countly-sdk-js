@@ -18,7 +18,7 @@ import { DeviceIdType, DEVICE_ID_TYPE_TO_NUMERIC, TEMPORARY_ID_VALUE } from '../
 import { secureRandom21 } from '../core/runtime-uuid.js';
 import { defaultSerialize, defaultDeserialize } from './legacy-config.js';
 import { encodeLegacyCookieValue, decodeLegacyCookieValue } from './legacy-cookie.js';
-import { isStorageObject } from '../adapters/browser/storage.js';
+import { isStorageObject, canUseCookies } from '../adapters/browser/storage.js';
 
 const COOKIE_DAYS = 30;
 
@@ -60,6 +60,16 @@ const camel = (name) => name.replace(/_([a-z])/g, (_, c) => c.toUpperCase());
 const isPlainObject = (v) => !!v && typeof v === 'object' && !Array.isArray(v);
 
 /**
+ * @param {Storage} storage
+ * @returns {string[]} the names of everything a browser storage holds
+ */
+function storedKeys(storage) {
+  const keys = [];
+  for (let i = 0; i < storage.length; i++) keys.push(storage.key(i));
+  return keys;
+}
+
+/**
  * localStorage, or null when it can't be read or written.
  * @returns {{ getItem: Function, setItem: Function, removeItem: Function, keys: Function } | null}
  */
@@ -73,7 +83,7 @@ function localBackend() {
     getItem: (k) => localStorage.getItem(k),
     setItem: (k, v) => localStorage.setItem(k, v),
     removeItem: (k) => localStorage.removeItem(k),
-    keys: () => Array.from({ length: localStorage.length }, (_, i) => localStorage.key(i)),
+    keys: () => storedKeys(localStorage),
   };
 }
 
@@ -92,7 +102,7 @@ function sessionBackend() {
     getItem: (k) => sessionStorage.getItem(k),
     setItem: (k, v) => sessionStorage.setItem(k, v),
     removeItem: (k) => sessionStorage.removeItem(k),
-    keys: () => Array.from({ length: sessionStorage.length }, (_, i) => sessionStorage.key(i)),
+    keys: () => storedKeys(sessionStorage),
   };
 }
 
@@ -102,7 +112,7 @@ function sessionBackend() {
  * @returns {{ getItem: Function, setItem: Function, removeItem: Function, keys: Function } | null}
  */
 function cookieBackend() {
-  if (typeof document === 'undefined' || typeof document.cookie !== 'string') return null;
+  if (!canUseCookies()) return null;
   const parts = () => document.cookie.split(';').map((p) => p.replace(/^ +/, '')).filter(Boolean);
   const write = (k, v, days) => {
     const expires = new Date(Date.now() + days * 24 * 60 * 60 * 1000).toUTCString();

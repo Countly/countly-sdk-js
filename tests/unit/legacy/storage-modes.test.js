@@ -11,6 +11,18 @@ const clearCookies = () => {
     if (name) document.cookie = `${name}=; expires=Thu, 01 Jan 1970 00:00:00 GMT; path=/`;
   }
 };
+/**
+ * Makes reading and writing a property throw, as a sandboxed frame does.
+ * @param {object} owner
+ * @param {string} name
+ * @returns {() => void} gives the property back
+ */
+const denyAccess = (owner, name) => {
+  const own = Object.getOwnPropertyDescriptor(owner, name);
+  const denied = () => { throw new DOMException('The document is sandboxed', 'SecurityError'); };
+  Object.defineProperty(owner, name, { configurable: true, get: denied, set: denied });
+  return () => { if (own) Object.defineProperty(owner, name, own); else delete owner[name]; };
+};
 const init = (extra) => Countly.init({
   url: 'https://try.count.ly', test_mode: true, disable_sdk_behavior_settings_updates: true, ...extra,
 });
@@ -40,6 +52,23 @@ describe('storage modes (guide § Platform Specifics, Storage Modes)', () => {
     expect(document.cookie).not.toContain('NONE_KEY');
     const { eq, rq } = inst.snapshotQueues();
     expect([...rq.flatMap((r) => r.payload.events || []), ...eq].map((e) => e.key)).toEqual(['kept-in-memory']);
+  });
+
+  it('keeps working in memory in a sandboxed frame, where reading cookies and storage throws', async () => {
+    const restore = [[document, 'cookie'], [globalThis, 'localStorage'], [globalThis, 'sessionStorage']].map(([owner, name]) => denyAccess(owner, name));
+    const inst = init({ app_key: 'SANDBOX_KEY' });
+    const modular = createClient({ appKey: 'SANDBOX_MODULAR_KEY', url: 'https://try.count.ly', testMode: true, disableSBSUpdates: true }).use(events());
+    await Promise.all([inst.ready, modular.ready]);
+    Countly.add_event({ key: 'from-a-frame' });
+    modular.events.track({ key: 'from-a-frame' });
+    await sleep(250);
+    expect(Countly.get_device_id()).toMatch(/^[0-9a-f-]{36}$/);
+    for (const client of [inst, modular]) {
+      const { eq, rq } = client.snapshotQueues();
+      expect([...rq.flatMap((r) => r.payload.events || []), ...eq].map((e) => e.key)).toContain('from-a-frame');
+    }
+    await modular.destroy();
+    restore.forEach((giveBack) => giveBack());
   });
 
   it('"cookie" keeps the data in cookies and nothing in localStorage', async () => {

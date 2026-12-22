@@ -53,6 +53,34 @@ const modern = (input, outDir, formats = ['esm', 'cjs']) => formats.map(fmt => (
 // or fetch) that the bundle assumes without polyfills. The IE11 bundle below
 // is the polyfilled variant for anything older. scripts/legacy-bundle-check.mjs
 // enforces the syntax floor on every build.
+/**
+ * Keeps the helpers that Babel adds free of two functions that old libraries
+ * on a site replace, such as MooTools and Prototype.js. Their
+ * Function.prototype.bind loses the arguments given with it, after which an
+ * async function never ends and freezes the page, and their Array.from does
+ * not read a Set or a Map, so a spread of one comes out wrong.
+ * scripts/legacy-bundle-check.mjs refuses a bundle that still has them.
+ */
+const oldLibrarySafeHelpers = () => ({
+  name: 'old-library-safe-helpers',
+  transform(code, id) {
+    if (!id.includes('rollupPluginBabelHelpers')) return null;
+    const safe = code
+      .replace(/\b(\w+)\.bind\(\w+, (\d+)\)/g, 'function (value) { return $1($2, value); }')
+      .replace(/\bArray\.from\(/g, 'listOfIterable(');
+    return {
+      code: `${safe}
+function listOfIterable(iterable) {
+  var list = [];
+  var iterator = iterable[Symbol.iterator]();
+  for (var step = iterator.next(); !step.done; step = iterator.next()) list.push(step.value);
+  return list;
+}`,
+      map: null,
+    };
+  },
+});
+
 const LEGACY_UMD_TARGETS = ['ie 11', 'chrome 54', 'firefox 52', 'safari 10.1', 'edge 14', 'ios 10.3'];
 const legacyUmd = (input, outFile, { minify = false } = {}) => ({
   input,
@@ -65,6 +93,7 @@ const legacyUmd = (input, outFile, { minify = false } = {}) => ({
       configFile: false,
       presets: [['@babel/preset-env', { targets: LEGACY_UMD_TARGETS, useBuiltIns: false }]],
     }),
+    oldLibrarySafeHelpers(),
     ...(minify ? [terser({ ecma: 5 })] : []),
   ],
 });
@@ -89,6 +118,7 @@ const ie11 = (input, outFile) => ({
       babelHelpers: 'bundled',
       presets: [['@babel/preset-env', { targets: 'ie 11', useBuiltIns: 'usage', corejs: '3.36' }]],
     }),
+    oldLibrarySafeHelpers(),
     terser({ ecma: 5 }),
   ],
 });

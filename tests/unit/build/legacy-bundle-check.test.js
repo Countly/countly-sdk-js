@@ -32,6 +32,12 @@ describe('legacy bundle floor check', () => {
     }
   });
 
+  it('rejects what old libraries on a page replace: a bind with arguments and Array.from', () => {
+    expect(checkLegacyBundle('var f = g.bind(null, 4);').problems.join(' ')).toContain('.bind() with arguments');
+    expect(checkLegacyBundle('var l = Array.from(s);').problems.join(' ')).toContain('Array.from');
+    expect(checkLegacyBundle('var f = g.bind(this);').ok).toBe(true);
+  });
+
   it('allows the guarded forms the bundle relies on', () => {
     const src = 'var g = typeof globalThis !== "undefined" ? globalThis : self; if (typeof TextEncoder === "function") { new TextEncoder(); } if (typeof AbortController !== "undefined") { new AbortController(); } var s = "x is URLSearchParams in a string";';
     expect(checkLegacyBundle(src)).toEqual({ ok: true, problems: [] });
