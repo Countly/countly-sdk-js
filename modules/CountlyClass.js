@@ -756,8 +756,8 @@ class CountlyClass {
 
     /**
      * Turns automatic session tracking on or off: the server's behavior settings decide while they contain "ast", the
-     * app's choice otherwise, which is on unless the manual_session_control init option is set, and which track_sessions
-     * turns on. Turning it off ends the automatic session, after which the app's own session calls drive the sessions.
+     * app's choice otherwise, which is off until track_sessions is called, or on from init with the manual_session_control
+     * init option set to false. Turning it off ends the automatic session, after which the app's own session calls drive the sessions.
      * Until init ends it only keeps the choice
      */
     #syncAutomaticSessions = () => {
@@ -1367,7 +1367,7 @@ class CountlyClass {
         this.#failTimeoutAmount = this.#limitOrDefault(getConfig("fail_timeout", ob, configurationDefaultValues.FAIL_TIMEOUT_AMOUNT), configurationDefaultValues.FAIL_TIMEOUT_AMOUNT);
         this.#inactivityTime = getConfig("inactivity_time", ob, configurationDefaultValues.INACTIVITY_TIME);
         this.#useSessionCookie = getConfig("use_session_cookie", ob, true);
-        this.#developerAutoSessions = getConfig("manual_session_control", ob, false) !== true;
+        this.#developerAutoSessions = getConfig("manual_session_control", ob, true) === false;
         this.#sessionCookieTimeout = getConfig("session_cookie_timeout", ob, configurationDefaultValues.SESSION_COOKIE_TIMEOUT);
         this.#offlineMode = getConfig("offline_mode", ob, false);
         this.#sdkName = getConfig("sdk_name", ob, SDK_NAME);
@@ -3092,8 +3092,8 @@ class CountlyClass {
     * Replaces the location values: a value that is not given clears the stored one, and a call with at least one value
     * turns location back on after disable_location_tracking. While a session runs, or no session can begin, the values go
     * in a request of their own right away; otherwise they go with the next begin_session. Ignored while the server's
-    * behavior settings turn location tracking off. Called before init, it runs after the automatic session began, so the
-    * first begin_session does not carry the values; the country_code, city, location and ip_address init options do
+    * behavior settings turn location tracking off. A session that begins at init does not carry the values of a call made
+    * before init; the country_code, city, location and ip_address init options are there for it
     * @param {string=} country_code - country of the user, a two-letter ISO 3166-1 code in upper case, for example "DE"
     * @param {string=} city - city of the user, given together with its country
     * @param {string=} gps_coordinates - latitude and longitude in decimal degrees, separated by a comma, for example "52.52,13.40"
@@ -3162,9 +3162,9 @@ class CountlyClass {
     /**
     * Turns location off until set_location is called with a value: clears the location values and sends a location erase
     * request, unless the server's behavior settings keep location tracking on. Applies whether or not the location consent
-    * is given, so that a later consent does not turn location back on. The off state is kept for this page only. Called
-    * before init, it runs after the automatic session began, and the server ignores a separate erase request for that
-    * session; the disable_location init option keeps the location out of the first begin_session
+    * is given, so that a later consent does not turn location back on. The off state is kept for this page only. For a
+    * session that begins at init, a call made before init comes too late, and the server ignores a separate erase request
+    * for that session; the disable_location init option keeps the location out of it
     */
     disable_location_tracking = () => {
         this.#log(logLevelEnums.INFO, "disable_location_tracking, Turning location off");
@@ -3370,15 +3370,15 @@ class CountlyClass {
     };
 
     /**
-    * Start session. Ignored with a warning while the sessions are tracked automatically, which is the default; the
-    * manual_session_control init option leaves the sessions to this call, session_duration and end_session
+    * Start session. Ignored with a warning while the sessions are tracked automatically: after track_sessions, with the
+    * manual_session_control init option set to false, or with the server's ast
     * @param {boolean} noHeartBeat - true if you don't want to use internal heartbeat to manage session
     * @param {bool} force - force begin session request even if session cookie is enabled
     */
     begin_session = (noHeartBeat, force) => {
         this.#HealthCheck.recordUsage("sessions", "begin");
         if (this.#autoSessionTracking) {
-            this.#log(logLevelEnums.WARNING, "begin_session, Automatic session tracking is on, so this call is ignored; manual_session_control leaves the sessions to the app");
+            this.#log(logLevelEnums.WARNING, "begin_session, Automatic session tracking is on, so this call is ignored");
             this.#HealthCheck.recordLogCode("w740", "sessions");
             return;
         }
@@ -3461,14 +3461,13 @@ class CountlyClass {
     };
 
     /**
-    * Report session duration. Ignored with a warning while the sessions are tracked automatically, which is the
-    * default; see manual_session_control
+    * Report session duration. Ignored with a warning while the sessions are tracked automatically; see begin_session
     * @param {int} sec - amount of seconds to report for current session
     */
     session_duration = (sec) => {
         this.#HealthCheck.recordUsage("sessions", "update");
         if (this.#autoSessionTracking) {
-            this.#log(logLevelEnums.WARNING, "session_duration, Automatic session tracking is on, so this call is ignored; manual_session_control leaves the sessions to the app");
+            this.#log(logLevelEnums.WARNING, "session_duration, Automatic session tracking is on, so this call is ignored");
             this.#HealthCheck.recordLogCode("w740", "sessions");
             return;
         }
@@ -3514,15 +3513,15 @@ class CountlyClass {
 
     /**
     * End current session with an end_session request and clear the stored session, so the next begin_session begins a
-    * new session. Ignored with a warning while the sessions are tracked automatically, which is the default; see
-    * manual_session_control. A device ID change without merge ends the automatic session, for example on logout
+    * new session. Ignored with a warning while the sessions are tracked automatically; see begin_session. A device ID
+    * change without merge ends the automatic session, for example on logout
     * @param {int} sec - amount of seconds to report for current session, before ending it
     * @param {bool} force - no longer needed, as the call always ends the session
     */
     end_session = (sec, force) => { // eslint-disable-line no-unused-vars
         this.#HealthCheck.recordUsage("sessions", "end");
         if (this.#autoSessionTracking) {
-            this.#log(logLevelEnums.WARNING, "end_session, Automatic session tracking is on, so this call is ignored; manual_session_control leaves the sessions to the app");
+            this.#log(logLevelEnums.WARNING, "end_session, Automatic session tracking is on, so this call is ignored");
             this.#HealthCheck.recordLogCode("w740", "sessions");
             return;
         }
