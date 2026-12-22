@@ -876,6 +876,34 @@ describe("Session Replay recording", () => {
             });
         });
 
+        it("draws what a script animates in once it is there, inside a web component too, and hides a shown password's length", () => {
+            var uploads = acceptUploads();
+            openPage(uploads, { recording: { keyframeInterval: 4 } }, true);
+            cy.window().its("Countly.recording").invoke("status").its("buffering").should("equal", true);
+            cy.window().then((win) => {
+                var host = win.document.createElement("x-panel");
+                host.attachShadow({ mode: "open" }).innerHTML = "<div style='width:300px;height:50px;background:rgb(3,3,3)'>Panel</div>";
+                win.document.body.appendChild(host);
+                host.shadowRoot.firstElementChild.animate([{ opacity: 0.2 }, { opacity: 1 }], 700);
+                var field = win.document.createElement("input");
+                field.type = "password";
+                field.value = "hunter2secret";
+                win.document.body.appendChild(field);
+                win.setTimeout(() => {
+                    field.type = "text";
+                }, 1200);
+            });
+            cy.wait(4500);
+            sealedRows().then((rows) => {
+                var data = rows[0].chunk.data;
+                var drawn = data.frames.flatMap((f) => f[4].map((n) => ({ text: n[8], style: data.styles[n[7]] })));
+                var panel = drawn.filter((n) => n.style[0] === "rgb(3, 3, 3)");
+                expect(Number(panel[0].style[8]), "first seen on its way in").to.be.below(1);
+                expect(panel[panel.length - 1].style[8], "and again once there, before the next keyframe").to.equal("1");
+                expect(drawn.map((n) => n.text)).to.not.include("*".repeat("hunter2secret".length));
+            });
+        });
+
         it("keeps a text's font stack, so a site's own webfont still replays in its kind of face", () => {
             var uploads = acceptUploads();
             openPage(uploads, { recording: { keyframeInterval: 2 } }, true);

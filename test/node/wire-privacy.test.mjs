@@ -25,3 +25,11 @@ test("what was typed never appears in the placeholders", () => {
         assert.doesNotMatch(maskedValue(el), /hunter/);
     }
 });
+
+test("a password the page shows still says nothing of its length", () => {
+    const field = { type: "password", value: "hunter2secret" };
+    assert.equal(maskedValue(field), "********");
+    field.type = "text";
+    assert.equal(maskedValue(field), "********");
+    assert.equal(maskedValue({ type: "text", value: "hunter2secret" }), "*************");
+});

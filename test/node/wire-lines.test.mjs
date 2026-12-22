@@ -1,7 +1,7 @@
 // How the wire recorder finds the lines of a text, and what it says of how a text is drawn.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { linesOf, splitLines, decorationOf, sidesOf, generatedText, isCut, markerOf, isMirrored, isCopyOf, backgroundOf, inkOf, transformText, turnOf, movedOf, cutOf, pictureOf, radiusOf, backdropOf, layerOf, settle } from "../../modules/recording/wire.js";
+import { linesOf, splitLines, decorationOf, sidesOf, generatedText, isCut, markerOf, isMirrored, isCopyOf, backgroundOf, inkOf, transformText, turnOf, movedOf, cutOf, pictureOf, radiusOf, backdropOf, layerOf, settle, animationsLeft } from "../../modules/recording/wire.js";
 import { addressOf } from "../../modules/recording/capture.js";
 
 const rect = (left, top, width, height = 18) => ({ left, top, right: left + width, bottom: top + height, width, height });
@@ -187,4 +187,15 @@ test("a button's own picture is drawn at its size, in the middle of the button",
     assert.deepEqual(pictureOf({ backgroundImage: picture, backgroundSize: "14px" }, rect), { left: 108, top: 18, width: 14, height: 14 });
     assert.deepEqual(pictureOf({ backgroundImage: picture, backgroundSize: "auto" }, rect), { left: 106, top: 16, width: 18, height: 18 });
     assert.equal(pictureOf({ backgroundImage: "none" }, rect), null);
+});
+
+test("the animations that end are waited for, in each root, and not one that never does or is part of the page", () => {
+    const run = (endTime, currentTime, more = {}) => ({ playState: "running", playbackRate: 1, currentTime, effect: { getComputedTiming: () => ({ endTime }) }, ...more });
+    const root = (...animations) => ({ getAnimations: () => animations });
+    assert.equal(animationsLeft([root()]), 0);
+    assert.equal(animationsLeft([root(run(250, 100)), root(run(400, 50))]), 350);
+    assert.equal(animationsLeft([root(run(Infinity, 100), run(60000, 0), run(500, 0, { playState: "paused" }), run(500, null, { playState: "finished" }))]), 0);
+    assert.equal(animationsLeft([root(run({ value: 100 }, { value: 10 }))]), 0);
+    // a browser that cannot tell
+    assert.equal(animationsLeft([{}]), 0);
 });

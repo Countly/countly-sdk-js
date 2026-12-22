@@ -53,6 +53,8 @@ var BAND = 1.5;
 var KIND = { SURFACE: 0, TEXT: 1, BUTTON: 2, FIELD: 3, IMAGE: 4, MEDIA: 5, BLOCKED: 6, FRAME: 7 };
 var FLAG = { FIXED: 1, MASKED: 2, FIELD: 4, CHECKED: 8, CLIP: 16, ELLIPSIS: 64, VIDEO: 128 };
 
+// an animation longer than this is part of the page (a slideshow), not something opening
+var LONGEST_ANIMATION = 3000;
 // how far a text can sit from its box's corner, in pixels, and still be drawn at it
 var TEXT_OFFSET = 1.5;
 // how text in a code editor is masked: its line numbers are left as they are
@@ -71,12 +73,18 @@ function maskText(text) {
 
 var SECRET_TEXT = "********";
 
+// fields once seen as secret: a "show password" button makes one an ordinary text field
+var secrets = new WeakSet();
+
 /**
  * @param {Object} el - a form field
- * @returns {boolean} true for a password or a code, whose length must not show either
+ * @returns {boolean} true for a password or a code, whose length must not show either, also while the page shows it
  */
 function isSecretField(el) {
-    return el.type === "password" || /(^|\s)(one-time-code|new-password|current-password)(\s|$)/.test(String(el.autocomplete || ""));
+    if (el.type === "password" || /(^|\s)(one-time-code|new-password|current-password)(\s|$)/.test(String(el.autocomplete || ""))) {
+        secrets.add(el);
+    }
+    return secrets.has(el);
 }
 
 /**
@@ -557,6 +565,26 @@ function isBehind(layer) {
 }
 
 /**
+ * How long the animations now running on a page have to go. One a script runs says nothing when it ends.
+ * @param {Array} roots - the document and the shadow roots, which each know only their own
+ * @returns {number} milliseconds until the last of them ends, 0 when none runs; one that never ends, or
+ *   follows the scroll, does not count
+ */
+function animationsLeft(roots) {
+    var left = 0;
+    roots.forEach(function(root) {
+        (typeof root.getAnimations === "function" ? root.getAnimations() : []).forEach(function(animation) {
+            var timing = animation.effect && animation.effect.getComputedTiming ? animation.effect.getComputedTiming() : null;
+            var rest = timing && animation.playState === "running" && animation.playbackRate > 0 ? (timing.endTime - animation.currentTime) / animation.playbackRate : 0;
+            if (rest > left && rest < LONGEST_ANIMATION) {
+                left = rest;
+            }
+        });
+    });
+    return left;
+}
+
+/**
  * Puts a stacking context's layers in their place among what it has painted.
  * @param {Array} nodes - the context's nodes so far: its own box, then its flow
  * @param {number} start - where its flow starts
@@ -744,6 +772,8 @@ function createWireRecorder(options) {
     var sink = null;
     var observer = null;
     var pending = null;
+    var settling = null;
+    var shadowRoots = [];
     var running = false;
     var listeners = [];
 
@@ -876,7 +906,7 @@ function createWireRecorder(options) {
         var paints = icon || !TRANSPARENT.test(backgroundOf(own)) || own.borderTopWidth !== "0px" || own.borderBottomWidth !== "0px";
         if (own.position === "absolute") {
             // its place is known only from the element it is placed in
-            if (text || !paints || style.position === "static" || own.transform !== "none" || !(width >= 0) || !(height >= 0)) {
+            if ((!text && !paints) || style.position === "static" || own.transform !== "none" || !(width >= 0) || !(height >= 0)) {
                 return null;
             }
             if (own.boxSizing !== "border-box") {
@@ -885,7 +915,13 @@ function createWireRecorder(options) {
             }
             var x = rect.left + parseFloat(style.borderLeftWidth) + parseFloat(own.left) + parseFloat(own.marginLeft);
             var y = rect.top + parseFloat(style.borderTopWidth) + parseFloat(own.top) + parseFloat(own.marginTop);
-            return width && height && !isNaN(x + y) ? { left: x, top: y, width: width, height: height, text: null, style: own, kind: icon ? KIND.IMAGE : KIND.SURFACE, z: parseInt(own.zIndex, 10) || 0 } : null;
+            return width && height && !isNaN(x + y) ? {
+                left: x, top: y, width: width, height: height, style: own, kind: icon ? KIND.IMAGE : KIND.SURFACE, z: parseInt(own.zIndex, 10) || 0,
+                text: text ? transformText(text.trim(), own.textTransform, el) : null,
+                // a badge's letter: in the middle of it
+                align: text && /flex|grid/.test(own.display) && own.justifyContent === "center" ? "center" : "",
+                line: text && /flex|grid/.test(own.display) && own.alignItems === "center" ? height + "px" : ""
+            } : null;
         }
         if ((!text && !(paints && width > 0 && height > 0)) || own.position !== "static" && own.position !== "relative" || own.cssFloat !== "none" || !(/^inline/.test(own.display) || (/flex/.test(style.display) && /^row/.test(style.flexDirection)))) {
             return null;
@@ -957,6 +993,7 @@ function createWireRecorder(options) {
      * @returns {Map} id -> upsert tuple without the style index resolved (style is a string key)
      */
     function readScene(full) {
+        shadowRoots = [];
         // the nodes of the layer being read
         var out = [];
         var scrollX = window.scrollX || 0;
@@ -1037,6 +1074,9 @@ function createWireRecorder(options) {
         function draw(el, style, rect, parentId, masked, fixedAncestor, clip, outer, context, isContext) {
             var tag = el.tagName;
             var content = drawnChildren(el);
+            if (el.shadowRoot) {
+                shadowRoots.push(el.shadowRoot);
+            }
             if (el.shadowRoot && observer && !watched.has(el)) {
                 watched.add(el);
                 observer.observe(el.shadowRoot, WATCH);
@@ -1109,6 +1149,8 @@ function createWireRecorder(options) {
                 }
                 if (kind === KIND.FIELD) {
                     flags |= FLAG.FIELD;
+                    // looked at while it is still empty, too: it is a secret from then on
+                    isSecretField(el);
                     // the value is never recorded; a placeholder is the page's text, not the user's
                     if (el.placeholder && !el.value) {
                         shown = nowMasked ? maskText(el.placeholder) : el.placeholder.slice(0, MAX_TEXT);
@@ -1314,8 +1356,8 @@ function createWireRecorder(options) {
                     styleOf([
                         m >= 2 || (made.kind === KIND.IMAGE && isMasked(madeStyle)) ? "rgba(0, 0, 0, 0)" : backgroundOf(madeStyle), inkOf(madeStyle),
                         m < 2 && madeStyle.borderTopWidth !== "0px" ? madeStyle.borderTopWidth + " " + madeStyle.borderTopStyle + " " + madeStyle.borderTopColor : "",
-                        radiusOf(madeStyle), madeStyle.fontSize, madeStyle.fontWeight, fontStack(madeStyle.fontFamily), madeRtl ? "right" : "left",
-                        madeStyle.opacity, m >= 2 || madeStyle.boxShadow === "none" ? "" : madeStyle.boxShadow, madeStyle.lineHeight, decorationOf(madeStyle)
+                        radiusOf(madeStyle), madeStyle.fontSize, madeStyle.fontWeight, fontStack(madeStyle.fontFamily), made.align || (madeRtl ? "right" : "left"),
+                        madeStyle.opacity, m >= 2 || madeStyle.boxShadow === "none" ? "" : madeStyle.boxShadow, made.line || madeStyle.lineHeight, decorationOf(madeStyle)
                     ], [madeRtl, m >= 2 ? "" : sidesOf(madeStyle), ""]),
                     made.text && nowMasked ? maskText(made.text) : made.text,
                     (isFixed ? FLAG.FIXED : 0) | (made.text && nowMasked ? FLAG.MASKED : 0)
@@ -1450,6 +1492,7 @@ function createWireRecorder(options) {
             });
         }
         previous = scene;
+        lookAgain();
         if (!full && !upserts.length && !removes.length) {
             return;
         }
@@ -1468,6 +1511,16 @@ function createWireRecorder(options) {
         else {
             sink.delta(started, frame);
         }
+    }
+
+    /** What was read in the middle of an animation is read again once it ends. */
+    function lookAgain() {
+        var left = animationsLeft([document].concat(shadowRoots));
+        zoneFree.clearTimer(settling);
+        settling = left ? zoneFree.setTimer(function() {
+            settling = null;
+            schedule();
+        }, left) : null;
     }
 
     /** Coalesce bursts of changes into one capture. */
@@ -1535,6 +1588,8 @@ function createWireRecorder(options) {
             }
             zoneFree.clearTimer(pending);
             pending = null;
+            zoneFree.clearTimer(settling);
+            settling = null;
             listeners.forEach(function(l) {
                 zoneFree.unlisten(l[0], l[1], l[2], true);
             });
@@ -1589,4 +1644,4 @@ function createWireRecorder(options) {
     };
 }
 
-export { createWireRecorder, maskedValue, linesOf, splitLines, decorationOf, sidesOf, generatedText, isCut, markerOf, isMirrored, isCopyOf, backgroundOf, inkOf, transformText, turnOf, movedOf, cutOf, pictureOf, radiusOf, backdropOf, layerOf, settle, KIND, FLAG };
+export { createWireRecorder, maskedValue, linesOf, splitLines, decorationOf, sidesOf, generatedText, isCut, markerOf, isMirrored, isCopyOf, backgroundOf, inkOf, transformText, turnOf, movedOf, cutOf, pictureOf, radiusOf, backdropOf, layerOf, settle, animationsLeft, KIND, FLAG };
