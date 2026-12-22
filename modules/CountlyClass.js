@@ -1,4 +1,4 @@
-import { DeviceIdTypeInternalEnums, SDK_NAME, SDK_VERSION, configurationDefaultValues, contentReservedSegmentationKeys, contentReservedSegmentationPrefix, contentTriggerGaps, contentTriggerKeys, featureEnums, featureList, healthCheckCounterEnum, internalEventKeyEnums, internalEventKeyEnumsArray, logGatheringDefaultValues, logLevelEnums, logLevelToListenerName, logLevelToWireChar, logLineConsent, pushConstants, pushMessageTypes, pushStorageKeys, pushWorkerParams, requestCompressionValues, tabHandoverTimes, urlParseRE } from "./Constants.js";
+import { DeviceIdTypeInternalEnums, SDK_NAME, SDK_VERSION, configurationDefaultValues, contentReservedSegmentationKeys, contentReservedSegmentationPrefix, contentTriggerGaps, contentTriggerKeys, featureEnums, featureList, healthCheckCounterEnum, internalEventKeyEnums, internalEventKeyEnumsArray, keepaliveBytes, logGatheringDefaultValues, logLevelEnums, logLevelToListenerName, logLevelToWireChar, logLineConsent, pushConstants, pushMessageTypes, pushStorageKeys, pushWorkerParams, requestCompressionValues, tabHandoverTimes, urlParseRE } from "./Constants.js";
 import { runConnectionTest, probeViaFetch, capReport } from "./ConnectionTest.js";
 import {
     isSafeActionUrl,
@@ -3556,6 +3556,7 @@ class CountlyClass {
                 if (!this.#useSessionCookie || force) {
                     this.#log(logLevelEnums.INFO, "end_session, Session ended");
                     this.userData.save(true); // ensure user data is saved before session end
+                    this.#sendEventsForced(); // the server counts what comes after the end of a session as a new one
                     this.#toRequestQueue({ end_session: 1, session_duration: sec });
                 }
                 else {
@@ -10856,10 +10857,28 @@ class CountlyClass {
         if (!isBrowser) {
             this.#sendFetchRequest(functionName, url, params, callback, useBroadResponseValidator);
         }
+        else if (this.#canSendWithKeepalive(params)) {
+            this.#sendFetchRequest(functionName, url, params, callback, useBroadResponseValidator, () => {
+                this.#sendXmlHttpRequest(functionName, url, params, callback, useBroadResponseValidator);
+            });
+        }
         else {
             this.#sendXmlHttpRequest(functionName, url, params, callback, useBroadResponseValidator);
         }
     })
+
+    /**
+     *  Whether a page can send a request with keepalive, so that the browser finishes it after the page is left. A request
+     *  with custom headers can not, as some browsers refuse those together with keepalive, nor can one with a picture,
+     *  which is larger than a browser allows
+     *  @param {Object} params - the request parameters
+     *  @returns {Boolean} true when keepalive can be used
+     */
+    #canSendWithKeepalive = (params) => {
+        return typeof fetch === "function" && typeof AbortController === "function" && typeof Request === "function" && "keepalive" in Request.prototype
+            && Object.keys(this.headers || {}).length === 0
+            && !(params && (params._forceImageUpload || params.__imageUpload || params.imageData));
+    }
 
     /**
      *  Compresses a request body when request compression is on, the current server said it reads gzip, no compressed
@@ -11084,8 +11103,10 @@ class CountlyClass {
      *  @param {Object} params - key value object with URL params
      *  @param {Function} callback - callback when request finished or failed
      *  @param {Boolean} useBroadResponseValidator - if true that means the expected response is either a JSON object or a JSON array, if false only JSON 
+     *  @param {Function} [sendOtherWay] - given for a request that is sent with keepalive: called when it could not be
+     *  sent, as when the page has more of such requests on their way than the browser allows
      */
-    #sendFetchRequest = (functionName, url, params, callback, useBroadResponseValidator) => {
+    #sendFetchRequest = (functionName, url, params, callback, useBroadResponseValidator, sendOtherWay) => {
         useBroadResponseValidator = useBroadResponseValidator || false;
         var response;
 
@@ -11093,7 +11114,6 @@ class CountlyClass {
             this.#log(logLevelEnums.DEBUG, "Sending Fetch request");
 
             // Prepare request options
-            var method = "POST";
             var headers = { "Content-type": "application/x-www-form-urlencoded" };
             var body = null;
 
@@ -11110,21 +11130,13 @@ class CountlyClass {
                 paramSource = filtered;
             }
             (isImage ? prepareFormFields(paramSource, this.salt) : prepareParams(paramSource, this.salt)).then(saltedData => {
-                var willPost = !isImage && (this.force_post || saltedData.length >= 2000);
-                return (willPost ? this.#compressRequestBody(saltedData, url) : Promise.resolve(null)).then(compressedBody => [saltedData, compressedBody]);
+                return (isImage ? Promise.resolve(null) : this.#compressRequestBody(saltedData, url)).then(compressedBody => [saltedData, compressedBody]);
             }).then(([saltedData, compressedBody]) => {
-                if (isImage) {
-                    method = "POST";
-                }
-                else if (this.force_post || saltedData.length >= 2000) {
-                    method = "POST";
+                if (!isImage) {
                     body = compressedBody || saltedData;
                     if (compressedBody) {
                         url += "?" + requestCompressionValues.URL_MARKER;
                     }
-                }
-                else {
-                    url += "?" + saltedData;
                 }
 
                 // Add custom headers
@@ -11156,12 +11168,16 @@ class CountlyClass {
                     fetchBody = formData;
                     fetchUrl = url.split('?')[0];
                 }
-                fetch(fetchUrl, {
-                    method: method,
+                var options = {
+                    method: "POST",
                     headers: headers,
                     body: fetchBody,
                     signal: signal
-                }).then((res) => {
+                };
+                if (sendOtherWay) {
+                    options.keepalive = body.length <= keepaliveBytes;
+                }
+                fetch(fetchUrl, options).then((res) => {
                     sdkClearTimeout(timeoutId);
                     response = res;
                     return response.text();
@@ -11198,9 +11214,13 @@ class CountlyClass {
                             callback(true, params, response.status, data);
                         }
                     }
-                })).catch((error) => this.#forRequest(params, () => {
+                }), (error) => this.#forRequest(params, () => {
                     sdkClearTimeout(timeoutId);
-                    if (error.name === 'AbortError') {
+                    if (sendOtherWay && error.name !== 'AbortError') {
+                        this.#log(logLevelEnums.DEBUG, functionName + " Failed Fetch request, sending an XML HTTP request instead: " + error);
+                        sendOtherWay();
+                    }
+                    else if (error.name === 'AbortError') {
                         this.#log(logLevelEnums.DEBUG, functionName + " timed out after 30 seconds");
                         if (typeof callback === "function") {
                             callback(true, params, 'timeout');
