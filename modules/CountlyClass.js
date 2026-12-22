@@ -12283,6 +12283,7 @@ class CountlyClass {
         getLogGatheringState: () => this.#SCLogGathering,
         getDroppedLogCount: () => this.#logBufferDropped,
         flushLogBuffer: () => this.#flushLogBuffer(),
+        getServerSwitches: () => ({ tracking: this.#SCTrackingAll, networking: this.#SCNetwork }),
         sendPushToken: this.#sendPushToken,
         urlBase64ToUint8Array: this.#urlBase64ToUint8Array,
         isPushSupported: this.#isPushSupported

@@ -1,0 +1,59 @@
+<!-- Used in the tests of the OpenTelemetry build: otel_page.html with a stand-in for zone.js, which Angular loads. It
+     keeps the browser's own functions under the names Zone.__symbol__ gives, runs a callback in the zone it was started
+     in, as zone.js does, and notes every timer, listener and request started in the zone of the app. runInApp runs
+     code there, as Angular does with the code of an app -->
+<html>
+<head>
+  <script src="otel_page_start.js"></script>
+  <script>
+    window.zoned = [];
+    (function () {
+      var current = "root";
+      var runIn = function (zone, fn, owner, args) {
+        var before = current;
+        current = zone;
+        try {
+          return fn.apply(owner, args || []);
+        }
+        finally {
+          current = before;
+        }
+      };
+      var patch = function (owner, name, callbackAt) {
+        var original = owner[name];
+        owner["__zone_symbol__" + name] = original;
+        owner[name] = function () {
+          var args = Array.prototype.slice.call(arguments);
+          var zone = current;
+          var callback = args[callbackAt];
+          if (zone === "app") {
+            window.zoned.push(name + (typeof args[0] === "string" ? " " + args[0] : ""));
+          }
+          if (typeof callback === "function") {
+            args[callbackAt] = function () {
+              return runIn(zone, callback, this, arguments);
+            };
+          }
+          return original.apply(this, args);
+        };
+      };
+      window.Zone = {
+        __symbol__: function (name) { return "__zone_symbol__" + name; },
+        root: { run: function (fn) { return runIn("root", fn); } }
+      };
+      window.runInApp = function (fn) { return runIn("app", fn); };
+      patch(window, "setTimeout", 0);
+      patch(window, "setInterval", 0);
+      patch(window, "requestAnimationFrame", 0);
+      patch(window, "fetch");
+      patch(EventTarget.prototype, "addEventListener", 1);
+    })();
+  </script>
+  <script src="../../dist/countly_otel_umd.js"></script>
+  <script src="otel_page_init.js"></script>
+</head>
+<body>
+  <h1>A page with zone.js</h1>
+  <button id="buy">Buy</button>
+</body>
+</html>

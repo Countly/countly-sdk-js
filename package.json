@@ -7,8 +7,8 @@
   "scripts": {
     "test": "npm run build && npm run test:node && npm run cy:run",
     "test:node": "npm run test:smoke && npm run test:tooling",
-    "test:smoke": "node --test --test-force-exit test/node/smoke.test.mjs",
-    "test:tooling": "node --test --test-force-exit test/node/public-api.test.mjs test/node/requests.test.mjs test/node/sync-web.test.mjs test/node/node-globals.test.mjs test/node/page-charset.test.mjs",
+    "test:smoke": "node --test --test-force-exit test/node/smoke.test.mjs test/node/otel-smoke.test.mjs",
+    "test:tooling": "node --test --test-force-exit test/node/public-api.test.mjs test/node/requests.test.mjs test/node/sync-web.test.mjs test/node/node-globals.test.mjs test/node/otel.test.mjs test/node/otel-trace-hold.test.mjs test/node/page-charset.test.mjs",
     "build": "rollup -c",
     "sync:web": "node scripts/sync-web.mjs",
     "api:update": "node scripts/api-update.mjs",
@@ -37,6 +37,11 @@
     "@babel/preset-env": "7.29.7",
     "@cypress/code-coverage": "3.13.7",
     "@cypress/webpack-preprocessor": "6.0.4",
+    "@opentelemetry/api": "1.10.0",
+    "@opentelemetry/otlp-transformer": "0.302.0",
+    "@opentelemetry/sdk-logs": "3.1.2",
+    "@opentelemetry/sdk-metrics": "3.1.2",
+    "@opentelemetry/sdk-trace": "3.1.2",
     "@rollup/plugin-babel": "6.0.4",
     "@rollup/plugin-commonjs": "25.0.7",
     "@rollup/plugin-node-resolve": "15.2.3",
@@ -50,6 +55,7 @@
     "nyc": "17.1.0",
     "rollup": "4.6.0",
     "typescript": "5.9.3",
+    "web-vitals": "6.2.3",
     "webpack": "5.110.3"
   }
 }
