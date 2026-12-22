@@ -536,10 +536,10 @@ Methods:
 - **The older rating widget** (`presentRatingWidgetWithID`) receives the device
   ID and app key unchanged whatever characters they hold, and loads from the
   current server URL.
-- **`halt()`** logs a warning and deletes everything the instance stored, also
-  the data it has not sent, before it returns: an `init()` right after it
-  finds no stored device ID, queue or settings. A test that imitates a page
-  reload with `halt()` and `init()` puts the stored values back in between.
+- **`halt()`** logs a warning, stops the default instance and keeps what is
+  stored, as before: an `init()` right after it goes on with the same device ID
+  and the data that was not sent. The registration for web push is forgotten.
+  (`halt()` of the modern API deletes everything the instance stored.)
 - Everything else on the public surface (`add_event`, timed events,
   `track_pageview`/`track_view`, `track_sessions`, `begin_session(noHeartBeat,
   force)`, `track_errors`, `recordError(err, nonfatal, segments)` /
