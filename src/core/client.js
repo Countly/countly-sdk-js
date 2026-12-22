@@ -693,6 +693,7 @@ export function createClient(userConfig) {
     healthCheck.reset();
     if (nextVisitor) return;
     eventQueue.keepInMemory(false);
+    bus.emit(BusEvent.CONSENT_REFUSED);
     scheduleConsentState();
     catchUp();
   };

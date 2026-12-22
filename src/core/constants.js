@@ -7,6 +7,8 @@ export const BusEvent = /* @__PURE__ */ Object.freeze({
   // with the planned state, so features stop work while its consent still holds.
   CONSENT_WILL_CHANGE: 'consent:will-change',
   CONSENT_CHANGED:   'consent:changed',
+  // Fired in the temporary consent mode when the visitor refuses, after what was recorded is deleted.
+  CONSENT_REFUSED:   'consent:refused',
   // Fired SYNCHRONOUSLY on a non-merge device-id change BEFORE the id is swapped,
   // so plugins can finalize state under the OLD identity (e.g. sessions ends the
   // active session under the old id — legacy ends-then-swaps).

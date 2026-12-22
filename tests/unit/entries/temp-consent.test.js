@@ -86,7 +86,8 @@ describe('the temporary consent mode', () => {
     client.removeAllConsents?.() ?? client.removeConsent('all');
     client.events.track({ key: 'after_refusal' });
     await sleep(1800);
-    expect(kinds().filter((kind) => !['sc', 'health', 'consent'].includes(kind))).toEqual([]);
+    expect(kinds().filter((kind) => !['sc', 'health', 'consent'].includes(kind))).toEqual(['other']);
+    expect(sent.filter((p) => p.location !== undefined).map((p) => p.location)).toEqual(['']);
     expect(Object.values(JSON.parse(sent.find((p) => p.consent).consent)).some(Boolean)).toBe(false);
     expect(client.snapshotQueues()).toEqual({ eq: [], rq: [] });
     expect(stored()).not.toContain('before_decision');
