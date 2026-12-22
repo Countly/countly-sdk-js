@@ -271,7 +271,10 @@ Sessions:
 - Inactivity pauses the session time as before. **`inactivity_time` and
   `session_cookie_timeout`** (minutes, 0 or more) are honoured; other values
   are ignored with a warning and the defaults (20 and 30 minutes) are used.
-- **Pre-rendered pages are not tracked** (`ignore_prefetch`, on by default).
+- **Pre-rendered pages count when the visitor opens them** (`ignore_prefetch`,
+  on by default). A page that the browser only prepares in advance sends and
+  stores nothing; once it is opened the SDK starts, and calls made before count
+  from that moment. The old SDK counted pages that nobody opened.
 - **Giving the `sessions` consent again** after removing it begins a new
   automatic session.
 - **A non-merge `change_id()` / `set_id()` closes every open view** under the
