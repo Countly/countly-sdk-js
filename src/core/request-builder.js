@@ -56,6 +56,26 @@ export const localTimeFields = (ts) => {
   return { hour: d.getHours(), dow: d.getDay(), tz: -d.getTimezoneOffset() };
 };
 
+/**
+ * The time fields of a record made now: an event, or a request with `tz`.
+ * @returns {{ timestamp: number, hour: number, dow: number, tz: number }}
+ */
+export const timeNow = () => {
+  const timestamp = nextMsTimestamp();
+  return { timestamp, ...localTimeFields(timestamp) };
+};
+
+/**
+ * Give events the current time, in their order.
+ * @param {Array<Record<string, any>>} events - changed in place
+ */
+export const restampEvents = (events) => {
+  for (const event of events) {
+    const { timestamp, hour, dow } = timeNow();
+    Object.assign(event, { timestamp, hour, dow });
+  }
+};
+
 export function createRequestBuilder(cfg, logger) {
   const warn = (msg) => { (logger ?? cfg.logger)?.warn?.(msg); };
   const resolveSaltFormat = () => {

@@ -6,6 +6,7 @@ import {
   userAgentDeviceDetection,
   userAgentSearchBotDetection,
   isPrerendering,
+  onceOpened,
 } from '../adapters/browser/index.js';
 import { maybeLoadHeatmapPreview } from '../adapters/browser/heatmap-preview.js';
 import { metrics }      from '../plugins/metrics/index.js';
@@ -33,6 +34,7 @@ import { clicks }       from '../plugins/browser/clicks/index.js';
 import { scrolls }      from '../plugins/browser/scrolls/index.js';
 import { testUtils }    from '../plugins/test-utils/index.js';
 import { wireLegacyShim, toWireParams } from './shim.js';
+import { publicDeviceIdType } from './instance.js';
 import { isCustomCodec, defaultGetViewName, defaultGetViewUrl } from './legacy-config.js';
 import { createJsStorageLayout } from './js-storage.js';
 import { isOpenersCopy } from '../adapters/browser/tab-coordination.js';
@@ -40,6 +42,7 @@ import { DeviceIdType } from '../core/constants.js';
 import { getGlobal } from '../core/global.js';
 import { callsWaitForInit } from './pre-init.js';
 import { isUsableDeviceId } from '../core/device-id.js';
+import { randomUUID } from '../core/runtime-uuid.js';
 import {
   readModernDeviceIdSync,
   readPersistedEventBufferSync,
@@ -114,26 +117,75 @@ const fakeableTransport = (inner, box) => ({
 });
 
 /**
+ * The storage of an instance. It keeps the countly-sdk-js layout and applies a
+ * caller-supplied codec (legacy `serialize` / `deserialize`) the way
+ * countly-sdk-js does, so reads give decoded values.
+ * @param {Record<string, any>} init - the translated options
+ * @param {(message: string, code?: string) => void} warn
+ */
+const storageLayoutOf = (init, warn) => createJsStorageLayout({
+  mode: init.storage,
+  namespace: init.namespace,
+  appKey: init.appKey,
+  codec: isCustomCodec(init.serialize, init.deserialize) ? { serialize: init.serialize, deserialize: init.deserialize } : null,
+  warn,
+});
+
+/**
+ * What a page that the visitor has not opened yet can already ask for: the
+ * device ID they will have, with its type, and the stored remote config. A new
+ * visitor gets their ID now, which the start then finds in the storage. With
+ * `clear_stored_id` only the start can tell the ID, as the page that is still
+ * open uses the stored one.
+ * @param {Record<string, any>} init - the translated options
+ * @returns {Record<string, Function>} the functions, by their classic names
+ */
+const storedForVisitor = (init) => {
+  let kv = null;
+  const storage = () => {
+    if (!kv) {
+      const layout = storageLayoutOf(init, () => { /* the start logs it */ });
+      layout.migrate();
+      kv = layout.kv;
+    }
+    return kv;
+  };
+  const visitor = () => {
+    if (init.clearStoredID) return null;
+    const stored = readModernDeviceIdSync(init.appKey, null, storage());
+    if (stored) return stored;
+    const given = typeof init.deviceId === 'number' ? String(init.deviceId) : init.deviceId;
+    if (isUsableDeviceId(given)) return { id: given, type: DeviceIdType.DEVELOPER_SUPPLIED };
+    const created = { id: randomUUID(), type: DeviceIdType.SDK_GENERATED };
+    writeModernDeviceIdSync(init.appKey, created, null, storage());
+    return created;
+  };
+  return {
+    get_device_id: () => visitor()?.id,
+    get_device_id_type: () => {
+      const state = visitor();
+      return state ? publicDeviceIdType(state.type) : undefined;
+    },
+    get_remote_config: (key) => {
+      const values = {};
+      try {
+        const entries = JSON.parse(storage().getItem(`countly:${init.appKey}:remote-config`)) ?? {};
+        for (const name of Object.keys(entries)) values[name] = entries[name].v;
+      } catch { /* nothing usable is stored */ }
+      return key === undefined ? values : values[key];
+    },
+  };
+};
+
+/**
  * Build the legacy `Countly` object of this copy of the SDK.
  * @returns {Record<string, any>}
  */
 const createCountly = () => wireLegacyShim({
+  prerender: { isPrerendering, onceOpened, storedForVisitor },
   buildClient: (init, hooks) => {
-    const ns = init.namespace;
-    // The storage keeps the countly-sdk-js layout and applies a caller-supplied
-    // codec (legacy `serialize` / `deserialize`) the way countly-sdk-js does, so
-    // the reads below get decoded values.
-    const codec = isCustomCodec(init.serialize, init.deserialize)
-      ? { serialize: init.serialize, deserialize: init.deserialize }
-      : null;
     const startupWarnings = Array.isArray(init.startupWarnings) ? init.startupWarnings.slice() : [];
-    const layout = createJsStorageLayout({
-      mode: init.storage,
-      namespace: ns,
-      appKey: init.appKey,
-      codec,
-      warn: (message, code) => startupWarnings.push(code ? { message, code } : message),
-    });
+    const layout = storageLayoutOf(init, (message, code) => startupWarnings.push(code ? { message, code } : message));
     init.startupWarnings = startupWarnings;
     const kv = layout.kv;
     const tabKv = layout.tabKv;
@@ -178,9 +230,6 @@ const createCountly = () => wireLegacyShim({
     if (init.ignoreVisitor !== true
         && init.botDetection !== false
         && userAgentSearchBotDetection()) {
-      init.ignoreVisitor = true;
-    }
-    if (init.ignoreVisitor !== true && init.ignorePrefetch !== false && isPrerendering()) {
       init.ignoreVisitor = true;
     }
     if (maybeLoadHeatmapPreview({ appKey: init.appKey, url: init.url, whitelist: init.heatmapWhitelist, namespace: init.namespace, isGlobal: true })) {

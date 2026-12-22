@@ -612,6 +612,11 @@ export function createClient(userConfig) {
   };
 
   const ready = (async () => {
+    // a page the visitor has not opened yet starts when they do; what was recorded until then counts from that moment
+    if (cfg.startWhen && (await cfg.startWhen) === true) {
+      eventQueue.restamp();
+      requestQueue.restamp();
+    }
     await Promise.all([
       requestQueue.rehydrate(),
       eventQueue.rehydrate(),

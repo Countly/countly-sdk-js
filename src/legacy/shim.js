@@ -1,6 +1,8 @@
 import { isResponseValidStrict, isResponseValidBroad } from '../core/request-builder.js';
 import { BusEvent, DEVICE_ID_TYPE_TO_NUMERIC, CONSENT_FEATURES } from '../core/constants.js';
-import { PRE_INIT_VALUES as VALUES_BEFORE_INIT, PRE_INIT_CALL_LIMIT, preInitCalls, isPreInitStandIn, callsWaitForInit } from './pre-init.js';
+import {
+  PRE_INIT_QUEUED_FUNCTIONS, PRE_INIT_VALUES as VALUES_BEFORE_INIT, PRE_INIT_CALL_LIMIT, preInitCalls, isPreInitStandIn, callsWaitForInit,
+} from './pre-init.js';
 import { createLegacyStorage } from './storage.js';
 import { randomUUID, secureRandom21 } from '../core/runtime-uuid.js';
 import { isReferrerUsable } from './utm-referrer.js';
@@ -154,8 +156,12 @@ const toWireShape = (envelope, appKey) => {
  * @param {Object} [opts.userAgent] - browser UA helpers for Countly._internals (browser build only)
  * @param {boolean} [opts.keepsCalls] - whether a call made before init waits for init; by default it does in a
  *   page or a web worker, and is ignored elsewhere, for example where a server renders the pages
+ * @param {{ isPrerendering: () => boolean, onceOpened: (run: () => void) => (() => void),
+ *   storedForVisitor: (init: Record<string, any>) => Record<string, Function> }} [opts.prerender]
+ *   for pages that the browser prepares in advance: whether the visitor has not opened this page yet, a way to run
+ *   something once they do, and the values that calls can give before that
  */
-export function wireLegacyShim({ buildClient, userAgent, keepsCalls }) {
+export function wireLegacyShim({ buildClient, userAgent, keepsCalls, prerender }) {
   const callsWait = typeof keepsCalls === 'boolean' ? keepsCalls : callsWaitForInit();
   /** @type {Map<string, any>} */
   const instances = new Map();
@@ -258,6 +264,9 @@ export function wireLegacyShim({ buildClient, userAgent, keepsCalls }) {
     if (typeof Countly[hook] !== 'function' || isPreInitStandIn(Countly[hook])) Countly[hook] = LEGACY_HOOK_DEFAULTS[hook];
   }
   let snippetIgnoreVisitor = Countly.ignore_visitor === true;
+  /** The instances of a page the visitor has not opened yet, by app key: { instance, stop, stored }. */
+  const waiting = new Map();
+  let openedAt = 0;
 
   /**
    * Run a global call on the default instance, or keep it in Countly.q until
@@ -280,17 +289,70 @@ export function wireLegacyShim({ buildClient, userAgent, keepsCalls }) {
    * call is ignored.
    * @param {string} name - the Countly.q method name
    * @param {any[]} args
+   * @param {string} [appKey] - the app whose instance the call is for, the default one without it
    */
-  const keepCall = (name, args) => {
+  const keepCall = (name, args, appKey) => {
     if (!callsWait) return;
     if (preInit.kept >= PRE_INIT_CALL_LIMIT) {
       preInit.ignored++;
       return;
     }
     preInit.kept++;
-    const call = [name, ...args];
+    const call = appKey === undefined ? [name, ...args] : [appKey, name, ...args];
     Object.defineProperty(call, 'clyCalledAt', { value: Date.now() });
     Countly.q.push(call);
+  };
+
+  /**
+   * What a function that returns a value gives while no instance runs.
+   * @param {string} name
+   * @param {any[]} args
+   * @returns {any}
+   */
+  const valueBeforeStart = (name, args) => {
+    for (const { stored } of waiting.values()) {
+      if (typeof stored[name] === 'function') return stored[name](...args);
+    }
+    return VALUES_BEFORE_INIT[name];
+  };
+
+  /**
+   * Start an instance once the visitor opens a page that the browser only
+   * prepares in advance. Calls made until then wait in Countly.q, as calls
+   * made before init do, but they count from the moment the page is opened.
+   * The device ID and the stored remote config are there at once, as pages
+   * use them while they load.
+   * @param {any} cfg - the options given to init
+   * @param {Record<string, any>} init - the translated options
+   * @returns {Record<string, any>} the functions of the instance, which run on it once it has started
+   */
+  const initOnceOpened = (cfg, init) => {
+    const appKey = init.appKey;
+    if (waiting.has(appKey)) return waiting.get(appKey).instance;
+    const stored = prerender.storedForVisitor(init);
+    const instance = {};
+    const later = (name) => (...args) => {
+      const started = instances.get(appKey);
+      if (started) {
+        const [group, method] = name.split('.');
+        return method ? started[group]?.[method]?.(...args) : started[name]?.(...args);
+      }
+      if (typeof stored[name] === 'function') return stored[name](...args);
+      if (Object.prototype.hasOwnProperty.call(VALUES_BEFORE_INIT, name)) return VALUES_BEFORE_INIT[name];
+      return keepCall(name, args, appKey);
+    };
+    for (const name of [...PRE_INIT_QUEUED_FUNCTIONS, ...Object.keys(VALUES_BEFORE_INIT)]) {
+      const [group, method] = name.split('.');
+      if (method) (instance[group] = instance[group] || {})[method] = later(name);
+      else instance[name] = later(name);
+    }
+    const start = () => {
+      waiting.delete(appKey);
+      openedAt = Date.now();
+      Countly.init(cfg);
+    };
+    waiting.set(appKey, { instance, stored, stop: prerender.onceOpened(start) });
+    return instance;
   };
 
   /**
@@ -348,6 +410,7 @@ export function wireLegacyShim({ buildClient, userAgent, keepsCalls }) {
         running._internals?.logger?.code?.('w110');
         return running;
       }
+      if (init.ignorePrefetch !== false && prerender?.isPrerendering()) return initOnceOpened(cfg, init);
       const logListener = source.log_listener;
       delete init.log_listener;
       if (typeof logListener === 'function') {
@@ -451,6 +514,9 @@ export function wireLegacyShim({ buildClient, userAgent, keepsCalls }) {
 
     halt(preventProcessing) {
       stopShimHeartbeat();
+      waiting.forEach((entry) => entry.stop());
+      waiting.clear();
+      openedAt = 0;
       if (preventProcessing) defaultInstance?.config?.storage?.destroy?.();
       for (const inst of instances.values()) {
         try { inst?.halt?.(); } catch { /* teardown must never throw */ }
@@ -471,8 +537,8 @@ export function wireLegacyShim({ buildClient, userAgent, keepsCalls }) {
     check_consent(f)        { return defaultInstance?.check_consent?.(f) ?? false; },
     check_any_consent()     { return defaultInstance?.check_any_consent?.() ?? false; },
     cancel_event(key)       { return defaultInstance?.cancel_event?.(key) === true; },
-    get_device_id_type()    { return defaultInstance ? defaultInstance.get_device_id_type() : VALUES_BEFORE_INIT.get_device_id_type; },
-    get_remote_config(key)  { return defaultInstance ? defaultInstance.get_remote_config(key) : VALUES_BEFORE_INIT.get_remote_config; },
+    get_device_id_type()   { return defaultInstance ? defaultInstance.get_device_id_type() : valueBeforeStart('get_device_id_type', []); },
+    get_remote_config(key)  { return defaultInstance ? defaultInstance.get_remote_config(key) : valueBeforeStart('get_remote_config', [key]); },
     recordMetrics()         { onDefault('recordMetrics', [], (inst) => inst.metrics?.record()); },
     content: {
       enterContentZone(f)  { onDefault('content.enterContentZone', [f], (inst) => inst.content?.enterContentZone?.(f)); },
@@ -524,7 +590,7 @@ export function wireLegacyShim({ buildClient, userAgent, keepsCalls }) {
     if (name in Countly && !isPreInitStandIn(Countly[name])) continue;
     Countly[name] = (...args) => {
       if (defaultInstance) return defaultInstance[name]?.(...args);
-      if (Object.prototype.hasOwnProperty.call(VALUES_BEFORE_INIT, name)) return VALUES_BEFORE_INIT[name];
+      if (Object.prototype.hasOwnProperty.call(VALUES_BEFORE_INIT, name)) return valueBeforeStart(name, args);
       keepCall(name, args);
       return undefined;
     };
@@ -770,7 +836,7 @@ export function wireLegacyShim({ buildClient, userAgent, keepsCalls }) {
    * @param {Function} run
    */
   const atCallTime = (item, inst, run) => {
-    const at = item && item.clyCalledAt;
+    const at = item && typeof item.clyCalledAt === 'number' ? Math.max(item.clyCalledAt, openedAt) : undefined;
     if (typeof at === 'number' && inst && typeof inst._withCallTime === 'function') inst._withCallTime(at, run);
     else run();
   };
@@ -781,6 +847,10 @@ export function wireLegacyShim({ buildClient, userAgent, keepsCalls }) {
       return;
     }
     if (!Array.isArray(item) || item.length === 0) return;
+    if (typeof item[0] === 'string' && waiting.has(item[0])) {
+      Countly.q.push(item);
+      return;
+    }
     let inst = defaultInstance;
     let arg = 0;
     if (typeof item[0] === 'string' && instances.has(item[0])) {

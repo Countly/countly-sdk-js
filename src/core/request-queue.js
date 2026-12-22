@@ -1,5 +1,5 @@
 import { BusEvent, TEMPORARY_ID_VALUE } from './constants.js';
-import { WIRE_KEY } from './request-builder.js';
+import { WIRE_KEY, restampEvents, timeNow } from './request-builder.js';
 import { sdkSetTimeout, sdkClearTimeout } from './zone-free.js';
 
 const storageKey = (appKey) => `countly:${appKey}:queue`;
@@ -579,6 +579,16 @@ export function createRequestQueue(args) {
       envelopes = arr.concat(envelopes);
     },
 
+    /** Give the requests recorded so far, and the events in them, the current time. */
+    restamp() {
+      for (const env of envelopes) {
+        if (!env.payload || typeof env.payload !== 'object') continue;
+        if (Array.isArray(env.payload.events)) restampEvents(env.payload.events);
+        Object.assign(env.payload, timeNow());
+        env.enqueuedAt = env.payload.timestamp;
+      }
+    },
+
     push(envelope) {
       if (isBlocked()) {
         logger.debug?.('push, dropped: tracking blocked for this visitor');
@@ -1010,6 +1020,7 @@ export function createRequestQueue(args) {
     },
   };
   drain = () => api.drainBody();
-  loadAtStart();
+  // a page the visitor has not opened yet does not have the storage of its tab, so its queue is loaded when they open it
+  if (!cfg.startWhen) loadAtStart();
   return api;
 }

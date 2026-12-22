@@ -1,5 +1,5 @@
 import { createClient as createCore } from '../core/client.js';
-import { browserTransport, browserStorage, resolveStorageBackend, resolveTabStorageBackend, isBot, isPrerendering, currentUserAgentString, currentUserAgentDataString } from '../adapters/browser/index.js';
+import { browserTransport, browserStorage, resolveStorageBackend, resolveTabStorageBackend, isBot, isPrerendering, holdUntilOpened, currentUserAgentString, currentUserAgentDataString } from '../adapters/browser/index.js';
 import { captureCampaignUrlParamsSync, readModernDeviceIdSync, readPersistedEventBufferSync, seedModernOptOutFromLegacy, readOptOutSync, readUrlDeviceIdSync, writeModernDeviceIdSync } from '../legacy/legacy-migration.js';
 import { DeviceIdType, BusEvent } from '../core/constants.js';
 import { isUsableDeviceId } from '../core/device-id.js';
@@ -50,7 +50,7 @@ export function createClient(config) {
           || isBot(currentUserAgentDataString(), rest.botRegex))) {
     ignoreVisitor = true;
   }
-  if (!ignoreVisitor && rest.ignorePrefetch !== false && isPrerendering()) ignoreVisitor = true;
+  const waitsForVisitor = !ignoreVisitor && rest.ignorePrefetch !== false && isPrerendering();
   if (maybeLoadHeatmapPreview({ appKey: rest.appKey, url: rest.url, whitelist: rest.heatmapWhitelist, isGlobal: true })) {
     ignoreVisitor = true;
   }
@@ -72,7 +72,7 @@ export function createClient(config) {
     if (!rest.clearStoredID) {
       const storedId = readModernDeviceIdSync(rest.appKey, undefined, kv);
       if (storedId) pre.initialDeviceState = storedId;
-      const persistedEvents = readPersistedEventBufferSync(rest.appKey, undefined, kv);
+      const persistedEvents = waitsForVisitor ? null : readPersistedEventBufferSync(rest.appKey, undefined, kv);
       if (persistedEvents) pre.initialEventBuffer = persistedEvents;
       try {
         const raw = kv.getItem(`countly:${rest.appKey}:cly_session`);
@@ -100,16 +100,25 @@ export function createClient(config) {
       }
     }
   }
-  const client = createCore({
+  const parts = {
     transport: rest.transport ?? browserTransport({ headers: rest.headers, useSendBeacon: rest.useSendBeacon }),
+    storage: coreStorage ?? pre.storage,
+    ...(pre.tabStorage ? { tabStorage: pre.tabStorage } : {}),
+  };
+  const held = waitsForVisitor ? holdUntilOpened(parts) : null;
+  const client = createCore({
     ua: (typeof navigator !== 'undefined' && typeof navigator.userAgent === 'string') ? navigator.userAgent : undefined,
     healthCheckPerVisit: true,
     manualSessionControl: false,
     ...pre,
     ...rest,
-    ...(coreStorage ? { storage: coreStorage } : {}),
+    ...(held ? { transport: held.transport, storage: held.storage, tabStorage: held.tabStorage, startWhen: held.opened } : parts),
     ignoreVisitor,
   });
+  if (held) {
+    client.on?.(BusEvent.DESTROY, held.stop);
+    client.on?.(BusEvent.HALT, held.stop);
+  }
   if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
     const onPageHide = () => client._persistQueuesNow?.();
     sdkAddListener(window, 'pagehide', onPageHide);
