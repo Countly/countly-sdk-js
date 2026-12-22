@@ -36,9 +36,12 @@ const RESERVED_KEYS = ['name', 'visit', 'start', 'segment', 'bounce', 'exit', 'v
  * In a page, the time of the running views pauses while the page is hidden,
  * and they end when the page is left.
  *
- * @param {{ ignoreList?: Array<string|RegExp>, classic?: boolean }} [opts] - with `classic`, two things are as in the
- *   web SDK: with automatic sessions the time also pauses while the page does not have the focus, and the view that a
- *   page records just before its session begins is the first one of the session
+ * With `webSdkRules` in the config, as in the drop-in build, the time also
+ * pauses while the page does not have the focus and the sessions are
+ * automatic, and the view that a page records just before its session begins
+ * is the first one of the session.
+ *
+ * @param {{ ignoreList?: Array<string|RegExp> }} [opts]
  */
 export function views(opts = {}) {
   return {
@@ -58,6 +61,7 @@ export function views(opts = {}) {
         };
       }
 
+      const webSdkRules = client.config?.webSdkRules === true;
       /** @type {Map<string, { id: string, name: string, pvid: string, startedAt: number, autoStopped: boolean, added: Record<string, any> }>} */
       const running = new Map();
       let currentAutoStoppedId = null;
@@ -204,7 +208,7 @@ export function views(opts = {}) {
       });
       ctx.onSessionBegan?.((info) => {
         inSession = true;
-        firstViewPending = !(info && info.resumed === true) && !claimedBeforeSession && !(opts.classic === true && markOpenViewAsFirst());
+        firstViewPending = !(info && info.resumed === true) && !claimedBeforeSession && !(webSdkRules && markOpenViewAsFirst());
         claimedBeforeSession = false;
       });
 
@@ -401,7 +405,7 @@ export function views(opts = {}) {
 
       if (typeof window !== 'undefined' && typeof document !== 'undefined' && typeof document.addEventListener === 'function') {
         const looksAway = () => document.hidden === true
-          || (opts.classic === true && client.sessions?.isAutomatic?.() === true && typeof document.hasFocus === 'function' && !document.hasFocus());
+          || (webSdkRules && client.sessions?.isAutomatic?.() === true && typeof document.hasFocus === 'function' && !document.hasFocus());
         const update = () => setAway(looksAway());
         const onPageHide = (event) => {
           if (event && event.persisted === true) {

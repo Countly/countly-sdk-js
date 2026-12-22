@@ -200,11 +200,13 @@ const createCountly = () => wireLegacyShim({
       fakeRequestHandlerBox: fakeHandlerBox,
       healthCheckPerVisit: true,
       manualSessionControl: true,
+      // where the web SDK and the modular API follow different rules, those of the web SDK apply
+      webSdkRules: true,
       // countly-sdk-js stores its queues at every change; a page closed right after an event keeps it
       persistDebounceMs: 0,
       ...init,
     })
-      .use(metrics()).use(sessions({ sessionCookie: init.useSessionCookie !== false, sessionCookieTimeout: init.sessionCookieTimeout, inactivityMin: init.inactivityTime })).use(events()).use(orientation()).use(views({ classic: true })).use(users({ maxPictureSize: init.maxPictureSize }))
+      .use(metrics()).use(sessions({ sessionCookie: init.useSessionCookie !== false, sessionCookieTimeout: init.sessionCookieTimeout, inactivityMin: init.inactivityTime })).use(events()).use(orientation()).use(views()).use(users({ maxPictureSize: init.maxPictureSize }))
       .use(utm({ tags: init.utm, getSearchQuery: utmGetSearchQuery }))
       .use(crashes())
       .use(remoteConfig({

@@ -45,11 +45,11 @@ afterEach(async () => {
   vi.useRealTimers();
 });
 
-const start = async (viewOptions, ...plugins) => {
-  client = createTestClient({ appKey: 'K', url: 'https://t.example', testMode: true, testModeEq: true, manualSessionControl: true });
+const start = async (config, ...plugins) => {
+  client = createTestClient({ appKey: 'K', url: 'https://t.example', testMode: true, testModeEq: true, manualSessionControl: true, ...config });
   client.use(events());
   if (plugins.includes('sessions')) client.use(sessions());
-  client.use(views(viewOptions));
+  client.use(views());
   if (plugins.includes('spa')) client.use(spaViews({ initialView: true, nameExtractor: () => 'page' }));
   await vi.advanceTimersByTimeAsync(0);
   await client.ready;
@@ -106,7 +106,7 @@ describe('the time of a view', () => {
     expect(ends()).toEqual([['page', 5]]);
     await client.destroy();
     focused = true;
-    await start({ classic: true }, 'sessions');
+    await start({ webSdkRules: true }, 'sessions');
     client.sessions._startAutomatic();
     client.views.startAutoStoppedView('page');
     vi.advanceTimersByTime(2 * SECOND);
@@ -154,7 +154,7 @@ describe('a page that comes back with the back button', () => {
 
 describe('the first view of a session of the classic SDK', () => {
   it('is the view the page recorded just before the session began', async () => {
-    await start({ classic: true }, 'sessions');
+    await start({ webSdkRules: true }, 'sessions');
     client.views.startAutoStoppedView('first');
     client.sessions.begin();
     client.views.startAutoStoppedView('second');
@@ -162,7 +162,7 @@ describe('the first view of a session of the classic SDK', () => {
   });
 
   it('is the next view when no view is open', async () => {
-    await start({ classic: true }, 'sessions');
+    await start({ webSdkRules: true }, 'sessions');
     client.views.startAutoStoppedView('first');
     client.views.stopAllViews();
     client.sessions.begin();
