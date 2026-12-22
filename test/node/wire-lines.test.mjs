@@ -1,7 +1,7 @@
 // How the wire recorder finds the lines of a text, and what it says of how a text is drawn.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { linesOf, splitLines, decorationOf, sidesOf, generatedText, isCut, markerOf, isMirrored, isCopyOf, backgroundOf, inkOf, transformText, turnOf, movedOf, cutOf, pictureOf, radiusOf, backdropOf, layerOf, settle, animationsLeft, isClippedAway, shiftOf } from "../../modules/recording/wire.js";
+import { linesOf, splitLines, decorationOf, sidesOf, generatedText, isCut, markerOf, isMirrored, isCopyOf, backgroundOf, inkOf, transformText, turnOf, movedOf, cutOf, pictureOf, radiusOf, backdropOf, layerOf, settle, animationsLeft, isClippedAway, shiftOf, ratioOf, drawnSize, hasPictureGround } from "../../modules/recording/wire.js";
 import { addressOf } from "../../modules/recording/capture.js";
 
 const rect = (left, top, width, height = 18) => ({ left, top, right: left + width, bottom: top + height, width, height });
@@ -216,4 +216,27 @@ test("a transform that only moves a box says how far", () => {
     assert.deepEqual(shiftOf("none"), { x: 0, y: 0 });
     assert.deepEqual(shiftOf("matrix(1, 0, 0, 1, -720, 0)"), { x: -720, y: 0 });
     assert.equal(shiftOf("matrix(0.5, 0, 0, 0.5, 0, 0)"), null);
+});
+
+test("what is scaled or zoomed says how much, with what is in it, and what is only turned does not", () => {
+    const plain = { transform: "none", scale: "none", zoom: "1" };
+    const el = { offsetHeight: 100 };
+    assert.equal(ratioOf(el, plain, { height: 100 }, 1), 1);
+    assert.equal(ratioOf(el, plain, { height: 60 }, 0.6), 0.6);
+    assert.equal(ratioOf(el, { ...plain, transform: "matrix(0.5, 0, 0, 0.5, 0, 0)" }, { height: 50 }, 1), 0.5);
+    assert.equal(ratioOf(el, { ...plain, zoom: "0.6" }, { height: 60 }, 1), 0.6);
+    assert.equal(ratioOf(el, { ...plain, transform: "matrix(0, 1, -1, 0, 0, 0)" }, { height: 300 }, 1), 1);
+    assert.equal(ratioOf({}, { ...plain, zoom: "0.6" }, { height: 60 }, 1), 1);
+    assert.equal(drawnSize("22px", 0.5), "11px");
+    assert.equal(drawnSize("8px 0px", 1.5), "12px 0px");
+    assert.equal(drawnSize("normal", 0.5), "normal");
+});
+
+test("a picture that fills a box is its contents' ground, and a small one in it is not", () => {
+    const picture = { backgroundImage: 'url("https://example.com/a.jpg")' };
+    assert.equal(hasPictureGround({ ...picture, backgroundSize: "cover" }), true);
+    assert.equal(hasPictureGround({ ...picture, backgroundSize: "100% 100%" }), true);
+    assert.equal(hasPictureGround({ ...picture, backgroundSize: "16px" }), false);
+    assert.equal(hasPictureGround({ ...picture, backgroundSize: "auto" }), false);
+    assert.equal(hasPictureGround({ backgroundImage: "none", backgroundSize: "cover" }), false);
 });

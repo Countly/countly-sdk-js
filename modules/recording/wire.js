@@ -32,7 +32,9 @@
 //     A box an ancestor cuts is recorded as the part that shows, without a border where it is cut.
 //     flags: 1 fixed, 2 text masked, 4 field (value never recorded), 8 checked,
 //            16 text cut at the end of its box, 64 cut with an ellipsis,
-//            128 a video (another node of kind 5 is a canvas or a sound)
+//            128 a video (another node of kind 5 is a canvas or a sound),
+//            256 a picture fills the box, under its contents; as with every picture, only that it is there
+//     Sizes in a style are as drawn: in a part of the page that is scaled or zoomed, so are they.
 //     A frame's nodes are in paint order, as CSS defines it: a stacking context's own box, what is
 //     placed behind its contents, its flow in the order of its markup, then what is placed over them, by
 //     z-index. A node of a layer is a child of its context's node. "ordered" says so: older recordings
@@ -51,7 +53,7 @@ var MAX_TEXT = 2000;
 var BAND = 1.5;
 
 var KIND = { SURFACE: 0, TEXT: 1, BUTTON: 2, FIELD: 3, IMAGE: 4, MEDIA: 5, BLOCKED: 6, FRAME: 7 };
-var FLAG = { FIXED: 1, MASKED: 2, FIELD: 4, CHECKED: 8, CLIP: 16, ELLIPSIS: 64, VIDEO: 128 };
+var FLAG = { FIXED: 1, MASKED: 2, FIELD: 4, CHECKED: 8, CLIP: 16, ELLIPSIS: 64, VIDEO: 128, PICTURE: 256 };
 
 // an animation longer than this is part of the page (a slideshow), not something opening
 var LONGEST_ANIMATION = 3000;
@@ -150,10 +152,11 @@ function ownText(el) {
  * @param {DOMRect} rect - the element's box
  * @param {CSSStyleDeclaration} style - its computed style
  * @param {Range} range - a range to measure with
+ * @param {number} ratio - how much bigger the element is drawn than its style says
  * @returns {Object|null} {left, top, right, bottom, cut}, or null when the text has no box;
  *   cut: the text runs on past the end of the box, where the element cuts it
  */
-function textBox(el, rect, style, range) {
+function textBox(el, rect, style, range, ratio) {
     var left = Infinity;
     var top = Infinity;
     var right = -Infinity;
@@ -187,7 +190,7 @@ function textBox(el, rect, style, range) {
     if (left === Infinity) {
         return null;
     }
-    var lineHeight = parseFloat(style.lineHeight);
+    var lineHeight = parseFloat(style.lineHeight) * ratio;
     if (lineHeight > 0) {
         top -= Math.max(0, (lineHeight - firstHeight) / 2);
         bottom += Math.max(0, (lineHeight - lastHeight) / 2);
@@ -654,6 +657,55 @@ function hasFlow(el) {
 }
 
 /**
+ * How much bigger an element is drawn than its style says: 1 unless it, or what it is in, is scaled or zoomed.
+ * @param {Element} el - element
+ * @param {Object} style - its computed style
+ * @param {Object} rect - its box
+ * @param {number} around - the same for the element it is in
+ * @returns {number} e.g. 0.6
+ */
+function ratioOf(el, style, rect, around) {
+    var transform = style.transform;
+    var scaled = (style.scale && style.scale !== "none") || (style.zoom && style.zoom !== "1" && style.zoom !== "normal");
+    if (!scaled && (!transform || transform === "none")) {
+        return around;
+    }
+    var matrix = /^matrix\(([^,]+), ([^,]+), ([^,]+), ([^,]+),/.exec(String(transform || ""));
+    if (matrix && (Math.abs(matrix[2]) > 0.01 || Math.abs(matrix[3]) > 0.01)) {
+        // turned: its box says nothing of its size
+        return around;
+    }
+    if (!scaled && !(matrix && (Math.abs(matrix[1] - 1) > 0.01 || Math.abs(matrix[4] - 1) > 0.01))) {
+        return around;
+    }
+    var ratio = el.offsetHeight ? rect.height / el.offsetHeight : 0;
+    return ratio > 0 ? (Math.abs(ratio - 1) < 0.02 ? 1 : ratio) : around;
+}
+
+/**
+ * @param {string} value - a computed style value with sizes in pixels
+ * @param {number} ratio - see ratioOf
+ * @returns {string} the value with the sizes as drawn
+ */
+function drawnSize(value, ratio) {
+    return ratio === 1 ? value : String(value).replace(/([\d.]+)px/g, function(_all, size) {
+        return Math.round(size * ratio * 100) / 100 + "px";
+    });
+}
+
+/**
+ * @param {Object} style - computed style
+ * @returns {boolean} true when a picture is the ground of the element's contents: not a small one beside them
+ */
+function hasPictureGround(style) {
+    if (!hasPicture(style.backgroundImage)) {
+        return false;
+    }
+    var share = /(\d+(?:\.\d+)?)%/.exec(String(style.backgroundSize || ""));
+    return /cover|contain/.test(style.backgroundSize) || (!!share && Number(share[1]) >= 50);
+}
+
+/**
  * How far a transform only moves a box.
  * @param {string} transform - computed transform
  * @returns {Object|null} {x, y}, or null when it turns, sizes or slants it too
@@ -868,6 +920,8 @@ function createWireRecorder(options) {
     // elements found to have neither, by the class they had: looked at again at the next keyframe
     var ungenerated = new WeakMap();
     var pen = null;
+    // how much bigger the element being read is drawn than its style says (ratioOf)
+    var ratio = 1;
     var nextId = 1;
     var previous = new Map();
     var sink = null;
@@ -975,7 +1029,7 @@ function createWireRecorder(options) {
             return 0;
         }
         pen.font = style.fontStyle + " " + style.fontWeight + " " + style.fontSize + " " + style.fontFamily;
-        return pen.measureText(text).width;
+        return pen.measureText(text).width * ratio;
     }
 
     /**
@@ -997,13 +1051,17 @@ function createWireRecorder(options) {
             return null;
         }
         var text = generatedText(own.content);
+        // a length in the style, as drawn
+        var px = function(value) {
+            return parseFloat(value) * ratio;
+        };
         // a picture, a mask, or a letter of an icon font (private use characters)
         var glyph = !text && /^"[^"]*[\uE000-\uF8FF]/.test(own.content);
         var icon = !text && (glyph || hasPicture(own.maskImage || own.webkitMaskImage) || hasPicture(own.backgroundImage) || hasPicture(own.content));
-        var width = parseFloat(own.width);
-        var height = parseFloat(own.height);
+        var width = px(own.width);
+        var height = px(own.height);
         // an icon font's letter is as big as its font, in a box as high as its line
-        var side = parseFloat(own.fontSize);
+        var side = px(own.fontSize);
         var lower = 0;
         if (glyph) {
             lower = own.position === "absolute" && height > side ? (height - side) / 2 : 0;
@@ -1022,11 +1080,11 @@ function createWireRecorder(options) {
             }
             var place = holder.el === el ? rect : holder.el.getBoundingClientRect();
             if (own.boxSizing !== "border-box") {
-                width += parseFloat(own.borderLeftWidth) + parseFloat(own.borderRightWidth) + parseFloat(own.paddingLeft) + parseFloat(own.paddingRight);
-                height += parseFloat(own.borderTopWidth) + parseFloat(own.borderBottomWidth) + parseFloat(own.paddingTop) + parseFloat(own.paddingBottom);
+                width += px(own.borderLeftWidth) + px(own.borderRightWidth) + px(own.paddingLeft) + px(own.paddingRight);
+                height += px(own.borderTopWidth) + px(own.borderBottomWidth) + px(own.paddingTop) + px(own.paddingBottom);
             }
-            var x = place.left + parseFloat(holder.style.borderLeftWidth) + parseFloat(own.left) + parseFloat(own.marginLeft) + shift.x;
-            var y = place.top + parseFloat(holder.style.borderTopWidth) + parseFloat(own.top) + parseFloat(own.marginTop) + shift.y + lower;
+            var x = place.left + px(holder.style.borderLeftWidth) + px(own.left) + px(own.marginLeft) + shift.x * ratio;
+            var y = place.top + px(holder.style.borderTopWidth) + px(own.top) + px(own.marginTop) + shift.y * ratio + lower;
             return width && height && !isNaN(x + y) ? {
                 left: x, top: y, width: width, height: height, style: own, inside: holder.el === el, kind: icon ? KIND.IMAGE : KIND.SURFACE, z: parseInt(own.zIndex, 10) || 0,
                 text: text ? transformText(text.trim(), own.textTransform, el) : null,
@@ -1044,16 +1102,30 @@ function createWireRecorder(options) {
         });
         var next = hasFlow(el) ? beside[which ? beside.length - 1 : 0] : null;
         var wide = text ? widthOf(transformText(text, own.textTransform, el), own) : width;
+        if (!next && text) {
+            // the only text that shows: the element's own has no size (a label a script replaced this way)
+            var tall = px(own.lineHeight) || side * 1.25;
+            var middle = (/flex|grid/.test(style.display) && style.justifyContent === "center") || style.textAlign === "center";
+            return {
+                left: middle ? rect.left + (rect.width - wide) / 2 : rect.left + px(style.borderLeftWidth) + px(style.paddingLeft),
+                top: rect.top + (rect.height - tall) / 2,
+                width: Math.ceil(wide) + 1,
+                height: tall,
+                text: transformText(text, own.textTransform, el),
+                style: own,
+                kind: KIND.TEXT
+            };
+        }
         if (!next) {
             // alone in its element: in the middle of it (an icon button)
-            return text ? null : { left: rect.left + (rect.width - wide) / 2, top: rect.top + (rect.height - height) / 2, width: wide, height: height, text: null, style: own, kind: icon ? KIND.IMAGE : KIND.SURFACE };
+            return { left: rect.left + (rect.width - wide) / 2, top: rect.top + (rect.height - height) / 2, width: wide, height: height, text: null, style: own, kind: icon ? KIND.IMAGE : KIND.SURFACE };
         }
         var rtl = style.direction === "rtl";
-        var high = text ? parseFloat(own.lineHeight) || next.height : height;
+        var high = text ? px(own.lineHeight) || next.height : height;
         // before a text is on its left, and on its right where the page runs right to left
         var onLeft = which === 0 ? !rtl : rtl;
-        var gap = parseFloat(onLeft ? own.marginRight : own.marginLeft) + parseFloat(onLeft ? own.paddingRight : own.paddingLeft) || 0;
-        gap += /flex/.test(style.display) && parseFloat(style.columnGap) || 0;
+        var gap = px(onLeft ? own.marginRight : own.marginLeft) + px(onLeft ? own.paddingRight : own.paddingLeft) || 0;
+        gap += /flex/.test(style.display) && px(style.columnGap) || 0;
         return {
             left: onLeft ? next.left - gap - wide : next.right + gap,
             top: (next.top + next.bottom - high) / 2,
@@ -1084,8 +1156,8 @@ function createWireRecorder(options) {
         if (!first) {
             return null;
         }
-        var size = parseFloat(style.fontSize) || 16;
-        var high = parseFloat(style.lineHeight) || size * 1.25;
+        var size = (parseFloat(style.fontSize) || 16) * ratio;
+        var high = parseFloat(style.lineHeight) * ratio || size * 1.25;
         var wide = widthOf(text, style);
         var gap = size * (text.length > 1 ? 0.25 : 0.65);
         return {
@@ -1106,6 +1178,7 @@ function createWireRecorder(options) {
      */
     function readScene(full) {
         shadowRoots = [];
+        ratio = 1;
         // the nodes of the layer being read
         var out = [];
         var scrollX = window.scrollX || 0;
@@ -1117,6 +1190,8 @@ function createWireRecorder(options) {
         var count = 0;
         var range = document.createRange();
         var mirrored = [];
+        // the body's background fills the page (CSS moves it to the canvas), and its own box then has none
+        var bodyIsCanvas = false;
 
         /**
          * @param {Element} el - element to visit
@@ -1145,9 +1220,13 @@ function createWireRecorder(options) {
                 return;
             }
             var rect = el.getBoundingClientRect();
-            var layer = el === document.body ? null : layerOf(style, inFlex, rect.bottom >= top && rect.top <= bottom);
+            var near = rect.bottom >= top && rect.top <= bottom;
+            var layer = el === document.body ? null : layerOf(style, inFlex, near);
+            var around = ratio;
+            ratio = near ? ratioOf(el, style, rect, around) : around;
             if (!layer) {
                 draw(el, style, rect, parentId, masked, fixedAncestor, clip, outer, context, false);
+                ratio = around;
                 return;
             }
             var before = out;
@@ -1155,6 +1234,7 @@ function createWireRecorder(options) {
             context.layers.push(place);
             var own = layer.context ? { id: context.id, layers: [], start: 0 } : context;
             draw(el, style, rect, context.id, masked, fixedAncestor, clip, outer, own, layer.context);
+            ratio = around;
             var box = out[own.start - 1];
             // a box that holds its own text, with something placed behind that text: the text goes on its own
             if (layer.context && box && box[8] !== null && own.layers.some(isBehind)) {
@@ -1196,7 +1276,7 @@ function createWireRecorder(options) {
             // an element without a box of its own (a slot): its text's
             var boxless = style.display === "contents";
             if (boxless && ownText(el)) {
-                rect = textBox(el, rect, { lineHeight: style.lineHeight, overflowX: "visible", overflowY: "visible" }, range) || rect;
+                rect = textBox(el, rect, { lineHeight: style.lineHeight, overflowX: "visible", overflowY: "visible" }, range, ratio) || rect;
                 rect = { left: rect.left, top: rect.top, right: rect.right, bottom: rect.bottom, width: rect.right - rect.left, height: rect.bottom - rect.top };
             }
             var isFixed = fixedAncestor || style.position === "fixed";
@@ -1241,7 +1321,7 @@ function createWireRecorder(options) {
             // a closed <details> shows its summary only: the rest is laid out but not painted
             var closedDetails = tag === "DETAILS" && !el.open;
             // (what is not near the screen is not recorded: its text and its look are not read either)
-            var text = !inBand || icon || kind === KIND.FIELD || blocked || closedDetails ? "" : ownText(el);
+            var text = !inBand || icon || kind === KIND.FIELD || blocked || closedDetails || style.fontSize === "0px" ? "" : ownText(el);
             // an input button's label is its value, which the page sets, not the user
             if (kind === KIND.BUTTON && el.tagName === "INPUT" && !text) {
                 text = String(el.value || "").replace(/\s+/g, " ").trim().slice(0, MAX_TEXT);
@@ -1288,7 +1368,9 @@ function createWireRecorder(options) {
                 var isTick = el.type === "checkbox" || el.type === "radio";
                 // a field without a border says so: a player gives one that says nothing a border of its own
                 var sides = kind === KIND.FIELD && !isTick && !hasBorder(style) ? ";;;" : sidesOf(style);
-                var padding = kind === KIND.FIELD && !isTick ? Math.round(parseFloat(style.paddingLeft) || 0) + " " + Math.round(parseFloat(style.paddingRight) || 0) : "";
+                var padding = kind === KIND.FIELD && !isTick ? Math.round(parseFloat(style.paddingLeft) * ratio || 0) + " " + Math.round(parseFloat(style.paddingRight) * ratio || 0) : "";
+                var fontSize = drawnSize(style.fontSize, ratio);
+                var lineHeight = drawnSize(style.lineHeight, ratio);
                 var offsetX = isFixed ? 0 : scrollX;
                 var offsetY = isFixed ? 0 : scrollY;
                 // a text that does not start at the box's corner is drawn where it is, as a node of its own
@@ -1319,7 +1401,7 @@ function createWireRecorder(options) {
                     }
                 }
                 if (shown && kind === KIND.SURFACE && !pieces && !turn) {
-                    var box = textBox(el, rect, style, range);
+                    var box = textBox(el, rect, style, range, ratio);
                     // a line an ancestor cuts away, as with the lines of pieces: its middle is outside that box
                     if (box && clip && ((box.top + box.bottom) / 2 < clip.top || (box.top + box.bottom) / 2 > clip.bottom)) {
                         box = null;
@@ -1335,7 +1417,7 @@ function createWireRecorder(options) {
                 // a box an ancestor cuts: the part of it that shows, unless its text is laid out in it
                 var cutAt = (kind === KIND.SURFACE || kind === KIND.IMAGE || kind === KIND.MEDIA) && (!shown || textAt || pieces) ? cutOf(rect, clip) : null;
                 var seen = cutAt ? { left: Math.max(rect.left, clip.left), top: Math.max(rect.top, clip.top), right: Math.min(rect.right, clip.right), bottom: Math.min(rect.bottom, clip.bottom) } : rect;
-                var fill = icon && isMasked(style) ? "rgba(0, 0, 0, 0)" : backgroundOf(style);
+                var fill = (icon && isMasked(style)) || (bodyIsCanvas && el === document.body) ? "rgba(0, 0, 0, 0)" : backgroundOf(style);
                 var bordered = hasBorder(style);
                 // corners show on a box that draws something, and a blur behind one that is see-through
                 var boxed = bordered || style.boxShadow !== "none" || !TRANSPARENT.test(fill);
@@ -1343,11 +1425,14 @@ function createWireRecorder(options) {
                 var styleKey = styleOf([
                     fill, ink,
                     style.borderTopWidth !== "0px" && !(cutAt && cutAt.Top) ? style.borderTopWidth + " " + style.borderTopStyle + " " + style.borderTopColor : "",
-                    boxed || kind !== KIND.SURFACE ? radiusOf(style, cutAt) : "0px", style.fontSize, style.fontWeight, font, style.textAlign,
-                    style.opacity, style.boxShadow === "none" ? "" : style.boxShadow, style.lineHeight, decoration
+                    boxed || kind !== KIND.SURFACE ? drawnSize(radiusOf(style, cutAt), ratio) : "0px", fontSize, style.fontWeight, font, style.textAlign,
+                    style.opacity, style.boxShadow === "none" ? "" : style.boxShadow, lineHeight, decoration
                 ], [direction, cutAt && bordered ? sidesOf(style, cutAt) || ";;;" : sides, padding, turn, backdrop]);
                 if (tag === "VIDEO") {
                     flags |= FLAG.VIDEO;
+                }
+                if ((kind === KIND.SURFACE || kind === KIND.BUTTON) && hasPictureGround(style)) {
+                    flags |= FLAG.PICTURE;
                 }
                 out.push([
                     id, parentId, kind,
@@ -1360,8 +1445,8 @@ function createWireRecorder(options) {
                 if (pieces) {
                     var clips = style.overflowX !== "visible" || style.overflowY !== "visible";
                     var tab = /^(pre|pre-wrap|break-spaces)$/.test(style.whiteSpace) ? parseInt(style.tabSize, 10) || 8 : 0;
-                    var leading = parseFloat(style.lineHeight) || 0;
-                    var lineStyle = styleOf(["rgba(0, 0, 0, 0)", ink, "", "0px", style.fontSize, style.fontWeight, font, direction ? "right" : "left", style.opacity, "", style.lineHeight, decoration], [direction, "", ""]);
+                    var leading = parseFloat(lineHeight) || 0;
+                    var lineStyle = styleOf(["rgba(0, 0, 0, 0)", ink, "", "0px", fontSize, style.fontWeight, font, direction ? "right" : "left", style.opacity, "", lineHeight, decoration], [direction, "", ""]);
                     var from = Math.max(clips ? rect.left : -Infinity, clip ? clip.left : -Infinity);
                     var to = Math.min(clips ? rect.right : Infinity, clip ? clip.right : Infinity);
                     var cutLine = FLAG.CLIP | (clips && style.textOverflow === "ellipsis" || clip && clip.ellipsis ? FLAG.ELLIPSIS : 0);
@@ -1410,14 +1495,14 @@ function createWireRecorder(options) {
                     var room = cutFlags ? 0 : Math.ceil(textWidth * 0.2) + 6;
                     var align = style.textAlign;
                     var shift = align === "center" ? room / 2 : (align === "right" || align === (direction ? "start" : "end") ? room : 0);
-                    var lineRoom = parseFloat(style.lineHeight) || (parseFloat(style.fontSize) * 1.25) || 0;
+                    var lineRoom = parseFloat(lineHeight) || (parseFloat(fontSize) * 1.25) || 0;
                     out.push([
                         textId, id, KIND.TEXT,
                         Math.round(textAt.left + offsetX - shift),
                         Math.round(textAt.top + offsetY),
                         Math.ceil(textWidth) + room,
                         Math.ceil(textAt.bottom - textAt.top + lineRoom),
-                        styleOf(["rgba(0, 0, 0, 0)", ink, "", "0px", style.fontSize, style.fontWeight, font, style.textAlign, style.opacity, "", style.lineHeight, decoration], [direction, "", ""]),
+                        styleOf(["rgba(0, 0, 0, 0)", ink, "", "0px", fontSize, style.fontWeight, font, style.textAlign, style.opacity, "", lineHeight, decoration], [direction, "", ""]),
                         shown, flags & (FLAG.FIXED | FLAG.MASKED) | cutFlags
                     ]);
                     count++;
@@ -1489,8 +1574,8 @@ function createWireRecorder(options) {
                     styleOf([
                         m >= 2 || (made.kind === KIND.IMAGE && isMasked(madeStyle)) ? "rgba(0, 0, 0, 0)" : backgroundOf(madeStyle), inkOf(madeStyle),
                         m < 2 && madeStyle.borderTopWidth !== "0px" ? madeStyle.borderTopWidth + " " + madeStyle.borderTopStyle + " " + madeStyle.borderTopColor : "",
-                        radiusOf(madeStyle), madeStyle.fontSize, madeStyle.fontWeight, fontStack(madeStyle.fontFamily), made.align || (madeRtl ? "right" : "left"),
-                        madeStyle.opacity, m >= 2 || madeStyle.boxShadow === "none" ? "" : madeStyle.boxShadow, made.line || madeStyle.lineHeight, decorationOf(madeStyle)
+                        drawnSize(radiusOf(madeStyle), ratio), drawnSize(madeStyle.fontSize, ratio), madeStyle.fontWeight, fontStack(madeStyle.fontFamily), made.align || (madeRtl ? "right" : "left"),
+                        madeStyle.opacity, m >= 2 || madeStyle.boxShadow === "none" ? "" : madeStyle.boxShadow, made.line || drawnSize(madeStyle.lineHeight, ratio), decorationOf(madeStyle)
                     ], [madeRtl, m >= 2 ? "" : sidesOf(madeStyle), ""]),
                     made.text && nowMasked ? maskText(made.text) : made.text,
                     (isFixed ? FLAG.FIXED : 0) | (made.text && nowMasked ? FLAG.MASKED : 0)
@@ -1549,6 +1634,7 @@ function createWireRecorder(options) {
             var canvas = backgroundOf(root);
             if (TRANSPARENT.test(canvas)) {
                 canvas = backgroundOf(window.getComputedStyle(document.body));
+                bodyIsCanvas = true;
             }
             if (!TRANSPARENT.test(canvas)) {
                 var canvasId = idOf(document.documentElement);
@@ -1792,4 +1878,4 @@ function createWireRecorder(options) {
     };
 }
 
-export { createWireRecorder, maskedValue, linesOf, splitLines, decorationOf, sidesOf, generatedText, isCut, markerOf, isMirrored, isCopyOf, backgroundOf, inkOf, transformText, turnOf, movedOf, cutOf, pictureOf, radiusOf, backdropOf, layerOf, settle, animationsLeft, isClippedAway, shiftOf, KIND, FLAG };
+export { createWireRecorder, maskedValue, linesOf, splitLines, decorationOf, sidesOf, generatedText, isCut, markerOf, isMirrored, isCopyOf, backgroundOf, inkOf, transformText, turnOf, movedOf, cutOf, pictureOf, radiusOf, backdropOf, layerOf, settle, animationsLeft, isClippedAway, shiftOf, ratioOf, drawnSize, hasPictureGround, KIND, FLAG };

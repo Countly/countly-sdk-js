@@ -975,6 +975,52 @@ describe("Session Replay recording", () => {
             });
         });
 
+        it("records text as big as it is drawn, a label the stylesheet replaced, and a picture under a box's contents", () => {
+            var uploads = acceptUploads();
+            openPage(uploads, { recording: { keyframeInterval: 2 } }, true);
+            cy.window().its("Countly.recording").invoke("status").its("buffering").should("equal", true);
+            cy.window().then((win) => {
+                var css = win.document.createElement("style");
+                css.textContent = "#label{font-size:0;width:120px;height:40px;display:flex;justify-content:center;align-items:center;border:0;padding:0}#label::after{content:'Accept all';font:14px/20px Arial}";
+                win.document.head.appendChild(css);
+                var box = win.document.createElement("div");
+                box.innerHTML = "<div style='transform:scale(.5);transform-origin:0 0;width:400px'><div style='font:20px/30px Arial'>Half as big</div></div>"
+                    + "<button id='label'>Accept</button><div id='hero' style='width:300px;height:80px;background:url(data:image/gif;base64,R0lGODlhAQABAAAAACwAAAAAAQABAAA=) center/cover'><b>On a picture</b></div>";
+                win.document.body.appendChild(box);
+            });
+            cy.wait(2500);
+            sealedNodes().then((nodes) => {
+                var all = [...nodes.values()];
+                var half = all.find((n) => n.text === "Half as big");
+                expect([half.style[4], half.style[10], half.h]).to.deep.equal(["10px", "15px", 15]);
+                expect(texts(nodes)).to.include("Accept all");
+                expect(texts(nodes)).to.not.include("Accept");
+                expect(all.find((n) => n.w === 300 && n.h === 80).flags & 256, "the picture").to.equal(256);
+            });
+        });
+
+        it("keeps a picture placed behind the page over the page's own background", () => {
+            var uploads = acceptUploads();
+            openPage(uploads, { recording: { keyframeInterval: 2 } }, true);
+            cy.window().its("Countly.recording").invoke("status").its("buffering").should("equal", true);
+            cy.window().then((win) => {
+                win.document.body.style.background = "rgb(250, 250, 240)";
+                var img = win.document.createElement("img");
+                img.src = "data:image/gif;base64,R0lGODlhAQABAAAAACwAAAAAAQABAAA=";
+                img.style.cssText = "position:absolute;left:0;top:0;width:333px;height:111px;z-index:-1";
+                win.document.body.appendChild(img);
+            });
+            // the second chunk: its keyframe has all of it
+            cy.wait(4800);
+            sealedRows().then((rows) => {
+                var data = rows[rows.length - 1].chunk.data;
+                var frame = data.frames[0][4];
+                var grounds = frame.map((n, i) => data.styles[n[7]][0] === "rgb(250, 250, 240)" ? i : -1).filter((i) => i >= 0);
+                expect(grounds.length, "the background, once").to.equal(1);
+                expect(frame.findIndex((n) => n[2] === 4 && n[5] === 333), "the picture").to.be.above(grounds[0]);
+            });
+        });
+
         it("keeps a text's font stack, so a site's own webfont still replays in its kind of face", () => {
             var uploads = acceptUploads();
             openPage(uploads, { recording: { keyframeInterval: 2 } }, true);
