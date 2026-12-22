@@ -116,6 +116,7 @@ class Guides {
     #handed = {};
     #manualWanted = [];
     #waiting = null;
+    #held = null;
     #earlyEvents = [];
     #due = {};
 
@@ -140,6 +141,11 @@ class Guides {
     /** @returns {Boolean} true while the guides run: the switch is on and everything else allows them */
     isRunning() {
         return this.#running;
+    }
+
+    /** @returns {Boolean} true while a due guide waits until it can show (see retry) */
+    isWaiting() {
+        return this.#waiting !== null;
     }
 
     /** @returns {Array<Object>} the last guide list, for tests and diagnostics */
@@ -199,6 +205,7 @@ class Guides {
         this.#active = null;
         this.#manualWanted = [];
         this.#waiting = null;
+        this.#held = null;
         this.#earlyEvents = [];
         this.#due = {};
     }
@@ -269,6 +276,7 @@ class Guides {
     #useList(guides) {
         this.#guides = guides;
         this.#listLoaded = true;
+        this.#held = null;
         this.#host.log(logLevelEnums.DEBUG, "guides, The guide list has [" + guides.length + "] guides");
         this.#evaluate();
     }
@@ -289,6 +297,7 @@ class Guides {
         this.#active = null;
         this.#handed = {};
         this.#waiting = null;
+        this.#held = null;
         this.#due = {};
     }
 
@@ -316,11 +325,26 @@ class Guides {
         this.#waiting = null;
         if (this.isOnPage(waiting.guide)) {
             this.#offer(waiting.guide, waiting.how);
-            return;
         }
-        if (!waiting.how.resume) {
+        else if (waiting.how.resume) {
+            this.hold(waiting.guide);
+        }
+        else {
             this.#waitForPage(waiting.guide);
+            this.#evaluate();
         }
+    }
+
+    /**
+     * A guide whose run has started can not show as the visitor left its Step's page: it shows once they are back, unless
+     * a new guide list comes first and says where the run stands. Other guides may start meanwhile
+     * @param {Object} guide - the guide
+     */
+    hold(guide) {
+        if (this.#active === guide.id) {
+            this.#active = null;
+        }
+        this.#held = guide;
         this.#evaluate();
     }
 
@@ -396,6 +420,11 @@ class Guides {
      */
     #evaluate() {
         var url = this.#host.currentUrl();
+        if (this.#held !== null && this.#active === null && this.#waiting === null && this.isOnPage(this.#held)) {
+            var held = this.#held;
+            this.#held = null;
+            this.#offer(held, { trigger: held.trigger.type, resume: true });
+        }
         this.#startFirst((guide) => guide.status === "in-progress", true);
         this.#startFirst((guide) => this.#due[guide.id] === true);
         if (!this.#appStartDone) {
@@ -475,18 +504,20 @@ class Guides {
     #offer(guide, how) {
         var key = this.#handedKey(guide, how.resume);
         this.#handed[key] = true;
+        this.#active = guide.id;
         var taken = this.#host.showGuide(guide, how);
         if (taken === "wait") {
             // the guide is not handed yet: it is offered again when retry is called
             delete this.#handed[key];
+            this.#active = null;
             this.#waiting = { guide: guide, how: how };
             this.#host.log(logLevelEnums.DEBUG, "guides, The guide [" + guide.id + "] waits until it can show");
             return false;
         }
         if (taken === false) {
+            this.#active = null;
             return false;
         }
-        this.#active = guide.id;
         return true;
     }
 
