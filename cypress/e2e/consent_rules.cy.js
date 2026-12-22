@@ -154,3 +154,47 @@ describe("Reactions to a removed consent", () => {
         });
     });
 });
+
+describe("The consent of a feature group", () => {
+    var groups = { activity: ["sessions", "events"], interaction: "clicks", all: ["activity", "interaction"], mixed: ["views", "not_a_feature"] };
+
+    function given() {
+        return Object.keys(groups).filter((group) => Countly.check_consent(group));
+    }
+
+    it("is given only while every feature in it has consent", () => {
+        hp.haltAndClearStorage(() => {
+            initKeeping({ require_consent: true });
+            Countly.group_features(groups);
+            expect(given(), "at the start").to.deep.equal([]);
+            Countly.add_consent("activity");
+            expect(given(), "after consent for one group").to.deep.equal(["activity"]);
+            Countly.remove_consent("events");
+            expect(given(), "after the removal of one feature in it").to.deep.equal([]);
+            Countly.add_consent(["events", "clicks", "views"]);
+            expect(given(), "after consent for every feature by its own name").to.deep.equal(["activity", "interaction", "all", "mixed"]);
+            Countly.remove_consent("all");
+            expect(given(), "after the removal of a group").to.deep.equal(["mixed"]);
+        });
+    });
+
+    it("does not count as a consent once it is removed", () => {
+        hp.haltAndClearStorage(() => {
+            initKeeping({ require_consent: true });
+            Countly.group_features(groups);
+            expect(Countly.check_any_consent()).to.equal(false);
+            Countly.add_consent("activity");
+            expect(Countly.check_any_consent()).to.equal(true);
+            Countly.remove_consent("activity");
+            expect(Countly.check_any_consent()).to.equal(false);
+        });
+    });
+
+    it("is not given for groups that contain only each other", () => {
+        hp.haltAndClearStorage(() => {
+            initKeeping({ require_consent: true });
+            Countly.group_features({ one: ["two"], two: ["one"] });
+            expect(Countly.check_consent("one")).to.equal(false);
+        });
+    });
+});

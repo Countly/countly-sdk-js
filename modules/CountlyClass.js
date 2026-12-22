@@ -2890,9 +2890,27 @@ class CountlyClass {
     };
 
     /**
+     * The features a name stands for: the feature itself, or the features of a group and of the groups in it
+     * @param {String} name - name of a feature or a group
+     * @param {Array<String>} [seen] - the names already looked at, as groups can contain each other
+     * @returns {Array<String>} names of features, without the ones the SDK does not know
+     */
+    #featuresOf = (name, seen) => {
+        seen = seen || [];
+        if (!this.#consents[name] || seen.indexOf(name) !== -1) {
+            return [];
+        }
+        seen.push(name);
+        if (!this.#consents[name].features) {
+            return [name];
+        }
+        return this.#consents[name].features.reduce((all, feature) => all.concat(this.#featuresOf(feature, seen)), []);
+    };
+
+    /**
     * Check if consent is given for specific feature (either core feature of from custom feature group)
     * @param {string} feature - name of the feature, possible values, "sessions","events","views","scrolls","clicks","forms","crashes","attribution","users" or custom provided through {@link Countly.group_features}
-    * @returns {Boolean} true if consent was given for the feature or false if it was not
+    * @returns {Boolean} true if consent was given for the feature, or for every feature of the group, and false if it was not
     */
     check_consent = (feature) => {
         this.#log(logLevelEnums.INFO, "check_consent, Checking if consent is given for specific feature:[" + feature + "]");
@@ -2902,7 +2920,8 @@ class CountlyClass {
             return true;
         }
         if (this.#consents[feature]) {
-            return !!(this.#consents[feature] && this.#consents[feature].optin);
+            var features = this.#featuresOf(feature);
+            return features.length > 0 && features.every((name) => this.#consents[name].optin === true);
         }
         this.#log(logLevelEnums.ERROR, "check_consent, No feature available for [" + feature + "]");
         return false;
@@ -2987,7 +3006,6 @@ class CountlyClass {
         }
         else if (this.#consents[feature]) {
             if (this.#consents[feature].features) {
-                this.#consents[feature].optin = true;
                 // this is added group, let's iterate through sub features
                 this.#addConsent(this.#consents[feature].features);
             }
