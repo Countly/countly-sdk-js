@@ -606,8 +606,39 @@ describe("Session Replay recording", () => {
             sealedNodes().then((nodes) => {
                 var shown = texts(nodes);
                 expect(long.length, "the paragraph's length").to.be.above(1000);
-                expect(shown, "a 1100-character paragraph, whole").to.include(long);
+                var lines = shown.filter((text) => text.includes("Enterprise") || long.includes(text));
+                expect(lines.length, "the paragraph's lines").to.be.above(1);
+                expect(lines.join(" "), "a 1100-character paragraph, whole").to.equal(long);
                 expect(shown, "a longer one, cut at 2000").to.include("x".repeat(2000));
+            });
+        });
+
+        it("says which way a text runs, where it is cut, what the stylesheet adds, and each border", () => {
+            var uploads = acceptUploads();
+            openPage(uploads, { recording: { keyframeInterval: 2 } }, true);
+            cy.window().its("Countly.recording").invoke("status").its("buffering").should("equal", true);
+            cy.window().then((win) => {
+                var css = win.document.createElement("style");
+                css.textContent = ".edit::before{content:'['} .edit::after{content:']'} .cut{width:120px;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}";
+                win.document.head.appendChild(css);
+                var box = win.document.createElement("div");
+                box.innerHTML = "<div dir='rtl'>\u0645\u0631\u062d\u0628\u0627.</div><div>Left to right.</div>"
+                    + "<div class='cut'>A label far too long for the box it is in</div><div><span class='edit'>edit</span></div>"
+                    + "<div style='border-bottom:2px solid rgb(1, 2, 3)'>Underlined heading</div>";
+                win.document.body.appendChild(box);
+            });
+            cy.wait(2500);
+            sealedNodes().then((nodes) => {
+                var all = [...nodes.values()];
+                var named = (text) => all.find((n) => n.text === text);
+                expect(named("\u0645\u0631\u062d\u0628\u0627.").style[12], "right to left").to.equal("rtl");
+                expect(named("Left to right.").style.length, "left to right: nothing added").to.equal(12);
+                var cut = named("A label far too long for the box it is in");
+                expect([cut.w, cut.flags & (16 | 64)], "cut with an ellipsis").to.deep.equal([120, 16 | 64]);
+                var edit = named("edit");
+                expect(named("[").x + named("[").w, "before the text").to.be.closeTo(edit.x, 2);
+                expect(named("]").x, "after the text").to.be.closeTo(edit.x + edit.w, 2);
+                expect(named("Underlined heading").style.slice(12), "its bottom border only").to.deep.equal(["", ";;2px solid rgb(1, 2, 3);"]);
             });
         });
 

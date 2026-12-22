@@ -1,7 +1,7 @@
 // How the wire recorder finds the lines of a text, and what it says of how a text is drawn.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { linesOf, splitLines, decorationOf } from "../../modules/recording/wire.js";
+import { linesOf, splitLines, decorationOf, sidesOf, generatedText, isCut } from "../../modules/recording/wire.js";
 
 const rect = (left, top, width, height = 18) => ({ left, top, right: left + width, bottom: top + height, width, height });
 
@@ -29,4 +29,31 @@ test("a slanted, underlined or struck through text says so, and a plain one says
     assert.equal(decorationOf({ fontStyle: "italic", textDecorationLine: "underline line-through" }), "italic underline line-through");
     assert.equal(decorationOf({ fontStyle: "oblique 10deg", textDecorationLine: "none" }), "italic");
     assert.equal(decorationOf({ fontStyle: "normal", textDecorationLine: "none" }), "");
+});
+
+test("borders are told apart only when the sides are not the same", () => {
+    const sides = (widths) => Object.fromEntries(["Top", "Right", "Bottom", "Left"].flatMap((side, i) => [
+        [`border${side}Width`, widths[i]], [`border${side}Style`, "solid"], [`border${side}Color`, "rgb(1, 2, 3)"],
+    ]));
+    assert.equal(sidesOf(sides(["1px", "1px", "1px", "1px"])), "");
+    assert.equal(sidesOf(sides(["0px", "0px", "0px", "0px"])), "");
+    assert.equal(sidesOf(sides(["0px", "0px", "2px", "0px"])), ";;2px solid rgb(1, 2, 3);");
+});
+
+test("a text the stylesheet adds is read without its spoken alternative, and an icon font's glyph is not a text", () => {
+    assert.equal(generatedText('"[" / ""'), "[");
+    assert.equal(generatedText('" | "'), " | ");
+    assert.equal(generatedText('"a" "\\"b"'), 'a"b');
+    for (const none of ["none", "normal", '""', "counter(item)", 'url("x.png")', '"\uF101"']) {
+        assert.equal(generatedText(none), "");
+    }
+});
+
+test("a text is cut when it runs past the end of its box, which is on the left where it runs right to left", () => {
+    assert.equal(isCut(0, 300, 0, 100, "ltr"), true);
+    assert.equal(isCut(-200, 100, 0, 100, "rtl"), true);
+    assert.equal(isCut(0, 100, 0, 100, "ltr"), false);
+    // scrolled past its start: not a text cut at its end
+    assert.equal(isCut(-50, 300, 0, 100, "ltr"), false);
+    assert.equal(isCut(0, 300, -Infinity, Infinity, "ltr"), false);
 });
