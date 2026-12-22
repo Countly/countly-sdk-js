@@ -64,10 +64,11 @@ const switchOn = { c: { eg: true } };
 
 // opens the page on a first visit with real requests, as the page's own request handler answers at once: the behavior
 // settings answer comes half a second after init
-function openWithLateSettings(settings) {
+function openWithLateSettings(settings, config) {
     cy.intercept("POST", "https://your.domain.count.ly/**", { body: { result: "Success" } });
+    cy.intercept("POST", "https://your.domain.count.ly/o/sdk/guides", { body: { guides: settings.guides || [] } });
     cy.intercept("POST", "https://your.domain.count.ly/o/sdk", { delay: 500, body: settings });
-    return open({ config: { fake_request_handler: undefined } });
+    return open({ config: Object.assign({ fake_request_handler: undefined }, config || {}) });
 }
 
 describe("In-App Guides: the page rule", () => {
@@ -185,6 +186,37 @@ describe("In-App Guides: the Guides switch", () => {
             expect(win.guidesRun.logs.some((m) => m.indexOf("guides, Guides are off: the content consent is not given") !== -1)).to.equal(true);
         });
     });
+    it("starts no guide on a first visit whose behavior settings require consent, until the content consent is given", () => {
+        openWithLateSettings({ v: 2, t: 1, c: { eg: true, cr: true }, guides: [guide("g-start", { type: "app-start" })] });
+        cy.wait(1000);
+        cy.window().then((win) => {
+            expect(win.Countly.check_consent("content")).to.equal(false);
+            expect(dueLogs(win)).to.have.length(0);
+            win.Countly.add_consent("content");
+        });
+        cy.window().should((win) => {
+            expect(dueLogs(win)).to.deep.equal(["guides, The guide [g-start] is due, trigger [app-start]"]);
+        });
+    });
+    it("starts the guides on a first visit whose behavior settings lift the consent requirement", () => {
+        openWithLateSettings({ v: 2, t: 1, c: { eg: true, cr: false }, guides: [guide("g-start", { type: "app-start" })] }, { require_consent: true });
+        cy.window().should((win) => {
+            expect(dueLogs(win)).to.deep.equal(["guides, The guide [g-start] is due, trigger [app-start]"]);
+        });
+    });
+    it("starts the guides asked for in the same moment as the content consent is given", () => {
+        open({ settings: switchOn, guides: { guides: [guide("g-event", { type: "event", eventKey: "signup" }), guide("g-manual", { type: "manual" })] }, config: { require_consent: true } });
+        cy.wait(300);
+        cy.window().then((win) => {
+            expect(guideRequests(win)).to.have.length(0);
+            win.Countly.add_consent(["events", "content"]);
+            win.Countly.content.startGuide("g-manual");
+            win.Countly.add_event({ key: "signup" });
+        });
+        cy.window().should((win) => {
+            expect(dueLogs(win)).to.deep.equal(["guides, The guide [g-manual] is due, trigger [manual]", "guides, The guide [g-event] is due, trigger [event]"]);
+        });
+    });
     it("stops when the visitor opts out, and starts again when they opt in", () => {
         open({ settings: switchOn, guides: { guides: [] } });
         waitForList();
@@ -286,14 +318,65 @@ describe("In-App Guides: triggers", () => {
             expect(dueLogs(win)).to.have.length(0);
         });
     });
-    it("starts no guide for an event the behavior settings keep from being recorded", () => {
-        open({ settings: { c: { eg: true, eb: ["blocked"] } }, guides: { guides: [guide("g-blocked", { type: "event", eventKey: "blocked" }), guide("g-event", { type: "event", eventKey: "signup" })] } });
+    [
+        ["the event blacklist", { eb: ["blocked"] }, 1],
+        ["the event whitelist", { ew: ["signup"] }, 1],
+        ["tracking off", { tracking: false }, 0],
+    ].forEach(([name, settings, started]) => {
+        it("starts no guide for an event that is not recorded because of " + name, () => {
+            open({ settings: { c: Object.assign({ eg: true }, settings) }, guides: { guides: [guide("g-blocked", { type: "event", eventKey: "blocked" }), guide("g-event", { type: "event", eventKey: "signup" })] } });
+            waitForList();
+            cy.window().then((win) => {
+                win.Countly.add_event({ key: "blocked" });
+                expect(dueLogs(win)).to.have.length(0);
+                win.Countly.add_event({ key: "signup" });
+                expect(dueLogs(win)).to.deep.equal(["guides, The guide [g-event] is due, trigger [event]"].slice(0, started));
+            });
+        });
+    });
+    it("forgets what the previous user asked for before the guide list when the user changes", () => {
+        openWithLateSettings({ v: 2, t: 1, c: { eg: true }, guides: [guide("g-event", { type: "event", eventKey: "signup" }), guide("g-manual", { type: "manual" }), guide("g-login", { type: "event", eventKey: "login" })] });
+        cy.window().then((win) => {
+            win.Countly.add_event({ key: "signup" });
+            win.Countly.content.startGuide("g-manual");
+            win.Countly.change_id("guides-device-2", false);
+            win.Countly.add_event({ key: "login" });
+        });
+        cy.window().should((win) => expect(dueLogs(win)).to.have.length.at.least(1));
+        cy.wait(300);
+        cy.window().then((win) => {
+            expect(dueLogs(win)).to.deep.equal(["guides, The guide [g-login] is due, trigger [event]"]);
+        });
+    });
+    [false, true].forEach((required) => {
+        it("starts a guide for the next user that the previous one saw in this page load, with require_consent " + required, () => {
+            open({ settings: switchOn, guides: { guides: [guide("g-event", { type: "event", eventKey: "signup" })] }, config: { require_consent: required, consents: ["events", "content"] } });
+            waitForList();
+            cy.window().then((win) => {
+                win.Countly.add_event({ key: "signup" });
+                expect(dueLogs(win)).to.have.length(1);
+                win.Countly.change_id("guides-device-2", false);
+                win.Countly.add_consent(["events", "content"]);
+            });
+            waitForList(2);
+            cy.window().then((win) => {
+                win.Countly.add_event({ key: "signup" });
+                expect(dueLogs(win)).to.have.length(2);
+            });
+        });
+    });
+    it("starts nothing in offline mode, and what was asked for there once it ends", () => {
+        open({ settings: switchOn, guides: { guides: [guide("g-event", { type: "event", eventKey: "signup" }), guide("g-manual", { type: "manual" })] } });
         waitForList();
         cy.window().then((win) => {
-            win.Countly.add_event({ key: "blocked" });
-            expect(dueLogs(win)).to.have.length(0);
+            win.Countly.enable_offline_mode();
             win.Countly.add_event({ key: "signup" });
-            expect(dueLogs(win)).to.deep.equal(["guides, The guide [g-event] is due, trigger [event]"]);
+            win.Countly.content.startGuide("g-manual");
+            expect(dueLogs(win)).to.have.length(0);
+            win.Countly.disable_offline_mode("guides-device-2");
+        });
+        cy.window().should((win) => {
+            expect(dueLogs(win)).to.deep.equal(["guides, The guide [g-manual] is due, trigger [manual]", "guides, The guide [g-event] is due, trigger [event]"]);
         });
     });
     [
@@ -578,6 +661,20 @@ describe("In-App Guides: the guide list and the guide on the screen", () => {
         expect(host.shown).to.have.length(0);
         host.fetches[0](false, [guide("g-event", { type: "event", eventKey: "signup" }), guide("g-never", { type: "event", eventKey: "never" })]);
         expect(host.shown).to.deep.equal(["g-event:event"]);
+        guides.stop("test");
+    });
+    it("keeps the first 50 different events recorded before the list", () => {
+        var host = fakeHost(false);
+        var guides = new Guides(host);
+        guides.start();
+        for (var i = 0; i < 60; i++) {
+            guides.eventRecorded("repeated");
+        }
+        for (var j = 1; j < 60; j++) {
+            guides.eventRecorded("event-" + j);
+        }
+        host.fetches[0](false, [guide("g-kept", { type: "event", eventKey: "event-49" }), guide("g-dropped", { type: "event", eventKey: "event-50" })]);
+        expect(host.shown).to.deep.equal(["g-kept:event"]);
         guides.stop("test");
     });
     it("keeps what is asked for while the guides may still start, and forgets it when they stay off", () => {

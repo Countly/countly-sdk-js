@@ -1324,13 +1324,14 @@ class CountlyClass {
         // the Guides switch of SDK Manager: off by default, and while it is off the SDK asks for no guides
         if (this.#hasBooleanSetting(cache, "eg")) {
             this.#SCEnableGuides = cache.eg;
-            this.#syncGuides();
         }
         if (this.#hasBooleanSetting(cache, "cr")) {
             this.#SCEnableConsentRequired = cache.cr;
             this.#releaseHeldLogLines();
             this.#giveInitialConsents();
         }
+        // the guides need the content consent, so they start or stop once both settings are known
+        this.#syncGuides();
         if (this.#hasBooleanSetting(cache, "st")) {
             this.#SCTrackingSession = cache.st;
         }
@@ -3440,7 +3441,6 @@ class CountlyClass {
             this.#shouldSendHC = false;
         }
         // the guides could not be asked for while the device ID was temporary: the settings answer brings them
-        this.#guides.userChanged();
         if (!this.#getAndSetServerConfig()) {
             this.#guides.refresh();
         }
@@ -3718,10 +3718,6 @@ class CountlyClass {
             this.#trackAutomaticView();
         }
         this.#handlePushOnDeviceIdChange(merge, oldId);
-        if (!merge) {
-            // the guide list belongs to the previous user; the settings answer brings the new user's
-            this.#guides.userChanged();
-        }
         // the behavior settings and remote config can differ for the new ID. A fetch creates the user of an ID the server has not seen,
         // so after a merge they wait for the merge request to be sent, or the server would merge two users instead of renaming one
         if (mergeQueued) {
@@ -3747,12 +3743,13 @@ class CountlyClass {
     /**
      *  Close what belongs to the user who leaves with a device ID change without merge, or with offline mode that starts
      *  after init: their view, events and pending profile changes go out under their device ID, their session ends,
-     *  their timed events, consents and content zone state are cleared, a guide being claimed for them does not show, and
-     *  their push token is taken back
+     *  their timed events, consents, guides and content zone state are cleared, a guide being claimed for them does not
+     *  show, and their push token is taken back
      */
     #leaveCurrentUser = () => {
         // process async queue before sending events
         this.#processAsyncQueue();
+        this.#guides.userChanged();
         // the last view's duration belongs to the previous user, so it goes out with their events, session or not
         this.#reportViewDuration();
         // empty event queue
@@ -8377,7 +8374,7 @@ class CountlyClass {
         /**
          * Starts an In-App Guide whose trigger is "manual", by its ID, when the user may see it. Needs the Guides switch
          * of the server's SDK behavior settings and the content consent. Called before the guide list arrives, it waits
-         * for the list
+         * for the list. A guide starts at most once per page load, on the page of its first Step when that Step names one
          * @param {String} guideId - the guide's ID
          */
         startGuide: (guideId) => {
@@ -8399,7 +8396,7 @@ class CountlyClass {
         log: (level, message) => this.#log(level, message),
         fetchList: (callback) => this.#fetchGuideList(callback),
         currentUrl: () => window.location.href,
-        mayStartLater: () => isBrowser && !this.#liveSettingsSettled && !this.ignore_visitor && this.#contentConsentGiven(),
+        mayStartLater: () => isBrowser && (!this.#liveSettingsSettled || this.#SCEnableGuides === true) && !this.ignore_visitor && this.#contentConsentGiven(),
         showGuide: (guide, how) => this.#showGuide(guide, how),
         pageChanged: (fromPage, toPage, activeGuideId) => this.#guidePageChanged(fromPage, toPage, activeGuideId),
     });

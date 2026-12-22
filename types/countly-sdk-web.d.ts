@@ -1087,7 +1087,7 @@ declare module "countly-sdk-web" {
       /**
        * Starts an In-App Guide whose trigger is "manual", by its ID, when the user may see it. Needs the Guides switch
        * of the server's SDK behavior settings and the content consent. Called before the guide list arrives, it waits
-       * for the list.
+       * for the list. A guide starts at most once per page load, on the page of its first Step when that Step names one.
        * @param {string} guideId - the guide's ID
        */
       startGuide(guideId: string): void;
