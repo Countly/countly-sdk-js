@@ -225,8 +225,10 @@ Visible on the wire:
   first; after a device ID change they wait 2 s before they send again.
   `countly-sdk-web` before 26.8 shared one stored queue between tabs, so open
   tabs could overwrite each other's requests.
-- **`begin_session` carries device metrics only with the `metrics` consent**
-  while `require_consent` is on.
+- **The `sessions` consent covers the device metrics**, as before, until the
+  site gives or removes the `metrics` consent itself; from then on
+  `begin_session` carries them only with that consent. (In the modern API they
+  always need the `metrics` consent.)
 - **The health check also reports how the SDK is used**: how often the session,
   event, view and crash methods were called (`fu`, with `:a` for calls the SDK
   made itself) and how often known problems occurred (`lc`, codes such as
@@ -342,7 +344,9 @@ Init options:
 
 Consent:
 
-- Giving or removing consent while `require_consent` is off is ignored.
+- Consent given or removed while `require_consent` is off changes nothing at
+  that time. It is remembered and applies once consent is required, for example
+  by the server's behavior settings.
 - Removing a consent also stops what that feature has running: timed events
   are cleared (`events`), open views get their end events and are closed
   (`views`), unsaved user properties are dropped (`users`), a feedback widget
