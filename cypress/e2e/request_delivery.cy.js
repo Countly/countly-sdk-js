@@ -67,7 +67,10 @@ describe("A request that is on its way when the page is left", () => {
         });
         originalOpen = XMLHttpRequest.prototype.open;
         XMLHttpRequest.prototype.open = function(method, url) {
-            xhrCalls.push(method + " " + url);
+            // Cypress uses XMLHttpRequest for its own requests too
+            if (new URL(url, window.location.href).origin === SERVER) {
+                xhrCalls.push(method + " " + url);
+            }
             return originalOpen.apply(this, arguments);
         };
     }
@@ -89,7 +92,7 @@ describe("A request that is on its way when the page is left", () => {
                 expect(eventCalls().length).to.equal(1);
                 expect(eventCalls()[0].url).to.equal(SERVER + "/i");
                 expect(eventCalls()[0].options).to.include({ method: "POST", keepalive: true });
-                expect(xhrCalls.filter((call) => call.indexOf(SERVER) !== -1)).to.deep.equal([]);
+                expect(xhrCalls).to.deep.equal([]);
                 expect(Countly._internals.getLocalQueues().requestQ).to.deep.equal([]);
             });
         });
