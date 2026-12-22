@@ -751,6 +751,30 @@ describe("Session Replay recording", () => {
             });
         });
 
+        it("cuts what a list cuts, placed elements in it too, and not a menu that drops out of a bar", () => {
+            var uploads = acceptUploads();
+            openPage(uploads, { recording: { keyframeInterval: 2 } }, true);
+            cy.window().its("Countly.recording").invoke("status").its("buffering").should("equal", true);
+            var listBottom;
+            cy.window().then((win) => {
+                var box = win.document.createElement("div");
+                var row = (name) => "<div style='position:relative;height:40px;background:rgb(7,7,7)'><b style='position:absolute;left:0;top:10px'>" + name + "</b></div>";
+                box.innerHTML = "<div id='list' style='position:relative;height:60px;overflow:hidden'>" + row("Row one") + row("Row two") + row("Row three") + "</div>"
+                    + "<div style='position:relative'><div style='height:20px;overflow:hidden'>Bar<div style='position:absolute;top:30px'>Dropped menu</div></div></div><div style='height:60px'></div>";
+                win.document.body.appendChild(box);
+                listBottom = Math.round(win.document.getElementById("list").getBoundingClientRect().bottom + win.scrollY);
+            });
+            cy.wait(2500);
+            sealedNodes().then((nodes) => {
+                var shown = texts(nodes);
+                expect(shown).to.include.members(["Row one", "Row two", "Dropped menu"]);
+                expect(shown, "under the list's edge").to.not.include("Row three");
+                var rows = [...nodes.values()].filter((n) => n.style[0] === "rgb(7, 7, 7)");
+                expect(rows.map((n) => n.h), "the second row's visible part").to.deep.equal([40, 20]);
+                expect(rows[1].y + rows[1].h).to.equal(listBottom);
+            });
+        });
+
         it("keeps a text's font stack, so a site's own webfont still replays in its kind of face", () => {
             var uploads = acceptUploads();
             openPage(uploads, { recording: { keyframeInterval: 2 } }, true);

@@ -1,7 +1,7 @@
 // How the wire recorder finds the lines of a text, and what it says of how a text is drawn.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { linesOf, splitLines, decorationOf, sidesOf, generatedText, isCut, markerOf, isMirrored, isCopyOf, backgroundOf, inkOf, transformText, turnOf, movedOf } from "../../modules/recording/wire.js";
+import { linesOf, splitLines, decorationOf, sidesOf, generatedText, isCut, markerOf, isMirrored, isCopyOf, backgroundOf, inkOf, transformText, turnOf, movedOf, cutOf, radiusOf, backdropOf } from "../../modules/recording/wire.js";
 
 const rect = (left, top, width, height = 18) => ({ left, top, right: left + width, bottom: top + height, width, height });
 
@@ -122,4 +122,27 @@ test("a text on its side says which way it runs", () => {
     assert.equal(turnOf({ writingMode: "horizontal-tb", transform: "matrix(0, -1, 1, 0, 0, 0)" }), "-90");
     assert.equal(turnOf({ writingMode: "horizontal-tb", transform: "matrix(0.99, 0.05, -0.05, 0.99, 0, 0)" }), "");
     assert.equal(turnOf({ writingMode: "horizontal-tb", transform: "none" }), "");
+});
+
+test("a box an ancestor cuts has no border and no round corner where it is cut", () => {
+    const style = { borderTopLeftRadius: "8px", borderTopRightRadius: "8px", borderBottomRightRadius: "8px", borderBottomLeftRadius: "8px 4px" };
+    for (const side of ["Top", "Right", "Bottom", "Left"]) {
+        Object.assign(style, { [`border${side}Width`]: "1px", [`border${side}Style`]: "solid", [`border${side}Color`]: "red" });
+    }
+    const clip = { left: 0, top: 0, right: 100, bottom: 100 };
+    assert.equal(cutOf({ left: 10, top: 10, right: 90, bottom: 100.3 }, clip), null);
+    assert.equal(cutOf({ left: 10, top: 10, right: 90, bottom: 190 }, null), null);
+    const cut = cutOf({ left: 10, top: 10, right: 90, bottom: 190 }, clip);
+    assert.deepEqual(cut, { Top: false, Right: false, Bottom: true, Left: false });
+    assert.equal(sidesOf(style, cut), "1px solid red;1px solid red;;1px solid red");
+    assert.equal(radiusOf(style), "8px");
+    assert.equal(radiusOf(style, cut), "8px 8px 0px 0px");
+    assert.equal(radiusOf({ ...style, borderTopRightRadius: "0px" }), "8px 0px 8px 8px");
+});
+
+test("a see-through box says how it blurs what is behind it", () => {
+    assert.equal(backdropOf({ backdropFilter: "blur(16px) saturate(2)" }), "blur(16px) saturate(2)");
+    assert.equal(backdropOf({ webkitBackdropFilter: "blur(4px)" }), "blur(4px)");
+    assert.equal(backdropOf({ backdropFilter: "none" }), "");
+    assert.equal(backdropOf({ backdropFilter: 'url("x.svg#f")' }), "");
 });

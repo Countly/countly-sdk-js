@@ -9,14 +9,16 @@
 //            id of the node it is painted right after (0: it is painted first)
 //     kind:  0 surface, 1 text, 2 button, 3 field, 4 image, 5 media, 6 blocked, 7 frame
 //     x, y:  page coordinates (fixed elements: viewport coordinates, flag 1)
-//     style: index into styles: [background, color, border, radius, fontSize, fontWeight, fontFamily, textAlign, opacity, shadow, lineHeight, decoration, direction, sides, padding, turn]
-//            (the fields from lineHeight on were added later, and the last four are left out when
-//            they say nothing: a player reads ten to sixteen fields)
+//     style: index into styles: [background, color, border, radius, fontSize, fontWeight, fontFamily, textAlign, opacity, shadow, lineHeight, decoration, direction, sides, padding, turn, backdrop]
+//            (the fields from lineHeight on were added later, and the last five are left out when
+//            they say nothing: a player reads ten to seventeen fields)
 //            background: a CSS background, a colour or gradients over one; never an address
 //            border: the top one; sides: all four, "top;right;bottom;left", when they are not the same
 //            decoration: "italic", "underline", "line-through", space separated, or ""
 //            direction: "rtl", or "" for left to right; padding: a field's, "left right" in pixels
 //            turn: "90" for a text that runs downwards, "-90" for one that runs upwards
+//            radius: one for all corners, or "top-left top-right bottom-right bottom-left"
+//            backdrop: what a see-through box does to what is behind it, e.g. "blur(16px)"
 //     text:  visible text, masked on the device when the privacy rules say so (null when none)
 //     An element whose own text does not start at its box's corner (padding, a child block on the
 //     first line, centred text) gets that text as a text node (kind 1) of its own, child of the
@@ -27,6 +29,7 @@
 //     nor what the text flowed around.
 //     Text and boxes a stylesheet adds to an element (::before, ::after), and a list item's marker,
 //     are nodes of their own. A web component is drawn from its own markup (an open shadow root).
+//     A box an ancestor cuts is recorded as the part that shows, without a border where it is cut.
 //     flags: 1 fixed, 2 text masked, 4 field (value never recorded), 8 checked,
 //            16 text cut at the end of its box, 64 cut with an ellipsis
 //     A frame's nodes are in paint order: the page's flow in the order of its markup, then what it
@@ -208,18 +211,55 @@ function hasBorder(style) {
 /**
  * The four borders, when they are not the same: the style's border says the top one only.
  * @param {Object} style - computed style
+ * @param {Object} [cut] - the sides an ancestor cuts away (cutOf)
  * @returns {string} "top;right;bottom;left", a side without a border empty, or "" when all are the same
  */
-function sidesOf(style) {
+function sidesOf(style, cut) {
     if (!hasBorder(style)) {
         return "";
     }
     var sides = ["Top", "Right", "Bottom", "Left"].map(function(side) {
         var width = style["border" + side + "Width"];
         var line = style["border" + side + "Style"];
-        return !width || width === "0px" || line === "none" || line === "hidden" ? "" : width + " " + line + " " + style["border" + side + "Color"];
+        return cut && cut[side] || !width || width === "0px" || line === "none" || line === "hidden" ? "" : width + " " + line + " " + style["border" + side + "Color"];
     });
     return sides[1] === sides[0] && sides[2] === sides[0] && sides[3] === sides[0] ? "" : sides.join(";");
+}
+
+/**
+ * The sides of a box that lie outside the box an ancestor cuts its contents to.
+ * @param {Object} rect - the box
+ * @param {Object|null} clip - the ancestor's box, if any cuts
+ * @returns {Object|null} {Top, Right, Bottom, Left} as booleans, or null when the whole box shows
+ */
+function cutOf(rect, clip) {
+    if (!clip) {
+        return null;
+    }
+    var cut = { Top: rect.top < clip.top - 0.5, Right: rect.right > clip.right + 0.5, Bottom: rect.bottom > clip.bottom + 0.5, Left: rect.left < clip.left - 0.5 };
+    return cut.Top || cut.Right || cut.Bottom || cut.Left ? cut : null;
+}
+
+/**
+ * @param {Object} style - computed style
+ * @param {Object} [cut] - the sides an ancestor cuts away (cutOf)
+ * @returns {string} the radius of all corners, or of each when they are not the same
+ */
+function radiusOf(style, cut) {
+    var corners = [["Top", "Left"], ["Top", "Right"], ["Bottom", "Right"], ["Bottom", "Left"]].map(function(at) {
+        // a corner can have two radii: across and down
+        return cut && (cut[at[0]] || cut[at[1]]) ? "0px" : String(style["border" + at[0] + at[1] + "Radius"] || "0px").split(" ")[0];
+    });
+    return corners[1] === corners[0] && corners[2] === corners[0] && corners[3] === corners[0] ? corners[0] : corners.join(" ");
+}
+
+/**
+ * @param {Object} style - computed style
+ * @returns {string} what a see-through box does to what is behind it, or ""
+ */
+function backdropOf(style) {
+    var filter = String(style.backdropFilter || style.webkitBackdropFilter || "none");
+    return filter === "none" || filter.length > 120 || /url\(/.test(filter) ? "" : filter;
 }
 
 /**
@@ -313,7 +353,7 @@ function isMirrored(el, style) {
 /**
  * A style as its fields, without the last ones that say nothing.
  * @param {Array} fields - the fields every style has
- * @param {Array} more - direction, sides, padding, turn
+ * @param {Array} more - direction, sides, padding, turn, backdrop
  * @returns {Array} the style
  */
 function styleOf(fields, more) {
@@ -857,9 +897,11 @@ function createWireRecorder(options) {
          * @param {boolean} masked - inside cly-mask (or all text masked)
          * @param {boolean} fixedAncestor - inside a fixed element
          * @param {Object|null} clip - the box an ancestor cuts its contents to ({left, top, right, bottom}), if any
+         * @param {Object|null} outer - the same for an absolutely placed element in it, which only the
+         *   ancestors it is placed in can cut (a menu that drops out of a bar is not cut by the bar)
          * @param {boolean} lifted - the element is one read after the page, as it is drawn over it
          */
-        function visit(el, parentId, masked, fixedAncestor, clip, lifted) {
+        function visit(el, parentId, masked, fixedAncestor, clip, outer, lifted) {
             if (count >= MAX_NODES || el.nodeType !== 1) {
                 return;
             }
@@ -878,7 +920,7 @@ function createWireRecorder(options) {
             // and as a root: the scene's order is its paint order, whatever the order of the markup
             var layer = parseInt(style.zIndex, 10) || 0;
             if (!lifted && (style.position === "absolute" || style.position === "fixed" || style.position === "sticky" || (style.position === "relative" && layer > 0))) {
-                later.push({ el: el, masked: masked, fixed: fixedAncestor, clip: clip, layer: layer, at: later.length });
+                later.push({ el: el, masked: masked, fixed: fixedAncestor, clip: clip, outer: outer, layer: layer, at: later.length });
                 return;
             }
             var rect = el.getBoundingClientRect();
@@ -898,9 +940,11 @@ function createWireRecorder(options) {
             var blocked = classList && classList.contains("cly-block");
             // an editor's text is typed, as a field's is: drawn masked, where it is
             var nowMasked = masked || (classList && classList.contains("cly-mask")) || el.isContentEditable === true;
-            // an element placed out of the flow is not cut by the boxes around it (a menu that drops out of a bar)
-            if (clip && (style.position === "absolute" || style.position === "fixed")) {
-                clip = null;
+            if (style.position === "fixed") {
+                clip = outer = null;
+            }
+            else if (style.position === "absolute") {
+                clip = outer;
             }
             var inBand = rect.bottom >= top && rect.top <= bottom && rect.width > 0 && rect.height > 0;
             if (clip && (rect.bottom <= clip.top || rect.top >= clip.bottom || rect.right <= clip.left || rect.left >= clip.right)) {
@@ -968,12 +1012,6 @@ function createWireRecorder(options) {
                 // a field without a border says so: a player gives one that says nothing a border of its own
                 var sides = kind === KIND.FIELD && !isTick && !hasBorder(style) ? ";;;" : sidesOf(style);
                 var padding = kind === KIND.FIELD && !isTick ? Math.round(parseFloat(style.paddingLeft) || 0) + " " + Math.round(parseFloat(style.paddingRight) || 0) : "";
-                var styleKey = styleOf([
-                    icon && isMasked(style) ? "rgba(0, 0, 0, 0)" : backgroundOf(style), ink,
-                    style.borderTopWidth !== "0px" ? style.borderTopWidth + " " + style.borderTopStyle + " " + style.borderTopColor : "",
-                    style.borderTopLeftRadius, style.fontSize, style.fontWeight, font, style.textAlign,
-                    style.opacity, style.boxShadow === "none" ? "" : style.boxShadow, style.lineHeight, decoration
-                ], [direction, sides, padding, turn]);
                 var offsetX = isFixed ? 0 : scrollX;
                 var offsetY = isFixed ? 0 : scrollY;
                 // a text that does not start at the box's corner is drawn where it is, as a node of its own
@@ -1012,11 +1050,25 @@ function createWireRecorder(options) {
                         textAt = box;
                     }
                 }
+                // a box an ancestor cuts: the part of it that shows, unless its text is laid out in it
+                var cutAt = (kind === KIND.SURFACE || kind === KIND.IMAGE || kind === KIND.MEDIA) && (!shown || textAt || pieces) ? cutOf(rect, clip) : null;
+                var seen = cutAt ? { left: Math.max(rect.left, clip.left), top: Math.max(rect.top, clip.top), right: Math.min(rect.right, clip.right), bottom: Math.min(rect.bottom, clip.bottom) } : rect;
+                var fill = icon && isMasked(style) ? "rgba(0, 0, 0, 0)" : backgroundOf(style);
+                var bordered = hasBorder(style);
+                // corners show on a box that draws something, and a blur behind one that is see-through
+                var boxed = bordered || style.boxShadow !== "none" || !TRANSPARENT.test(fill);
+                var backdrop = boxed && /rgba|\/|gradient/.test(fill) ? backdropOf(style) : "";
+                var styleKey = styleOf([
+                    fill, ink,
+                    style.borderTopWidth !== "0px" && !(cutAt && cutAt.Top) ? style.borderTopWidth + " " + style.borderTopStyle + " " + style.borderTopColor : "",
+                    boxed || kind !== KIND.SURFACE ? radiusOf(style, cutAt) : "0px", style.fontSize, style.fontWeight, font, style.textAlign,
+                    style.opacity, style.boxShadow === "none" ? "" : style.boxShadow, style.lineHeight, decoration
+                ], [direction, cutAt && bordered ? sidesOf(style, cutAt) || ";;;" : sides, padding, turn, backdrop]);
                 scene.set(id, [
                     id, parentId, kind,
-                    Math.round(rect.left + offsetX),
-                    Math.round(rect.top + offsetY),
-                    Math.round(rect.width), Math.round(rect.height),
+                    Math.round(seen.left + offsetX),
+                    Math.round(seen.top + offsetY),
+                    Math.round(seen.right - seen.left), Math.round(seen.bottom - seen.top),
                     styleKey, textAt || pieces ? null : shown, textAt || pieces ? flags & ~FLAG.MASKED : flags | cutFlags
                 ]);
                 if (pieces) {
@@ -1122,7 +1174,7 @@ function createWireRecorder(options) {
                         styleOf([
                             m === 2 || (made.kind === KIND.IMAGE && isMasked(madeStyle)) ? "rgba(0, 0, 0, 0)" : backgroundOf(madeStyle), inkOf(madeStyle),
                             m !== 2 && madeStyle.borderTopWidth !== "0px" ? madeStyle.borderTopWidth + " " + madeStyle.borderTopStyle + " " + madeStyle.borderTopColor : "",
-                            madeStyle.borderTopLeftRadius, madeStyle.fontSize, madeStyle.fontWeight, fontStack(madeStyle.fontFamily), madeRtl ? "right" : "left",
+                            radiusOf(madeStyle), madeStyle.fontSize, madeStyle.fontWeight, fontStack(madeStyle.fontFamily), madeRtl ? "right" : "left",
                             madeStyle.opacity, "", madeStyle.lineHeight, decorationOf(madeStyle)
                         ], [madeRtl, m === 2 ? "" : sidesOf(madeStyle), ""]),
                         made.text && nowMasked ? maskText(made.text) : made.text,
@@ -1143,13 +1195,16 @@ function createWireRecorder(options) {
                 inner = clip ? { left: Math.max(clip.left, rect.left), top: Math.max(clip.top, rect.top), right: Math.min(clip.right, rect.right), bottom: Math.min(clip.bottom, rect.bottom) } : { left: rect.left, top: rect.top, right: rect.right, bottom: rect.bottom };
                 inner.ellipsis = style.textOverflow === "ellipsis";
             }
+            // what cuts an absolutely placed element: what cuts the element it is placed in
+            var holds = inner === outer || style.position !== "static" || (style.transform && style.transform !== "none") || (style.filter && style.filter !== "none");
+            var innerOuter = holds ? inner : outer;
             // elements far outside the band can still have visible (e.g. fixed) children
             for (var k = 0; k < content.length; k++) {
                 var child = content[k];
                 if (child.nodeType !== 1 || (closedDetails && child.tagName !== "SUMMARY")) {
                     continue;
                 }
-                visit(child, id, nowMasked || maskAll, isFixed, inner, false);
+                visit(child, id, nowMasked || maskAll, isFixed, inner, innerOuter, false);
             }
         }
 
@@ -1168,11 +1223,11 @@ function createWireRecorder(options) {
                     [canvas, root.color, "", "0px", root.fontSize, root.fontWeight, "", "left", "1", "", root.lineHeight, ""], null, 0
                 ]);
             }
-            visit(document.body, 0, maskAll, false, null, true);
+            visit(document.body, 0, maskAll, false, null, null, true);
             while (later.length) {
                 later.sort(byLayer);
                 var next = later.shift();
-                visit(next.el, 0, next.masked, next.fixed, next.clip, true);
+                visit(next.el, 0, next.masked, next.fixed, next.clip, next.outer, true);
             }
         }
         mirrored.forEach(function(copied) {
@@ -1380,4 +1435,4 @@ function createWireRecorder(options) {
     };
 }
 
-export { createWireRecorder, maskedValue, linesOf, splitLines, decorationOf, sidesOf, generatedText, isCut, markerOf, isMirrored, isCopyOf, backgroundOf, inkOf, transformText, turnOf, movedOf, KIND, FLAG };
+export { createWireRecorder, maskedValue, linesOf, splitLines, decorationOf, sidesOf, generatedText, isCut, markerOf, isMirrored, isCopyOf, backgroundOf, inkOf, transformText, turnOf, movedOf, cutOf, radiusOf, backdropOf, KIND, FLAG };
