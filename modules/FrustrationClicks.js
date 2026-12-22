@@ -38,7 +38,7 @@ function opensElsewhere(control) {
     var target = (control.getAttribute("target") || "").toLowerCase();
     return control.hasAttribute("download")
         || ["", "_self", "_parent", "_top"].indexOf(target) === -1
-        || ["http:", "https:", "javascript:", window.location.protocol].indexOf(control.protocol) === -1;
+        || ["http:", "https:", "javascript:", "data:", "vbscript:", window.location.protocol].indexOf(control.protocol) === -1;
 }
 
 /**

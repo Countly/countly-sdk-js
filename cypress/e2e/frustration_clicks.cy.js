@@ -180,12 +180,16 @@ describe("Frustration clicks", () => {
             expect(frustrationClicks()[0].timestamp).to.equal(START);
             expect(frustrationClicks()[0].segmentation.view).to.equal(VIEW);
         });
-        click("#placeholder");
-        pass(2000);
-        check(["dead_click button#pay", "dead_click a#placeholder"]);
+        var found = ["dead_click button#pay"];
+        ["a#placeholder", "a#script", "a#data"].forEach((link) => {
+            found = found.concat("dead_click " + link);
+            click(link);
+            pass(2000);
+            check(found);
+        });
         click("#plain");
         pass(2000);
-        check(["dead_click button#pay", "dead_click a#placeholder"]);
+        check(found);
     });
 
     it("records no dead click when the page responds: a DOM change, another address, a scroll, a focus move, a popover or the browser's own message about a missing field", () => {
