@@ -190,6 +190,20 @@ export function wireLegacyShim({ buildClient, userAgent, keepsCalls }) {
     }
   };
 
+  /**
+   * Run callbacks that wait for the SDK.
+   * @param {any[]} callbacks
+   * @param {any} instance
+   */
+  const runOnload = (callbacks, instance) => {
+    for (const callback of callbacks) {
+      if (typeof callback !== 'function') continue;
+      try { callback(instance); } catch (error) {
+        instance._internals?.logger?.error?.(`init, a Countly.onload callback threw an error:[${error}]`);
+      }
+    }
+  };
+
   const translateConfig = (legacyCfg) => {
     const out = {};
     for (const [k, v] of Object.entries(legacyCfg)) {
@@ -255,6 +269,8 @@ export function wireLegacyShim({ buildClient, userAgent, keepsCalls }) {
   };
 
   const shimHeartbeatTick = () => {
+    // a page or a plugin can add a callback also after init
+    if (defaultInstance && Array.isArray(Countly.onload)) runOnload(Countly.onload.splice(0), defaultInstance);
     try {
       Countly._internals.processAsyncQueue();
     } catch { /* a periodic tick must never throw */ }
@@ -447,16 +463,8 @@ export function wireLegacyShim({ buildClient, userAgent, keepsCalls }) {
         }
         client.on?.(BusEvent.DESTROY, stopShimHeartbeat);
       }
-      const onloadCbs = Array.isArray(source.onload)
-        ? source.onload.slice()
-        : (Array.isArray(Countly.onload) ? Countly.onload.slice() : []);
-      Countly.onload = [];
-      for (const callback of onloadCbs) {
-        if (typeof callback !== 'function') continue;
-        try { callback(instance); } catch (error) {
-          instance._internals?.logger?.error?.(`init, a Countly.onload callback threw an error:[${error}]`);
-        }
-      }
+      if (Array.isArray(source.onload) && source.onload !== Countly.onload) runOnload(source.onload.slice(), instance);
+      if (Array.isArray(Countly.onload)) runOnload(Countly.onload.splice(0), instance);
       exposePluginCalls();
       // as on the web SDK, the automatic session begins before the calls made before init run
       if (source.manual_session_control === false) instance.track_sessions();

@@ -97,6 +97,26 @@ describe('page plugins on the classic API', () => {
     Countly.halt();
   });
 
+  it('runs the onload callbacks that come after init with the next heartbeat, each once and before the queued calls', () => {
+    const Countly = wireLegacyShim({ buildClient });
+    const list = Countly.onload;
+    const order = [];
+    const instance = Countly.init(config());
+    vi.advanceTimersByTime(600);
+    list.push((countly) => order.push(['first', countly === instance]), 'no function', () => { throw new Error('plugin bug'); });
+    Countly.onload.push(() => order.push(['second']));
+    Countly.q.push(() => order.push(['queued']));
+    vi.advanceTimersByTime(1100);
+    expect(order).toEqual([['first', true], ['second'], ['queued']]);
+    Countly.onload = [() => order.push(['new list'])];
+    vi.advanceTimersByTime(600);
+    expect(order).toHaveLength(4);
+    Countly.halt();
+    Countly.onload.push(() => order.push(['after halt']));
+    vi.advanceTimersByTime(600);
+    expect(order).toHaveLength(4);
+  });
+
   it('logs an onload callback that throws, and runs the others', () => {
     const Countly = shim();
     const lines = [];
