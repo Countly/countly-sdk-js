@@ -573,7 +573,7 @@ describe("Session Replay recording", () => {
                 expect(text.y, "on the second line, under the block").to.be.within(block.y + block.h - 1, block.y + block.h + 1);
                 // beside an element, a text has its line's own box, as a paragraph's lines have
                 expect(text.h, "its line box").to.be.within(40, 41);
-                // alone in its element, it has room for a wider fallback font: a fifth more width, and a line more height
+                // alone in its element, it is as wide as the page drew it, for a replay to narrow a wider font to, and a line higher
                 expect(all.find((n) => n.text === "Padded title").h, "one line box and a line of room").to.be.within(80, 82);
                 expect(text.style[10], "the line height").to.equal("40px");
                 expect(text.style[0], "no background of its own").to.equal("rgba(0, 0, 0, 0)");
@@ -585,14 +585,14 @@ describe("Session Replay recording", () => {
                 return range.getBoundingClientRect().width;
             }).then((width) => sealedNodes().then((nodes) => {
                 var text = [...nodes.values()].find((n) => n.text === "Padded title");
-                expect(text.w, "the text's width, a fifth more and 6 px").to.be.within(Math.ceil(width) + Math.ceil(width * 0.2) + 5, Math.ceil(width) + Math.ceil(width * 0.2) + 7);
+                expect(text.w, "the text's width").to.equal(Math.ceil(width) + 1);
             }));
             sealedNodes().then((nodes) => {
                 var all = [...nodes.values()];
                 // a text at its box's corner stays in its element
                 var plain = all.find((n) => n.text === "Plain paragraph");
                 expect(plain.kind).to.equal(0);
-                // centred text grows to both sides, so its middle stays the page's
+                // centred text keeps the page's middle
                 var centred = all.find((n) => n.text === "Centred title");
                 var title = nodes.get(centred.parent);
                 expect(centred.kind).to.equal(1);
@@ -1053,10 +1053,12 @@ describe("Session Replay recording", () => {
             cy.window().its("Countly.recording").invoke("status").its("buffering").should("equal", true);
             cy.window().then((win) => {
                 var css = win.document.createElement("style");
-                css.textContent = "#menu::after{content:'';position:fixed;inset:0;background:rgba(1,2,3,.5)}#chat{position:absolute;left:300px;top:300px;width:60px;height:60px;overflow:hidden}#chat::after{content:'Ask us anything';position:absolute;left:70px;top:10px}";
+                css.textContent = "#menu::after{content:'';position:fixed;inset:0;background:rgba(1,2,3,.5)}#chat{position:absolute;left:300px;top:300px;width:60px;height:60px;overflow:hidden}#chat::after{content:'Ask us anything';position:absolute;left:70px;top:10px}"
+                    + "#nav.menu-open::after{content:'';position:absolute;left:0;top:167px;width:700px;height:900px;background:rgba(3,2,1,.4)}";
+                
                 win.document.head.appendChild(css);
                 var box = win.document.createElement("div");
-                box.innerHTML = "<div id='menu'>Menu</div><div id='chat'>Chat</div>"
+                box.innerHTML = "<div id='nav' class='menu-open'></div><div id='menu'>Menu</div><div id='chat'>Chat</div>"
                     + "<div style='position:absolute;left:20px;top:100px;width:200px;height:120px;overflow:hidden'><iframe style='border:0;width:200px;height:260px'></iframe></div>"
                     + "<div id='card' style='position:absolute;left:400px;top:100px;width:250px;height:210px;background:url(data:image/gif;base64,R0lGODlhAQABAAAAACwAAAAAAQABAAA=) no-repeat'><b>On a card</b></div>";
                 win.document.body.appendChild(box);
@@ -1070,9 +1072,203 @@ describe("Session Replay recording", () => {
                     var veil = all.find((n) => n.style[0] === "rgba(1, 2, 3, 0.5)");
                     expect([veil.x, veil.y, veil.w, veil.h, veil.flags & 1], "the veil").to.deep.equal([0, 0, win.innerWidth, win.innerHeight, 1]);
                 });
+                var dim = all.find((n) => n.style[0] === "rgba(3, 2, 1, 0.4)");
+                expect([dim.x, dim.y, dim.w, dim.h], "a box placed in the page itself").to.deep.equal([0, 167, 700, 900]);
                 expect(texts(nodes)).to.include("Chat");
                 expect(texts(nodes)).to.not.include("Ask us anything");
                 expect(all.find((n) => n.w === 250 && n.h === 210).flags & 256, "the card's picture").to.equal(256);
+            });
+        });
+
+        it("places what a stylesheet writes: two on a line, a long one over lines, one over the contents, and one on its side", () => {
+            var uploads = acceptUploads();
+            openPage(uploads, { recording: { keyframeInterval: 2 } }, true);
+            cy.window().its("Countly.recording").invoke("status").its("buffering").should("equal", true);
+            cy.window().then((win) => {
+                var css = win.document.createElement("style");
+                css.textContent = ".gen{position:absolute;left:50px;font:16px/20px Arial}#two{top:300px;width:300px}#two::before{content:'Cheese';margin-right:8px}#two::after{content:'an hour ago'}"
+                    + "#long{top:340px;width:150px;height:60px}#long::after{content:'A long line of text that goes on over some lines'}"
+                    + "#over{top:420px;width:200px;height:60px;display:flex;flex-direction:column}#over::before{content:'Soup recipes';display:block}"
+                    + "#side{top:500px;left:200px;width:100px;height:90px;display:flex;align-items:center}#side::before{content:'Advert';display:block;transform:rotate(-90deg)}";
+                win.document.head.appendChild(css);
+                var box = win.document.createElement("div");
+                box.innerHTML = "<div class='gen' id='two'></div><div class='gen' id='long'></div><div class='gen' id='over'><b>Tomato soup</b></div><div class='gen' id='side'><i>Ad</i></div>";
+                win.document.body.appendChild(box);
+            });
+            cy.wait(2500);
+            sealedNodes().then((nodes) => {
+                var of = (text) => [...nodes.values()].find((n) => n.text && n.text.indexOf(text) === 0);
+                expect(of("an hour ago").x, "after the first one").to.be.at.least(of("Cheese").x + of("Cheese").w + 6);
+                expect([of("A long line").kind, of("A long line").w, of("A long line").h], "as wide as its element, to break its lines in").to.deep.equal([0, 150, 60]);
+                expect([of("Soup recipes").x, of("Soup recipes").y], "over the title").to.deep.equal([50, 420]);
+                expect(of("Tomato soup").y).to.be.at.least(438);
+                expect(of("Advert").style[15]).to.equal("-90");
+                expect(of("Advert").h, "higher than wide").to.be.above(of("Advert").w);
+            });
+        });
+
+        it("leaves out a label moved off its box and a fade, cuts a sliding text, and draws the ring of the field in focus over its label", () => {
+            var uploads = acceptUploads();
+            openPage(uploads, { recording: { keyframeInterval: 2 } }, true);
+            cy.window().its("Countly.recording").invoke("status").its("buffering").should("equal", true);
+            cy.window().then((win) => {
+                var box = win.document.createElement("div");
+                box.innerHTML = "<a style='position:absolute;left:20px;top:300px;width:200px;height:50px;overflow:hidden;text-indent:-9999px'>Read the story</a>"
+                    + "<div style='position:absolute;left:20px;top:360px;width:300px;height:90px;background:rgb(7,7,9);mask-image:linear-gradient(#000,transparent)'></div>"
+                    + "<div style='position:absolute;left:100px;top:470px;width:200px;height:30px;overflow:hidden'><span style='position:absolute;left:-60px;white-space:nowrap;font:16px/30px Arial'>Breaking news that slides over the page all day long</span></div>"
+                    + "<a style='position:absolute;left:20px;top:520px;text-decoration:underline;text-decoration-color:transparent'>Phones</a>"
+                    + "<input id='mail' value='typed' style='position:absolute;left:20px;top:560px;width:200px;height:50px;box-sizing:border-box;border:1px solid transparent;outline:3px solid rgb(3,41,79);padding:20px 12px 4px'>";
+                win.document.body.appendChild(box);
+            });
+            cy.wait(2500);
+            sealedNodes().then((nodes) => {
+                var all = [...nodes.values()];
+                expect(texts(nodes)).to.not.include("Read the story");
+                expect(all.some((n) => n.w === 300 && n.h === 90), "the fade").to.equal(false);
+                var cut = all.find((n) => /^Breaking news/.test(n.text)).style[17].split(" ").map(Number);
+                expect(cut[3], "cut on the left").to.equal(60);
+                expect(cut[1], "and on the right").to.be.above(0);
+                expect(all.find((n) => n.text === "Phones").style[11]).to.not.contain("underline");
+                var mail = all.find((n) => n.kind === 3 && n.w === 200 && n.h === 50);
+                expect(mail.style[9]).to.equal("rgb(3, 41, 79) 0px 0px 0px 3px");
+                expect(mail.style[14]).to.equal("12 12 20 4");
+            });
+        });
+
+        it("draws an open dialog over the whole page with its backdrop under it, wherever it is in the markup", () => {
+            var uploads = acceptUploads();
+            openPage(uploads, { recording: { keyframeInterval: 2 } }, true);
+            cy.window().its("Countly.recording").invoke("status").its("buffering").should("equal", true);
+            cy.window().then((win) => {
+                var css = win.document.createElement("style");
+                css.textContent = "dialog::backdrop{background:rgba(4,5,6,.6)}";
+                win.document.head.appendChild(css);
+                var box = win.document.createElement("div");
+                box.innerHTML = "<div style='position:relative;z-index:1;width:100px;height:40px;overflow:hidden'><dialog style='width:300px;height:120px'>Subscribe now</dialog></div>"
+                    + "<div style='position:fixed;left:0;top:0;width:500px;height:60px;z-index:9999;background:rgb(7,8,9)'>Header</div>";
+                win.document.body.appendChild(box);
+                win.document.querySelector("dialog").showModal();
+            });
+            // the second chunk: its keyframe has the page in its paint order
+            cy.wait(4800);
+            sealedRows().then((rows) => {
+                var data = rows[rows.length - 1].chunk.data;
+                var frame = data.frames[0][4];
+                var at = (match) => frame.findIndex(match);
+                var fill = (n) => data.styles[n[7]][0];
+                var header = at((n) => fill(n) === "rgb(7, 8, 9)");
+                var veil = at((n) => fill(n) === "rgba(4, 5, 6, 0.6)");
+                var dialog = at((n) => n[8] === "Subscribe now");
+                expect(header, "the header").to.be.at.least(0);
+                expect(veil, "the backdrop over the header").to.be.above(header);
+                expect(dialog, "the dialog over the backdrop").to.be.above(veil);
+                expect(frame[veil][9] & 1, "fixed to the screen").to.equal(1);
+            });
+        });
+
+        it("draws code in a paragraph as a box on each line, a button's text where it is, and says what is a drawing", () => {
+            var uploads = acceptUploads();
+            openPage(uploads, { recording: { keyframeInterval: 2 } }, true);
+            cy.window().its("Countly.recording").invoke("status").its("buffering").should("equal", true);
+            cy.window().then((win) => {
+                var box = win.document.createElement("div");
+                box.innerHTML = "<p id='para' style='position:absolute;left:20px;top:300px;width:260px;margin:0;font:16px/24px Arial'>Set the edition of it to <code style='background:rgb(9,1,2)'>edition = 2024 in the file</code> first</p>"
+                    + "<button style='position:absolute;left:20px;top:400px;width:300px;height:40px;text-align:left;padding:0 10px;border:0;font:16px Arial'>Events</button>"
+                    + "<button style='position:absolute;left:400px;top:400px;width:120px;height:40px;transform:rotate(-90deg);border:0;font:16px Arial'>Feedback</button>"
+                    + "<svg style='position:absolute;left:20px;top:460px' width='90' height='30'><rect width='90' height='2'/></svg><p style='position:absolute;left:20px;top:500px;margin:0;font:16px Arial'>Phone&nbsp;&nbsp;&nbsp;&nbsp;Address</p>";
+                win.document.body.appendChild(box);
+            });
+            cy.wait(2500);
+            sealedNodes().then((nodes) => {
+                var all = [...nodes.values()];
+                var strips = all.filter((n) => n.style[0] === "rgb(9, 1, 2)");
+                expect(strips.length, "a box on each of its lines").to.equal(2);
+                strips.forEach((n) => expect(n.h, "no higher than a line").to.be.below(24));
+                expect(texts(nodes)).to.include("Set the edition of it to");
+                var events = all.find((n) => n.text === "Events");
+                expect([events.kind, events.x]).to.deep.equal([1, 30]);
+                var feedback = all.find((n) => n.text === "Feedback");
+                expect(feedback.style[15]).to.equal("-90");
+                expect(all.find((n) => n.w === 90 && n.h === 30).flags & 512, "the drawing").to.equal(512);
+                expect(texts(nodes)).to.include("Phone\u00a0\u00a0\u00a0\u00a0Address");
+            });
+        });
+
+        it("records what a script puts beside the body, how much of a text shows through faded parents, and a glow as one", () => {
+            var uploads = acceptUploads();
+            openPage(uploads, { recording: { keyframeInterval: 2 } }, true);
+            cy.window().its("Countly.recording").invoke("status").its("buffering").should("equal", true);
+            cy.window().then((win) => {
+                var bar = win.document.createElement("div");
+                bar.style.cssText = "position:fixed;left:0;bottom:0;width:300px;height:50px;background:rgb(8,2,1)";
+                bar.innerHTML = "<span>We use cookies</span>";
+                win.document.documentElement.appendChild(bar);
+                var box = win.document.createElement("div");
+                box.innerHTML = "<div style='opacity:.5'><div style='opacity:.4'><p id='faded'>Hardly there</p></div></div><p id='full'>All there</p>"
+                    + "<div style='width:310px;height:90px;background:rgb(8,2,2);filter:blur(40px)'></div>"
+                    + "<h2 style='background:linear-gradient(90deg,rgba(0,0,0,0),rgb(126,100,251));-webkit-background-clip:text;background-clip:text;-webkit-text-fill-color:transparent'>Burning title</h2>";
+                win.document.body.appendChild(box);
+            });
+            cy.wait(2500);
+            sealedNodes().then((nodes) => {
+                var all = [...nodes.values()];
+                var of = (text) => all.find((n) => n.text === text);
+                expect(of("We use cookies"), "beside the body").to.not.equal(undefined);
+                expect(of("Hardly there").style[8]).to.equal("0.2");
+                expect(of("All there").style[8]).to.equal("1");
+                expect(all.find((n) => n.w === 310 && n.h === 90).style[18]).to.equal("blur(40px)");
+                expect(of("Burning title").style[1]).to.equal("rgb(126, 100, 251)");
+            });
+        });
+
+        it("reads the lines beside a large first letter, takes an icon's name for an icon, and cuts a fixed picture as its mask does", () => {
+            var uploads = acceptUploads();
+            openPage(uploads, { recording: { keyframeInterval: 2 } }, true);
+            cy.window().its("Countly.recording").invoke("status").its("buffering").should("equal", true);
+            cy.window().then((win) => {
+                var css = win.document.createElement("style");
+                css.textContent = "#story{position:absolute;left:20px;top:300px;width:300px;margin:0;font:16px/20px Arial}#story::first-letter{float:left;font-size:60px;line-height:60px}";
+                win.document.head.appendChild(css);
+                var box = win.document.createElement("div");
+                box.innerHTML = "<p id='story'>Thomas did not know that his employer was closely tracking the health care costs of the employees of the company where he worked for years</p>"
+                    + "<span id='icon' style=\"position:absolute;left:400px;top:300px;font:24px 'Material Icons'\">arrow_right</span>"
+                    + "<div id='strip' style='position:absolute;left:0;top:480px;width:200px;height:30px;background:url(data:image/gif;base64,R0lGODlhAQABAAAAACwAAAAAAQABAAA=)'>Texture</div>"
+                    + "<div style='position:absolute;left:0;top:520px;width:400px;height:60px;clip-path:inset(0)'><img style='position:fixed;left:0;top:0;width:900px;height:640px' src='data:image/gif;base64,R0lGODlhAQABAAAAACwAAAAAAQABAAA='></div>";
+                win.document.body.appendChild(box);
+            });
+            cy.wait(2500);
+            sealedNodes().then((nodes) => {
+                var all = [...nodes.values()];
+                var lines = texts(nodes);
+                expect(lines, "the large letter alone").to.include("T");
+                expect(parseFloat(all.find((n) => n.text === "T").style[4])).to.be.above(40);
+                expect(lines.some((t) => /^homas did/.test(t)), "the line beside it").to.equal(true);
+                expect(all.filter((n) => /^homas did/.test(n.text))[0].text.length, "one line of it, not all").to.be.below(50);
+                expect(lines).to.not.include("arrow_right");
+                expect(all.find((n) => n.w === 200 && n.h === 30).flags & 1024, "the texture").to.equal(1024);
+                expect(all.some((n) => n.w === 400 && n.h === 60 && n.y === 520 && n.flags & 1), "the fixed picture, cut").to.equal(true);
+            });
+        });
+
+        it("reads the page again when a stylesheet arrives late", () => {
+            var uploads = acceptUploads();
+            openPage(uploads, { recording: { keyframeInterval: 5 } }, true);
+            cy.window().its("Countly.recording").invoke("status").its("buffering").should("equal", true);
+            cy.intercept("GET", "**/late.css", (req) => req.reply({ delay: 1500, headers: { "content-type": "text/css" }, body: "#late{width:321px;height:45px;background:rgb(9,7,5)}" }));
+            cy.window().then((win) => {
+                var box = win.document.createElement("div");
+                box.innerHTML = "<div id='late'>Late</div>";
+                win.document.body.appendChild(box);
+                var link = win.document.createElement("link");
+                link.rel = "stylesheet";
+                link.href = "/late.css";
+                win.document.head.appendChild(link);
+            });
+            cy.wait(6500);
+            // in the chunk it arrived in, not only in the next one's keyframe
+            sealedRows().then((rows) => {
+                var data = rows[0].chunk.data;
+                expect(data.frames.some((frame) => frame[4].some((n) => n[5] === 321 && data.styles[n[7]][0] === "rgb(9, 7, 5)")), "as the stylesheet draws it").to.equal(true);
             });
         });
 
@@ -1150,6 +1346,42 @@ describe("Session Replay recording", () => {
         function chunk(t0, chars) {
             return { t0: t0, t1: t0 + 1000, format: "cly-wire/1", data: { frames: ["x".repeat(chars)] }, overlay: {}, screen: {} };
         }
+
+        it("a chunk sealed just before the page closes is kept for the next page while its write is not done", () => {
+            var mirror = mirrorModule.createBufferMirror({ clock: Date.now, log: () => {} });
+            var now = Date.now();
+            mirror.put("s-late", chunk(now - 9000, 10));
+            mirror.keepUnwritten();
+            expect(kept(), "not written yet").to.have.length(1);
+            cy.wait(500).then(() => mirror.load("s-late", now - 40000, "cly-wire/1")).then((chunks) => {
+                expect(chunks.map((c) => c.t0), "written and kept, there once").to.deep.equal([now - 9000]);
+                expect(kept()).to.deep.equal([]);
+                mirror.keepUnwritten();
+                expect(kept(), "written").to.deep.equal([]);
+                mirror.clear("s-late");
+            });
+        });
+
+        it("a page that redirects at once does not lose what the page before it kept: it stays until it is stored", () => {
+            var mirror = mirrorModule.createBufferMirror({ clock: Date.now, log: () => {} });
+            var now = Date.now();
+            expect(mirror.keepClosing("s-quick", chunk(now - 3000, 10))).to.equal(true);
+            // the page in between: it starts to load, and is gone before anything is written
+            var loading = mirror.load("s-quick", now - 40000, "cly-wire/1");
+            expect(kept(), "while it is not stored yet").to.have.length(1);
+            cy.then(() => loading).then((chunks) => {
+                expect(chunks.map((c) => c.t0)).to.deep.equal([now - 3000]);
+                expect(kept(), "once it is").to.deep.equal([]);
+            });
+            // read twice, it is there once
+            cy.then(() => {
+                mirror.keepClosing("s-quick", chunk(now - 3000, 10));
+                return mirror.load("s-quick", now - 40000, "cly-wire/1");
+            }).then((chunks) => {
+                expect(chunks.map((c) => c.t0)).to.deep.equal([now - 3000]);
+                mirror.clear("s-quick");
+            });
+        });
 
         it("a closing page keeps a chunk of up to 1 MB in the tab's storage, which is the site's too, and not a larger one", () => {
             var warnings = [];

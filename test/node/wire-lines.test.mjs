@@ -1,7 +1,7 @@
 // How the wire recorder finds the lines of a text, and what it says of how a text is drawn.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { linesOf, splitLines, decorationOf, sidesOf, generatedText, isCut, markerOf, isMirrored, isCopyOf, backgroundOf, inkOf, transformText, turnOf, movedOf, cutOf, pictureOf, radiusOf, backdropOf, layerOf, settle, animationsLeft, isClippedAway, shiftOf, ratioOf, drawnSize, hasPictureGround, hasPicture, insetOf, shadowCutOf, matrixOf, productOf, facesAway } from "../../modules/recording/wire.js";
+import { linesOf, splitLines, textCutOf, shadowOf, decorationOf, sidesOf, generatedText, isCut, markerOf, isMirrored, isCopyOf, backgroundOf, inkOf, transformText, turnOf, movedOf, cutOf, pictureOf, radiusOf, backdropOf, layerOf, settle, animationsLeft, isClippedAway, shiftOf, ratioOf, drawnSize, hasPictureGround, hasPicture, insetOf, shadowCutOf, matrixOf, productOf, facesAway } from "../../modules/recording/wire.js";
 import { addressOf } from "../../modules/recording/capture.js";
 
 const rect = (left, top, width, height = 18) => ({ left, top, right: left + width, bottom: top + height, width, height });
@@ -283,7 +283,7 @@ test("a shadow says where it is cut only when it is", () => {
     const rect = { left: 120, top: 500, right: 1320, bottom: 700 };
     const wide = "rgb(249, 250, 251) 0px 0px 0px 1440px";
     assert.equal(shadowCutOf(wide, rect, { left: -1320, top: 500, right: 2760, bottom: 700 }), "0 -1440 0 -1440");
-    assert.equal(shadowCutOf(wide, rect, null), "");
+    assert.equal(shadowCutOf(wide, rect, null), "0 -1440 0 -1440", "a full strip, also where nothing says so");
     assert.equal(shadowCutOf("rgba(0, 0, 0, 0.2) 0px 2px 6px 0px", rect, { left: 0, top: 400, right: 1440, bottom: 900 }), "");
     assert.equal(shadowCutOf("rgba(0, 0, 0, 0.2) 0px 10px 20px 0px", rect, { left: 0, top: 400, right: 1440, bottom: 705 }), "-10 -20 -5 -20");
     assert.equal(shadowCutOf("rgb(0, 0, 0) 0px 0px 0px 900px inset", rect, rect), "");
@@ -299,4 +299,62 @@ test("a box shows its back when it, or what it is in, is turned past its edge, a
     assert.equal(away(half, "none"), true);
     assert.equal(away("matrix3d(1, 0, 0, 0, 0, -0.5, 0.866025, 0, 0, -0.866025, -0.5, 0, 0, -21.6506, -12.5, 1)"), true);
     assert.equal(away("matrix3d(1, 0, 0, 0, 0, 0.5, 0.866025, 0, 0, -0.866025, 0.5, 0, 0, 0, 0, 1)"), false);
+});
+
+test("a text says where it is cut, and nothing when all of it shows", () => {
+    const box = { left: 100, top: 10, right: 400, bottom: 30 };
+    assert.equal(textCutOf(box, null), "");
+    assert.equal(textCutOf(box, { left: 0, top: 0, right: 500, bottom: 100 }), "");
+    assert.equal(textCutOf(box, { left: 150, top: 0, right: 300, bottom: 100 }), "0 100 0 50");
+    assert.equal(textCutOf(box, { left: 99, top: 12, right: 400, bottom: Infinity }), "", "a line is a little higher than its letters");
+});
+
+test("a ring around a box is a shadow without a blur, over the box's own", () => {
+    const plain = { outlineStyle: "none", outlineWidth: "3px", outlineColor: "rgb(1, 2, 3)", outlineOffset: "0px", boxShadow: "none" };
+    assert.equal(shadowOf(plain), "none");
+    assert.equal(shadowOf({ ...plain, outlineStyle: "solid", outlineOffset: "2px" }), "rgb(1, 2, 3) 0px 0px 0px 5px");
+    assert.equal(shadowOf({ ...plain, outlineStyle: "solid", outlineOffset: "-3px", boxShadow: "rgb(0, 0, 0) 0px 1px 2px 0px" }), "rgb(1, 2, 3) 0px 0px 0px 6px inset, rgb(0, 0, 0) 0px 1px 2px 0px");
+    assert.equal(shadowOf({ ...plain, outlineStyle: "solid", outlineColor: "rgba(0, 0, 0, 0)" }), "none");
+});
+
+test("layers of a background with nothing in them are left out", () => {
+    const style = { backgroundImage: "linear-gradient(rgb(0, 0, 0), rgb(9, 9, 9)), none", backgroundPosition: "0% 0%, 0% 0%", backgroundSize: "auto, auto", backgroundRepeat: "repeat, repeat", backgroundColor: "rgb(0, 0, 0)" };
+    assert.equal(backgroundOf(style), "linear-gradient(rgb(0, 0, 0), rgb(9, 9, 9)) 0% 0% / auto repeat rgb(0, 0, 0)");
+});
+
+test("each gradient of a background keeps its place and size: a line under a link is one a pixel high", () => {
+    const line = "linear-gradient(rgb(255, 255, 255), rgb(255, 255, 255))";
+    const style = { backgroundImage: `${line}, ${line}`, backgroundPosition: "0px 100%, 100% 100%", backgroundSize: "51% 1px, 50% 1px", backgroundRepeat: "no-repeat", backgroundColor: "rgba(0, 0, 0, 0)" };
+    assert.equal(backgroundOf(style), `${line} 0px 100% / 51% 1px no-repeat, ${line} 100% 100% / 50% 1px no-repeat`);
+});
+
+test("a clip path of corners leaves the box around them", () => {
+    const rect = { left: 10, top: 0, right: 110, bottom: 50 };
+    assert.deepEqual(insetOf("polygon(0px 0px, 100% 0px, 100% 200%, 0px 200%)", rect, 1), { left: 10, top: 0, right: 110, bottom: 100 });
+});
+
+test("a text is on its side when what it is in is", () => {
+    assert.equal(turnOf({ writingMode: "horizontal-tb", transform: "none" }, -90), "-90");
+    assert.equal(turnOf({ writingMode: "vertical-rl", transform: "none" }, 180), "-90");
+    assert.equal(turnOf({ writingMode: "horizontal-tb", transform: "none", rotate: "90deg" }), "90");
+    assert.equal(turnOf({ writingMode: "horizontal-tb", transform: "matrix(0, 1, -1, 0, 0, 0)" }, -90), "");
+});
+
+test("a full colour shadow as wide as a page is a strip as high as its box", () => {
+    const rect = { left: 45, top: 0, right: 1395, bottom: 80 };
+    assert.equal(shadowCutOf("rgb(13, 71, 92) 0px 0px 0px 1440px", rect, null), "0 -1440 0 -1440");
+    assert.equal(shadowCutOf("rgba(0, 0, 0, 0.5) 0px 0px 0px 9999px", rect, null), "", "a veil around a hint");
+    assert.equal(shadowCutOf("rgb(0, 0, 0) 0px 0px 0px 3px", rect, null), "", "a ring");
+});
+
+test("letters an effect runs over are in the colour it leaves them", () => {
+    const clip = { backgroundClip: "text", webkitTextFillColor: "rgba(0, 0, 0, 0)", backgroundColor: "rgba(0, 0, 0, 0)" };
+    assert.equal(inkOf({ ...clip, backgroundImage: "linear-gradient(rgba(0, 0, 0, 0) 0px, rgb(126, 100, 251) 30%, rgb(13, 13, 13) 60%)" }), "rgb(13, 13, 13)");
+    assert.equal(inkOf({ ...clip, backgroundImage: "linear-gradient(rgb(1, 2, 3), rgb(4, 5, 6))" }), "rgb(1, 2, 3)");
+});
+
+test("a large first letter is a line of its own, but not in a tilted box, whose lines are as high as they are tilted", () => {
+    const rects = [rect(0, 0, 40, 60), rect(44, 0, 200), rect(44, 20, 200)];
+    assert.equal(linesOf(rects).length, 3);
+    assert.equal(linesOf([rect(0, 0, 300, 60), rect(0, 20, 60, 24)], true).length, 1);
 });

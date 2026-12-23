@@ -661,6 +661,7 @@ function createRecordingModule(Countly) {
         // next page load, and send what is ready in keepalive requests
         leaving = true;
         openTriggered.slice().forEach(finishTriggered);
+        mirror.keepUnwritten();
         // seal the page's last seconds: the study ends with them, the buffer mirror keeps them for the next page
         if ((studyRecording || bufferWanted) && capture) {
             ending = true;

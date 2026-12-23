@@ -5,7 +5,8 @@
 //
 // The chunk a page seals as it closes cannot go to IndexedDB: the write starts after the
 // pagehide handler and the closed page never commits it. It is kept in the tab's
-// sessionStorage instead (written at once), and the next page's load takes it back.
+// sessionStorage instead (written at once), and the next page's load takes it back. It leaves
+// sessionStorage only when IndexedDB has it: a page that redirects at once closes before that.
 
 import { openDb, withStore, STORES } from "./db.js";
 
@@ -20,12 +21,27 @@ var CLOSING_PREFIX = "cly_rec_buf:";
 var KEEP_LIMIT = 1024 * 1024;
 
 /**
- * The chunks closing pages kept in this tab's sessionStorage, removed from it.
+ * Removes chunks closing pages kept from the tab's sessionStorage.
+ * @param {Object[]} rows - what readKept returned
+ */
+function forgetKept(rows) {
+    rows.forEach(function(row) {
+        try {
+            window.sessionStorage.removeItem(CLOSING_PREFIX + row.id);
+        }
+        catch (e) {
+            // storage off: there is nothing of ours in it
+        }
+    });
+}
+
+/**
+ * The chunks closing pages kept in this tab's sessionStorage, which stay in it until forgetKept.
  * @param {string} tab - recording stream; rows of another are dropped
  * @param {function} log - (level, message)
  * @returns {Object[]} rows as the store keeps them ({id, tab, t0, t1, format, chunk})
  */
-function takeKept(tab, log) {
+function readKept(tab, log) {
     var rows = [];
     try {
         var keys = [];
@@ -36,16 +52,18 @@ function takeKept(tab, log) {
             }
         }
         keys.forEach(function(key) {
-            var raw = window.sessionStorage.getItem(key);
-            window.sessionStorage.removeItem(key);
+            var row = null;
             try {
-                var row = JSON.parse(raw);
-                if (row && row.tab === tab && row.chunk) {
-                    rows.push(row);
-                }
+                row = JSON.parse(window.sessionStorage.getItem(key));
             }
             catch (e) {
                 log("warning", "dropped a chunk an earlier page kept: " + e);
+            }
+            if (row && row.tab === tab && row.chunk && key === CLOSING_PREFIX + row.id) {
+                rows.push(row);
+            }
+            else {
+                window.sessionStorage.removeItem(key);
             }
         });
     }
@@ -70,14 +88,48 @@ function keyOf(tab, chunk) {
  */
 function createBufferMirror(options) {
     var log = options.log || function() {};
+    // chunks on their way to IndexedDB, by key: a page that closes now takes the write with it
+    var unwritten = {};
+    /**
+     * @param {string} tab - recording stream
+     * @param {Object} chunk - sealed chunk
+     * @returns {boolean} false when it could not be kept (storage full or off)
+     */
+    function keep(tab, chunk) {
+        try {
+            var value = JSON.stringify({ id: keyOf(tab, chunk), tab: tab, t0: chunk.t0, t1: chunk.t1, format: chunk.format, chunk: chunk });
+            if (value.length > KEEP_LIMIT) {
+                log("warning", "the closing page's last seconds are too large to keep for the next page (" + Math.round(value.length / 1024) + " KB)");
+                return false;
+            }
+            window.sessionStorage.setItem(CLOSING_PREFIX + keyOf(tab, chunk), value);
+            return true;
+        }
+        catch (e) {
+            log("warning", "could not keep the closing page's last seconds for the next page: " + e);
+            return false;
+        }
+    }
     return {
         /**
          * @param {string} tab - recording stream
          * @param {Object} chunk - sealed chunk
          */
         put: function(tab, chunk) {
+            var id = keyOf(tab, chunk);
+            unwritten[id] = { tab: tab, chunk: chunk };
             withStore(STORES.BUFFER, "readwrite", function(store) {
-                store.put({ id: keyOf(tab, chunk), tab: tab, t0: chunk.t0, t1: chunk.t1, format: chunk.format, chunk: chunk });
+                store.transaction.oncomplete = function() {
+                    delete unwritten[id];
+                };
+                store.put({ id: id, tab: tab, t0: chunk.t0, t1: chunk.t1, format: chunk.format, chunk: chunk });
+            });
+        },
+
+        /** The page is closing: keep what it sealed just before, whose write to IndexedDB may not finish. */
+        keepUnwritten: function() {
+            Object.keys(unwritten).forEach(function(id) {
+                keep(unwritten[id].tab, unwritten[id].chunk);
             });
         },
 
@@ -88,27 +140,14 @@ function createBufferMirror(options) {
          * @param {Object} chunk - sealed chunk
          * @returns {boolean} false when it could not be kept (storage full or off)
          */
-        keepClosing: function(tab, chunk) {
-            try {
-                var value = JSON.stringify({ id: keyOf(tab, chunk), tab: tab, t0: chunk.t0, t1: chunk.t1, format: chunk.format, chunk: chunk });
-                if (value.length > KEEP_LIMIT) {
-                    log("warning", "the closing page's last seconds are too large to keep for the next page (" + Math.round(value.length / 1024) + " KB)");
-                    return false;
-                }
-                window.sessionStorage.setItem(CLOSING_PREFIX + keyOf(tab, chunk), value);
-                return true;
-            }
-            catch (e) {
-                log("warning", "could not keep the closing page's last seconds for the next page: " + e);
-                return false;
-            }
-        },
+        keepClosing: keep,
 
         /**
          * @param {string} tab - recording stream
          * @param {Object} chunk - chunk that left the buffer
          */
         remove: function(tab, chunk) {
+            delete unwritten[keyOf(tab, chunk)];
             withStore(STORES.BUFFER, "readwrite", function(store) {
                 store.delete(keyOf(tab, chunk));
             });
@@ -124,12 +163,13 @@ function createBufferMirror(options) {
          * @returns {Promise<Object[]>} chunks
          */
         load: function(tab, since, format) {
-            var kept = takeKept(tab, log);
+            var kept = readKept(tab, log);
             var wanted = function(row) {
                 return row.tab === tab && row.t1 >= since && row.format === format;
             };
             // without IndexedDB, or when reading it fails, the kept chunks are still the next page's
             var keptOnly = function() {
+                forgetKept(kept);
                 return kept.filter(wanted).sort(function(a, b) {
                     return a.t0 - b.t0;
                 }).slice(-MAX_CHUNKS).map(function(row) {
@@ -142,7 +182,16 @@ function createBufferMirror(options) {
                 }
                 return new Promise(function(resolve) {
                     try {
-                        var store = db.transaction(STORES.BUFFER, "readwrite").objectStore(STORES.BUFFER);
+                        var write = db.transaction(STORES.BUFFER, "readwrite");
+                        var store = write.objectStore(STORES.BUFFER);
+                        var found = [];
+                        write.oncomplete = function() {
+                            forgetKept(kept);
+                            resolve(found);
+                        };
+                        write.onabort = function() {
+                            resolve(keptOnly());
+                        };
                         var req = store.getAll();
                         req.onsuccess = function() {
                             var now = options.clock();
@@ -169,12 +218,9 @@ function createBufferMirror(options) {
                             keep.slice(0, Math.max(0, keep.length - MAX_CHUNKS)).forEach(function(row) {
                                 store.delete(row.id);
                             });
-                            resolve(keep.slice(-MAX_CHUNKS).map(function(row) {
+                            found = keep.slice(-MAX_CHUNKS).map(function(row) {
                                 return row.chunk;
-                            }));
-                        };
-                        req.onerror = function() {
-                            resolve(keptOnly());
+                            });
                         };
                     }
                     catch (e) {
@@ -190,7 +236,8 @@ function createBufferMirror(options) {
          * @param {string} tab - recording stream
          */
         clear: function(tab) {
-            takeKept(tab, log);
+            unwritten = {};
+            forgetKept(readKept(tab, log));
             withStore(STORES.BUFFER, "readwrite", function(store) {
                 var req = store.index("tab").getAllKeys(tab);
                 req.onsuccess = function() {
