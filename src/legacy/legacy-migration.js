@@ -82,14 +82,12 @@ const removeLegacy = (store, key) => {
 };
 
 /**
- * Upgrade parity: seed the modern device-id storage key from the legacy web
- * SDK's keys so an upgrading page keeps its identity (SDK Development Guide,
- * Storage: "the stored device ID takes precedence"). Synchronous
- * (window.localStorage), runs BEFORE createClient so rehydrate() adopts the
- * seeded value through its normal path. Legacy keys are left intact —
- * idempotent: once the modern key exists this is a no-op. Legacy-browser
- * build only; core stays free of web-legacy key naming. A stored
- * temporary-id placeholder is seeded as TEMPORARY so init resumes temp mode.
+ * Take over the device ID that countly-sdk-web stored, with its type, as the
+ * stored ID of this SDK, so that a visitor stays the same one when a site
+ * moves to it (guide § Device ID Management). It runs before the client is
+ * created, which then finds the ID as one it stored itself, and does nothing
+ * once there is one. The earlier value stays where it is. The placeholder ID
+ * of the offline mode is no ID of a visitor, so it is not taken over.
  *
  * @param {string} appKey
  * @param {string} [namespace] - legacy `namespace` config (prefixes the key)
@@ -102,11 +100,7 @@ export function seedModernDeviceIdFromLegacy(appKey, namespace, codec, kv) {
     const modernKey = `countly:${appKey}:deviceId`;
     if (store.getItem(modernKey) !== null) return;
     const legacyId = decodeStored(readLegacy(store, legacyKey(appKey, 'cly_id', namespace)), codec);
-    if (legacyId === null || legacyId === '') return;
-    if (legacyId === TEMPORARY_ID_VALUE) {
-      store.setItem(modernKey, encodeStored(JSON.stringify({ id: TEMPORARY_ID_VALUE, type: DeviceIdType.TEMPORARY_ID }), codec));
-      return;
-    }
+    if (legacyId === null || legacyId === '' || legacyId === TEMPORARY_ID_VALUE) return;
     const rawType = decodeStored(readLegacy(store, legacyKey(appKey, 'cly_id_type', namespace)), codec);
     const legacyType = (rawType !== null ? LEGACY_TYPE_MAP[Number(rawType)] : undefined)
       ?? DeviceIdType.SDK_GENERATED;
@@ -429,17 +423,17 @@ export function seedModernOptOutFromLegacy(appKey, namespace, codec, kv) {
 }
 
 /**
- * Takes over what countly-sdk-web stored for the app key: its device ID with its type, the requests it did not send
- * and the events it did not queue, where this SDK has none of its own yet; with `clearStoredID` the earlier device ID
- * is removed after that, as a stored ID of this SDK is. A site that moves from countly-sdk-web passes this function to
- * the browser entry's `createClient` as the `migrateLegacyData` option; a site that leaves it out keeps its code out
- * of the page. The earlier opt-out is read without it.
- * @param {{ appKey: string, kv: object, clearStoredID?: boolean }} options - the app key, the storage backend of the
- *   client and its `clearStoredID` option
+ * Takes over what countly-sdk-web did not send for the app key: its requests and the events it did not queue, where
+ * this SDK has none of its own yet; with `clearStoredID` the earlier device ID is removed after that, as a stored ID of
+ * this SDK is. A site that moves from countly-sdk-web passes this function to the browser entry's `createClient` as the
+ * `migrateLegacyData` option; a site that leaves it out keeps its code out of the page. The earlier device ID and
+ * opt-out are read without it.
+ * @param {{ appKey: string, kv: object, namespace?: string, clearStoredID?: boolean }} options - the app key, the storage
+ *   backend of the client, and its `namespace` and `clearStoredID` options
  */
-export function migrateLegacyData({ appKey, kv, clearStoredID }) {
-  seedModernDeviceIdFromLegacy(appKey, undefined, undefined, kv);
-  seedModernRequestQueueFromLegacy(appKey, undefined, undefined, kv);
-  seedModernEventBufferFromLegacy(appKey, undefined, undefined, kv);
-  if (clearStoredID) clearLegacyDeviceIdKeys(appKey, undefined, kv);
+export function migrateLegacyData({ appKey, kv, namespace, clearStoredID }) {
+  seedModernDeviceIdFromLegacy(appKey, namespace, undefined, kv);
+  seedModernRequestQueueFromLegacy(appKey, namespace, undefined, kv);
+  seedModernEventBufferFromLegacy(appKey, namespace, undefined, kv);
+  if (clearStoredID) clearLegacyDeviceIdKeys(appKey, namespace, kv);
 }

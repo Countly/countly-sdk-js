@@ -45,15 +45,11 @@ describe('legacy cly_id adoption', () => {
     expect(JSON.parse(localStorage.getItem(modernKey)).id).toBe('modern');
   });
 
-  // Previously asserted SKIPPED; now seeds so init resumes temp mode.
-  // Temp resumption exists since the device-id-change sub-project;
-  // formalises the seeding path.
-  it('seeds a stored legacy TEMP placeholder so init stays in temp mode (guide "Stays in Temp mode")', () => {
+  it('does not take over the placeholder ID of the offline mode (guide § Device ID Management)', () => {
     localStorage.setItem(`${APP}/cly_id`, '[CLY]_temp_id');
     localStorage.setItem(`${APP}/cly_id_type`, '2');
     seedModernDeviceIdFromLegacy(APP);
-    expect(JSON.parse(localStorage.getItem(modernKey)))
-      .toEqual({ id: '[CLY]_temp_id', type: 'temporary-id' });
+    expect(localStorage.getItem(modernKey)).toBeNull();
   });
 
   it('legacy keys are left intact (idempotent migration)', () => {
