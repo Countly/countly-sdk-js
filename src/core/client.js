@@ -643,7 +643,7 @@ export function createClient(userConfig) {
     logger.error('client ready failed', e);
   });
 
-  let eventFoldSuspendedUntil = 0;
+  let eventFoldSuspended = false;
   let heartbeatTimer = null;
   let updateTimer = null;
 
@@ -671,7 +671,7 @@ export function createClient(userConfig) {
     if (heartbeatTimer) return;
     const tick = () => {
       if (destroyed) return;
-      if (cfg.disableHeartbeatEventFold !== true && cfg.testModeEq !== true && Date.now() >= eventFoldSuspendedUntil) {
+      if (cfg.disableHeartbeatEventFold !== true && cfg.testModeEq !== true && !eventFoldSuspended) {
         try { eventQueue.flush(behaviorSettings.get('eqs')); }
         catch (e) { logger.error('heartbeat event-fold error', e); }
       }
@@ -926,6 +926,7 @@ export function createClient(userConfig) {
     bus.emit(BusEvent.OPTED_IN);
   };
 
+  let eventFoldTimer = null;
   /**
    * Keep the periodic heartbeat from folding buffered events into requests for
    * 2 seconds. Host adapters call this when the page starts to be left, after
@@ -933,7 +934,11 @@ export function createClient(userConfig) {
    * page can also stay, as after a click on a download link, or come back with
    * the back button, and its events go out again then.
    */
-  client.suspendEventFold = () => { eventFoldSuspendedUntil = Date.now() + 2000; };
+  client.suspendEventFold = () => {
+    eventFoldSuspended = true;
+    sdkClearTimeout(eventFoldTimer);
+    eventFoldTimer = sdkSetTimeout(() => { eventFoldSuspended = false; }, 2000);
+  };
 
   /**
    * Change the server URL at runtime. Mutates `cfg.url` in place — the
