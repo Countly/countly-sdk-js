@@ -4,10 +4,10 @@ All notable changes to `countly-sdk-javascript` are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## 26.6.0
+## 27.1.0
 
 Initial release. `countly-sdk-javascript` succeeds the `countly-sdk-web` npm
-package (last standalone version 26.1.3). One package now ships a browser
+package (last standalone version 26.8.1). One package now ships a browser
 build, an edge-runtime build, and a compatibility layer that keeps the
 `Countly.*` / `Countly.q` web API working unchanged. Node.js is not a target:
 Node.js services keep using `countly-sdk-nodejs`.
@@ -163,7 +163,7 @@ you switch packages, and what you should expect to behave differently.
 
 Visible on the wire:
 
-- **`sdk_version` starts at `26.6.0`.** `sdk_name` stays
+- **`sdk_version` starts at `27.1.0`.** `sdk_name` stays
   `javascript_native_web`, so server-side filters and dashboards keyed on the
   SDK name keep working.
 - **Every request is POST.** `force_post` used to default to `false` (GET
