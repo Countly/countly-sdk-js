@@ -1020,7 +1020,7 @@ class CountlyClass {
         for (var i = 0; i < buffer.length; i++) {
             var request = buffer[i];
             // Re-compute metrics for begin_session requests with now-resolved hints
-            if (request.begin_session && this.check_consent(featureEnums.METRICS)) {
+            if (request.begin_session && this.#mayCollectMetrics()) {
                 request.metrics = JSON.stringify(this.#getMetrics());
             }
             this.#makeRoomForRequest();
@@ -2604,7 +2604,10 @@ class CountlyClass {
             }
             var consentMessage = {};
             for (var i = 0; i < Countly.features.length; i++) {
-                if (this.#consents[Countly.features[i]].optin === true) {
+                if (Countly.features[i] === featureEnums.METRICS) {
+                    consentMessage[featureEnums.METRICS] = this.#mayCollectMetrics();
+                }
+                else if (this.#consents[Countly.features[i]].optin === true) {
                     consentMessage[Countly.features[i]] = true;
                 }
                 else {
@@ -2868,18 +2871,19 @@ class CountlyClass {
         this.#log(logLevelEnums.INFO, "group_features, Grouping features");
         if (features) {
             for (var i in features) {
-                if (!this.#consents[i]) {
-                    if (typeof features[i] === "string") {
-                        this.#consents[i] = { features: [features[i]] };
-                    }
-                    else if (features[i] && Array.isArray(features[i]) && features[i].length) {
-                        this.#consents[i] = { features: features[i] };
+                // the name was free for groups before the device metrics had a consent of their own
+                var isFreeName = !this.#consents[i] || (i === featureEnums.METRICS && !this.#metricsConsentNamed && !this.#consents[i].features);
+                if (isFreeName) {
+                    // a group is no part of itself
+                    var members = [].concat(features[i] || []).filter((name) => name !== i);
+                    if ((typeof features[i] === "string" || Array.isArray(features[i])) && members.length) {
+                        this.#consents[i] = { features: members };
                     }
                     else {
                         this.#log(logLevelEnums.WARNING, "group_features, Incorrect feature list for [" + i + "] value: [" + features[i] + "]");
                 this.#HealthCheck.recordLogCode("w700");
                     }
-                    if (this.#consents[i] && this.#consents[i].features.indexOf(featureEnums.METRICS) !== -1) {
+                    if (members.indexOf(featureEnums.METRICS) !== -1) {
                         this.#leaveMetricsToItsGroup();
                     }
                 }
@@ -2901,16 +2905,35 @@ class CountlyClass {
      * @param {Boolean} given - the new state of the sessions consent
      */
     #letMetricsFollowSessions = (given) => {
-        if (!this.#metricsConsentNamed) {
+        if (!this.#metricsConsentNamed && !this.#consents[featureEnums.METRICS].features) {
             this.#consents[featureEnums.METRICS].optin = given;
         }
+    };
+
+    /**
+     * Whether the device metrics may be sent: with the metrics consent, or with the sessions consent for a site that has a
+     * feature group of its own called "metrics"
+     * @returns {Boolean} true when they may be sent
+     */
+    #mayCollectMetrics = () => {
+        return this.check_consent(this.#consents[featureEnums.METRICS].features ? featureEnums.SESSIONS : featureEnums.METRICS);
+    };
+
+    /**
+     * Whether a consent call names every feature, as one with Countly.features does: such a call says nothing about the
+     * metrics consent on its own
+     * @param {Array<String>} features - the features of the call
+     * @returns {Boolean} true when no feature is missing
+     */
+    #namesEveryFeature = (features) => {
+        return featureList.every((name) => features.indexOf(name) !== -1);
     };
 
     /**
      * Leaves the metrics consent to the feature group that lists it: what the sessions consent gave for it is taken back
      */
     #leaveMetricsToItsGroup = () => {
-        if (this.#metricsConsentNamed) {
+        if (this.#metricsConsentNamed || this.#consents[featureEnums.METRICS].features) {
             return;
         }
         this.#metricsConsentNamed = true;
@@ -3012,8 +3035,12 @@ class CountlyClass {
     #addConsent = (feature) => {
         this.#log(logLevelEnums.INFO, "add_consent, Adding consent for [" + feature + "]");
         if (Array.isArray(feature)) {
+            var metricsNamed = this.#metricsConsentNamed;
             for (var i = 0; i < feature.length; i++) {
                 this.#addConsent(feature[i]);
+            }
+            if (this.#namesEveryFeature(feature)) {
+                this.#metricsConsentNamed = metricsNamed;
             }
         }
         else if (this.#consents[feature]) {
@@ -3228,8 +3255,12 @@ class CountlyClass {
         // if true updateConsent will execute when possible
         enforceConsentUpdate = enforceConsentUpdate || false;
         if (Array.isArray(feature)) {
+            var metricsNamed = this.#metricsConsentNamed;
             for (var i = 0; i < feature.length; i++) {
                 this.remove_consent_internal(feature[i], enforceConsentUpdate);
+            }
+            if (this.#namesEveryFeature(feature)) {
+                this.#metricsConsentNamed = metricsNamed;
             }
         }
         else if (this.#consents[feature]) {
@@ -3484,7 +3515,7 @@ class CountlyClass {
                     this.#viewStartClaimedBeforeSession = false;
                     var req = {};
                     req.begin_session = 1;
-                    if (this.check_consent(featureEnums.METRICS)) {
+                    if (this.#mayCollectMetrics()) {
                         req.metrics = JSON.stringify(this.#getMetrics());
                     }
                     this.userData.save(true); // ensure user data is saved before session start
@@ -5928,7 +5959,7 @@ class CountlyClass {
         if (typeof callback === "function") {
             providedCall = callback;
         }
-        if (this.check_consent(featureEnums.METRICS)) {
+        if (this.#mayCollectMetrics()) {
             request.metrics = JSON.stringify(this.#getMetrics());
         }
         var fullValueUpdate = !request.keys && !request.omit_keys;
@@ -12368,7 +12399,7 @@ class CountlyClass {
             }
             var snapshot = this.#HealthCheck.snapshot();
             var request = { hc: JSON.stringify(snapshot) };
-            if (this.check_consent(featureEnums.METRICS)) {
+            if (this.#mayCollectMetrics()) {
                 request.metrics = JSON.stringify({ _app_version: this.metrics._app_version || this.app_version });
             }
             this.#prepareRequest(request);
