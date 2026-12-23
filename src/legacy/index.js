@@ -186,11 +186,11 @@ const createCountly = () => wireLegacyShim({
     if (maybeLoadHeatmapPreview({ appKey: init.appKey, url: init.url, whitelist: init.heatmapWhitelist, namespace: init.namespace, isGlobal: true })) {
       init.ignoreVisitor = true;
     }
-    /** The remote_config callback of init, in its classic shape: the error or null, then every stored value. */
+    /** The remote_config callback of init, in its classic shape: the error or false, then every stored value. */
     const onAutomaticDownload = (requestResult, error) => {
       const cb = hooks?.remoteConfigCallback?.();
       if (typeof cb !== 'function') return;
-      try { cb(error === null ? null : new Error(error), client.remoteConfig.getAll()); } catch { /* a callback of the page must not break the SDK */ }
+      try { cb(error === null ? false : new Error(error), client.remoteConfig.getAll()); } catch { /* a callback of the page must not break the SDK */ }
     };
     const fakeHandlerBox = { handler: typeof init.fakeRequestHandler === 'function' ? init.fakeRequestHandler : null };
     const client = createClient({
