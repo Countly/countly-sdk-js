@@ -461,7 +461,9 @@ export function createLegacyInstance(client, deps = {}) {
         const v = features[name];
         if (typeof v === 'string') consentGroups[name] = { features: [v], optin: false };
         else if (Array.isArray(v) && v.length) consentGroups[name] = { features: [...v], optin: false };
-        // the core knows the group too, so that the consents init option can name it
+      }
+      // the core knows the groups too, so that the consents init option can name them; a group can contain a later one
+      for (const name of Object.keys(features)) {
         if (consentGroups[name] && CONSENT_FEATURES.indexOf(name) === -1) client.createFeatureGroup?.(name, expandConsentInput(name));
       }
     },
@@ -481,8 +483,8 @@ export function createLegacyInstance(client, deps = {}) {
     },
     remove_consent_internal(f) { facade.remove_consent(f); },
     check_consent(f) {
-      if (consentGroups[f]) return expandConsentInput(f).every((name) => client.hasConsent(name) === true);
-      return client.hasConsent(f) ?? false;
+      const features = consentGroups[f] ? expandConsentInput(f).filter((name) => CONSENT_FEATURES.indexOf(name) !== -1) : [];
+      return features.length ? features.every((name) => client.hasConsent(name) === true) : client.hasConsent(f) ?? false;
     },
     check_any_consent() { return (client.getConsent?.()?.length ?? 0) > 0; },
     /**
