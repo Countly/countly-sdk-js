@@ -41,8 +41,11 @@ export interface CountlyConfig {
   consent?: ConsentFeatureName[];
   /** Give every feature consent from the start, while consent is required. */
   giveAllConsents?: boolean;
-  /** Until the visitor accepts or refuses, record in memory and send nothing; consent is then given or removed for all features at once. */
-  enableTempConsentMode?: boolean;
+  /**
+   * Until the visitor accepts or refuses, record in memory and send nothing: pass the `enableTempConsentMode` function
+   * of this package. Consent is then given or removed for all features at once.
+   */
+  enableTempConsentMode?: (storage: any) => any;
 
   /** Where the SDK keeps its data: `localStorage` with cookies as a fallback, one of both, nowhere, or an object of the site. */
   storage?: 'default' | 'localstorage' | 'cookie' | 'none' | StorageObject | import('../core/types.js').Storage;
