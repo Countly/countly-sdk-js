@@ -175,7 +175,8 @@ export function writeModernDeviceIdSync(appKey, state, codec, kv) {
  * the legacy `getSearchQuery` config: a function returning the search string,
  * a string, or absent → window.location.search. The value is percent-decoded,
  * so `john%40mail.com` is read as `john@mail.com`. Returns null when
- * absent/unavailable.
+ * absent/unavailable, and for the placeholder of the offline mode, which is
+ * no ID of a visitor.
  * @param {Function|string} [source]
  * @returns {string|null}
  */
@@ -190,7 +191,7 @@ export function readUrlDeviceIdSync(source) {
       const eq = pair.indexOf('=');
       if (eq > 0 && decodeQueryPart(pair.slice(0, eq)) === 'cly_device_id') {
         const v = decodeQueryPart(pair.slice(eq + 1));
-        return v.length > 0 ? v : null;
+        return v.length > 0 && v !== TEMPORARY_ID_VALUE ? v : null;
       }
     }
     return null;

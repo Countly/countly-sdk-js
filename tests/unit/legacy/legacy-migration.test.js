@@ -84,6 +84,7 @@ describe('readUrlDeviceIdSync', () => {
     expect(readUrlDeviceIdSync('?cly_device_id=a%3Db%3Dc')).toBe('a=b=c');
     expect(readUrlDeviceIdSync('?cly_device_id=%E0%A4%A')).toBe('%E0%A4%A');   // malformed: kept as written
     expect(readUrlDeviceIdSync(() => '?utm_source=z')).toBe(null);
+    expect(readUrlDeviceIdSync('?cly_device_id=%5BCLY%5D_temp_id'), 'the placeholder of the offline mode').toBe(null);
     expect(readUrlDeviceIdSync(() => { throw new Error('boom'); })).toBe(null);
     // happy-dom provides window.location.search === '' here → empty → null.
     expect(readUrlDeviceIdSync(undefined)).toBe(null);
