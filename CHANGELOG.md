@@ -468,10 +468,7 @@ Methods:
 - **Views are kept by ID:** two open views with the same name each get their
   end event. Segmentation can't replace the SDK's own view keys (`name`,
   `visit`, `start`, `segment`, …), which are removed with a warning; `start: 1`
-  goes only on the first view of a session, also when the page records that
-  view before it calls `track_sessions()`. The time of a view counts only while
-  the page is looked at, and leaving the page ends every open view, also when
-  the browser keeps the page for the back button. When the server turns on
+  goes only on the first view of a running session. When the server turns on
   automatic view tracking (`avt`), the site's own view calls are ignored with a
   warning.
 - **Location from the init options** (`country_code`, `city`, `ip_address`) is
