@@ -604,9 +604,15 @@ function createRecordingModule(Countly) {
         bridge.setStream(null);
     }
 
+    /** The trigger key as a recording holds it. */
+    function triggerKey(key) {
+        return key ? String(key).slice(0, 256) : undefined;
+    }
+
     /**
      * Turn the buffer into a triggered recording (PLAN.md 7.3): the past `window` seconds,
      * and `after` more seconds; sent once it has ended.
+     * While a recording of the same trigger is open, it covers this one too.
      * @param {string} type - crash, event, view or api
      * @param {string} key - event key, view name or api reason
      * @param {number} [after] - seconds to keep recording, overriding the setting
@@ -615,6 +621,13 @@ function createRecordingModule(Countly) {
     function trigger(type, key, after) {
         if (!capture || !bufferWanted) {
             return null;
+        }
+        var open = type === "api" ? null : openTriggered.filter(function(r) {
+            return r.trigger.type === type && r.trigger.key === triggerKey(key);
+        })[0];
+        if (open) {
+            // an error thrown in a loop would otherwise use up the day's recordings with copies of the same seconds
+            return open.rid;
         }
         var s = settings();
         if (dailyCount(0) >= s.maxPerDay) {
@@ -633,7 +646,7 @@ function createRecordingModule(Countly) {
             trigger: { type: type, ts: now }, settings: usedSettings()
         };
         if (key) {
-            rec.trigger.key = String(key).slice(0, 256);
+            rec.trigger.key = triggerKey(key);
         }
         lastRid = rec.rid;
         bridge.recordStart({ rid: rec.rid, kind: "triggered", trigger: type, trigger_key: rec.trigger.key, fmt: recorder.format, rec_v: recorder.name + "@" + recorder.version }, t0);

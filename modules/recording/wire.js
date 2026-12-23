@@ -1651,7 +1651,7 @@ function createWireRecorder(options) {
             }
             var style = window.getComputedStyle(el);
             if (isMirrored(el, style)) {
-                mirrored.push({ box: el.getBoundingClientRect(), value: String(el.value) });
+                mirrored.push({ box: el.getBoundingClientRect(), value: isSecretField(el) ? null : String(el.value) });
             }
             if (style.display === "none" || style.opacity === "0" || isClippedAway(style)) {
                 return;
@@ -2232,7 +2232,7 @@ function createWireRecorder(options) {
                 var fixed = node[9] & FLAG.FIXED;
                 var x = node[3] + node[5] / 2 - (fixed ? 0 : scrollX);
                 var y = node[4] + node[6] / 2 - (fixed ? 0 : scrollY);
-                if (node[8] && node[2] <= KIND.TEXT && !(node[9] & FLAG.MASKED) && y > field.top && y < field.bottom && x > field.left && x < field.right && isCopyOf(node[8], copied.value)) {
+                if (node[8] && node[2] <= KIND.TEXT && !(node[9] & FLAG.MASKED) && y > field.top && y < field.bottom && x > field.left && x < field.right && (copied.value === null || isCopyOf(node[8], copied.value))) {
                     node[8] = maskText(node[8]);
                     node[9] |= FLAG.MASKED;
                 }

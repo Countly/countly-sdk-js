@@ -320,6 +320,28 @@ describe("Session Replay recording", () => {
         });
     });
 
+    it("errors thrown in a loop make one recording while it is open, and leave the rest of the day's recordings", () => {
+        var uploads = acceptUploads();
+        openPage(uploads, { recording: { keyframeInterval: 2, after: 2 } }, true);
+        cy.window().its("Countly.recording").invoke("status").its("buffering").should("equal", true);
+        var throwErrors = "for (var i = 0; i < 12; i++) { setTimeout(function () { throw new Error('looping error'); }, i * 20); }";
+        var crashStarts = (count) => queuedEvents().then((events) => {
+            var starts = events.filter((e) => e.event.key === "[CLY]_recording_start" && e.event.segmentation.trigger === "crash");
+            expect(starts).to.have.length(count);
+        });
+        cy.window().then((win) => win.eval(throwErrors));
+        cy.wait(1200);
+        crashStarts(1);
+        cy.window().then((win) => {
+            expect(win.Countly.recording.send({ reason: "tests", after: 1 }), "a recording asked for").to.match(/^r[0-9a-f]{24}$/);
+        });
+        // the first one has ended: a new error is recorded again
+        cy.wait(2500);
+        cy.window().then((win) => win.eval(throwErrors));
+        cy.wait(1200);
+        crashStarts(2);
+    });
+
     it("an event trigger the server set starts a recording for that event when its segments match, and not for others", () => {
         var uploads = acceptUploads();
         var trigger = { key: "checkout_failed", sg: { amount: { $gt: 100 } } };
@@ -807,6 +829,24 @@ describe("Session Replay recording", () => {
                 expect(shown, "what else is drawn there").to.include.members(["A menu over it", "let shown = 1;"]);
                 expect(shown, "the copy over the field").to.include("*******");
                 expect(shown.join(" "), "nor the rest of it").to.not.include("from:");
+            });
+        });
+
+        it("masks all a page draws over a code field it hides the text of", () => {
+            var uploads = acceptUploads();
+            openPage(uploads, { recording: { keyframeInterval: 2 } }, true);
+            cy.window().its("Countly.recording").invoke("status").its("buffering").should("equal", true);
+            cy.window().then((win) => {
+                var box = win.document.createElement("div");
+                box.innerHTML = "<div style='position:relative;width:200px;height:30px'><b style='position:absolute;left:10px;top:4px'>4</b><b style='position:absolute;left:60px;top:4px'>7</b>"
+                    + "<input autocomplete='one-time-code' value='47' style='position:absolute;left:0;top:0;width:200px;height:30px;color:transparent;border:0'></div><p>Enter the code</p>";
+                win.document.body.appendChild(box);
+            });
+            cy.wait(2500);
+            sealedNodes().then((nodes) => {
+                var shown = texts(nodes);
+                expect(shown.filter((text) => text === "4" || text === "7")).to.deep.equal([]);
+                expect(shown).to.include("Enter the code");
             });
         });
 
