@@ -334,6 +334,25 @@ describe("Landing attribution tests", () => {
             });
         });
     });
+    it("Sends the held landing when the behavior settings lift the consent requirement", () => {
+        hp.haltAndClearStorage(() => {
+            cy.intercept("https://your.domain.count.ly/o/sdk*", (req) => {
+                const isSettings = (req.url + "&" + req.body).indexOf("method=sc") !== -1;
+                req.reply({ statusCode: 200, delay: 500, body: isSettings ? { v: 1, t: Date.now(), c: { cr: false } } : {} });
+            }).as("settings");
+            initLanding("?utm_source=hehe", { require_consent: true });
+            cy.fetch_local_request_queue().then((rq) => {
+                expect(attributionRequests(rq).length).to.equal(0);
+            });
+            cy.wait("@settings");
+            cy.window().should(() => {
+                const sent = attributionRequests(JSON.parse(window.sessionStorage.getItem(hp.appKey + "/cly_queue") || "[]"));
+                expect(sent.length).to.equal(1);
+                expectLanding(sent[0], "utm_source=hehe");
+                expect(sent[0].consent).to.equal(undefined);
+            });
+        });
+    });
     it("Carries the consent on the landing request when the attribution consent was just given", () => {
         hp.haltAndClearStorage(() => {
             initLanding("?utm_source=hehe", { require_consent: true });

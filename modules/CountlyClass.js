@@ -1271,6 +1271,10 @@ class CountlyClass {
             this.#SCEnableConsentRequired = cache.cr;
             this.#releaseHeldLogLines();
             this.#giveInitialConsents();
+            if (!cache.cr) {
+                // a landing held for the attribution consent needs none any more
+                this.#sendLandingAttribution();
+            }
         }
         if (this.#hasBooleanSetting(cache, "st")) {
             this.#SCTrackingSession = cache.st;

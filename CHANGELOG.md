@@ -30,7 +30,7 @@
   * when the page address has, with a value, a UTM tag the server reads, a Countly campaign code (`countly_cid`, or `cly_id` of older links), a Countly click id (`cly_clk`) or an ad click id, the SDK sends the landing address as `attribution={"type":"landing","value":"<address>"}`; without one the server stores nothing from a landing, so nothing is sent
   * the UTM tags are `utm_source`, `utm_medium`, `utm_campaign`, `utm_term`, `utm_content`, `utm_id`, `utm_source_platform`, `utm_creative_format` and `utm_marketing_tactic`; another `utm_*` name, or a parameter named in `attribution_landing_params`, does not send a landing on its own
   * the ad click ids are `gclid`, `fbclid`, `msclkid`, `ttclid`, `twclid` and `li_fat_id`; the server reads which ad platform the click came from
-  * it needs the `attribution` consent, and waits until it is given on that page; a landing left before the consent is given is not sent
+  * it needs the `attribution` consent, and waits until it is given on that page, or until the SDK behavior settings stop requiring consent; a landing left before the consent is given is not sent
   * with `require_consent`, the landing request also carries the consent state when the consent was just given, so a server that stores campaigns only with the `attribution` consent reads it before the consent request arrives
   * a landing address a tab already sent is not sent again from that tab, on a reload or when the visitor goes back to it; a different landing address with campaign parameters is sent, also the first time in a tab another page opened
   * servers that support it parse the campaign from it; older servers ignore it, and `utm_*` tags are still recorded as user properties as before
