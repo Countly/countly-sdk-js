@@ -20,6 +20,7 @@ import { sdkSetTimeout, sdkClearTimeout } from '../../core/zone-free.js';
 export function browserTransport(opts = {}) {
   const useSendBeacon = opts.useSendBeacon !== false;
   const baseHeaders = { ...(opts.headers ?? {}) };
+  let headersRefuseKeepalive = false;
   return {
     async send(request) {
       if (request.upload) return sendMultipartUpload(request, baseHeaders);
@@ -50,9 +51,21 @@ export function browserTransport(opts = {}) {
         controller = new AbortController();
         timeoutId = sdkSetTimeout(() => controller.abort(), request.timeoutMs);
       }
-      const keepalive = body === undefined || (typeof body === 'string' ? utf8ByteLength(body) : body.length) < 60000;
+      const withCustomHeaders = Object.keys(baseHeaders).length > 0;
+      const keepalive = !(withCustomHeaders && headersRefuseKeepalive)
+        && (body === undefined || (typeof body === 'string' ? utf8ByteLength(body) : body.length) < 60000);
+      const sendWith = (options) => fetch(url, { method: request.method, headers, body, signal: controller?.signal, ...options });
       try {
-        const res = await fetch(url, { method: request.method, headers, body, keepalive, signal: controller?.signal });
+        let res;
+        try {
+          res = await sendWith({ keepalive });
+        } catch (e) {
+          // a browser refuses keepalive while the page has too many such requests on their way, and an older one
+          // always with custom headers
+          if (!keepalive || controller?.signal.aborted) throw e;
+          res = await sendWith({ keepalive: false });
+          headersRefuseKeepalive = withCustomHeaders;
+        }
         const text = await res.text();
         return withSizes({ ok: res.ok, status: res.status, body: text, durationMs: Date.now() - start });
       } catch (e) {

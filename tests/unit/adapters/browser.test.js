@@ -55,6 +55,38 @@ describe('browserTransport', () => {
     expect(fetchSpy.mock.calls[0][1].keepalive).toBeFalsy();
   });
 
+  describe('a request that the browser refuses with keepalive', () => {
+    const request = { method: 'POST', url: 'https://t/i', payload: { a: '1' }, timeoutMs: 1000 };
+    const refuseWhen = (refused) => vi.spyOn(globalThis, 'fetch').mockImplementation(async (_, init) => {
+      if (init.keepalive && refused()) throw new TypeError('keepalive is not possible');
+      return new Response('{"result":"Success"}', { status: 200 });
+    });
+
+    it('is sent without it; where custom headers are the reason, as before Chrome 81, the next ones go without it at once', async () => {
+      const fetchSpy = refuseWhen(() => true);
+      const transport = browserTransport({ headers: { 'X-Token': 't' } });
+      expect((await transport.send(request)).ok).toBe(true);
+      expect((await transport.send(request)).ok).toBe(true);
+      expect(fetchSpy.mock.calls.map(([, init]) => init.keepalive)).toEqual([true, false, false]);
+    });
+
+    it('is sent without it when the page has too many of them on their way, and the next one can have it again', async () => {
+      let full = true;
+      const fetchSpy = refuseWhen(() => full);
+      const transport = browserTransport();
+      expect((await transport.send(request)).ok).toBe(true);
+      full = false;
+      expect((await transport.send(request)).ok).toBe(true);
+      expect(fetchSpy.mock.calls.map(([, init]) => init.keepalive)).toEqual([true, false, true]);
+    });
+
+    it('counts as failed when it fails without it too', async () => {
+      const fetchSpy = vi.spyOn(globalThis, 'fetch').mockRejectedValue(new TypeError('Failed to fetch'));
+      expect(await browserTransport().send(request)).toMatchObject({ ok: false, status: 0 });
+      expect(fetchSpy).toHaveBeenCalledTimes(2);
+    });
+  });
+
   it('keeps keepalive on small POST bodies (unload-drain survivability)', async () => {
     const t = browserTransport();
     await t.send({ url: 'https://t/i', method: 'POST', payload: { x: 1 } });
