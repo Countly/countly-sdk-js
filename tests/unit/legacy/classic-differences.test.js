@@ -26,6 +26,27 @@ afterEach(() => {
   sessionStorage.clear();
 });
 
+describe('calls of a page', () => {
+  it('disable_offline_mode brings the earlier device ID back at once, also on the next page', async () => {
+    await start().ready;
+    Countly.enable_offline_mode();
+    expect([Countly.get_device_id(), Countly.get_device_id_type()]).toEqual(['[CLY]_temp_id', Countly.DeviceIdType.TEMPORARY_ID]);
+    Countly.halt();
+    await start({ device_id: undefined }).ready;
+    expect(Countly.get_device_id()).toBe('[CLY]_temp_id');
+    Countly.disable_offline_mode();
+    expect([Countly.get_device_id(), Countly.get_device_id_type()]).toEqual(['user', Countly.DeviceIdType.DEVELOPER_SUPPLIED]);
+  });
+
+  it('enableRatingWidgets and enable_feedback without widget IDs throw nothing into the page and show nothing', async () => {
+    await start().ready;
+    for (const call of ['enableRatingWidgets', 'enable_feedback']) {
+      for (const value of [undefined, null, 'text']) expect(() => Countly[call](value), call).not.toThrow();
+    }
+    expect(document.getElementById('cfbg')).toBeNull();
+  });
+});
+
 describe('the remote_config callback of init', () => {
   it('hears the automatic downloads, and not the ones the page asks for', async () => {
     const onDownload = vi.fn();

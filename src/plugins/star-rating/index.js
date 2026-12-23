@@ -326,7 +326,7 @@ export function starRating(opts = {}) {
           if (webViewsOff('enableRatingWidgets')) return;
           if (!ctx.consent.has('star-rating')) return;
           if (client.config.offlineMode) { ctx.logger.warn('enableRatingWidgets, Cannot enable rating widgets in offline mode'); return; }
-          const enableWidgets = params.popups || params.widgets;
+          const enableWidgets = params?.popups || params?.widgets;
           Promise.resolve(ctx.storage.set(fbWidgetsKey(), JSON.stringify(enableWidgets))).catch(() => {});
           loadCSS(client.config.url + '/star-rating/stylesheets/countly-feedback-web.css');
           if (enableWidgets && enableWidgets.length > 0) {
