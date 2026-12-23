@@ -510,6 +510,8 @@ class CountlyClass {
         }
         this.#giveInitialConsents();
         this.#saveInitialUTMTags();
+        // after the UTM tags, before the first session
+        this.#sendLandingAttribution();
         if (this.#contentZoneEnabledAtInit) {
             this.#enterContentZoneInternal();
             this.#initContentSent = true;
@@ -1990,7 +1992,6 @@ class CountlyClass {
             else {
                 this.#pendingLanding = (isBrowser ? window.location.protocol + "//" + window.location.host + window.location.pathname : "") + "?" + searchQuery;
             }
-            this.#sendLandingAttribution();
         }
 
         this.#initPushMessageListener();
