@@ -1,5 +1,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import Countly from '../../../src/legacy/index.js';
+import { createTestClient } from '../../../src/testing/index.js';
+import { events } from '../../../src/plugins/events/index.js';
 
 const APP = 'CLASSIC_VALUES_KEY';
 let logs;
@@ -93,6 +95,41 @@ describe('values that JSON turns into text', () => {
   });
 });
 
+describe('objects and lists in segmentation', () => {
+  const objects = { cart: [{ sku: 'a', price: 2 }], user: { plan: 'pro', tags: ['x'] }, matrix: [['a'], ['b']] };
+
+  it('are kept by the classic API in events, views and errors, as the server keeps them', async () => {
+    start();
+    Countly.add_event({ key: 'nested', segmentation: objects });
+    Countly.track_pageview('page', null, objects);
+    Countly.log_error(new Error('test'), objects);
+    expect(eventOf('nested').segmentation).toEqual(objects);
+    expect(eventOf('[CLY]_view').segmentation).toMatchObject(objects);
+    await vi.waitFor(() => expect(queues().requestQ.some((r) => r.crash)).toBe(true));
+    expect(JSON.parse(queues().requestQ.find((r) => r.crash).crash)._custom).toEqual(objects);
+  });
+
+  it('lose only what says nothing: null, functions and numbers that are not finite', () => {
+    start();
+    const circular = {};
+    circular.self = circular;
+    Countly.add_event({ key: 'lists', segmentation: { tags: ['a', null, 'b'], numbers: [1, NaN, 3], calls: [() => 1] } });
+    expect(eventOf('lists').segmentation).toEqual({ tags: ['a', 'b'], numbers: [1, 3], calls: [] });
+    expect(logs.filter((line) => line.startsWith('warning') && line.includes('a value in the list'))).toHaveLength(3);
+    Countly.add_event({ key: 'some', segmentation: { kept: 'yes', none: null, infinite: Infinity, action: () => 1, circular } });
+    expect(eventOf('some').segmentation).toEqual({ kept: 'yes' });
+    expect(logs.filter((line) => line.startsWith('warning') && line.includes('removed the segmentation value'))).toHaveLength(4);
+  });
+
+  it('are refused by the modern API, whose rule is that of the other Countly SDKs', async () => {
+    const client = createTestClient({ testMode: true, testModeEq: true }).use(events());
+    await client.ready;
+    client.events.track({ key: 'nested', segmentation: { ...objects, tags: ['a', null], kept: 'yes' } });
+    expect(client.snapshotQueues().eq[0].segmentation).toEqual({ kept: 'yes' });
+    await client.destroy();
+  });
+});
+
 describe('objects as custom user properties', () => {
   it('are kept by the classic API, as the web SDK sends them', async () => {
     start();
@@ -104,6 +141,28 @@ describe('objects as custom user properties', () => {
     await vi.waitFor(() => expect(queues().requestQ.some((r) => r.user_details)).toBe(true));
     const custom = Object.assign({}, ...queues().requestQ.filter((r) => r.user_details).map((r) => JSON.parse(r.user_details).custom));
     expect(custom).toEqual({ address: { city: 'Seoul', at: '1970-01-01T00:00:00.000Z' }, plan: { name: 'gold' } });
+  });
+});
+
+describe('the events of AI observability', () => {
+  const keys = ['[CLY]_llm_interaction', '[CLY]_llm_tool_used', '[CLY]_llm_tool_usage_parameter', '[CLY]_llm_interaction_feedback'];
+
+  it.each([
+    ['a list of allowed events', { ew: ['purchase'] }, [...keys, 'purchase']],
+    ['the switch for custom events', { cet: false }, keys],
+  ])('are not dropped by %s from the server, as every internal event', (_, c, expected) => {
+    start({ behavior_settings: { v: 1, t: 1, c } });
+    [...keys, 'purchase', 'other'].forEach((key) => Countly.add_event({ key, segmentation: { model: 'm' } }));
+    expect(recorded().map((event) => event.key)).toEqual(expected);
+  });
+
+  it('need the events consent', () => {
+    start({ require_consent: true });
+    Countly.add_consent(['views']);
+    keys.forEach((key) => Countly.add_event({ key }));
+    Countly.add_consent(['events']);
+    Countly.add_event({ key: keys[0] });
+    expect(recorded().map((event) => event.key)).toEqual([keys[0]]);
   });
 });
 

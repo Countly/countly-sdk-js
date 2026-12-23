@@ -23,7 +23,7 @@
  */
 
 import { normalizeImageInput } from '../../adapters/shared/normalize-image-input.js';
-import { isSegmentationValue } from '../../core/sanitize.js';
+import { isSegmentationValue, isJsonObject } from '../../core/sanitize.js';
 
 const STANDARD_FIELDS = new Set([
   'name', 'username', 'email', 'organization', 'phone', 'picture', 'gender', 'byear', 'custom',
@@ -137,16 +137,6 @@ const truncateCustom = (custom, lkl, lvs, lsv, warn) => {
     out[key] = truncCustomValue(v, lvs, () => warn?.(`the value of key:[${k}] is longer than ${lvs} characters and is cut`, 'w202'));
   }
   return out;
-};
-
-/**
- * True for an object or a list that JSON can encode.
- * @param {any} value
- * @returns {boolean}
- */
-const isJsonObject = (value) => {
-  if (!value || typeof value !== 'object') return false;
-  try { return JSON.stringify(value) !== undefined; } catch { return false; }
 };
 
 /**

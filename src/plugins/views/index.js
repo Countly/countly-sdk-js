@@ -88,7 +88,7 @@ export function views(opts = {}) {
        * @returns {Record<string, any>}
        */
       const ownSegmentation = (fn, seg) => {
-        const clean = sanitizeSegmentation(seg, ctx.logger, fn) || {};
+        const clean = sanitizeSegmentation(seg, ctx.logger, fn, client.config.webSdkRules === true) || {};
         const removed = RESERVED_KEYS.filter((k) => k in clean);
         if (removed.length) {
           ctx.logger.warn(`${fn}, the reserved segmentation keys are set by the SDK; removed:[${removed.join(', ')}]`);

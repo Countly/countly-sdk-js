@@ -185,7 +185,10 @@ Visible on the wire:
   are taken as numbers. In segmentation and user properties a `Date` and a
   `BigInt` become text, and a value that JSON cannot hold, such as an object
   that refers back to itself, is left out with a warning instead of stopping
-  the sending. A user property can be an object. Events
+  the sending. An object is kept in both, as before; the modern API accepts
+  only strings, numbers, booleans and lists of those. A list loses only the
+  items that say nothing: `null`, functions and numbers that are not finite.
+  Events
   no longer carry their own `tz` (the request carries it). A key that starts
   with `[CLY]_` but is not one of the SDK's own events is recorded as a custom
   event: the key length limit, `peid` and the server's event filters apply.
@@ -427,8 +430,8 @@ Methods:
   same operator on one property now combine (`increment` adds up, `multiply`
   multiplies, `max`/`min` keep the extreme, `setOnce` keeps the first); the old
   SDK kept only the last call. A different operator on the same property saves
-  the pending change first. An empty string deletes a property; `null` is
-  ignored with a warning.
+  the pending change first. An empty string or `null` set as a value deletes
+  the property; the other operators ignore `null` with a warning.
 - **`crash_filter_callback`** keeps its contract (return the crash, a changed
   copy, or nothing to drop it). Crash reports also carry `_type` (the error
   name), `_cvid` (the open view) and `_ob` (which fields the filter changed),

@@ -105,7 +105,7 @@ export function crashes(opts = {}) {
         ? opts.crashFilter
         : (typeof cfg.crashFilter === 'function' ? cfg.crashFilter : null);
       const legacyCrashFilter = typeof cfg.legacyCrashFilter === 'function' ? cfg.legacyCrashFilter : null;
-      let globalSegments = sanitizeSegmentation(cfg.customCrashSegmentation, ctx.logger, 'customCrashSegmentation') ?? null;
+      let globalSegments = sanitizeSegmentation(cfg.customCrashSegmentation, ctx.logger, 'customCrashSegmentation', cfg.webSdkRules === true) ?? null;
 
       const requestCtx = {
         deviceId:     () => client.deviceId,
@@ -194,7 +194,7 @@ export function crashes(opts = {}) {
         .map((b) => (b.length > l.maxValueSize ? b.slice(0, l.maxValueSize) : b))
         .slice(-l.maxBreadcrumbCount);
 
-      const limitSegmentation = (seg, l) => limitMap(sanitizeSegmentation(seg, ctx.logger, 'crashSegmentation') || {}, l, ctx.logger, 'recordError');
+      const limitSegmentation = (seg, l) => limitMap(sanitizeSegmentation(seg, ctx.logger, 'crashSegmentation', cfg.webSdkRules === true) || {}, l, ctx.logger, 'recordError');
 
       const cleanMetrics = (metrics) => {
         const out = {};
@@ -326,7 +326,7 @@ export function crashes(opts = {}) {
           return;
         }
         const l = limits();
-        const callSegments = sanitizeSegmentation(segments, ctx.logger, 'recordError') ?? {};
+        const callSegments = sanitizeSegmentation(segments, ctx.logger, 'recordError', cfg.webSdkRules === true) ?? {};
         const state = {
           description: limitTitle(errMsg, l),
           name: error && typeof error === 'object' && typeof error.name === 'string' ? error.name : undefined,
@@ -474,7 +474,7 @@ export function crashes(opts = {}) {
             return;
           }
           if (segments !== undefined) {
-            globalSegments = sanitizeSegmentation(segments, ctx.logger, 'enableCrashReporting') ?? null;
+            globalSegments = sanitizeSegmentation(segments, ctx.logger, 'enableCrashReporting', cfg.webSdkRules === true) ?? null;
           }
           developerAuto = true;
           syncAutoHooks();
