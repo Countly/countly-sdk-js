@@ -124,6 +124,24 @@ describe("Interactions: frustration signals, inputs and scroll stops", () => {
         });
     });
 
+    it("what is around an editable element is recorded without what was typed in it", () => {
+        openPage();
+        cy.window().then((win) => {
+            // a component that listens on itself and has the editable element inside it
+            win.document.getElementById("notes").innerHTML = "<x-editor id='editor'><div id='typed' contenteditable='true'>Ada Lovelace</div></x-editor><div id='card' role='button' aria-label='Reply'><div contenteditable='true'>hunter2</div></div>";
+            win.document.getElementById("editor").dispatchEvent(new win.Event("change", { bubbles: true }));
+        });
+        cy.get("#editor").then((el) => el[0].click());
+        cy.get("#card").then((el) => el[0].click());
+        cy.wait(1500);
+        actions().then((list) => {
+            expect(list.length, "events").to.be.at.least(2);
+            expect(JSON.stringify(list)).not.to.contain("Ada");
+            expect(JSON.stringify(list)).not.to.contain("hunter2");
+            expect(list.some((a) => a.txt === "Reply"), "the name the page gives it").to.equal(true);
+        });
+    });
+
     it("a field names its form and its type, also from outside the form, and a field in no form names none", () => {
         openPage();
         cy.get("#nickname").type("Ada").blur();

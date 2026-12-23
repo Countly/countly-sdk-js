@@ -7,6 +7,8 @@ import { inTypedEditor } from "./CodeEditors.js";
 
 var TEXT_LIMIT = 64;
 var SELECTOR_LIMIT = 128;
+// what a person types in, whose text is page text: an editable element, or a code editor
+var EDITABLE = "[contenteditable]:not([contenteditable=false]),.ace_editor,.monaco-editor,.CodeMirror";
 
 /**
  * Is the element inside something the page asked not to be tracked or shown?
@@ -85,7 +87,12 @@ function labelOf(el, maskAllText) {
         // only buttons show their value as a label; anything else is what the user typed
         return type === "submit" || type === "button" || type === "reset" ? trimLabel(el.value) : undefined;
     }
-    return trimLabel(el.getAttribute("aria-label") || el.innerText || el.textContent || "");
+    var named = el.getAttribute("aria-label");
+    // what is around an editable element shows what was typed in it as its own text
+    if (!named && el.querySelector && el.querySelector(EDITABLE)) {
+        return undefined;
+    }
+    return trimLabel(named || el.innerText || el.textContent || "");
 }
 
 /**
