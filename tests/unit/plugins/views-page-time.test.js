@@ -48,7 +48,8 @@ afterEach(async () => {
 const start = async (config, ...plugins) => {
   client = createTestClient({ appKey: 'K', url: 'https://t.example', testMode: true, testModeEq: true, manualSessionControl: true, ...config });
   client.use(events());
-  if (plugins.includes('sessions')) client.use(sessions());
+  const sessionOptions = plugins.find((plugin) => typeof plugin === 'object');
+  if (sessionOptions || plugins.includes('sessions')) client.use(sessions(sessionOptions));
   client.use(views());
   if (plugins.includes('spa')) client.use(spaViews({ initialView: true, nameExtractor: () => 'page' }));
   await vi.advanceTimersByTimeAsync(0);
@@ -127,16 +128,60 @@ describe('the time of a view', () => {
     expect(ends()).toEqual([['manual', 3], ['auto', 3]]);
   });
 
-  it('pauses while the browser keeps the page for the back button', async () => {
+  it('is reported also when the browser keeps the page for the back button, as it may never show it again', async () => {
     await start();
     client.views.start('manual');
+    client.views.startAutoStoppedView('auto');
     vi.advanceTimersByTime(3 * SECOND);
     pageEvent('pagehide', true);
+    expect(ends()).toEqual([['manual', 3], ['auto', 3]]);
+    pageEvent('pageshow', true);
+    vi.advanceTimersByTime(5 * SECOND);
+    client.views.stopAllViews();
+    expect(ends()).toHaveLength(2);
+  });
+});
+
+describe('the session time of a page that is left', () => {
+  const requests = () => client.snapshotQueues().rq.map(({ payload: p }) => (p.begin_session ? 'begin' : p.end_session ? 'end ' + p.session_duration : p.session_duration !== undefined ? 'update ' + p.session_duration : null)).filter(Boolean);
+
+  it('is sent also when the browser keeps the page, and the session goes on when the page comes back', async () => {
+    await start({ manualSessionControl: false }, 'sessions');
+    vi.advanceTimersByTime(4 * SECOND);
+    pageEvent('pagehide', true);
+    expect(requests()).toEqual(['begin', 'update 4']);
     vi.advanceTimersByTime(100 * SECOND);
     pageEvent('pageshow', true);
-    vi.advanceTimersByTime(1 * SECOND);
-    client.views.stopAllViews();
-    expect(ends()).toEqual([['manual', 4]]);
+    vi.advanceTimersByTime(3 * SECOND);
+    pageEvent('pagehide', true);
+    expect(requests(), 'without the time in between').toEqual(['begin', 'update 4', 'update 3']);
+    vi.advanceTimersByTime(31 * 60 * SECOND);
+    pageEvent('pageshow', true);
+    expect(requests(), 'a new session after the earlier one expired').toEqual(['begin', 'update 4', 'update 3', 'begin']);
+  });
+
+  it('is sent for a session that the app began, which goes on too but is not begun anew', async () => {
+    await start(undefined, 'sessions');
+    client.sessions.begin();
+    vi.advanceTimersByTime(4 * SECOND);
+    pageEvent('pagehide', true);
+    pageEvent('pageshow', true);
+    vi.advanceTimersByTime(2 * SECOND);
+    client.sessions.end();
+    expect(requests()).toEqual(['begin', 'update 4', 'end 2']);
+    client.sessions.begin();
+    pageEvent('pagehide', true);
+    vi.advanceTimersByTime(31 * 60 * SECOND);
+    pageEvent('pageshow', true);
+    expect(requests().filter((r) => r === 'begin')).toHaveLength(2);
+  });
+
+  it('ends a session without a session cookie, and the page that comes back begins a new one', async () => {
+    await start({ manualSessionControl: false }, { sessionCookie: false });
+    vi.advanceTimersByTime(4 * SECOND);
+    pageEvent('pagehide', true);
+    pageEvent('pageshow', true);
+    expect(requests()).toEqual(['begin', 'end 4', 'begin']);
   });
 });
 
@@ -152,21 +197,56 @@ describe('a page that comes back with the back button', () => {
   });
 });
 
-describe('the first view of a session of the classic SDK', () => {
-  it('is the view the page recorded just before the session began', async () => {
-    await start({ webSdkRules: true }, 'sessions');
+describe('the first view of a session', () => {
+  const now = () => Math.floor(Date.now() / 1000);
+
+  it('is the view that a page of the classic SDK recorded before the session began, also long before', async () => {
+    await start({ webSdkRules: true, testModeEq: false }, 'sessions');
     client.views.startAutoStoppedView('first');
-    client.sessions.begin();
+    client.events.flush();
+    vi.advanceTimersByTime(30 * SECOND);
+    client.sessions._startAutomatic();
     client.views.startAutoStoppedView('second');
     expect(starts()).toEqual(['first start', 'second']);
   });
 
-  it('is the next view when no view is open', async () => {
-    await start({ webSdkRules: true }, 'sessions');
-    client.views.startAutoStoppedView('first');
-    client.views.stopAllViews();
-    client.sessions.begin();
-    client.views.startAutoStoppedView('second');
-    expect(starts()).toEqual(['first', 'second start']);
+  it('is not the view of a page whose session goes on, whether it was recorded before or after the page took it up', async () => {
+    for (const config of [{ webSdkRules: true }, { manualSessionControl: false }]) {
+      client = createTestClient({ appKey: 'K', url: 'https://t.example', testMode: true, testModeEq: true, initialSessionExpiry: now() + 600, ...config });
+      client.use(sessions({ sessionCookie: true })).use(events()).use(views());
+      client.views.startAutoStoppedView('before');
+      await client.ready;
+      if (config.webSdkRules) client.sessions._startAutomatic();
+      client.views.startAutoStoppedView('after');
+      expect(starts()).toEqual(['before', 'after']);
+      await client.destroy();
+    }
+  });
+
+  it('is told by the referrer on a classic site without a session cookie, where each page is a session of its own', async () => {
+    for (const [from, expected] of [['https://search.example/?q=a', ['page start']], [window.location.href, ['page']], ['', ['page']]]) {
+      Object.defineProperty(document, 'referrer', { configurable: true, value: from });
+      await start({ webSdkRules: true }, { sessionCookie: false });
+      client.sessions._startAutomatic();
+      client.views.startAutoStoppedView('page');
+      expect(starts(), from).toEqual(expected);
+      await client.destroy();
+    }
+    delete document.referrer;
+  });
+
+  it('is one view for each visitor of a classic site that tracks no sessions, and none for one that left them to its own calls', async () => {
+    const flags = async (config) => {
+      await start({ webSdkRules: true, ...config }, 'sessions');
+      client.views.startAutoStoppedView('first');
+      client.views.startAutoStoppedView('second');
+      const seen = [starts(), await client.config.storage.get('countly:K:cly_session')];
+      await client.destroy();
+      return seen;
+    };
+    expect(await flags({ initialSessionExpiry: now() - 60 })).toEqual([['first start', 'second'], '0']);
+    expect(await flags({ initialSessionExpiry: 0 }), 'the next page').toEqual([['first', 'second'], null]);
+    expect(await flags({ sessionsLeftToSite: true })).toEqual([['first', 'second'], null]);
+    expect(await flags({ webSdkRules: false }), 'the modular client').toEqual([['first', 'second'], null]);
   });
 });

@@ -1,5 +1,5 @@
 import { secureRandom21 } from '../../core/runtime-uuid.js';
-import { isReferrerUsable } from '../../legacy/utm-referrer.js';
+import { isReferrerUsable, isExternalReferrer } from '../../legacy/utm-referrer.js';
 import { BusEvent } from '../../core/constants.js';
 import { sanitizeSegmentation } from '../../core/sanitize.js';
 import { limitKey, limitMap } from '../../core/limits.js';
@@ -38,8 +38,8 @@ const RESERVED_KEYS = ['name', 'visit', 'start', 'segment', 'bounce', 'exit', 'v
  *
  * With `webSdkRules` in the config, as in the drop-in build, the time also
  * pauses while the page does not have the focus and the sessions are
- * automatic, and the view that a page records just before its session begins
- * is the first one of the session.
+ * automatic, and the view that a page records before its session begins is
+ * the first one of the session.
  *
  * @param {{ ignoreList?: Array<string|RegExp> }} [opts]
  */
@@ -166,34 +166,22 @@ export function views(opts = {}) {
 
       /**
        * Whether this view is the first one of a running session. A view
-       * recorded before the automatic session of the page has begun counts
-       * as the first view of that session.
+       * recorded before the session of the page has begun counts as the first
+       * view of that session: before the automatic session begins, or, with
+       * `webSdkRules`, before the page calls track_sessions.
        * @returns {boolean}
        */
       const takeFirstViewFlag = () => {
+        // without a session cookie each page is a session of its own; the web SDK tells the landing page by its referrer
+        if (webSdkRules && client.sessions?._keepsSession?.() === false) return isExternalReferrer();
         if (inSession) {
           if (!firstViewPending) return false;
           firstViewPending = false;
           return true;
         }
-        if (!ready && client.sessions?.isAutomatic?.() === true && !claimedBeforeSession) {
-          claimedBeforeSession = true;
-          return true;
-        }
-        return false;
-      };
-
-      /**
-       * Make the open view the first one of the session that begins now, when
-       * it was recorded just before: a page often records its view before it
-       * starts the session.
-       * @returns {boolean} false without an open view, or when its event was sent already
-       */
-      const markOpenViewAsFirst = () => {
-        const waiting = typeof ctx.events.snapshot === 'function' ? ctx.events.snapshot() : [];
-        const event = waiting.filter((e) => e.key === '[CLY]_view' && e.id === lastViewId && running.has(e.id) && e.segmentation?.visit === 1)[0];
-        if (event) event.segmentation.start = 1;
-        return event !== undefined;
+        if (claimedBeforeSession || (ready && !webSdkRules) || client.sessions?._viewStartsVisit?.() !== true) return false;
+        claimedBeforeSession = true;
+        return true;
       };
 
       ctx.onReady?.(() => { ready = true; });
@@ -208,7 +196,7 @@ export function views(opts = {}) {
       });
       ctx.onSessionBegan?.((info) => {
         inSession = true;
-        firstViewPending = !(info && info.resumed === true) && !claimedBeforeSession && !(webSdkRules && markOpenViewAsFirst());
+        firstViewPending = !(info && info.resumed === true) && !claimedBeforeSession;
         claimedBeforeSession = false;
       });
 
@@ -407,11 +395,8 @@ export function views(opts = {}) {
         const looksAway = () => document.hidden === true
           || (webSdkRules && client.sessions?.isAutomatic?.() === true && typeof document.hasFocus === 'function' && !document.hasFocus());
         const update = () => setAway(looksAway());
-        const onPageHide = (event) => {
-          if (event && event.persisted === true) {
-            setAway(true);
-            return;
-          }
+        // also for a page that the browser keeps for the back button, as it may never be shown again
+        const onPageHide = () => {
           if (running.size && !gated()) {
             stopAll();
             client._persistQueuesNow?.();

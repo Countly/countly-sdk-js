@@ -361,6 +361,7 @@ export function wireLegacyShim({ buildClient, userAgent, keepsCalls }) {
         init.startupWarnings = [...(Array.isArray(init.startupWarnings) ? init.startupWarnings : []), 'initialize, log_listener must be a function; it is ignored'];
       }
       if (Countly.noHeartBeat === true) init.disableHeartbeat = true;
+      if (source.manual_session_control === true) init.sessionsLeftToSite = true;
       if (init.isGlobal === undefined) init.isGlobal = () => instances.size <= 1;
       const remoteConfigSlot = { value: source.remote_config || false };
       const hooks = {

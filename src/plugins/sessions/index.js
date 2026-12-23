@@ -133,12 +133,15 @@ export function sessions(opts = {}) {
       const sessionCookieKey = () => `countly:${client.storageAppKey ?? client.appKey}:cly_session`;
       let cookieExpiryEpochSec = Number.isFinite(client.config?.initialSessionExpiry)
         ? client.config.initialSessionExpiry : 0;
+      // a stored 0 tells that a view started the visit already while no session has begun since then
+      let visitClaimed = client.config?.initialSessionExpiry === 0;
       const cookieLive = () =>
         sessionCookie && cookieExpiryEpochSec > Math.floor(Date.now() / 1000);
       const persistSessionCookie = () => {
         if (!sessionCookie) return;
         const expiry = Math.floor(Date.now() / 1000) + sessionCookieTimeoutMin * 60;
         cookieExpiryEpochSec = expiry;
+        visitClaimed = false;
         Promise.resolve(ctx.storage.set(sessionCookieKey(), String(expiry)))
           .catch((err) => { ctx.logger.error('cly_session write failed', err); ctx.logger.code('e501'); });
       };
@@ -427,13 +430,21 @@ export function sessions(opts = {}) {
             : false;
           syncAccrual();
         };
+        // the options of a session of the app that ran when the page was left
+        let leftSession = null;
         const onPageShow = (e) => {
           onVisibilityChange();
-          // the browser shows the page again without loading it: the session goes on, or a new one begins after it expired
-          if (e && e.persisted === true && started && automatic()) extendOrRestart();
+          if (!e || e.persisted !== true) return;
+          // the browser shows the page again without loading it: the session goes on, or a new one begins after it
+          // expired, as on a page load; a session of the app is not begun anew for it
+          const appSession = leftSession;
+          leftSession = null;
+          if (automatic()) beginAutomatic();
+          else if (appSession && cookieLive()) beginInternal(appSession);
         };
-        const onPageHide = (e) => {
-          if (e && e.persisted === true) { hidden = true; syncAccrual(); return; }
+        // also for a page that the browser keeps for the back button, as it may never be shown again
+        const onPageHide = () => {
+          leftSession = started && !automatic() ? { autoExtend } : null;
           endInternal(undefined, { asUpdate: sessionCookie, auto: true });
           client._persistQueuesNow?.();
         };
@@ -559,6 +570,25 @@ export function sessions(opts = {}) {
          * @returns {boolean}
          */
         isAutomatic() { return automatic(); },
+        /**
+         * Whether a view recorded while no session runs yet starts the visit: the stored session of the visit has
+         * expired. Where the page begins the session itself (`webSdkRules`), it can do so later, for example after its
+         * consent banner; a 0 is stored then, so that a site that tracks no sessions gets one such view for each visitor
+         * and not one for each page.
+         * @internal used by the views plugin
+         * @returns {boolean}
+         */
+        _viewStartsVisit() {
+          if (started || gated() || cookieLive()) return false;
+          if (automatic()) return true;
+          if (client.config?.webSdkRules !== true || client.config.sessionsLeftToSite === true || !sessionCookie || visitClaimed) return false;
+          visitClaimed = true;
+          Promise.resolve(ctx.storage.set(sessionCookieKey(), '0'))
+            .catch((err) => ctx.logger.warn?.('cly_session write failed', err));
+          return true;
+        },
+        /** @internal whether the session goes on across page loads */
+        _keepsSession() { return sessionCookie; },
         /** @internal exposed for testing/inspection */
         isActive() { return started; },
       };

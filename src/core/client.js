@@ -643,7 +643,7 @@ export function createClient(userConfig) {
     logger.error('client ready failed', e);
   });
 
-  let eventFoldSuspended = false;
+  let eventFoldSuspendedUntil = 0;
   let heartbeatTimer = null;
   let updateTimer = null;
 
@@ -671,7 +671,7 @@ export function createClient(userConfig) {
     if (heartbeatTimer) return;
     const tick = () => {
       if (destroyed) return;
-      if (cfg.disableHeartbeatEventFold !== true && cfg.testModeEq !== true && !eventFoldSuspended) {
+      if (cfg.disableHeartbeatEventFold !== true && cfg.testModeEq !== true && Date.now() >= eventFoldSuspendedUntil) {
         try { eventQueue.flush(behaviorSettings.get('eqs')); }
         catch (e) { logger.error('heartbeat event-fold error', e); }
       }
@@ -928,10 +928,12 @@ export function createClient(userConfig) {
 
   /**
    * Keep the periodic heartbeat from folding buffered events into requests for
-   * the rest of this client's life. Host adapters call this on page teardown,
-   * after their own final flush, so the unload sequence matches the legacy SDK.
+   * 2 seconds. Host adapters call this when the page starts to be left, after
+   * their own final flush, so the unload sequence matches the legacy SDK. The
+   * page can also stay, as after a click on a download link, or come back with
+   * the back button, and its events go out again then.
    */
-  client.suspendEventFold = () => { eventFoldSuspended = true; };
+  client.suspendEventFold = () => { eventFoldSuspendedUntil = Date.now() + 2000; };
 
   /**
    * Change the server URL at runtime. Mutates `cfg.url` in place — the
