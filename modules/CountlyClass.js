@@ -2918,7 +2918,7 @@ class CountlyClass {
      * @param {Array<String>} features - the features of the call
      * @returns {Boolean} true when no feature is missing
      */
-    #namesEveryFeature = (features) => {
+    #listsEveryFeature = (features) => {
         return featureList.every((name) => features.indexOf(name) !== -1);
     };
 
@@ -3032,7 +3032,7 @@ class CountlyClass {
             for (var i = 0; i < feature.length; i++) {
                 this.#addConsent(feature[i]);
             }
-            if (this.#namesEveryFeature(feature)) {
+            if (this.#listsEveryFeature(feature)) {
                 this.#metricsConsentNamed = metricsNamed;
             }
         }
@@ -3252,7 +3252,7 @@ class CountlyClass {
             for (var i = 0; i < feature.length; i++) {
                 this.remove_consent_internal(feature[i], enforceConsentUpdate);
             }
-            if (this.#namesEveryFeature(feature)) {
+            if (this.#listsEveryFeature(feature)) {
                 this.#metricsConsentNamed = metricsNamed;
             }
         }
