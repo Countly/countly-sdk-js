@@ -166,14 +166,14 @@ describe('the temporary consent mode', () => {
     // as the drop-in build does, which remembers a consent given while none is required
     start({ requireConsent: false, webSdkRules: true });
     await client.ready;
-    client.giveConsentAll();
+    client.giveConsent('all');
     requiresIt = true;
     client.changeDeviceID('next_user', { merge: false });
     await vi.waitFor(() => expect(client.hasConsent('events')).toBe(false), { timeout: 3000 });
     client.events.track({ key: 'before_decision' });
     await sleep(700);
     expect(keysSent()).toEqual([]);
-    client.giveConsentAll();
+    client.giveConsent('all');
     await vi.waitFor(() => expect(keysSent()).toContain('before_decision'), { timeout: 3000 });
   });
 });
