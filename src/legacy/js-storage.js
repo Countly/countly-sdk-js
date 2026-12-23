@@ -431,7 +431,10 @@ export function createJsStorageLayout({ mode, namespace, appKey, codec, warn }) 
       const value = main.get(jsKey(TEXT_NAMES[name]));
       return value === null || value === undefined ? null : String(value);
     }
-    if (name.indexOf('push:') === 0) return readJson(main, `cly_push_${snake(name.slice(5))}`);
+    if (name.indexOf('push:') === 0) {
+      const value = main.get(jsKey(`cly_push_${snake(name.slice(5))}`));
+      return value === null || value === undefined ? null : JSON.stringify(value);
+    }
     if (name.indexOf('js:') === 0) return readJson(main, name.slice(3));
     return readJson(main, name);
   };

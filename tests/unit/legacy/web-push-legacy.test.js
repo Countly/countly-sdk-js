@@ -56,6 +56,34 @@ describe('legacy web push methods and options', () => {
   });
 
   const queued = () => Countly._internals.getLocalQueues().requestQ;
+  const tokens = () => queued().filter((request) => request.token_session).map((request) => [request.device_id, request.web_token]);
+  /** The records of a registration, as an earlier page or countly-sdk-js stored them. */
+  const storeRegistration = () => {
+    localStorage.setItem(`${APP}/cly_push_endpoint`, 'https://push.example/legacy');
+    localStorage.setItem(`${APP}/cly_push_vapid_key`, VAPID);
+    localStorage.setItem(`${APP}/cly_push_scope`, 'https://site.example/stored-push/');
+  };
+  const nextPage = (extra) => Countly.init({
+    app_key: APP, url: 'https://try.count.ly', device_id: 'user', test_mode: true, enable_orientation_tracking: false,
+    disable_sdk_behavior_settings_updates: true, push_vapid_public_key: VAPID, ...extra,
+  });
+
+  it('a later page looks for the registration under the scope it was made with, before the configured one', async () => {
+    pushEnv();
+    storeRegistration();
+    await nextPage({ push_service_worker_scope: '/configured-push/' }).ready;
+    await vi.waitFor(() => expect(navigator.serviceWorker.getRegistration).toHaveBeenCalled());
+    expect(navigator.serviceWorker.getRegistration.mock.calls[0][0]).toBe('https://site.example/stored-push/');
+  });
+
+  it('a later page takes the token away once when the visitor withdrew the notification permission', async () => {
+    pushEnv();
+    storeRegistration();
+    globalThis.Notification.permission = 'denied';
+    await nextPage().ready;
+    await vi.waitFor(() => expect(tokens()).toEqual([['user', 'BLACKLISTED']]));
+    expect(localStorage.getItem(`${APP}/cly_push_endpoint`)).toBeNull();
+  });
 
   it('enable_push_notifications, record_push_action, the listener options and disable_push_notifications', async () => {
     const env = pushEnv();

@@ -745,7 +745,8 @@ export function webPush(opts = {}) {
         const owner = records.tokenOwner;
         ctx.logger.debug(`releasePushTokenWithoutPermission, the notification permission is:[${Notification.permission}]; clearing the push token once`);
         const wasInUse = isConfigured();
-        if (owner && owner.id !== TEMPORARY_ID_VALUE) sendToken(null, undefined, undefined, { id: owner.id, type: owner.type });
+        // without a stored owner, as in the records of countly-sdk-js, the token is the current user's
+        if (!owner || owner.id !== TEMPORARY_ID_VALUE) sendToken(null, undefined, undefined, owner ? { id: owner.id, type: owner.type } : undefined);
         clearStoredSubscription();
         forgetMerges();
         syncWorkerConfig(wasInUse);
