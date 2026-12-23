@@ -1,3 +1,5 @@
+import { getGlobal } from '../../core/global.js';
+
 /**
  * What the metrics plugin collects by itself in a browser: the platform from
  * the user agent client hints, the device type, the locale, the screen
@@ -50,13 +52,26 @@ export function normalizeOsName(name) {
 }
 
 /**
+ * Whether the code runs in a page or in a web worker of a browser. An edge
+ * runtime can have a `navigator` too, but that one describes the runtime.
+ * @returns {boolean}
+ */
+export function inBrowser() {
+  if (typeof navigator === 'undefined' || !navigator) return false;
+  if (typeof window !== 'undefined') return true;
+  const { WorkerNavigator } = /** @type {any} */ (getGlobal());
+  return typeof WorkerNavigator === 'function' && navigator instanceof WorkerNavigator;
+}
+
+/**
  * Collect the fields the current browser gives without a request: the
  * platform from the user agent client hints (`navigator.userAgentData`), the
  * device type, the locale, the screen resolution and density, and the user
  * agent string as `custom._ua`. Without client hints the operating system is
  * left out, and the server derives it, its version and the browser from
  * `_ua`. Returns API-named keys of the metrics plugin's STANDARD_FIELD_MAP.
- * Safe to call in non-browser envs (returns an empty object).
+ * A web worker has no screen. Safe to call in non-browser envs (returns an
+ * empty object).
  *
  * @returns {Partial<{
  *   os: string, resolution: string, locale: string, deviceType: string,
@@ -64,7 +79,7 @@ export function normalizeOsName(name) {
  * }>}
  */
 export function detectBrowserMetrics() {
-  if (typeof window === 'undefined' || typeof navigator === 'undefined') return {};
+  if (!inBrowser()) return {};
   const out = {};
   const ua = typeof navigator.userAgent === 'string' ? navigator.userAgent : '';
   const uaData = /** @type {any} */ (navigator).userAgentData;
