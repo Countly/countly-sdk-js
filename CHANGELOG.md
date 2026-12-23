@@ -153,8 +153,7 @@ you switch packages, and what you should expect to behave differently.
 - **One `Countly` per page:** in a page or a web worker the SDK sets the
   global `Countly` also when it is imported from npm. Two copies of the SDK on
   one page, for example the script tag and a bundle, share one `Countly`, and
-  a storage change from another tab is handled once. Next to a running
-  `countly-sdk-web` the SDK uses that one, so a visit has one session.
+  a storage change from another tab is handled once.
 - **`disable_location`** (default `false`) starts with location tracking off:
   the first session request carries an empty `location` and none of
   `country_code`, `city` and `ip_address`, until the server's behavior
