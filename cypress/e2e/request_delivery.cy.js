@@ -211,6 +211,20 @@ describe("The last requests of a page", () => {
             });
         });
     });
+
+    it("go out as before with a storage object of the site, where the next page finds a request on its way and sends it again", () => {
+        hp.haltAndClearStorage(() => {
+            var kept = {};
+            watch();
+            toBackground();
+            init({ storage: { getItem: (key) => kept[key], setItem: (key, value) => { kept[key] = value; }, removeItem: (key) => { delete kept[key]; } } });
+            Countly.add_event({ key: "last_event" });
+            cy.wait(2500).then(() => {
+                expect(calls).to.deep.equal([]);
+                expect(xhrCalls).to.include("POST " + SERVER + "/i");
+            });
+        });
+    });
 });
 
 describe("A web worker", () => {

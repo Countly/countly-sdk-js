@@ -10881,12 +10881,13 @@ class CountlyClass {
      *  Whether a page can send a request with keepalive, so that the browser finishes it after the page is left. A request
      *  with custom headers can not, as some browsers refuse those together with keepalive, nor can one with a picture,
      *  which is larger than a browser allows. A fetch that the site or one of its tools replaced is not used: it can add
-     *  the site's own headers, or answer in another form
+     *  the site's own headers, or answer in another form. Nor is it used where the requests are not kept in the tab's own
+     *  storage, as with a storage object of the site: the next page finds the request on its way there and sends it again
      *  @param {Object} params - the request parameters
      *  @returns {Boolean} true when keepalive can be used
      */
     #canSendWithKeepalive = (params) => {
-        return typeof fetch === "function" && /^function fetch\(\)\s*\{\s*\[native code\]\s*\}$/.test(String(fetch))
+        return this.#tabStore && typeof fetch === "function" && /^function fetch\(\)\s*\{\s*\[native code\]\s*\}$/.test(String(fetch))
             && typeof AbortController === "function" && typeof Request === "function" && "keepalive" in Request.prototype
             && Object.keys(this.headers || {}).length === 0
             && !(params && (params._forceImageUpload || params.__imageUpload || params.imageData));
