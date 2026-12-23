@@ -293,7 +293,9 @@ Init options:
   that is not an `http` or `https` address, an empty `app_key` or the
   placeholder `YOUR_APP_KEY` logs an error, and every later call is ignored
   with a warning. Trailing slashes are removed from `url`; a same-origin path
-  such as `/analytics` (a first-party proxy) keeps working.
+  such as `/analytics` (a first-party proxy) keeps working. So does an address
+  such as `analytics` or `../analytics`, which is read as a link on the page,
+  with a warning; the modern API does not accept it.
 - **Calling `init()` again with the same `app_key`** returns the running
   instance with a warning instead of starting a second one.
 - **`rc_automatic_optin_for_ab` is off by default.** The old SDK enrolled the

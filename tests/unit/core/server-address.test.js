@@ -79,4 +79,34 @@ describe('the server address', () => {
     Countly.init({ app_key: APP, url: '//your.domain.count.ly' });
     await vi.waitFor(() => expect(sentTo).toContain(`${page.protocol}//your.domain.count.ly/o/sdk`));
   });
+
+  describe('of the classic API without a protocol', () => {
+    const base = document.createElement('base');
+    const startClassic = (url) => Countly.init({ app_key: APP, url, log_listener: (message, level) => logs.push(`${level} ${message}`) });
+    const warnings = () => logs.filter((line) => line.startsWith('warning') && line.includes('used as a path of this page'));
+    afterEach(() => { base.remove(); });
+
+    it.each([
+      ['countly', '/shop/', '/shop/countly', 1],
+      ['./countly/', '/shop/item', '/shop/countly', 1],
+      ['../countly', '/shop/a/', '/shop/countly', 1],
+      ['your.domain.count.ly', '/', '/your.domain.count.ly', 1],
+      ['/countly', '/shop/', '/countly', 0],
+    ])('[%s] is read as a link on the page or its base element at %s', async (given, at, path, warned) => {
+      base.href = page.origin + at;
+      document.head.appendChild(base);
+      startClassic(given);
+      const used = page.origin + path;
+      await vi.waitFor(() => expect(sentTo).toContain(`${used}/o/sdk`));
+      expect(Countly.i[APP].client.config.url).toBe(used);
+      expect([warnings().length, errors().length]).toEqual([warned, 0]);
+    });
+
+    it.each(['localhost:3000', 'ftp://your.domain.count.ly', '', '  '])('[%s] is an error and the SDK does not start', async (given) => {
+      startClassic(given);
+      await new Promise((resolve) => setTimeout(resolve, 60));
+      expect(sentTo).toEqual([]);
+      expect(errors()).toHaveLength(1);
+    });
+  });
 });
