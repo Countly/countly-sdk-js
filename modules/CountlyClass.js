@@ -216,6 +216,10 @@ class CountlyClass {
     // a guide list in a behavior settings answer whose request was sent before this time (ms) is not used
     #guideListFreshAfter = 0;
     #settingsGuidesFor;
+    // whether a behavior settings request is on its way: its answer may turn the guides on
+    #settingsOnTheWay = false;
+    // whether the server may not know yet that the content consent was given, so that its guide list may be empty
+    #contentConsentUntold = false;
     #settingsGuides;
     #waitingGuideList;
     #SCEnableConsentRequired;
@@ -1123,6 +1127,7 @@ class CountlyClass {
         var scStart = Date.now();
         var sentUrl = this.url;
         var gotGuides = false;
+        this.#settingsOnTheWay = true;
         this.#makeNetworkRequest("server_config", this.url + this.#readPath, params, (err, params, responseText) => {
             if (err) {
                 // error has been logged by the request function
@@ -1146,6 +1151,7 @@ class CountlyClass {
                     }
                     else if (asksGuides && Array.isArray(config.guides) && params.device_id === this.device_id) {
                         this.#settingsGuides = { deviceId: params.device_id, guides: config.guides };
+                        this.#contentConsentUntold = false;
                         gotGuides = true;
                     }
                     delete config.guides;
@@ -2723,6 +2729,8 @@ class CountlyClass {
         this.#guideRetriesSent = false;
         this.#guideListFreshAfter = 0;
         this.#settingsGuidesFor = null;
+        this.#settingsOnTheWay = false;
+        this.#contentConsentUntold = false;
         this.#settingsGuides = null;
         this.#waitingGuideList = null;
         this.#detachAutomaticSessions();
@@ -3093,6 +3101,9 @@ class CountlyClass {
                 // this is core feature
                 if (this.#consents[feature].optin !== true) {
                     this.#consents[feature].optin = true;
+                    if (feature === featureEnums.CONTENT && this.#SCEnableConsentRequired) {
+                        this.#contentConsentUntold = true;
+                    }
                     this.#releaseHeldLogLines();
                     this.#updateConsent();
                     sdkSetTimeout(() => {
@@ -3326,6 +3337,7 @@ class CountlyClass {
                     this.#updateConsent();
                 }
                 if (wasOptedIn && feature === featureEnums.CONTENT) {
+                    this.#contentConsentUntold = false;
                     this.#exitContentZoneInternal();
                     this.#closeContentFrame();
                     this.#syncGuides();
@@ -8389,9 +8401,10 @@ class CountlyClass {
         },
         /**
          * Starts an In-App Guide whose trigger is "manual", by its ID, when the user may see it. Needs the Guides switch
-         * of the server's SDK behavior settings and the content consent. Called before the guide list arrives, it waits
-         * for the list; called on another page than the one of the guide's first Step, the guide starts once the visitor
-         * is on that page, in this page load
+         * of the server's SDK behavior settings and, with require_consent, the content consent: a call made before that
+         * consent is given is ignored. Called before the guide list arrives, it waits for the list; called on
+         * another page than the one of the guide's first Step, the guide starts once the visitor is on that page, in this
+         * page load
          * @param {String} guideId - the guide's ID
          */
         startGuide: (guideId) => {
@@ -8414,7 +8427,26 @@ class CountlyClass {
         currentUrl: () => window.location.href,
         showGuide: (guide, how) => this.#showGuide(guide, how),
         pageChanged: (fromPage, toPage) => this.#guidePageChanged(fromPage, toPage),
+        mayStartSoon: () => this.#guidesMayStartSoon(),
     });
+
+    /**
+     * @returns {Boolean} true while the guides may start in a moment: the visitor allows them, and the Guides switch is on
+     *   or the behavior settings answer that may turn it on is on its way
+     */
+    #guidesMayStartSoon = () => isBrowser && !this.ignore_visitor && this.#contentConsentGiven() && (this.#SCEnableGuides === true || this.#settingsOnTheWay);
+
+    /**
+     * The server has a request of the queue. When it is the one that says that the content consent is given, the guide
+     * list is asked for again, as the server gives an empty one to a user without that consent
+     * @param {String} consent - the consent of the request, if any
+     */
+    #consentTold = (consent) => {
+        if (this.#contentConsentUntold && consent && JSON.parse(consent)[featureEnums.CONTENT] === true) {
+            this.#contentConsentUntold = false;
+            this.#guides.refresh();
+        }
+    };
 
     /**
      * Starts or stops the guides as the Guides switch, the content consent and the visitor allow. They start only in
@@ -8442,6 +8474,9 @@ class CountlyClass {
         }
         else {
             this.#guides.stop(why);
+            if (!this.#guidesMayStartSoon()) {
+                this.#guides.forgetWaitingCalls();
+            }
             this.#dropGuideMove();
             if (this.#guideOnScreen !== null) {
                 // the guide being claimed or shown goes with the guides
@@ -8475,6 +8510,10 @@ class CountlyClass {
      *   asked for before stored guide calls were sent again (the list asked for after them is used)
      */
     #settingsGuidesAnswered = (askedGuides, deviceId, gotGuides) => {
+        this.#settingsOnTheWay = false;
+        if (!this.#guidesMayStartSoon()) {
+            this.#guides.forgetWaitingCalls();
+        }
         if (!askedGuides) {
             return;
         }
@@ -8584,6 +8623,7 @@ class CountlyClass {
         params.cly_ws = display.cly_ws;
         params.cly_origin = display.cly_origin;
         var sentDeviceId = this.device_id;
+        var consentUntold = this.#contentConsentUntold;
         this.#makeNetworkRequest("guides,", this.url + this.#readPath + "/guides", params, (err, sentParams, responseText) => {
             if (err) {
                 callback(true, []);
@@ -8607,6 +8647,12 @@ class CountlyClass {
                 callback(true, []);
                 return;
             }
+            if (consentUntold && !answer.guides.length) {
+                this.#log(logLevelEnums.DEBUG, "guides, The guide list is empty, and the server may not know the content consent yet: asking again once it does");
+                callback(true, []);
+                return;
+            }
+            this.#contentConsentUntold = false;
             callback(false, answer.guides);
         }, true);
     };
@@ -10997,6 +11043,7 @@ class CountlyClass {
                         this.#fetchAfterMerge();
                     }
                     this.#flushDeferredRequests();
+                    this.#consentTold(params.consent);
                     if (onSuccess) {
                         try {
                             onSuccess(parameters);

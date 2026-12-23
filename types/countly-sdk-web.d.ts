@@ -202,7 +202,8 @@ declare module "countly-sdk-web" {
       /**
        * In-App Guides. navigate goes to the page of a guide's next Step in a single-page app; it gets the page as the guide
        * has it, a path ("/checkout") or a hash route ("#/checkout"), and returns false when it does not go there. Without
-       * it the SDK loads the page, or changes the hash for a hash route. (default: none)
+       * it the SDK loads the page, or changes the hash for a hash route. The guides need the Guides switch of the server's
+       * SDK behavior settings and, with require_consent, the content consent. (default: none)
        */
       guides?: { navigate?: (page: string) => unknown };
       /** Theme of the content the SDK shows, or false for no theme at all. (default: the page's theme) */
@@ -1093,8 +1094,9 @@ declare module "countly-sdk-web" {
       setTheme(theme: "dark" | "light" | false | null): void;
       /**
        * Starts an In-App Guide whose trigger is "manual", by its ID, when the user may see it. Needs the Guides switch
-       * of the server's SDK behavior settings and the content consent. Called before the guide list arrives, it waits
-       * for the list.
+       * of the server's SDK behavior settings and, with require_consent, the content consent: a call made before that
+       * consent is given is ignored. Called before the guide list arrives, it waits for the list; called on another page
+       * than the one of the guide's first Step, the guide starts once the user is on that page, in the same page load.
        * @param {string} guideId - the guide's ID
        */
       startGuide(guideId: string): void;

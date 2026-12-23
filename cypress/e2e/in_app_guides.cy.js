@@ -161,7 +161,7 @@ describe("In-App Guides: the Guides switch", () => {
         });
     });
     it("waits for the content consent when consent is required", () => {
-        open({ settings: switchOn, guides: { guides: [] }, config: { require_consent: true } });
+        open({ settings: switchOn, guides: { guides: [] }, config: { require_consent: true, test_mode: false } });
         cy.wait(1500);
         cy.window().then((win) => {
             expect(guideRequests(win)).to.have.length(0);
@@ -228,6 +228,72 @@ describe("In-App Guides: triggers", () => {
             expect(dueLogs(win)).to.have.length(2);
             expect(dueLogs(win)[1]).to.equal("guides, The guide [g-manual] is due, trigger [manual]");
         });
+    });
+    // the first visit: no stored settings, so the SDK does not know the Guides switch before the server's answer
+    const manualList = { guides: [guide("g-manual", { type: "manual" })] };
+    const manualDue = ["guides, The guide [g-manual] is due, trigger [manual]"];
+    // opens the page with a server whose answers take a moment, unlike the fixture's: the settings the test gives, and the list
+    function openSlow(settings, afterInit, config) {
+        cy.intercept("https://your.domain.count.ly/**", (req) => {
+            var path = new URL(req.url).pathname;
+            var isSettings = path === "/o/sdk" && new URLSearchParams(req.body).get("method") === "sc";
+            req.reply({ statusCode: 200, delay: 300, headers: { "access-control-allow-origin": "*" }, body: isSettings ? settings : path === "/o/sdk/guides" ? manualList : { result: "Success" } });
+        });
+        open({ config: Object.assign({ fake_request_handler: null }, config || {}), afterInit: afterInit });
+    }
+    function listIsHere() {
+        return cy.window().should((win) => expect(win.guidesRun.logs.some((m) => m.indexOf("guides, The guide list has [1]") !== -1)).to.equal(true));
+    }
+    it("starts a guide asked for with content.startGuide right after init on the first visit", () => {
+        openSlow(switchOn, (Countly) => Countly.content.startGuide("g-manual"));
+        listIsHere().should((win) => expect(dueLogs(win)).to.deep.equal(manualDue));
+    });
+    it("starts a guide asked for with content.startGuide right after the content consent is given, and not without it", () => {
+        open({ settings: switchOn, guides: manualList, config: { require_consent: true }, afterInit: (Countly) => Countly.content.startGuide("g-manual") });
+        cy.wait(1500);
+        cy.window().then((win) => win.Countly.add_consent("content"));
+        waitForList();
+        cy.window().then((win) => {
+            expect(dueLogs(win), "the call without the consent is not kept").to.have.length(0);
+            win.Countly.remove_consent("content");
+            win.Countly.add_consent("content");
+            win.Countly.content.startGuide("g-manual");
+        });
+        cy.window().should((win) => expect(dueLogs(win)).to.deep.equal(manualDue));
+    });
+    it("forgets a content.startGuide call when the settings answer keeps the guides off", () => {
+        var settings = { c: { eg: false } };
+        openSlow(settings, (Countly) => Countly.content.startGuide("g-manual"));
+        cy.wait(1500);
+        cy.window().then((win) => {
+            settings.c.eg = true;
+            win.Countly.change_id("guides-device-2", false);
+        });
+        listIsHere().then((win) => expect(dueLogs(win)).to.have.length(0));
+    });
+    it("forgets a content.startGuide call when the content consent is taken back before the settings answer", () => {
+        openSlow(switchOn, (Countly) => {
+            Countly.content.startGuide("g-manual");
+            Countly.remove_consent("content");
+            Countly.add_consent("content");
+        }, { require_consent: true, consents: ["content"] });
+        listIsHere().then((win) => expect(dueLogs(win)).to.have.length(0));
+    });
+    it("shows the guides after the content consent is given, also when the server had it as not given until then", () => {
+        // the server gives an empty list until it has the consent
+        var known = (win) => win.guidesRun.requests.some((r) => r.params.consent && JSON.parse(r.params.consent).content === true);
+        var win;
+        open({
+            settings: switchOn,
+            guides: () => (known(win) ? { guides: [guide("g-start", { type: "app-start" }), guide("g-manual", { type: "manual" })] } : { guides: [] }),
+            config: { require_consent: true, test_mode: false },
+        });
+        cy.window().then((w) => {
+            win = w;
+            win.Countly.add_consent("content");
+        });
+        cy.window({ timeout: 10000 }).should(() => expect(dueLogs(win)).to.deep.equal(["guides, The guide [g-start] is due, trigger [app-start]"]));
+        cy.window().then(() => expect(guideRequests(win)).to.have.length(2));
     });
     it("resumes a guide in progress at its Step when the visitor is on the Step's page, without its trigger", () => {
         open({ settings: switchOn, guides: sdkAnswers.answers["list-in-progress"].body });
@@ -457,6 +523,7 @@ function fakeHost(takeGuides) {
             return takeGuides;
         },
         pageChanged: () => {},
+        mayStartSoon: () => false,
     };
     return host;
 }
@@ -986,6 +1053,16 @@ describe("In-App Guides: guides and content take turns", () => {
             expect(frame(win)).to.equal(null);
         });
     });
+    it("shows nothing when the content consent is removed while the guide is claimed", () => {
+        showNewGuide({ calls: contractCalls({ claim: "no-answer" }), config: { require_consent: true, consents: ["content"] } });
+        cy.window().should((win) => expect(calls(win, "claim")).to.have.length(1));
+        cy.window().then((win) => win.Countly.remove_consent("content"));
+        cy.wait(5500);
+        cy.window().then((win) => {
+            expect(frame(win)).to.equal(null);
+            expect(guideRequests(win), "no list without the consent").to.have.length(1);
+        });
+    });
 });
 
 describe("In-App Guides: timeouts and calls sent again", () => {
@@ -1440,6 +1517,14 @@ describe("In-App Guides: moving through the Steps", () => {
             expect(win.location.pathname).to.equal("/pricing");
             expect(frame(win)).to.equal(null);
         });
+    });
+    it("shows the Step again without a new claim when the content consent is taken back and given again", () => {
+        var server = tour(["/pricing", "/checkout"]);
+        openTour(server, { require_consent: true, consents: ["content"] });
+        goTo("/pricing");
+        shows().then((win) => win.Countly.remove_consent("content"));
+        showsNothing().then((win) => win.Countly.add_consent("content"));
+        shows().then(() => expect(server.sent()).to.deep.equal(["claim"]));
     });
     it("does not show a Step on another page when the visitor moved on while it was claimed", () => {
         var server = tour(["/pricing", "/checkout"]);

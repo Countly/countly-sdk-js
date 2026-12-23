@@ -147,6 +147,7 @@ class Guides {
      *   fetchList(callback): gets the guide list (from the behavior settings answer, or by asking the server), then
      *     callback(error, guides);
      *   currentUrl(): the address of the page the visitor is on;
+     *   mayStartSoon(): whether the guides, off now, may still start: the server's answer or the start is on its way;
      *   showGuide(guide, how): the guide is due: how is { trigger, resume }, the trigger type that made it due and
      *     whether it resumes a run in progress (never claimed again). Returns false when it did not take the guide,
      *     "wait" when it can not show a guide now (retry asks again), and otherwise the guide is on the screen until
@@ -368,12 +369,13 @@ class Guides {
     }
 
     /**
-     * The site asks to start a guide whose trigger is manual. While the list is not loaded, the call waits for it
+     * The site asks to start a guide whose trigger is manual. While the list is not loaded, the call waits for it, also
+     * before the guides start, as long as they may (see forgetWaitingCalls)
      * @param {String} guideId - the guide's ID
      * @returns {Boolean} false when the guides are off
      */
     startManual(guideId) {
-        if (!this.#running) {
+        if (!this.#running && !this.#host.mayStartSoon()) {
             this.#host.log(logLevelEnums.WARNING, "guides, Guides are off, not starting the guide:[" + guideId + "]");
             return false;
         }
@@ -386,6 +388,15 @@ class Guides {
             this.#host.log(logLevelEnums.WARNING, "guides, No guide with a manual trigger this user may start now has the ID:[" + guideId + "]");
         }
         return true;
+    }
+
+    /**
+     * The guides do not start after all: forgets the manual starts that waited for it
+     */
+    forgetWaitingCalls() {
+        if (!this.#running) {
+            this.#manualWanted = [];
+        }
     }
 
     /**
