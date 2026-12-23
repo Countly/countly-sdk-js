@@ -11,7 +11,7 @@ await Promise.all([
   run('rollup', ['-c']),
   run('tsc', ['-p', 'tsconfig.types.json']),
 ]);
-// The script-tag bundles promise an ES5 syntax floor; fail the build if a
+// The script-tag bundles promise a browser floor; fail the build if a
 // change raised it (see scripts/legacy-bundle-check.mjs for the rules).
 await run('node', ['scripts/legacy-bundle-check.mjs', 'dist/legacy/index.umd.js', 'dist/legacy/index.umd.min.js']);
 // The legacy entry ships hand-written declarations (the public `Countly.*`

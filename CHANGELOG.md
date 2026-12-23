@@ -32,14 +32,16 @@ you switch packages, and what you should expect to behave differently.
   `Countly.<setting> = ...` before a bare `init()` are read exactly as before.
   For script-tag use ship `dist/legacy/index.umd.min.js`.
 - **Browser floor of the script-tag bundle.** `dist/legacy/index.umd.js` and
-  its `.min.js` are ES5 syntax, like the old `countly.min.js`, and ship no
-  polyfills. They run wherever `Promise`, `Map`/`Set`, `Object.assign`,
-  `Object.entries` and either `XMLHttpRequest` or `fetch` exist: roughly
-  Chrome 54, Firefox 52, Safari 10.1, iOS 10.3 and Edge 14 onward. Without
-  `fetch` the SDK sends through `XMLHttpRequest`, as the old SDK did. The
-  build fails if a change raises this floor (`scripts/legacy-bundle-check.mjs`).
-  The IE11 bundle (`countly-sdk-javascript/legacy-ie11`) is the polyfilled
-  variant for anything older. The modern entries (`/browser`, `/edge`,
+  its `.min.js` run in Chrome 71, Firefox 65, Safari 12.1, iOS 12.2 and Edge 79
+  onward, the browsers in which `countly-sdk-web` 26.8 works, and ship no
+  polyfills. Without `fetch` the SDK sends through `XMLHttpRequest`, as the old
+  SDK did. They are ES2019 syntax, which these browsers read; the old
+  `countly.min.js` was ES5. A site that puts the file through a build tool that
+  reads only ES5, such as UglifyJS 2, has to exclude or transpile it there, or
+  use the IE11 bundle. The build fails if a change raises this floor
+  (`scripts/legacy-bundle-check.mjs`). The IE11 bundle
+  (`countly-sdk-javascript/legacy-ie11`) is the polyfilled variant for anything
+  older, and stays ES5. The modern entries (`/browser`, `/edge`,
   `/legacy` as ESM or CommonJS) stay at ES2020 for bundlers to transpile as
   they see fit.
 - **A second, modern API ships alongside.** `createClient({ appKey, url })
