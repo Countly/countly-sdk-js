@@ -13,6 +13,11 @@
     window.sessionStorage.clear();
     window.logs = [];
     var params = new URLSearchParams(window.location.search);
+    if (params.has("stopped")) {
+      window.addEventListener("click", function (event) {
+        event.stopPropagation();
+      }, true);
+    }
     Countly.init({
       manual_session_control: true,
       app_key: "TEST_APP_KEY",
@@ -44,9 +49,15 @@
   <div id="other" class="area">Other area</div>
   <div id="stops" class="area" onclick="event.stopPropagation()">An area that keeps its clicks to itself</div>
   <div class="cly_frustration_ignore"><button id="stepper">+</button></div>
+  <button id="oneperline" class="btn
+    cly_frustration_ignore
+    large">A class on each line</button>
+  <button id="aftertab" class="btn	cly_frustration_ignore">A tab between the classes</button>
 
   <button id="pay">Changes nothing</button>
   <button id="works" onclick="document.getElementById('out').textContent = 'done'">Changes the DOM</button>
+  <button id="grows" onclick="document.getElementById('more').hidden = !document.getElementById('more').hidden">Opens and closes a part of the page</button>
+  <div id="more" style="height: 4000px" hidden></div>
   <button id="moves" onclick="history.pushState({}, '', '/cypress/fixtures/moved.html' + location.search)">Changes the address</button>
   <button id="scrolls" onclick="window.scrollTo(0, 600)">Scrolls</button>
   <button id="focuses" onclick="document.getElementById('field').dispatchEvent(new FocusEvent('focusin', { bubbles: true }))">Moves the focus</button>
@@ -95,11 +106,17 @@
   <button id="aborts" onclick="document.getElementById('out').textContent = 'aborted'; Promise.reject(new DOMException('The user aborted a request.', 'AbortError'))">Cancels a request</button>
   <button id="cancels" onclick="document.getElementById('out').textContent = 'canceled'; Promise.reject(Object.assign(new Error('canceled'), { name: 'CanceledError' }))">Cancels a request of a library</button>
   <button id="duplicates" onclick="document.getElementById('out').textContent = 'duplicated'; Promise.reject(Object.assign(new Error('Avoided redundant navigation'), { name: 'NavigationDuplicated' }))">Goes to the route the page is on</button>
+  <button id="redirects" onclick="document.getElementById('out').textContent = 'redirected'; Promise.reject(Object.assign(new Error('Redirected when going from / to /members via a navigation guard.'), { _isRouter: true }))">Goes to a route that a guard sends elsewhere</button>
+  <button id="uploads" onclick="choice.click(); throw new TypeError('broken upload')">Clicks a field, then throws</button>
+  <label id="labelbreaks">Switch that breaks <input type="checkbox" onchange="throw new TypeError('broken switch')"></label>
   <div class="cly_frustration_ignore"><button id="stepperbreaks" onclick="throw new TypeError('broken stepper')">+</button></div>
 
   <section id="list-4821" class="css-1a2b3c">
     <div class="card md:wide">
       <span class="sc-bdVaJa icon large round" data-test="icon">Icon</span>
+      <button id="_r_0_" class="one">An ID that React makes</button>
+      <button id="radix-_R_1a_" class="two">An ID that a component library makes with it</button>
+      <button id="radix-&laquo;r2&raquo;" class="three">The same with an older React</button>
     </div>
   </section>
   <input type="text" id="field">

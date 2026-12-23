@@ -1,5 +1,5 @@
 import { frustrationClickRules } from "./Constants.js";
-import { add_event_listener, get_event_target, get_page_coord, remove_event_listener, sdkClearInterval, sdkClearTimeout, sdkSetInterval, sdkSetTimeout } from "./Utils.js";
+import { add_event_listener, get_event_target, get_page_coord, getDocHeight, getDocWidth, remove_event_listener, sdkClearInterval, sdkClearTimeout, sdkSetInterval, sdkSetTimeout } from "./Utils.js";
 
 /**
  * Events that show the page responded even when its DOM did not change: "focusin" for a script that moves the focus,
@@ -34,6 +34,15 @@ function pathOf(event) {
         path.push(node);
     }
     return path.concat(window);
+}
+
+/**
+ * Lists the classes of an element, which can also be on lines of their own
+ * @param {Element} element - the element
+ * @returns {Array} the classes
+ */
+function classesOf(element) {
+    return (element.getAttribute("class") || "").split(/\s+/);
 }
 
 /**
@@ -142,13 +151,13 @@ function pageAddress() {
 
 /**
  * Names an element: its tag with its id, or with up to two classes and up to two parents, such as
- * "form > button.btn.primary". Ids and classes that look generated differ between visitors or releases, and one with an
- * "@" can be an email address, so they are left out
+ * "form > button.btn.primary". Ids and classes that look generated, such as the "_r_1_" of React, differ between visitors
+ * or releases, and one with an "@" can be an email address, so they are left out
  * @param {Element} element - the element
  * @returns {String} the name
  */
 function selectorOf(element) {
-    var isPlain = (name) => name && !/\d{3,}|[@:]|^css-|^sc-/.test(name);
+    var isPlain = (name) => name && !/\d{3,}|[@:\u00ab\u00bb]|^css-|^sc-|_r_\w+_/i.test(name);
     var parts = [];
     for (var node = element; node && node.nodeType === 1 && parts.length < 3; node = node.parentNode) {
         var tag = node.tagName.toLowerCase();
@@ -157,7 +166,7 @@ function selectorOf(element) {
             parts.unshift(tag + "#" + id);
             break;
         }
-        var classes = (node.getAttribute("class") || "").split(/\s+/).filter(isPlain).slice(0, 2);
+        var classes = classesOf(node).filter(isPlain).slice(0, 2);
         parts.unshift([tag].concat(classes).join("."));
     }
     return parts.join(" > ").slice(0, frustrationClickRules.SELECTOR_LENGTH);
@@ -331,7 +340,8 @@ class ResponseWatch {
 /**
  * Finds the clicks that show a visitor is stuck on the page, by fixed rules (see frustrationClickRules):
  * - "rage_click": 4 clicks in a row within 1 second, each at most 30 pixels from the first of them. The clicks that
- *   follow without a longer pause or a move belong to the same rage click
+ *   follow without a longer pause or a move belong to the same rage click. The time of the clicks themselves counts, as a
+ *   page that hangs gets them late and all at once
  * - "dead_click": a click on a link or a button after which the page does not respond for 2 seconds. A click is not
  *   checked where the SDK can not see the whole page
  * - "error_click": a click that an uncaught error or an unhandled promise rejection follows within 2 seconds. It is not
@@ -355,7 +365,7 @@ class FrustrationClicks {
      * @param {Object} host - what the detector needs of the SDK
      * @param {Function} host.isAllowed - tells whether clicks may be looked at and recorded now
      * @param {Function} host.view - gives the page path a click belongs to
-     * @param {Function} host.record - gets the type of a frustration click and the click it is about: { time, x, y, view, sel }
+     * @param {Function} host.record - gets the type of a frustration click and the click it is about: { time, x, y, width, height, view, sel }
      * @param {Function} host.log - gets a line for the debug log
      */
     constructor(host) {
@@ -364,7 +374,7 @@ class FrustrationClicks {
 
     /**
      * Starts looking at the clicks under an element. Another call for it adds types
-     * @param {EventTarget} root - the element
+     * @param {EventTarget} root - the element, or the window for the whole page
      * @param {Object} types - { rage, dead, error }, true for each type to look for
      */
     watch = (root, types) => {
@@ -391,15 +401,16 @@ class FrustrationClicks {
     };
 
     /**
-     * Listens to clicks in the capture phase, before the page's own handlers can stop the click or change the page, and
+     * Listens to clicks in the capture phase, before the page's own elements can stop the click or change the page, and
      * once per click when it is under more than one watched element
      * @param {MouseEvent} event - the click
      */
     #onClick = (event) => {
         // "detail" counts the clicks of the pointer. It is 0 for the keyboard and a script, and a component's own event can hold anything
-        if (!this.#seen.has(event) && event.detail > 0 && this.#host.isAllowed()) {
+        var isByPointer = event.detail > 0;
+        if (!this.#seen.has(event) && (isByPointer || event.isTrusted) && this.#host.isAllowed()) {
             this.#seen.add(event);
-            this.#safely(() => this.#readClick(event));
+            this.#safely(() => this.#readClick(event, isByPointer));
         }
     };
 
@@ -436,28 +447,36 @@ class FrustrationClicks {
     /**
      * Looks at a click
      * @param {MouseEvent} event - the click
+     * @param {Boolean} isByPointer - false for a click made with the keyboard
      */
-    #readClick = (event) => {
+    #readClick = (event, isByPointer) => {
         var path = pathOf(event);
         var found = this.#lookUp(path);
         if (this.#isFromLabel(path)) {
             return;
         }
-        if (found.ignored) {
+        if (found.ignored || !isByPointer) {
+            // an error that follows is not the one of the click before
             this.#lastClick = null;
             return;
         }
         get_page_coord(event);
         var click = {
             time: Date.now(),
+            madeAt: event.timeStamp,
             x: Math.round(event.pageX),
             y: Math.round(event.pageY),
+            width: getDocWidth(),
+            height: getDocHeight(),
             view: this.#host.view(),
             sel: selectorOf(found.control || path[0]),
             types: found.types,
             failed: false
         };
         this.#lastClick = click;
+        if (this.#recorded.view !== click.view) {
+            this.#recorded = { view: click.view };
+        }
         if (found.types.rage) {
             this.#addToBurst(click);
         }
@@ -468,7 +487,7 @@ class FrustrationClicks {
 
     /**
      * Tells whether the browser made this click itself: it passes a click on a label on to the field of the label, at the
-     * same place
+     * same place. In Safari it has the "detail" of the keyboard
      * @param {Array} path - the clicked element and everything above it
      * @returns {Boolean} true for the click on the field
      */
@@ -497,7 +516,7 @@ class FrustrationClicks {
             Object.assign(found.types, this.#types.get(node));
             if (node.nodeType === 1) {
                 found.control = found.control || (isControl(node) ? node : null);
-                found.ignored = found.ignored || (" " + node.getAttribute("class") + " ").indexOf(" " + frustrationClickRules.IGNORE_CLASS + " ") !== -1;
+                found.ignored = found.ignored || classesOf(node).indexOf(frustrationClickRules.IGNORE_CLASS) !== -1;
             }
         });
         return found;
@@ -510,11 +529,11 @@ class FrustrationClicks {
     #addToBurst = (click) => {
         var rules = frustrationClickRules;
         var burst = this.#burst;
-        if (!burst || click.time - burst.times[burst.times.length - 1] > rules.RAGE_MS || Math.hypot(click.x - burst.first.x, click.y - burst.first.y) > rules.RAGE_PX) {
+        if (!burst || click.madeAt - burst.times[burst.times.length - 1] > rules.RAGE_MS || Math.hypot(click.x - burst.first.x, click.y - burst.first.y) > rules.RAGE_PX) {
             burst = this.#burst = { first: click, times: [], recorded: false };
         }
-        burst.times = burst.times.concat(click.time).slice(-rules.RAGE_CLICKS);
-        if (!burst.recorded && burst.times.length === rules.RAGE_CLICKS && click.time - burst.times[0] <= rules.RAGE_MS) {
+        burst.times = burst.times.concat(click.madeAt).slice(-rules.RAGE_CLICKS);
+        if (!burst.recorded && burst.times.length === rules.RAGE_CLICKS && click.madeAt - burst.times[0] <= rules.RAGE_MS) {
             burst.recorded = true;
             this.#record("rage_click", burst.first);
         }
@@ -582,12 +601,14 @@ class FrustrationClicks {
 
     /**
      * Makes the last click an error click when the error came within 2 seconds, once for each click. An error event
-     * without its error object comes from a script of another site or from the browser itself, such as its ResizeObserver
-     * notice, and a request or a page change that was given up on purpose does not say that the click failed
+     * without its error object comes from a script of another domain or from the browser itself, such as its ResizeObserver
+     * notice, and a request or a page change that was given up on purpose does not say that the click failed. Vue Router 3
+     * marks its rejections with "_isRouter", such as the one for a page that a guard sends elsewhere
      * @param {ErrorEvent|PromiseRejectionEvent} event - the uncaught error or the unhandled rejection
      */
     #onError = (event) => {
-        var isNoise = event.type === "error" ? !event.error : event.reason && harmlessRejections.indexOf(event.reason.name) !== -1;
+        var reason = event.reason;
+        var isNoise = event.type === "error" ? !event.error : reason && (reason._isRouter || harmlessRejections.indexOf(reason.name) !== -1);
         var click = this.#lastClick;
         if (isNoise || !click || !click.types.error || click.failed || Date.now() - click.time > frustrationClickRules.RESPONSE_MS) {
             return;
@@ -598,16 +619,13 @@ class FrustrationClicks {
     };
 
     /**
-     * Hands a frustration click to the SDK, at most 10 of each type while the page path stays the same
+     * Hands a frustration click to the SDK, at most 10 of each type until the visitor clicks on another page
      * @param {String} type - "rage_click", "dead_click" or "error_click"
      * @param {Object} click - the click
      */
     #record = (type, click) => {
         if (!this.#host.isAllowed()) {
             return;
-        }
-        if (this.#recorded.view !== click.view) {
-            this.#recorded = { view: click.view };
         }
         var count = this.#recorded[type] || 0;
         if (count < frustrationClickRules.MAX_PER_VIEW) {

@@ -78,9 +78,20 @@ function find(win, selector) {
 }
 
 /**
+ * Dispatches a click that was made at a time of the page's clock, which the browser does not know
+ * @param {Element} element - the clicked element
+ * @param {MouseEvent} event - the click
+ * @param {Number} time - when it was made
+ */
+function dispatchClick(element, event, time) {
+    Object.defineProperty(event, "timeStamp", { value: time });
+    element.dispatchEvent(event);
+}
+
+/**
  * Clicks an element of the page with a dispatched click event
  * @param {String} selector - selector of the element, see find
- * @param {Object=} options - more MouseEvent options; "right" moves the click that many pixels to the right, and "times" repeats it at the same moment
+ * @param {Object=} options - more MouseEvent options; "right" moves the click that many pixels to the right, "times" repeats it at the same moment, and "time" is the event's own time when the page gets it later
  */
 function click(selector, options) {
     var given = Object.assign({ right: 0, times: 1 }, options);
@@ -88,7 +99,8 @@ function click(selector, options) {
         var element = find(win, selector);
         for (var i = 0; i < given.times; i++) {
             var box = element.getBoundingClientRect();
-            element.dispatchEvent(new win.MouseEvent("click", Object.assign({ bubbles: true, composed: true, cancelable: true, view: win, button: 0, detail: i + 1, clientX: box.left + 5 + given.right, clientY: box.top + 5 }, given)));
+            var event = new win.MouseEvent("click", Object.assign({ bubbles: true, composed: true, cancelable: true, view: win, button: 0, detail: i + 1, clientX: box.left + 5 + given.right, clientY: box.top + 5 }, given));
+            dispatchClick(element, event, given.time || win.Date.now());
         }
     });
 }
@@ -108,7 +120,7 @@ function press(selector) {
     cy.window().then((win) => {
         var element = find(win, selector);
         element.dispatchEvent(new win.MouseEvent("mouseup", { bubbles: true, composed: true }));
-        element.dispatchEvent(new win.MouseEvent("click", { bubbles: true, composed: true, cancelable: true, view: win, button: 0, detail: 1 }));
+        dispatchClick(element, new win.MouseEvent("click", { bubbles: true, composed: true, cancelable: true, view: win, button: 0, detail: 1 }), win.Date.now());
     });
 }
 
@@ -196,6 +208,39 @@ describe("Frustration clicks", () => {
         check(["rage_click div#stops"]);
     });
 
+    it("counts with the time of the clicks themselves, as a page that hangs gets them late and all at once", () => {
+        open([[null, { rage: true }]]);
+        [0, 700, 1400, 2100].forEach((ms) => click("#plain", { time: START + ms }));
+        check([]);
+        [0, 300, 600, 900].forEach((ms) => click("#other", { time: START + 5000 + ms }));
+        check(["rage_click div#other"]);
+    });
+
+    it("records the size the page had at the click, which its position belongs to", () => {
+        var height;
+        open([[null, { rage: true }]]);
+        cy.window().then((win) => {
+            height = win.document.documentElement.scrollHeight;
+        });
+        for (var i = 0; i < 4; i++) {
+            click("#grows");
+        }
+        check(["rage_click button#grows"]);
+        cy.window().then((win) => {
+            click("#grows");
+            cy.window().then(() => {
+                expect(win.document.documentElement.scrollHeight, "the page is longer now").to.be.above(height + 3000);
+                expect(frustrationClicks()[0].segmentation.height).to.equal(height);
+            });
+        });
+    });
+
+    it("sees a click that the page stops at the window", () => {
+        open([[null, { rage: true }]], "&stopped=1");
+        click("#plain", { times: 4 });
+        check(["rage_click div#plain"]);
+    });
+
     it("records a click on a link or a button that changes nothing for 2 s as a dead click, with the time of the click", () => {
         open();
         click("#pay");
@@ -240,6 +285,10 @@ describe("Frustration clicks", () => {
         });
         ["#sends", "#works", "#moves", "#scrolls", "#focuses", "#opens"].forEach((control) => {
             click(control);
+            if (control === "#scrolls") {
+                // the browser reports a scroll with its next frame
+                cy.window().its("scrolledAt").should("be.ok");
+            }
             pass(2000);
             check([]);
         });
@@ -467,6 +516,8 @@ describe("Frustration clicks", () => {
         cy.wait(60);
         click("#duplicates");
         cy.wait(60);
+        click("#redirects");
+        cy.wait(60);
         click("#works");
         cy.wait(60);
         click("#stepperbreaks");
@@ -476,9 +527,30 @@ describe("Frustration clicks", () => {
         check(["error_click button#breaks"]);
     });
 
+    it("gives an error to the click it follows: not to one before a key was used, but to a label whose field breaks and a button that clicks a field", () => {
+        open([[null, { error: true }]]);
+        cy.window().then((win) => {
+            win.document.getElementById("throws").addEventListener("click", (event) => {
+                win.usedKey = event.isTrusted && event.detail === 0;
+            });
+        });
+        click("#works");
+        cy.get("#throws").focus();
+        cy.press(Cypress.Keyboard.Keys.SPACE);
+        cy.window().its("usedKey").should("equal", true);
+        check([]);
+        cy.get("#labelbreaks").click("left");
+        check(["error_click label#labelbreaks"]);
+        // the click that the button's own script makes belongs to the click of the visitor
+        click("#uploads");
+        check(["error_click label#labelbreaks", "error_click button#uploads"]);
+    });
+
     it("leaves out clicks inside an element with the cly_frustration_ignore class, and clicks made with the keyboard or by a script", () => {
         open();
         click("#stepper", { times: 6 });
+        click("#oneperline", { times: 6 });
+        click("#aftertab", { times: 6 });
         click("#plain", { times: 6, detail: 0 });
         cy.window().then((win) => {
             win.document.getElementById("pay").click();
@@ -487,7 +559,7 @@ describe("Frustration clicks", () => {
         check([]);
     });
 
-    it("records at most 10 of each type while the page path stays the same", () => {
+    it("records at most 10 of each type while the page path stays the same, and starts again when the visitor comes back", () => {
         var ten = Array(10).fill("rage_click div#plain");
         open();
         for (var i = 0; i < 12; i++) {
@@ -502,6 +574,43 @@ describe("Frustration clicks", () => {
         check(ten.concat("dead_click button#pay", "rage_click div#plain"));
         cy.window().then(() => {
             expect(frustrationClicks()[11].segmentation.view).to.equal("/cypress/fixtures/moved.html");
+        });
+        cy.go("back");
+        cy.location("pathname").should("equal", VIEW);
+        cy.tick(1001);
+        click("#plain", { times: 4 });
+        check(ten.concat("dead_click button#pay", "rage_click div#plain", "rage_click div#plain"));
+        cy.window().then(() => {
+            expect(frustrationClicks()[12].segmentation.view).to.equal(VIEW);
+        });
+    });
+
+    it("looks at no click while the visitor has opted out, nor after the SDK is halted", () => {
+        open([[null, { rage: true, error: true }]]);
+        cy.window().then((win) => {
+            win.Countly.opt_out();
+        });
+        for (var i = 0; i < 11; i++) {
+            click("#plain", { times: 4, right: i * 60 });
+        }
+        click("#works");
+        cy.window().then((win) => {
+            win.Countly.opt_in();
+        });
+        fail();
+        check([]);
+        click("#plain", { times: 4 });
+        check(["rage_click div#plain"]);
+        click("#works");
+        cy.window().then((win) => {
+            win.Countly.halt();
+        });
+        fail();
+        click("#other", { times: 4 });
+        check(["rage_click div#plain"]);
+        cy.window().then(() => {
+            // a halted SDK has no app key to store an event under
+            expect(stored("undefined/cly_event").filter((event) => TYPES.indexOf(event.segmentation.type) !== -1)).to.have.length(0);
         });
     });
 
@@ -532,8 +641,8 @@ describe("Frustration clicks", () => {
         check(["rage_click div#other"]);
     });
 
-    it("records only the types that are on, and warns about an option that is not true or false", () => {
-        open([[null, { rage: "yes", dead: true, error: false }], [null, "rage"]]);
+    it("records only the types that are on, and warns about an option that is not true or false or has another name", () => {
+        open([[null, { rage: "yes", dead: true, error: false }], [null, "rage"], [null, { rage_click: true }], [null, ["rage"]]]);
         click("#plain", { times: 4 });
         click("#breaks");
         cy.wait(60);
@@ -542,9 +651,11 @@ describe("Frustration clicks", () => {
         check(["dead_click button#throws"]);
         cy.window().then((win) => {
             var warnings = win.logs.filter((line) => line.indexOf("warning [Countly] track_clicks") === 0);
-            expect(warnings).to.have.length(2);
+            expect(warnings).to.have.length(4);
             expect(warnings[0]).to.contain("[rage]").and.to.contain("[yes]");
             expect(warnings[1]).to.contain("[rage]");
+            expect(warnings[2]).to.contain("[rage_click]");
+            expect(warnings[3]).to.contain("[0]");
         });
     });
 
@@ -568,8 +679,13 @@ describe("Frustration clicks", () => {
     });
 
     it("names the element by its tag with its id, or with two classes and two parents, without names that look generated", () => {
-        open();
+        open([[null, { rage: true }]]);
         click("[data-test=icon]", { times: 4 });
         check(["rage_click section > div.card > span.icon.large"]);
+        [".one", ".two", ".three"].forEach((button) => {
+            cy.tick(1001);
+            click(button, { times: 4 });
+        });
+        check(["rage_click section > div.card > span.icon.large", "rage_click section > div.card > button.one", "rage_click section > div.card > button.two", "rage_click section > div.card > button.three"]);
     });
 });
