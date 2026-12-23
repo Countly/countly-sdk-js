@@ -1,7 +1,7 @@
 // How the wire recorder finds the lines of a text, and what it says of how a text is drawn.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { linesOf, splitLines, textCutOf, shadowOf, decorationOf, sidesOf, generatedText, isCut, markerOf, isMirrored, isCopyOf, backgroundOf, inkOf, transformText, turnOf, movedOf, cutOf, pictureOf, radiusOf, backdropOf, layerOf, settle, animationsLeft, isClippedAway, shiftOf, ratioOf, drawnSize, hasPictureGround, hasPicture, insetOf, shadowCutOf, matrixOf, productOf, facesAway } from "../../modules/recording/wire.js";
+import { linesOf, splitLines, textCutOf, shadowOf, decorationOf, sidesOf, generatedText, isCut, markerOf, isMirrored, isCopyOf, backgroundOf, inkOf, transformText, turnOf, movedOf, cutOf, pictureOf, radiusOf, backdropOf, layerOf, settle, animationsLeft, isClippedAway, shiftOf, ratioOf, drawnSize, hasPictureGround, hasPicture, insetOf, shadowCutOf, matrixOf, productOf, facesAway, angleOf, tiltOf, laidFlat, laidBack } from "../../modules/recording/wire.js";
 import { addressOf } from "../../modules/recording/capture.js";
 
 const rect = (left, top, width, height = 18) => ({ left, top, right: left + width, bottom: top + height, width, height });
@@ -357,8 +357,32 @@ test("letters an effect runs over are in the colour it leaves them", () => {
     assert.equal(inkOf({ ...clip, backgroundImage: "linear-gradient(rgb(1, 2, 3), rgb(4, 5, 6))" }), "rgb(1, 2, 3)");
 });
 
-test("a large first letter is a line of its own, but not in a tilted box, whose lines are as high as they are tilted", () => {
-    const rects = [rect(0, 0, 40, 60), rect(44, 0, 200), rect(44, 20, 200)];
-    assert.equal(linesOf(rects).length, 3);
-    assert.equal(linesOf([rect(0, 0, 300, 60), rect(0, 20, 60, 24)], true).length, 1);
+test("a large first letter is a line of its own", () => {
+    assert.equal(linesOf([rect(0, 0, 40, 60), rect(44, 0, 200), rect(44, 20, 200)]).length, 3);
+});
+
+test("a tilt is the angle that is left when no right angle draws the box", () => {
+    assert.deepEqual([-4, 0.61, 0.2, 90, 270.3, 356, -180, 135].map(tiltOf), [-4, 0.61, 0, 0, 0, -4, 0, 135]);
+});
+
+test("a box is turned by its matrix or its own rotate, and a slanted one is not", () => {
+    assert.equal(Math.round(angleOf({ transform: "matrix(0.997564, -0.0697565, 0.0697565, 0.997564, 0, 0)" })), -4);
+    assert.equal(angleOf({ transform: "none", rotate: "-2.73deg" }), -2.73);
+    assert.equal(angleOf({ transform: "matrix(1, 0.05, 0, 1, 0, 0)" }), 0);
+});
+
+test("a tilted box is found from the rect around it, and put back where it was", () => {
+    const aroundBox = (x, y, w, h, tilt) => {
+        const [c, s] = [Math.abs(Math.cos(tilt * Math.PI / 180)), Math.abs(Math.sin(tilt * Math.PI / 180))];
+        const [wide, high] = [w * c + h * s, w * s + h * c];
+        return rect(x - wide / 2, y - high / 2, wide, high);
+    };
+    [-4, 12, 45, 80, 170].forEach((tilt) => {
+        const back = laidBack(laidFlat(aroundBox(500, 300, 200, 20, tilt), tilt, 20), tilt);
+        assert.deepEqual([back.left, back.top, back.width, back.height].map(Math.round), [400, 290, 200, 20], "at " + tilt);
+    });
+    // two lines whose rects lie over each other are two lines laid flat
+    const lines = [aroundBox(500, 300, 450, 20, -4), aroundBox(502, 322, 450, 20, -4)];
+    assert.equal(linesOf(lines).length, 1);
+    assert.equal(linesOf(lines.map((r) => laidFlat(r, -4, 20))).length, 2);
 });

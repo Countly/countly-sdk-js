@@ -9,9 +9,9 @@
 //            id of the node it is painted right after (0: it is painted first)
 //     kind:  0 surface, 1 text, 2 button, 3 field, 4 image, 5 media, 6 blocked, 7 frame
 //     x, y:  page coordinates (fixed elements: viewport coordinates, flag 1)
-//     style: index into styles: [background, color, border, radius, fontSize, fontWeight, fontFamily, textAlign, opacity, shadow, lineHeight, decoration, direction, sides, padding, turn, backdrop, cut]
-//            (the fields from lineHeight on were added later, and the last six are left out when
-//            they say nothing: a player reads ten to eighteen fields)
+//     style: index into styles: [background, color, border, radius, fontSize, fontWeight, fontFamily, textAlign, opacity, shadow, lineHeight, decoration, direction, sides, padding, turn, backdrop, cut, blur, tilt]
+//            (the fields from lineHeight on were added later, and the last eight are left out when
+//            they say nothing: a player reads ten to twenty fields)
 //            background: a CSS background, a colour or gradients over one; never an address
 //            border: the top one; sides: all four, "top;right;bottom;left", when they are not the same
 //            decoration: "italic", "underline", "line-through", space separated, or ""
@@ -24,6 +24,8 @@
 //            cut: where the page cuts the box's shadow or its text, "top right bottom left" in pixels from
 //            the box's own sides, negative outside it
 //            blur: how far the box itself is blurred, e.g. "blur(40px)" (a glow behind the page)
+//            tilt: how far the box is turned around its middle, in degrees, when not by a right angle, e.g. "-4";
+//            x, y, w and h are then the box before it is turned
 //     text:  visible text, masked on the device when the privacy rules say so (null when none)
 //     An element whose own text does not start at its box's corner (padding, a child block on the
 //     first line, centred text) gets that text as a text node (kind 1) of its own, child of the
@@ -392,7 +394,7 @@ function isMirrored(el, style) {
 /**
  * A style as its fields, without the last ones that say nothing.
  * @param {Array} fields - the fields every style has
- * @param {Array} more - direction, sides, padding, turn, backdrop, cut
+ * @param {Array} more - direction, sides, padding, turn, backdrop, cut, blur, tilt
  * @returns {Array} the style
  */
 function styleOf(fields, more) {
@@ -415,10 +417,9 @@ function isLargeLetter(first, next) {
 /**
  * The lines a text node is drawn on: its client rects, those of one line joined.
  * @param {Array} rects - the text node's client rects, in order
- * @param {boolean} [tilted] - it is in a box that is turned a little
  * @returns {Array} [{left, top, right, bottom}] one per line
  */
-function linesOf(rects, tilted) {
+function linesOf(rects) {
     var lines = [];
     for (var i = 0; i < rects.length; i++) {
         var r = rects[i];
@@ -428,7 +429,7 @@ function linesOf(rects, tilted) {
         var last = lines[lines.length - 1];
         var middle = (r.top + r.bottom) / 2;
         // (a large first letter is as high as the lines beside it, which are lines still)
-        if (last && middle > last.top && middle < last.bottom && (tilted || !isLargeLetter(last, r))) {
+        if (last && middle > last.top && middle < last.bottom && !isLargeLetter(last, r)) {
             last.left = Math.min(last.left, r.left);
             last.right = Math.max(last.right, r.right);
             last.top = Math.min(last.top, r.top);
@@ -447,16 +448,16 @@ function linesOf(rects, tilted) {
  * @param {Object} node - a text node
  * @param {Array} lines - its lines (linesOf), two or more
  * @param {Object} range - a range to measure with
- * @param {boolean} [tilted] - as linesOf's
+ * @param {Function} [flat] - lays a rect of the page flat, when the lines are (laidFlat)
  * @returns {Array} one string per line, as written (not collapsed)
  */
-function splitLines(node, lines, range, tilted) {
+function splitLines(node, lines, range, flat) {
     var value = node.nodeValue;
     var pieces = [];
     var start = 0;
     for (var i = 0; i < lines.length; i++) {
         var end = value.length;
-        if (!i && !tilted && lines.length > 1 && isLargeLetter(lines[0], lines[1])) {
+        if (!i && lines.length > 1 && isLargeLetter(lines[0], lines[1])) {
             // with the quote or bracket before it
             end = /^\s*[^\p{L}\p{N}]*[\p{L}\p{N}]?/u.exec(value)[0].length;
         }
@@ -469,7 +470,10 @@ function splitLines(node, lines, range, tilted) {
                 var mid = Math.ceil((lo + hi) / 2);
                 range.setStart(node, start);
                 range.setEnd(node, mid);
-                if (range.getBoundingClientRect().bottom <= limit) {
+                var reach = flat ? Math.max.apply(null, Array.prototype.map.call(range.getClientRects(), function(rect) {
+                    return flat(rect).bottom;
+                })) : range.getBoundingClientRect().bottom;
+                if (reach <= limit) {
                     lo = mid;
                 }
                 else {
@@ -977,8 +981,9 @@ function ratioOf(el, style, rect, around) {
     }
     var matrix = /^matrix\(([^,]+), ([^,]+), ([^,]+), ([^,]+),/.exec(String(transform || ""));
     if (matrix && (Math.abs(matrix[2]) > 0.01 || Math.abs(matrix[3]) > 0.01)) {
-        // turned: its box says nothing of its size
-        return around;
+        // turned: its box says nothing of its size, its matrix does
+        var size = Math.sqrt(matrix[3] * matrix[3] + matrix[4] * matrix[4]);
+        return !scaled && size > 0 && Math.abs(size - 1) > 0.02 ? around * size : around;
     }
     if (!scaled && !(matrix && (Math.abs(matrix[1] - 1) > 0.01 || Math.abs(matrix[4] - 1) > 0.01))) {
         return around;
@@ -1114,9 +1119,72 @@ function settle(nodes, start, layers) {
  * @returns {number} how far a box is turned, by its transform and by a rotate of its own, in degrees
  */
 function angleOf(style) {
-    var m = /^matrix\(([^,]+), ([^,]+)/.exec(String(style.transform || ""));
+    var m = /^matrix\(([^,]+), ([^,]+), ([^,]+), ([^,]+)/.exec(String(style.transform || ""));
     var own = /^(-?[\d.]+)deg$/.exec(String(style.rotate || ""));
-    return (m ? Math.atan2(parseFloat(m[2]), parseFloat(m[1])) * 180 / Math.PI : 0) + (own ? parseFloat(own[1]) : 0);
+    // (a slanted box is not a turned one)
+    var turned = m && Math.abs(m[1] * m[3] + m[2] * m[4]) < 0.001;
+    return (turned ? Math.atan2(parseFloat(m[2]), parseFloat(m[1])) * 180 / Math.PI : 0) + (own ? parseFloat(own[1]) : 0);
+}
+
+/**
+ * @param {number} angle - how far a box is turned, in degrees
+ * @returns {number} the same between -180 and 180, or 0 for a right angle, which needs no turning to draw
+ */
+function tiltOf(angle) {
+    var tilt = Math.round((angle - 360 * Math.round(angle / 360)) * 100) / 100;
+    return Math.abs(tilt - 90 * Math.round(tilt / 90)) < 0.5 ? 0 : tilt;
+}
+
+/**
+ * @param {number} x - a point
+ * @param {number} y - its other half
+ * @param {number} angle - in degrees
+ * @returns {Array} the point turned around the screen's corner
+ */
+function turned(x, y, angle) {
+    var a = angle * Math.PI / 180;
+    return [x * Math.cos(a) - y * Math.sin(a), x * Math.sin(a) + y * Math.cos(a)];
+}
+
+/**
+ * A tilted box from the rect around it, with the screen turned back so the box is upright.
+ * @param {Object} rect - the rect around the box
+ * @param {number} tilt - how far it is turned, in degrees
+ * @param {number} [high] - about how high it is, for an angle at which the rect does not say; a square when not given
+ * @returns {Object} {left, top, right, bottom, width, height}
+ */
+function laidFlat(rect, tilt, high) {
+    var width = rect.right - rect.left;
+    var height = rect.bottom - rect.top;
+    var c = Math.abs(Math.cos(tilt * Math.PI / 180));
+    var s = Math.abs(Math.sin(tilt * Math.PI / 180));
+    var part = c * c - s * s;
+    var w = (width * c - height * s) / part;
+    var h = (height * c - width * s) / part;
+    if (Math.abs(part) < 0.35 || w < 0 || h < 0) {
+        h = Math.min(high || Math.min(width, height) / (c + s), width / s, height / c);
+        w = c > s ? (width - h * s) / c : (height - h * c) / s;
+    }
+    return boxAround(turned((rect.left + rect.right) / 2, (rect.top + rect.bottom) / 2, -tilt), w, h);
+}
+
+/**
+ * @param {Array} middle - [x, y]
+ * @param {number} width - in pixels
+ * @param {number} height - in pixels
+ * @returns {Object} the rect around that point
+ */
+function boxAround(middle, width, height) {
+    return { left: middle[0] - width / 2, top: middle[1] - height / 2, right: middle[0] + width / 2, bottom: middle[1] + height / 2, width: width, height: height };
+}
+
+/**
+ * @param {Object} rect - an upright box laidFlat found, or one placed by it
+ * @param {number} tilt - the same angle
+ * @returns {Object} the box with its middle where the page has it, still upright
+ */
+function laidBack(rect, tilt) {
+    return boxAround(turned((rect.left + rect.right) / 2, (rect.top + rect.bottom) / 2, tilt), rect.right - rect.left, rect.bottom - rect.top);
 }
 
 /**
@@ -1277,6 +1345,31 @@ function createWireRecorder(options) {
     var ratio = 1;
     // how far what is being read is turned, by what it is in, in degrees
     var spun = 0;
+    // how far the element being read is turned itself, when not by a right angle, and "" or that for its style
+    var tilt = 0;
+    var tiltSaid = "";
+    /**
+     * @param {Element} el - an element that is turned as the one being read
+     * @param {Object} rect - its box in the page
+     * @returns {Object} the box itself, laid flat
+     */
+    var flatBox = function(el, rect) {
+        var flat = laidFlat(rect, tilt);
+        return el.offsetWidth && el.offsetHeight ? boxAround([(flat.left + flat.right) / 2, (flat.top + flat.bottom) / 2], el.offsetWidth * ratio, el.offsetHeight * ratio) : flat;
+    };
+    /**
+     * @param {Object} list - client rects of the element being read, or of what is in it
+     * @param {number} high - about how high each is
+     * @returns {Array} those with a size, laid flat when it is tilted
+     */
+    var flatRects = function(list, high) {
+        var rects = Array.prototype.filter.call(list, function(r) {
+            return r.width && r.height;
+        });
+        return tilt ? rects.map(function(r) {
+            return laidFlat(r, tilt, high);
+        }) : rects;
+    };
     // how far what it is in is blurred, in pixels
     var haze = 0;
     /**
@@ -1357,10 +1450,10 @@ function createWireRecorder(options) {
      * @param {Array} lines - its lines (linesOf)
      * @param {Object} range - a range to measure with
      * @param {number} tab - how many spaces a tab is worth where the page keeps white space as written, 0 where it does not
-     * @param {boolean} tilted - as linesOf's
+     * @param {Function} [flat] - as splitLines'
      * @returns {Array} the text of each line: collapsed, or as written but for what is before its first line
      */
-    function lineTextsOf(node, lines, range, tab, tilted) {
+    function lineTextsOf(node, lines, range, tab, flat) {
         var key = node.nodeValue + "\n" + tab + "\n" + lines.map(function(l) {
             return Math.round(l.right - l.left);
         }).join(",");
@@ -1368,7 +1461,7 @@ function createWireRecorder(options) {
         if (known && known.key === key) {
             return known.texts;
         }
-        var texts = (lines.length > 1 ? splitLines(node, lines, range, tilted) : [node.nodeValue]).map(function(piece, at) {
+        var texts = (lines.length > 1 ? splitLines(node, lines, range, flat) : [node.nodeValue]).map(function(piece, at) {
             if (tab && at) {
                 return piece.replace(/^[\r\n]+|\s+$/g, "").replace(/\t/g, new Array(tab + 1).join(" ")).slice(0, MAX_TEXT);
             }
@@ -1464,7 +1557,7 @@ function createWireRecorder(options) {
             var plain = { el: null, style: { borderLeftWidth: "0px", borderTopWidth: "0px" } };
             var holder = onScreen ? plain : placedIn(el, style) || plain;
             // in no other element: in the screen, or at the page's top
-            var place = onScreen ? { left: 0, top: 0 } : holder === plain ? { left: -(window.scrollX || 0), top: -(window.scrollY || 0) } : holder.el === el ? rect : holder.el.getBoundingClientRect();
+            var place = onScreen ? { left: 0, top: 0 } : holder === plain ? { left: -(window.scrollX || 0), top: -(window.scrollY || 0) } : holder.el === el ? rect : tilt ? flatBox(holder.el, holder.el.getBoundingClientRect()) : holder.el.getBoundingClientRect();
             if (own.boxSizing !== "border-box") {
                 width += px(own.borderLeftWidth) + px(own.borderRightWidth) + px(own.paddingLeft) + px(own.paddingRight);
                 height += px(own.borderTopWidth) + px(own.borderBottomWidth) + px(own.paddingTop) + px(own.paddingBottom);
@@ -1487,9 +1580,7 @@ function createWireRecorder(options) {
             return /grid/.test(style.display) ? null : generatedBlock(el, which, rect, style, own, text, icon, width, height);
         }
         range.selectNodeContents(el);
-        var beside = Array.prototype.filter.call(range.getClientRects(), function(r) {
-            return r.width && r.height;
-        });
+        var beside = flatRects(range.getClientRects(), side * 1.2);
         var next = hasFlow(el) ? beside[which ? beside.length - 1 : 0] : null;
         var wide = text ? widthOf(transformText(text, own.textTransform, el), own) : width;
         if (!next && text) {
@@ -1595,13 +1686,11 @@ function createWireRecorder(options) {
             return null;
         }
         range.selectNodeContents(el);
-        var first = Array.prototype.filter.call(range.getClientRects(), function(r) {
-            return r.width && r.height;
-        })[0];
+        var size = (parseFloat(style.fontSize) || 16) * ratio;
+        var first = flatRects(range.getClientRects(), size * 1.2)[0];
         if (!first) {
             return null;
         }
-        var size = (parseFloat(style.fontSize) || 16) * ratio;
         var high = parseFloat(style.lineHeight) * ratio || size * 1.25;
         var wide = widthOf(text, style);
         var gap = size * (text.length > 1 ? 0.25 : 0.65);
@@ -1834,6 +1923,10 @@ function createWireRecorder(options) {
             if (kind === KIND.BUTTON && el.tagName === "INPUT" && !text) {
                 text = String(el.value || "").replace(/\s+/g, " ").trim().slice(0, MAX_TEXT);
             }
+            // (a text set in columns is not laid flat)
+            tilt = rect.bottom >= top && rect.top <= bottom && !/^(vertical|sideways)-/.test(style.writingMode) ? tiltOf(spun + angleOf(style)) : 0;
+            tiltSaid = tilt ? String(tilt) : "";
+            var flatRect = tilt ? flatBox(el, rect) : rect;
             var shadow = inBand ? shadowOf(style) : "none";
             var significant = inBand && (kind !== KIND.SURFACE || text || !TRANSPARENT.test(style.backgroundColor) || hasBorder(style) || shadow !== "none" || style.backgroundImage !== "none");
             var id = parentId;
@@ -1898,14 +1991,17 @@ function createWireRecorder(options) {
                 var beside = false;
                 if (shown && !turn && (kind === KIND.SURFACE || kind === KIND.BUTTON)) {
                     pieces = [];
-                    // a line in a tilted box takes a box as high as it is tilted: no large letter
-                    var tilted = Math.abs(Math.round((spun + angleOf(style)) % 90)) % 90 > 0;
+                    var letters = parseFloat(fontSize) * 1.2;
+                    // the rects around a tilted text's lines lie over each other: its lines are read laid flat
+                    var flat = tilt ? function(r) {
+                        return laidFlat(r, tilt, letters);
+                    } : null;
                     for (var c = 0; c < content.length; c++) {
                         var part = content[c];
                         beside = beside || part.nodeType === 1;
                         if (part.nodeType === 3 && /\S/.test(part.nodeValue)) {
                             selectText(part, range);
-                            var partLines = linesOf(range.getClientRects(), tilted);
+                            var partLines = linesOf(tilt ? flatRects(range.getClientRects(), letters) : range.getClientRects());
                             if (partLines.length) {
                                 pieces.push({ node: part, lines: partLines });
                             }
@@ -1914,7 +2010,7 @@ function createWireRecorder(options) {
                     // one piece on one line is drawn in the element's box, unless the element is inline: its
                     // box is as high as its letters, not as its line, and the text would sit lower. Nor when
                     // it shares the box with an element (a button's icon or count), which moves it aside
-                    if (!pieces.length || (pieces.length < 2 && pieces[0].lines.length < 2 && !beside && !boxless && (style.display !== "inline" || kind === KIND.BUTTON))) {
+                    if (!pieces.length || (!tilt && pieces.length < 2 && pieces[0].lines.length < 2 && !beside && !boxless && (style.display !== "inline" || kind === KIND.BUTTON))) {
                         pieces = null;
                     }
                 }
@@ -1943,8 +2039,8 @@ function createWireRecorder(options) {
                     }
                 }
                 // a box an ancestor cuts: the part of it that shows, unless its text is laid out in it
-                var cutAt = (kind === KIND.SURFACE || kind === KIND.IMAGE || kind === KIND.MEDIA || kind === KIND.FRAME || kind === KIND.BLOCKED) && (!shown || textAt || pieces) ? cutOf(rect, clip) : null;
-                var seen = cutAt ? { left: Math.max(rect.left, clip.left), top: Math.max(rect.top, clip.top), right: Math.min(rect.right, clip.right), bottom: Math.min(rect.bottom, clip.bottom) } : rect;
+                var cutAt = !tilt && (kind === KIND.SURFACE || kind === KIND.IMAGE || kind === KIND.MEDIA || kind === KIND.FRAME || kind === KIND.BLOCKED) && (!shown || textAt || pieces) ? cutOf(rect, clip) : null;
+                var seen = cutAt ? { left: Math.max(rect.left, clip.left), top: Math.max(rect.top, clip.top), right: Math.min(rect.right, clip.right), bottom: Math.min(rect.bottom, clip.bottom) } : tilt ? laidBack(flatRect, tilt) : rect;
                 var fill = (icon && isMasked(style)) || (bodyIsCanvas && el === document.body) ? "rgba(0, 0, 0, 0)" : backgroundOf(style);
                 var bordered = hasBorder(style);
                 // corners show on a box that draws something, and a blur behind one that is see-through
@@ -1955,7 +2051,7 @@ function createWireRecorder(options) {
                     style.borderTopWidth !== "0px" && !(cutAt && cutAt.Top) ? style.borderTopWidth + " " + style.borderTopStyle + " " + style.borderTopColor : "",
                     boxed || kind !== KIND.SURFACE ? drawnSize(radiusOf(style, cutAt), ratio) : "0px", fontSize, style.fontWeight, font, style.textAlign,
                     shownOf(style.opacity), shadow === "none" ? "" : shadow, lineHeight, decoration
-                ], [direction, cutAt && bordered ? sidesOf(style, cutAt) || ";;;" : sides, padding, turn, backdrop, shown && !textAt && !pieces && kind === KIND.SURFACE && textCutOf(rect, clip) || shadowCutOf(shadow, seen, clip), blurHere]);
+                ], [direction, cutAt && bordered ? sidesOf(style, cutAt) || ";;;" : sides, padding, turn, backdrop, shown && !textAt && !pieces && kind === KIND.SURFACE && textCutOf(rect, clip) || shadowCutOf(shadow, seen, clip), blurHere, tiltSaid]);
                 if (tag === "VIDEO") {
                     flags |= FLAG.VIDEO;
                 }
@@ -1989,10 +2085,11 @@ function createWireRecorder(options) {
                 ]);
                 boxAt = out.length;
                 for (var s = 0; strips && s < strips.length && count < MAX_NODES; s++) {
+                    var strip = tilt ? laidBack(laidFlat(strips[s], tilt, parseFloat(fontSize) * 1.2), tilt) : strips[s];
                     out.push([
                         generatedIdOf(el, 5 + s), id, KIND.SURFACE,
-                        Math.round(strips[s].left + offsetX), Math.round(strips[s].top + offsetY),
-                        Math.round(strips[s].width), Math.round(strips[s].height), stripStyle, null, flags & FLAG.FIXED
+                        Math.round(strip.left + offsetX), Math.round(strip.top + offsetY),
+                        Math.round(strip.width), Math.round(strip.height), stripStyle, null, flags & FLAG.FIXED
                     ]);
                     count++;
                 }
@@ -2003,18 +2100,18 @@ function createWireRecorder(options) {
                     var lineStyles = {};
                     var lineStyleOf = function(cutText, larger) {
                         if (larger) {
-                            return styleOf(["rgba(0, 0, 0, 0)", ink, "", "0px", Math.round(parseFloat(fontSize) * larger) + "px", style.fontWeight, font, direction ? "right" : "left", shownOf(style.opacity), "", "normal", decoration], [direction, "", ""]);
+                            return styleOf(["rgba(0, 0, 0, 0)", ink, "", "0px", Math.round(parseFloat(fontSize) * larger) + "px", style.fontWeight, font, direction ? "right" : "left", shownOf(style.opacity), "", "normal", decoration], [direction, "", "", "", "", "", "", tiltSaid]);
                         }
-                        lineStyles[cutText] = lineStyles[cutText] || styleOf(["rgba(0, 0, 0, 0)", ink, "", "0px", fontSize, style.fontWeight, font, direction ? "right" : "left", shownOf(style.opacity), "", lineHeight, decoration], [direction, "", "", "", "", cutText, blurHere]);
+                        lineStyles[cutText] = lineStyles[cutText] || styleOf(["rgba(0, 0, 0, 0)", ink, "", "0px", fontSize, style.fontWeight, font, direction ? "right" : "left", shownOf(style.opacity), "", lineHeight, decoration], [direction, "", "", "", "", cutText, blurHere, tiltSaid]);
                         return lineStyles[cutText];
                     };
                     var from = Math.max(clips ? rect.left : -Infinity, clip ? clip.left : -Infinity);
                     var to = Math.min(clips ? rect.right : Infinity, clip ? clip.right : Infinity);
                     var cutLine = FLAG.CLIP | (clips && style.textOverflow === "ellipsis" || clip && clip.ellipsis ? FLAG.ELLIPSIS : 0);
                     for (var p = 0; p < pieces.length; p++) {
-                        var texts = lineTextsOf(pieces[p].node, pieces[p].lines, range, tab, tilted);
+                        var texts = lineTextsOf(pieces[p].node, pieces[p].lines, range, tab, flat);
                         for (var l = 0; l < pieces[p].lines.length && count < MAX_NODES; l++) {
-                            var line = pieces[p].lines[l];
+                            var line = tilt ? laidBack(pieces[p].lines[l], tilt) : pieces[p].lines[l];
                             if (!texts[l] || line.bottom < top || line.top > bottom) {
                                 continue;
                             }
@@ -2028,7 +2125,7 @@ function createWireRecorder(options) {
                                 continue;
                             }
                             var after = !l && pieces[p].lines[1];
-                            var larger = after && !tilted && isLargeLetter(line, after) ? (line.bottom - line.top) / (after.bottom - after.top) : 0;
+                            var larger = after && isLargeLetter(line, after) ? (line.bottom - line.top) / (after.bottom - after.top) : 0;
                             var lineHeightPx = larger ? line.bottom - line.top : Math.max(leading, line.bottom - line.top);
                             var lineId = lineIdOf(pieces[p].node, l);
                             var drawn = transformText(texts[l], style.textTransform, el);
@@ -2042,7 +2139,7 @@ function createWireRecorder(options) {
                                 Math.round(line.top - (lineHeightPx - (line.bottom - line.top)) / 2 + offsetY),
                                 Math.ceil(lineRight - lineLeft) + 1,
                                 Math.ceil(lineHeightPx),
-                                lineStyleOf(cut ? "" : textCutOf(line, { left: from, right: to, top: clip ? clip.top : -Infinity, bottom: clip ? clip.bottom : Infinity }), larger), nowMasked ? maskText(drawn) : drawn, flags & (FLAG.FIXED | FLAG.MASKED) | (cut ? cutLine : 0)
+                                lineStyleOf(cut || tilt ? "" : textCutOf(line, { left: from, right: to, top: clip ? clip.top : -Infinity, bottom: clip ? clip.bottom : Infinity }), larger), nowMasked ? maskText(drawn) : drawn, flags & (FLAG.FIXED | FLAG.MASKED) | (cut ? cutLine : 0)
                             ]);
                             count++;
                         }
@@ -2051,13 +2148,12 @@ function createWireRecorder(options) {
                 if (textAt) {
                     var textId = textIdOf(el);
                     // the box is the text as the page drew it: a replay narrows a wider font to it
-                    var lineRoom = parseFloat(lineHeight) || (parseFloat(fontSize) * 1.25) || 0;
                     out.push([
                         textId, id, KIND.TEXT,
                         Math.round(textAt.left + offsetX),
                         Math.round(textAt.top + offsetY),
                         Math.ceil(textAt.right - textAt.left) + (cutFlags ? 0 : 1),
-                        Math.ceil(textAt.bottom - textAt.top + lineRoom),
+                        Math.ceil(textAt.bottom - textAt.top),
                         styleOf(["rgba(0, 0, 0, 0)", ink, "", "0px", fontSize, style.fontWeight, font, style.textAlign, shownOf(style.opacity), "", lineHeight, decoration], [direction, "", "", "", "", cutFlags ? "" : textCutOf(textAt, clip), blurHere]),
                         shown, flags & (FLAG.FIXED | FLAG.MASKED) | cutFlags
                     ]);
@@ -2074,7 +2170,7 @@ function createWireRecorder(options) {
                 parts[2] = listMarkerOf(el, style, range);
             }
             if (inBand && kind === KIND.BUTTON && !text && !el.firstElementChild) {
-                parts[3] = pictureOf(style, rect);
+                parts[3] = pictureOf(style, flatRect);
                 if (parts[3]) {
                     parts[3].text = null;
                     parts[3].style = style;
@@ -2087,7 +2183,7 @@ function createWireRecorder(options) {
             if (className !== null && (full || ungenerated.get(el) !== className)) {
                 var none = true;
                 for (var g = 0; g < 2; g++) {
-                    var made = generatedOf(el, g, rect, style, range);
+                    var made = generatedOf(el, g, flatRect, style, range);
                     none = none && made === undefined;
                     parts[g] = bare && made && made.z === undefined ? null : made;
                 }
@@ -2114,17 +2210,23 @@ function createWireRecorder(options) {
                 };
                 inner.ellipsis = style.textOverflow === "ellipsis";
             }
+            var leaned = tilt;
             var generate = function(m) {
                 var made = parts[m];
                 if (!made) {
                     return;
+                }
+                if (leaned && !made.fixed) {
+                    var laid = laidBack({ left: made.left, top: made.top, right: made.left + made.width, bottom: made.top + made.height }, leaned);
+                    made.left = laid.left;
+                    made.top = laid.top;
                 }
                 // one placed in an ancestor is cut as that ancestor's contents are, any other as the element's
                 var within = made.fixed ? null : made.inside === false ? outer : inner;
                 var stays = isFixed || made.fixed;
                 var textCut = "";
                 if (within) {
-                    textCut = made.text ? textCutOf({ left: made.left, top: made.top, right: made.left + made.width, bottom: made.top + made.height }, within) : "";
+                    textCut = made.text && !leaned ? textCutOf({ left: made.left, top: made.top, right: made.left + made.width, bottom: made.top + made.height }, within) : "";
                     var left = Math.max(made.left, within.left);
                     var right = Math.min(made.left + made.width, within.right);
                     var upper = Math.max(made.top, within.top);
@@ -2132,7 +2234,7 @@ function createWireRecorder(options) {
                     if (right <= left || lower <= upper) {
                         return;
                     }
-                    if (made.kind === KIND.SURFACE && !made.text) {
+                    if (made.kind === KIND.SURFACE && !made.text && !leaned) {
                         made.left = left;
                         made.top = upper;
                         made.width = right - left;
@@ -2153,7 +2255,7 @@ function createWireRecorder(options) {
                         m < 2 && madeStyle.borderTopWidth !== "0px" ? madeStyle.borderTopWidth + " " + madeStyle.borderTopStyle + " " + madeStyle.borderTopColor : "",
                         drawnSize(radiusOf(madeStyle), ratio), drawnSize(madeStyle.fontSize, ratio), madeStyle.fontWeight, fontStack(madeStyle.fontFamily), made.align || (madeRtl ? "right" : "left"),
                         shownOf(m < 2 ? String(parseFloat(madeStyle.opacity) * parseFloat(style.opacity)) : madeStyle.opacity), m >= 2 || madeStyle.boxShadow === "none" ? "" : madeStyle.boxShadow, made.line || drawnSize(madeStyle.lineHeight, ratio), decorationOf(madeStyle)
-                    ], [madeRtl, m >= 2 ? "" : sidesOf(madeStyle), "", made.turn || "", "", textCut || (m < 2 ? shadowCutOf(madeStyle.boxShadow, { left: made.left, top: made.top, right: made.left + made.width, bottom: made.top + made.height }, within) : ""), blurred(madeStyle)]),
+                    ], [madeRtl, m >= 2 ? "" : sidesOf(madeStyle), "", made.turn || "", "", textCut || (m < 2 ? shadowCutOf(madeStyle.boxShadow, { left: made.left, top: made.top, right: made.left + made.width, bottom: made.top + made.height }, within) : ""), blurred(madeStyle), leaned && !made.fixed ? String(leaned) : ""]),
                     made.text && nowMasked ? maskText(made.text) : made.text,
                     (stays ? FLAG.FIXED : 0) | (made.text && nowMasked ? FLAG.MASKED : 0)
                 ];
@@ -2473,4 +2575,4 @@ function createWireRecorder(options) {
     };
 }
 
-export { createWireRecorder, maskedValue, linesOf, splitLines, decorationOf, sidesOf, generatedText, isCut, markerOf, isMirrored, isCopyOf, backgroundOf, textCutOf, shadowOf, paddingOf, inkOf, transformText, turnOf, movedOf, cutOf, pictureOf, radiusOf, backdropOf, layerOf, settle, animationsLeft, isClippedAway, shiftOf, ratioOf, drawnSize, hasPictureGround, hasPicture, insetOf, shadowCutOf, matrixOf, productOf, facesAway, KIND, FLAG };
+export { createWireRecorder, maskedValue, linesOf, splitLines, decorationOf, sidesOf, generatedText, isCut, markerOf, isMirrored, isCopyOf, angleOf, tiltOf, laidFlat, laidBack, backgroundOf, textCutOf, shadowOf, paddingOf, inkOf, transformText, turnOf, movedOf, cutOf, pictureOf, radiusOf, backdropOf, layerOf, settle, animationsLeft, isClippedAway, shiftOf, ratioOf, drawnSize, hasPictureGround, hasPicture, insetOf, shadowCutOf, matrixOf, productOf, facesAway, KIND, FLAG };

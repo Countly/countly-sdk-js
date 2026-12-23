@@ -731,8 +731,8 @@ describe("Session Replay recording", () => {
                 expect(text.y, "on the second line, under the block").to.be.within(block.y + block.h - 1, block.y + block.h + 1);
                 // beside an element, a text has its line's own box, as a paragraph's lines have
                 expect(text.h, "its line box").to.be.within(40, 41);
-                // alone in its element, it is as wide as the page drew it, for a replay to narrow a wider font to, and a line higher
-                expect(all.find((n) => n.text === "Padded title").h, "one line box and a line of room").to.be.within(80, 82);
+                // alone in its element, it is as wide as the page drew it, for a replay to narrow a wider font to
+                expect(all.find((n) => n.text === "Padded title").h, "its line box").to.be.within(40, 41);
                 expect(text.style[10], "the line height").to.equal("40px");
                 expect(text.style[0], "no background of its own").to.equal("rgba(0, 0, 0, 0)");
             });
@@ -1442,6 +1442,46 @@ describe("Session Replay recording", () => {
                 expect(lines).to.not.include("arrow_right");
                 expect(all.find((n) => n.w === 200 && n.h === 30).flags & 1024, "the texture").to.equal(1024);
                 expect(all.some((n) => n.w === 400 && n.h === 60 && n.y === 520 && n.flags & 1), "the fixed picture, cut").to.equal(true);
+            });
+        });
+
+        it("records a tilted box as it is before it is turned, with how far, and all that is in it", () => {
+            var uploads = acceptUploads();
+            openPage(uploads, { recording: { keyframeInterval: 2 } }, true);
+            cy.window().its("Countly.recording").invoke("status").its("buffering").should("equal", true);
+            cy.window().then((win) => {
+                var css = win.document.createElement("style");
+                css.textContent = "#card::after{content:'';position:absolute;left:10px;top:350px;width:100px;height:10px;background:rgb(7,7,7)}";
+                win.document.head.appendChild(css);
+                var box = win.document.createElement("div");
+                box.innerHTML = "<div id='card' style='position:absolute;left:100px;top:100px;width:300px;height:400px;rotate:-4deg;background:rgb(250,250,250);font:16px/24px Arial'>"
+                    + "<p style='margin:0;width:300px'>Choose where to store the data of your organization, as it cannot be moved to another place later</p>"
+                    + "<input placeholder='Your name' style='position:absolute;left:20px;top:200px;width:200px;height:40px;box-sizing:border-box'>"
+                    + "<button style='position:absolute;left:20px;top:260px;width:200px;height:40px'>Create</button></div>"
+                    + "<div style='position:absolute;left:500px;top:100px;width:200px;height:40px;transform:skewY(5deg);background:rgb(9,9,9)'></div>";
+                win.document.body.appendChild(box);
+            });
+            cy.wait(2500);
+            sealedNodes().then((nodes) => {
+                var all = [...nodes.values()];
+                var card = all.find((n) => n.style[0] === "rgb(250, 250, 250)");
+                expect([card.x, card.y, card.w, card.h, card.style[19]], "the card").to.deep.equal([100, 100, 300, 400, "-4"]);
+                var lines = all.filter((n) => n.kind === 1 && n.style[19] && n.text !== "Create");
+                expect(lines.map((n) => n.text).join(" ")).to.equal("Choose where to store the data of your organization, as it cannot be moved to another place later");
+                expect(lines.length, "a node for each line").to.be.at.least(3);
+                lines.forEach((n) => {
+                    expect(n.h, "as high as a line").to.be.within(24, 25);
+                    expect(n.style[19]).to.equal("-4");
+                });
+                [all.find((n) => n.text === "Your name"), all.find((n) => n.kind === 2 && n.w === 200)].forEach((n) => {
+                    expect([n.w, n.h, n.style[19]]).to.deep.equal([200, 40, "-4"]);
+                });
+                var made = all.find((n) => n.style[0] === "rgb(7, 7, 7)");
+                expect([made.w, made.h, made.style[19]], "what its stylesheet adds").to.deep.equal([100, 10, "-4"]);
+                // its middle is 90 left of and 155 under the card's, turned by 4 degrees
+                expect(made.x + 50).to.be.within(170, 172);
+                expect(made.y + 5).to.be.within(460, 462);
+                expect(all.find((n) => n.style[0] === "rgb(9, 9, 9)").style[19], "a slanted box").to.equal(undefined);
             });
         });
 
