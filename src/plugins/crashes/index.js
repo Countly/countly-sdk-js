@@ -278,19 +278,26 @@ export function crashes(opts = {}) {
 
       /**
        * Run the legacy web callback: a falsy return drops the crash, a returned
-       * object replaces the crash fields.
+       * object replaces the crash fields, so that a field it does not have is
+       * not sent, and `true` keeps what the callback changed in the crash it
+       * got.
        * @returns {boolean} true to drop
        */
       const runLegacyFilter = (data, state) => {
-        const result = legacyCrashFilter(toWire(state));
+        const crash = toWire(state);
+        const returned = legacyCrashFilter(crash);
+        const result = returned === true ? crash : returned;
         if (!result) return true;
         if (isPlainObject(result)) {
           if ('_name' in result) data.description = result._name;
           if ('_error' in result) data.stackTrace = result._error;
           if ('_type' in result) data.name = result._type;
           if ('_nonfatal' in result) data.fatal = result._nonfatal === false;
-          if ('_logs' in result) data.breadcrumbs = typeof result._logs === 'string' && result._logs ? result._logs.split('\n') : [];
-          if ('_custom' in result) data.crashSegmentation = isPlainObject(result._custom) ? result._custom : {};
+          data.breadcrumbs = typeof result._logs === 'string' && result._logs ? result._logs.split('\n') : [];
+          data.crashSegmentation = isPlainObject(result._custom) ? result._custom : {};
+          if (!('_type' in result)) state.name = undefined;
+          if (!('_name' in result)) state.description = '';
+          if (!('_error' in result)) state.stackTrace = '';
           const metrics = {};
           for (const [k, v] of Object.entries(result)) {
             if (k.charAt(0) === '_' && !NON_METRIC_KEYS.has(k)) metrics[k] = v;

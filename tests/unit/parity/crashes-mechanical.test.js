@@ -45,7 +45,8 @@ describe('item 10 — the legacy crash filter contract (crash_filter_callback): 
     await client.flush();
     const sent = inspectRequests(client.config.transport).sent;
     expect(sent).toHaveLength(1);
-    expect(sent[0].payload.crash).toMatchObject({ _name: 'redacted', _error: 'x', _nonfatal: false, _javascript: true, _ob: 64 + 16 + 2 });
+    expect(sent[0].payload.crash).toMatchObject({ _name: 'redacted', _error: 'x', _nonfatal: false, _javascript: true, _ob: 64 + 32 + 16 + 2 });
+    expect(sent[0].payload.crash).not.toHaveProperty('_type');
   });
 
   it('crashFilter returning a truthy non-object (true) keeps the original enriched crash', async () => {
