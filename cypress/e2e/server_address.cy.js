@@ -30,13 +30,19 @@ function settingsRequest() {
 
 describe("The server address given at init", () => {
     var origin = window.location.origin;
+    // what the browser makes of a link on this page
+    var folder = window.location.href.split("?")[0].replace(/[^/]*$/, "");
     var accepted = {
         "https://your.domain.count.ly": "https://your.domain.count.ly",
         "HTTP://127.0.0.1:8080/countly/": "HTTP://127.0.0.1:8080/countly",
         " https://your.domain.count.ly ": "https://your.domain.count.ly",
         "/countly": origin + "/countly",
         "/": origin,
-        "//your.domain.count.ly": window.location.protocol + "//your.domain.count.ly"
+        "//your.domain.count.ly": window.location.protocol + "//your.domain.count.ly",
+        "countly": folder + "countly",
+        "./countly/": folder + "countly",
+        "../countly": folder.replace(/[^/]*\/$/, "") + "countly",
+        "your.domain.count.ly": folder + "your.domain.count.ly"
     };
     Object.keys(accepted).forEach((url) => {
         it("takes [" + url + "]", () => {
@@ -45,7 +51,24 @@ describe("The server address given at init", () => {
                 expect(instance.url).to.equal(accepted[url]);
                 expect(settingsRequest().url).to.equal(accepted[url] + "/o/sdk");
                 expect(errors("initialize")).to.deep.equal([]);
+                var isPath = !/^( ?http|\/)/i.test(url);
+                expect(lines.filter((line) => line.indexOf("so it is used as a path of this page:[" + accepted[url] + "]") !== -1).length, "warnings").to.equal(isPath ? 1 : 0);
             });
+        });
+    });
+
+    it("reads a path as the page's base element says, as the browser does for every link", () => {
+        hp.haltAndClearStorage(() => {
+            var base = document.createElement("base");
+            base.href = "https://base.count.ly/app/";
+            document.head.appendChild(base);
+            var paths = ["countly", "/countly"].map((url) => {
+                var used = init(url).url;
+                Countly.halt();
+                return used;
+            });
+            document.head.removeChild(base);
+            expect(paths).to.deep.equal(["https://base.count.ly/app/countly", "https://base.count.ly/countly"]);
         });
     });
 
@@ -56,7 +79,7 @@ describe("The server address given at init", () => {
         });
     });
 
-    ["your.domain.count.ly", "countly", "ftp://your.domain.count.ly", "https://", "", null].forEach((url) => {
+    ["ftp://your.domain.count.ly", "localhost:3000/countly", "https://", "", null].forEach((url) => {
         it("does not start with [" + url + "], logs an error and keeps the page working", () => {
             hp.haltAndClearStorage(() => {
                 init(url);

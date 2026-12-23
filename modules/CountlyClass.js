@@ -1472,8 +1472,11 @@ class CountlyClass {
 
         var givenUrl = getConfig("url", ob, "");
         if (absoluteServerUrl(givenUrl) === null) {
-            this.#log(logLevelEnums.ERROR, "initialize, The server URL must be an http or https URL, or a path of this site that starts with '/', the SDK does not start:[" + givenUrl + "]");
+            this.#log(logLevelEnums.ERROR, "initialize, The server URL must be an http or https URL, or a path of this site, the SDK does not start:[" + givenUrl + "]");
             this.ignore_visitor = true;
+        }
+        else if (!/^\s*(https?:\/\/|\/)/i.test(String(givenUrl))) {
+            this.#log(logLevelEnums.WARNING, "initialize, The server URL does not start with 'https://', 'http://' or '/', so it is used as a path of this page:[" + this.url + "]");
         }
         else if (typeof givenUrl === "string" && givenUrl.length > 1 && givenUrl.charAt(givenUrl.length - 1) === "/") {
             this.#log(logLevelEnums.WARNING, "initialize, Removed the trailing '/' characters of the server URL, using:[" + this.url + "]");
@@ -4285,7 +4288,7 @@ class CountlyClass {
      */
     change_server_url = (url) => {
         this.#log(logLevelEnums.INFO, "change_server_url, Changing the server URL to:[" + url + "]");
-        var newUrl = typeof url === "string" ? absoluteServerUrl(url) : null;
+        var newUrl = typeof url === "string" && /^\s*(https?:\/\/|\/)/i.test(url) ? absoluteServerUrl(url) : null;
         // scheme, host or [IPv6] host, optional port and optional path, as the request paths are appended to it
         if (newUrl === null || !/^https?:\/\/(\[[^\]/?#\s]+\]|[^/?#\s:[\]]+)(:\d+)?(\/[^?#\s]*)?$/i.test(newUrl)) {
             this.#log(logLevelEnums.ERROR, "change_server_url, The server URL must be an http or https URL, or a path of this site that starts with '/', keeping:[" + this.url + "]");

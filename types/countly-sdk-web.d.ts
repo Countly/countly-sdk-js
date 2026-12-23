@@ -8,7 +8,8 @@ declare module "countly-sdk-web" {
       app_key: string;
       /**
        * Address of your Countly server, such as "https://example.count.ly". A server that the site reaches through its
-       * own domain can be given as a path that starts with "/". With any other address the SDK does not start.
+       * own domain can be given as a path that starts with "/". With an address that no page can reach, such as
+       * "localhost:3000" without "http://", the SDK does not start.
        */
       url: string;
 

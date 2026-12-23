@@ -183,20 +183,25 @@ function isWholeNumberFrom(value, min) {
 }
 
 /**
- * The absolute address of a server, without trailing slashes, which the paths of the requests are added to. A path that
- * starts with "/" is on the page's own domain, and an address that starts with "//" has the page's protocol
+ * The absolute address of a server, without trailing slashes, which the paths of the requests are added to. An address
+ * without "http://" or "https://" is read as the browser reads a link on the page: "/countly" and "countly" are paths of
+ * the site, or of the page's base element, and "//host" has the page's protocol
  * @param {*} address - the address as the site gives it, a string or a URL object
  * @returns {string|null} null when it is not an http or https address
  */
 function absoluteServerUrl(address) {
     var url = address === undefined || address === null ? "" : String(address).trim();
-    var page = typeof location === "undefined" ? null : location;
-    var onWeb = page && /^https?:$/.test(page.protocol);
-    if (url.indexOf("//") === 0) {
-        url = (onWeb ? page.protocol : "https:") + url;
-    }
-    else if (url.charAt(0) === "/" && onWeb) {
-        url = page.origin + url;
+    if (url && !/^https?:\/\//i.test(url)) {
+        var page = typeof document === "undefined" ? (typeof location === "undefined" ? "" : location.href) : document.baseURI;
+        if (url.indexOf("//") === 0 && !/^https?:/i.test(page)) {
+            page = "https:" + url;
+        }
+        try {
+            url = new URL(url, page).href;
+        }
+        catch {
+            return null;
+        }
     }
     if (!/^https?:\/\/[^\s/?#]/i.test(url)) {
         return null;
