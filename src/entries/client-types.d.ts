@@ -53,6 +53,8 @@ export interface CountlyConfig {
 
   /** Start sessions with `client.sessions.begin()` only. By default they are tracked automatically in a browser. */
   manualSessionControl?: boolean;
+  /** With `manualSessionControl`: the site begins and ends the sessions, and the SDK sends their updates. */
+  manualSessionControlHybridMode?: boolean;
   /** Seconds between two updates of a running session, 60 by default. */
   sessionUpdateSeconds?: number;
 
@@ -77,6 +79,8 @@ export interface CountlyConfig {
   maxQueueSize?: number;
   /** Events that go into one request, 100 by default. */
   maxEventBatchSize?: number;
+  /** Shorten a queue that is over its limit in one step, and not by 100 requests at a time. */
+  disableGradualRequestCleaner?: boolean;
   /** Hours after which a waiting request is dropped. */
   maxRequestAgeHours?: number;
   /** Do not slow down when the server is slow. */
@@ -192,6 +196,9 @@ export interface CountlyConfig {
   /** Hears received, clicked and closed notifications. */
   pushNotificationListener?: (notification: any) => void;
 
+  /** The name and version the SDK reports, for an SDK that is built on this one. */
+  sdkName?: string;
+  sdkVersion?: string;
   /** Sends the requests in place of the browser. */
   transport?: import('../core/types.js').Transport;
   /** Record as usual, but send nothing. */

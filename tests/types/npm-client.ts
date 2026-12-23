@@ -7,6 +7,7 @@ import {
 import { createClient as createEdgeClient, events as edgeEvents } from '../../src/entries/edge.js';
 
 const config: CountlyConfig = {
+  manualSessionControl: true, manualSessionControlHybridMode: true, disableGradualRequestCleaner: true, sdkName: 'wrapper', sdkVersion: '1.0.0',
   appKey: 'APP_KEY', url: 'https://try.count.ly', requireConsent: true, consent: ['sessions', 'events'], storage: 'cookie',
   remoteConfigGlobalCallback: (result, error, fullUpdate, values) => { const color: any = values.color?.value; void [result, error, fullUpdate, color]; },
   crashFilter: (crash) => crash.stackTrace.includes('extension://'),
