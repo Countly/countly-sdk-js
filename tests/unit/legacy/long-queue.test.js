@@ -69,4 +69,25 @@ describe('a long request queue while the server cannot be reached', () => {
     window.dispatchEvent(new Event('pagehide'));
     expect(names(read(sessionStorage))).toContain('kept');
   });
+
+  it('keeps its requests in the tab when the page loads while the shared storage is full, and leaves them there once it is not', async () => {
+    localStorage.setItem(KEY, JSON.stringify(waiting(1)));
+    localStorage.setItem('shared', '1');
+    const setItem = Storage.prototype.setItem;
+    vi.spyOn(Storage.prototype, 'setItem').mockImplementation(function (key, text) {
+      if (this.getItem('shared') === '1') throw new DOMException('full', 'QuotaExceededError');
+      return setItem.call(this, key, text);
+    });
+    await start();
+    saveUser('kept');
+    await vi.advanceTimersByTimeAsync(600);
+    window.dispatchEvent(new Event('pagehide'));
+    expect(names(read(sessionStorage)), 'with what an earlier page left').toEqual(expect.arrayContaining([0, 'kept']));
+    localStorage.removeItem('shared');
+    saveUser('later');
+    await vi.advanceTimersByTimeAsync(600);
+    window.dispatchEvent(new Event('pagehide'));
+    expect(names(read(sessionStorage))).toEqual([]);
+    expect(names(read(localStorage))).toEqual([0, 'kept', 'later']);
+  });
 });

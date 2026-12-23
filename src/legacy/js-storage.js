@@ -69,6 +69,14 @@ function localBackend() {
     localStorage.setItem('cly_testLocal', 'true');
     localStorage.removeItem('cly_testLocal');
   } catch { return null; }
+  return localAccess();
+}
+
+/**
+ * localStorage as it is at each call: a write throws while it is full or the browser refuses it.
+ * @returns {{ getItem: Function, setItem: Function, removeItem: Function, keys: Function }}
+ */
+function localAccess() {
   return {
     getItem: (k) => localStorage.getItem(k),
     setItem: (k, v) => localStorage.setItem(k, v),
@@ -279,8 +287,9 @@ export function createJsStorageLayout({ mode, namespace, appKey, codec, warn }) 
   const tab = tabBackend ? valueStore(tabBackend, rules) : null;
   let sharedQueue = main;
   if (!objectMode) {
-    const local = mode === 'none' || !inBrowser ? null : localBackend();
-    sharedQueue = local ? valueStore(local, rules) : valueStore(memoryBackend(), rules);
+    // a page that loads while localStorage is full keeps its requests in the tab: the list has to refuse them then
+    const local = tab ? localAccess() : (mode === 'none' || !inBrowser ? null : localBackend());
+    sharedQueue = valueStore(local || memoryBackend(), rules);
   }
   const eventStore = tab || main;
   // the tab handover signal is plain JSON in localStorage, whatever the storage mode, as countly-sdk-js writes it
