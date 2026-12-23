@@ -149,11 +149,20 @@ describe("What the internal limits cut", () => {
 });
 
 describe("The events that observe AI models", () => {
+    var keys = ["[CLY]_llm_interaction", "[CLY]_llm_tool_used", "[CLY]_llm_tool_usage_parameter", "[CLY]_llm_interaction_feedback"];
+
     it("are internal events, so a list of allowed events from the server does not drop them", () => {
         hp.haltAndClearStorage(() => {
             init({ behavior_settings: { c: { ew: ["purchase"] } } });
-            var keys = ["[CLY]_llm_interaction", "[CLY]_llm_tool_used", "[CLY]_llm_tool_usage_parameter", "[CLY]_llm_interaction_feedback", "purchase"];
-            keys.concat("other").forEach((key) => Countly.add_event({ key: key, segmentation: { model: "m" } }));
+            keys.concat("purchase", "other").forEach((key) => Countly.add_event({ key: key, segmentation: { model: "m" } }));
+            expect(queuedEvents().map((e) => e.key)).to.deep.equal(keys.concat("purchase"));
+        });
+    });
+
+    it("are recorded also when the server turned custom events off", () => {
+        hp.haltAndClearStorage(() => {
+            init({ behavior_settings: { c: { cet: false } } });
+            keys.concat("purchase").forEach((key) => Countly.add_event({ key: key }));
             expect(queuedEvents().map((e) => e.key)).to.deep.equal(keys);
         });
     });

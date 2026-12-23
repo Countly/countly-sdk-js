@@ -3752,6 +3752,13 @@ class CountlyClass {
             case internalEventKeyEnums.PUSH_ACTION:
                 respectiveConsent = this.check_consent(featureEnums.PUSH);
                 break;
+            // internal events, which the switch for custom events does not turn off
+            case internalEventKeyEnums.LLM_INTERACTION:
+            case internalEventKeyEnums.LLM_TOOL_USED:
+            case internalEventKeyEnums.LLM_TOOL_USAGE_PARAMETER:
+            case internalEventKeyEnums.LLM_INTERACTION_FEEDBACK:
+                respectiveConsent = this.check_consent(featureEnums.EVENTS);
+                break;
             default:
                 respectiveConsent = this.#SCTrackingEvents ? this.check_consent(featureEnums.EVENTS) : false;
         }
