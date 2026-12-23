@@ -58,6 +58,39 @@ describe('recording location: the guide\'s test scenarios (guide § Recording Lo
     ]);
   });
 
+  it('calls made right after the client was created reach the server once', async () => {
+    const running = build({ location: { country: 'DE', city: 'Berlin' } }).client;
+    running.sessions.begin();
+    running.location.setLocation('US', 'New York', null, null);
+    await running.ready;
+    await settle();
+    expect(requests(running)).toEqual([
+      ['begin', { country_code: 'DE', city: 'Berlin' }], ['location', { country_code: 'US', city: 'New York' }],
+    ]);
+    const waiting = build().client;
+    waiting.location.setLocation('FR', 'Paris', null, null);
+    waiting.sessions.begin();
+    await waiting.ready;
+    await settle();
+    expect(requests(waiting)).toEqual([['begin', { country_code: 'FR', city: 'Paris' }]]);
+    const withoutSessions = build({ requireConsent: true }).client;
+    withoutSessions.giveConsent(['location']);
+    withoutSessions.location.disableLocation();
+    await withoutSessions.ready;
+    await settle();
+    expect(requests(withoutSessions)).toEqual([['erase']]);
+  });
+
+  it('a consent given before the SDK is ready still brings the config values, which begin_session could not carry', async () => {
+    const { client } = build({ location: { country: 'DE', city: 'Berlin' }, requireConsent: true });
+    client.giveConsent(['sessions']);
+    client.sessions.begin();
+    client.giveConsent(['location']);
+    await client.ready;
+    await settle();
+    expect(requests(client)).toEqual([['begin', { location: '' }], ['location', { country_code: 'DE', city: 'Berlin' }]]);
+  });
+
   it('2) location in the config and a later call: the call replaces every value', async () => {
     const { client } = build({ location: { country: 'DE', city: 'Berlin' } });
     await client.ready;
