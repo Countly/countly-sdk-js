@@ -278,16 +278,31 @@ class CountlyClass {
     #encodedCookiePrefix = "~cly~";
     /** App key the stored values are kept under: the init key, also after change_app_key */
     #storageAppKey;
+    /** True while the visitor has not opened the page, which the browser only prepares in advance */
+    #waitsForVisitor = false;
+    /** The device ID generated for such a page, which its start uses, or null */
+    #shownId = null;
     /** Counts the changes of the queued requests, so a request on its way can tell the queue changed */
     #queueEpoch = 0;
 
     /**
      * Create a new Countly instance with configuration
      * @param {Object} ob - Configuration object for Countly initialization
+     * @param {Boolean} [waits] - true for a page that the visitor has not opened yet: the instance then only answers what a
+     * page can ask for, and starts with startForVisitor
      */
-    constructor(ob) {
+    constructor(ob, waits) {
         this.#self = this;
         this.#global = !Countly.i;
+        this.#waitsForVisitor = waits === true;
+        this.#setUp(ob);
+    }
+
+    /**
+     * Sets every state to its start value, reads the init options and starts the SDK
+     * @param {Object} ob - Configuration object for Countly initialization
+     */
+    #setUp = (ob) => {
         this.#sessionStarted = false;
         this.#apiPath = "/i";
         this.#readPath = "/o/sdk";
@@ -466,6 +481,11 @@ class CountlyClass {
             this.#consents[Countly.features[it]] = {};
         }
 
+        if (this.#waitsForVisitor) {
+            this.#initialize(ob);
+            return;
+        }
+
         this.#initializeClientHints();
 
         this.#initialize(ob);
@@ -515,6 +535,17 @@ class CountlyClass {
         this.#syncAutomaticSessions();
         this.#startAutomaticViewTracking();
         this.#log(logLevelEnums.INFO, "initialize, Countly initialized");
+    };
+
+    /**
+     * Starts the instance of a page that the visitor has opened now, as on a normal page load
+     * @param {Object} ob - the init options
+     */
+    #startForVisitor = (ob) => {
+        this.#waitsForVisitor = false;
+        this.device_id = undefined;
+        this.#HealthCheck.resetCounters();
+        this.#setUp(ob);
     };
 
     /**
@@ -1535,6 +1566,14 @@ class CountlyClass {
         if (this.#getValueFromStorage("cly_ignore")) {
             // opted out user
             this.ignore_visitor = true;
+        }
+        if (this.#waitsForVisitor) {
+            if (!this.ignore_visitor) {
+                this.#showVisitor(ob);
+            }
+            // the visitor may never open the page, so nothing is recorded or sent until then
+            this.ignore_visitor = true;
+            return;
         }
         this.#checkIgnore();
 
@@ -9147,7 +9186,7 @@ class CountlyClass {
     #notifyLoaders = () => {
         // notify load waiters
         var i;
-        if (!(this.ignore_prefetch && isPrerendered()) && typeof this.onload !== "undefined" && this.onload.length > 0) {
+        if (typeof this.onload !== "undefined" && this.onload.length > 0) {
             for (i = 0; i < this.onload.length; i++) {
                 if (typeof this.onload[i] === "function") {
                     this.onload[i](this);
@@ -10139,42 +10178,49 @@ class CountlyClass {
             this.#deviceIdType = this.#getValueFromStorage("cly_id_type");
             return storedDeviceId;
         }
-        return generateUUID();
+        return this.#shownId || generateUUID();
     }
 
     /**
-     *  What a page that is not opened yet can already ask for: the device ID its visitor will have, with its type, and the
-     *  stored remote config. A new visitor gets their ID now, which the start then finds in the storage. With
-     *  clear_stored_id only the start can tell the ID, as the page that is still open uses the stored one
-     *  @param {Object} conf - the init options
-     *  @returns {Object} the three functions
+     *  What a page that is not opened yet can already ask for, as pages put the device ID in links: the ID its visitor will
+     *  have, with its type, and the stored remote config. The ID is found in the order of the start, without storing
+     *  anything; the start takes an ID that is generated here
+     *  @param {Object} ob - the init options
      */
-    #storedForVisitor = (conf) => {
-        var visitor = () => {
-            var id = this.#getValueFromStorage("cly_id");
-            if (this.clearStoredId) {
-                return {};
+    #showVisitor = (ob) => {
+        this.#remoteConfigs = this.#getValueFromStorage("cly_remote_configs") || {};
+        var stored = this.clearStoredId ? null : this.#getValueFromStorage("cly_id");
+        var inLink = /[?&]cly_device_id=([^&]+)/.exec("&" + (this.getSearchQuery() || ""));
+        var given = getConfig("device_id", ob, undefined);
+        if (inLink) {
+            try {
+                inLink = decodeURIComponent(inLink[1]);
             }
-            if (id) {
-                return { id: id, type: this.#getValueFromStorage("cly_id_type") || DeviceIdTypeInternalEnums.DEVELOPER_SUPPLIED };
+            catch (e) {
+                this.#log(logLevelEnums.DEBUG, "showVisitor, The device ID in the address is not encoded: " + e);
+                inLink = inLink[1];
             }
-            var given = getConfig("device_id", conf, undefined);
-            if (given) {
-                return { id: String(given), type: DeviceIdTypeInternalEnums.DEVELOPER_SUPPLIED };
-            }
-            id = generateUUID();
-            this.#setDeviceIdInStorage(id);
-            this.#setValueInStorage("cly_id_type", DeviceIdTypeInternalEnums.SDK_GENERATED);
-            return { id: id, type: DeviceIdTypeInternalEnums.SDK_GENERATED };
-        };
-        return {
-            get_device_id: () => visitor().id,
-            get_device_id_type: () => visitor().type,
-            get_remote_config: (key) => {
-                var values = this.#getValueFromStorage("cly_remote_configs") || {};
-                return typeof key === "undefined" ? values : values[key];
-            }
-        };
+        }
+        if (stored && stored !== "[CLY]_temp_id") {
+            this.device_id = stored;
+            this.#deviceIdType = this.#getValueFromStorage("cly_id_type") || DeviceIdTypeInternalEnums.DEVELOPER_SUPPLIED;
+        }
+        else if (inLink && inLink !== "[CLY]_temp_id") {
+            this.device_id = inLink;
+            this.#deviceIdType = DeviceIdTypeInternalEnums.URL_PROVIDED;
+        }
+        else if (given) {
+            this.device_id = String(given);
+            this.#deviceIdType = DeviceIdTypeInternalEnums.DEVELOPER_SUPPLIED;
+        }
+        else if (this.#offlineMode || stored) {
+            this.device_id = "[CLY]_temp_id";
+            this.#deviceIdType = DeviceIdTypeInternalEnums.TEMPORARY_ID;
+        }
+        else {
+            this.#shownId = generateUUID();
+            this.device_id = this.#shownId;
+        }
     };
 
     /**
@@ -12336,7 +12382,7 @@ class CountlyClass {
         getToken: this.#getToken,
         showLoader: showLoader,
         hideLoader: hideLoader,
-        storedForVisitor: this.#storedForVisitor,
+        startForVisitor: this.#startForVisitor,
         setValueInStorage: this.#setValueInStorage,
         getValueFromStorage: this.#getValueFromStorage,
         removeValueFromStorage: this.#removeValueFromStorage,

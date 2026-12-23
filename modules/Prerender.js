@@ -14,22 +14,17 @@ function isPrerendered() {
  * Runs a function once the visitor opens this page. Only then does the page have the storage of its tab: before, it has a
  * copy of what the page that is still open stored
  * @param {Function} run - the function
- * @returns {Function} stops waiting, so that the function does not run
  */
 function onceOpened(run) {
-    var stop = function () {
-        remove_event_listener(document, "prerenderingchange", check);
-        remove_event_listener(document, "visibilitychange", check);
-    };
     var check = function () {
         if (!isPrerendered()) {
-            stop();
+            remove_event_listener(document, "prerenderingchange", check);
+            remove_event_listener(document, "visibilitychange", check);
             run();
         }
     };
     add_event_listener(document, "prerenderingchange", check);
     add_event_listener(document, "visibilitychange", check);
-    return stop;
 }
 
 export { isPrerendered, onceOpened };

@@ -52,9 +52,10 @@ describe("A page that the browser prepares in advance", () => {
             var preparedAt = Date.now();
             cy.wait(1500).then(() => {
                 expect(sent, "requests before the page is opened").to.deep.equal([]);
-                expect(Countly.i, "instances").to.equal(undefined);
+                expect(localStorage.getItem(hp.appKey + "/cly_id"), "stored before it is opened").to.equal(null);
+                expect(localStorage.getItem(hp.appKey + "/cly_session"), "session before it is opened").to.equal(null);
                 open();
-                expect(Countly.i[hp.appKey], "instance").to.be.an("object");
+                expect(Countly.i[hp.appKey], "the instance the page got").to.equal(instance);
             });
             cy.wait(2500).then(() => {
                 expect(sent.filter((req) => req.params.begin_session).length, "sessions").to.equal(1);
@@ -64,6 +65,91 @@ describe("A page that the browser prepares in advance", () => {
                 var keys = sent.filter((req) => req.params.events).flatMap((req) => JSON.parse(req.params.events)).concat(Countly._internals.getLocalQueues().eventQ).map((e) => e.key);
                 expect(keys).to.include.members(["from_instance", "after_the_start"]);
                 expect(instance.get_device_id()).to.equal(Countly.get_device_id());
+            });
+        });
+    });
+
+    it("has everything that a page reads or calls right after init", () => {
+        prepare(() => {
+            // as page plugins, for example the one for performance monitoring, add their functions
+            Countly.CountlyClass.prototype.page_plugin = function() {
+                return this.app_key;
+            };
+            var kept = null;
+            Countly.init(options());
+            Countly.init(options({ app_key: "second" }));
+            expect(Countly.device_id, "the ID that pages put into links").to.equal(Countly.get_device_id());
+            expect(Countly.app_key).to.equal(hp.appKey);
+            expect(Countly.page_plugin(), "a page plugin").to.equal(hp.appKey);
+            expect(Countly.i.second.page_plugin()).to.equal("second");
+            expect(Countly.check_consent("events"), "consent while none is required").to.equal(true);
+            expect(Countly.check_any_consent()).to.equal(true);
+            expect(Countly.userData.set, "user properties").to.be.a("function");
+            kept = Countly.add_event;
+            Countly.i.second.add_event({ key: "for_second" });
+            open();
+            kept({ key: "with_a_kept_function" });
+            expect(Countly._internals.getLocalQueues().eventQ.map((e) => e.key)).to.deep.equal(["with_a_kept_function"]);
+            expect(Countly.i.second._internals.getLocalQueues().eventQ.map((e) => e.key)).to.deep.equal(["for_second"]);
+            delete Countly.CountlyClass.prototype.page_plugin;
+            Countly.i.second.halt();
+        });
+    });
+
+    [
+        ["the ID in its address", { getSearchQuery: () => "?a=b&cly_device_id=from%20link" }, "from link", "URL_PROVIDED"],
+        ["the temporary ID of offline mode", { offline_mode: true }, "[CLY]_temp_id", "TEMPORARY_ID"],
+        ["one ID without a storage", { storage: "none" }, null, "SDK_GENERATED"],
+        ["a new ID with clear_stored_id", { clear_stored_id: true }, null, "SDK_GENERATED"]
+    ].forEach(([what, extra, id, type]) => {
+        it("has " + what + ", as once it is opened", () => {
+            prepare(() => {
+                var getSearchQuery = Countly.getSearchQuery;
+                Countly.init(options(extra));
+                var before = [Countly.get_device_id(), Countly.get_device_id(), Countly.device_id];
+                open();
+                expect(before).to.deep.equal([Countly.get_device_id(), Countly.get_device_id(), Countly.get_device_id()]);
+                if (id) {
+                    expect(before[0]).to.equal(id);
+                }
+                var types = Countly.DeviceIdType;
+                expect(Countly.get_device_id_type()).to.equal(type in types ? types[type] : types.DEVELOPER_SUPPLIED);
+                // the Countly object keeps the options of the first instance
+                Countly.getSearchQuery = getSearchQuery;
+            });
+        });
+    });
+
+    it("begins the session of a site whose sessions start with init", () => {
+        prepare(() => {
+            Countly.init(options({ behavior_settings: { v: 1, t: 1, c: { ast: true } } }));
+            Countly.get_device_id();
+            open();
+            cy.wait(1500).then(() => {
+                expect(sent.filter((req) => req.params.begin_session).length, "sessions").to.equal(1);
+            });
+        });
+    });
+
+    it("starts as usual when the options are on the Countly object, as in the asynchronous snippet", () => {
+        prepare(() => {
+            var given = options();
+            var had = {};
+            Object.keys(given).forEach((key) => {
+                had[key] = Countly[key];
+                Countly[key] = given[key];
+            });
+            delete Countly.device_id;
+            delete Countly.ignore_visitor;
+            Countly.init();
+            var id = Countly.device_id;
+            expect(id).to.have.length(36);
+            open();
+            expect(Countly.get_device_id()).to.equal(id);
+            expect(Countly.get_device_id_type(), "an ID of the SDK, not of the site").to.equal(Countly.DeviceIdType.SDK_GENERATED);
+            expect(Countly.ignore_visitor, "ignored").to.equal(false);
+            Object.keys(had).forEach((key) => {
+                Countly[key] = had[key];
             });
         });
     });
@@ -85,9 +171,10 @@ describe("A page that the browser prepares in advance", () => {
             Countly.init(options({ device_id: "given" }));
             expect(Countly.get_device_id()).to.equal("given");
             expect(Countly.get_device_id_type()).to.equal(Countly.DeviceIdType.DEVELOPER_SUPPLIED);
-            expect(localStorage.getItem(hp.appKey + "/cly_id"), "stored before it is opened").to.equal(null);
+            Countly.halt();
             localStorage.setItem(hp.appKey + "/cly_id", "stored");
             localStorage.setItem(hp.appKey + "/cly_remote_configs", JSON.stringify({ color: "red" }));
+            Countly.init(options({ device_id: "given" }));
             expect(Countly.get_device_id()).to.equal("stored");
             expect(Countly.get_remote_config("color")).to.equal("red");
             expect(Countly.get_remote_config()).to.deep.equal({ color: "red" });
