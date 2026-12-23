@@ -3464,6 +3464,26 @@ class CountlyClass {
     };
 
     /**
+     * Whether a view that is recorded while no session is tracked yet starts the visit: a page can call track_sessions
+     * later, for example after its consent banner. It does when the stored session has expired. A 0 is stored then, so that
+     * a site that tracks no sessions gets one such view for each visitor and not one for each page
+     * @returns {boolean} true when the view starts the visit; the session that begins after it then has its first view
+     */
+    #startsVisitBeforeSession = () => {
+        if (this.#firstView !== null || this.#sessionsLeftToSite || this.#autoSessionTracking || !this.#SCTrackingSession || !this.check_consent(featureEnums.SESSIONS)) {
+            return false;
+        }
+        var expire = this.#getValueFromStorage("cly_session");
+        if (expire === 0 || (expire && parseInt(expire) > getTimestamp())) {
+            return false;
+        }
+        this.#firstView = false;
+        this.#viewStartClaimedBeforeSession = true;
+        this.#setValueInStorage("cly_session", 0);
+        return true;
+    };
+
+    /**
     * Report session duration. Ignored with a warning while the sessions are tracked automatically; see begin_session
     * @param {int} sec - amount of seconds to report for current session
     */
@@ -6168,26 +6188,6 @@ class CountlyClass {
             return;
         }
         this.#startAutomaticSessions();
-    };
-
-    /**
-     * Whether a view that is recorded while no session is tracked yet starts the visit: a page can call track_sessions
-     * later, for example after its consent banner. It does when the stored session has expired. A 0 is stored then, so that
-     * a site that tracks no sessions gets one such view for each visitor and not one for each page
-     * @returns {boolean} true when the view starts the visit; the session that begins after it then has its first view
-     */
-    #startsVisitBeforeSession = () => {
-        if (this.#firstView !== null || this.#sessionsLeftToSite || this.#autoSessionTracking || !this.#SCTrackingSession || !this.check_consent(featureEnums.SESSIONS)) {
-            return false;
-        }
-        var expire = this.#getValueFromStorage("cly_session");
-        if (expire === 0 || (expire && parseInt(expire) > getTimestamp())) {
-            return false;
-        }
-        this.#firstView = false;
-        this.#viewStartClaimedBeforeSession = true;
-        this.#setValueInStorage("cly_session", 0);
-        return true;
     };
 
     /**
