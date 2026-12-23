@@ -644,6 +644,7 @@ export function createClient(userConfig) {
   });
 
   let eventFoldSuspended = false;
+  let eventFoldTimer = null;
   let heartbeatTimer = null;
   let updateTimer = null;
 
@@ -926,7 +927,6 @@ export function createClient(userConfig) {
     bus.emit(BusEvent.OPTED_IN);
   };
 
-  let eventFoldTimer = null;
   /**
    * Keep the periodic heartbeat from folding buffered events into requests for
    * 2 seconds. Host adapters call this when the page starts to be left, after
