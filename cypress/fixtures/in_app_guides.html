@@ -10,6 +10,7 @@
        settingsGuides: the guides the settings answer adds when the request asks for them (gd), as an array, or a
                  function of the request that gives them (undefined: no guides key, as a server without it answers)
        config:   more init options
+       policy:   the content security policy of the page
        afterInit: a function (Countly) that runs right after init, before any answer is read
      The page records each request in window.guidesRun.requests ({ url, params }) and each log line in
      window.guidesRun.logs -->
@@ -67,6 +68,12 @@
         return { status: 200, responseText: "{\"result\":\"Success\"}" };
       }
     }, test.config || {});
+    if (test.policy) {
+      var policy = document.createElement("meta");
+      policy.httpEquiv = "Content-Security-Policy";
+      policy.content = test.policy;
+      document.head.appendChild(policy);
+    }
     if (!test.keepStorage) {
       window.localStorage.clear();
     }

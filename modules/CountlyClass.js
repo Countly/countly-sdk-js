@@ -61,8 +61,15 @@ import { Guides, guidePageOf, guidePageUrl, isPageOfThisSite, sameGuidePage } fr
 const GUIDE_CALL_TIMEOUT_MS = 5000;
 // how many failed progress and close calls are kept to send again
 const GUIDE_RETRIES_MAX = 20;
-// the guide events the embed records and the SDK forwards; the SDK itself records only GUIDE_CLOSED, when the visitor
-// leaves the page of a guide that ends on leaving, as the embed can not see that
+// how long a guide's frame gets to say that its Step shows, once the frame has loaded: the embed says so within a moment
+// of that, also on a slow connection, so a frame that stays silent holds an error page
+const GUIDE_SHOW_TIMEOUT_MS = 10000;
+// a claim without an answer counts as arrived when a list asked for within this time gives the guide as in progress
+const GUIDE_CLAIM_UNSURE_MS = 60000;
+// the guide events the embed records and the SDK forwards; the SDK itself records only what the embed can not know:
+// GUIDE_CLOSED, when the visitor leaves the page of a guide that ends on leaving, and GUIDE_STARTED, when the run was
+// claimed before but nobody saw it yet
+const GUIDE_STARTED = "[CLY]_guide_started";
 const GUIDE_ENGAGED = "[CLY]_guide_engaged";
 const GUIDE_COMPLETED = "[CLY]_guide_completed";
 const GUIDE_CLOSED = "[CLY]_guide_closed";
@@ -152,6 +159,9 @@ class CountlyClass {
     #contentZoneExited = false;
     #contentZoneTimer;
     #contentLoadTimer;
+    #contentPolicyListener = null;
+    // the server URL whose frames the page's content security policy blocks, or null
+    #contentFrameBlockedFor = null;
     #contentZoneEntryTimer;
     #contentMessageListener;
     #contentResizeListener;
@@ -205,6 +215,8 @@ class CountlyClass {
     #guideEndAfterCalls = null;
     // the move to the page of the guide's next Step: { shown, page, from, gone, listAsked, timer }, or null
     #guideMove = null;
+    // the claimed runs as last stored (see #guideRuns), for an SDK that can not store them
+    #guideRunsKept = [];
     #guidesNavigate = null;
     // when the content request on its way was sent (ms), or null: a guide waits for its answer, as /o/sdk/content
     // marks an item delivered once it answers, so an item held back for a guide would be lost
@@ -2724,6 +2736,8 @@ class CountlyClass {
         this.#guideCalls = 0;
         this.#guideEndAfterCalls = null;
         this.#dropGuideMove();
+        this.#guideRunsKept = [];
+        this.#contentFrameBlockedFor = null;
         this.#contentRequestSentAt = null;
         this.#contentWaitsForGuide = false;
         this.#guideRetriesSent = false;
@@ -8424,6 +8438,7 @@ class CountlyClass {
     #createGuides = () => new Guides({
         log: (level, message) => this.#log(level, message),
         fetchList: (callback) => this.#fetchGuideList(callback),
+        listTaken: (guides) => this.#checkGuideRuns(guides),
         currentUrl: () => window.location.href,
         showGuide: (guide, how) => this.#showGuide(guide, how),
         pageChanged: (fromPage, toPage) => this.#guidePageChanged(fromPage, toPage),
@@ -8671,6 +8686,10 @@ class CountlyClass {
             this.#log(logLevelEnums.WARNING, "guides, The guide [" + guide.id + "] has no embed to show, skipping it");
             return false;
         }
+        if (this.#isContentFrameBlocked()) {
+            this.#log(logLevelEnums.DEBUG, "guides, The page's content security policy blocks the frame, not showing the guide [" + guide.id + "]");
+            return false;
+        }
         if (this.#guideOnScreen !== null || document.getElementById(this.#contentIframeID)) {
             this.#log(logLevelEnums.DEBUG, "guides, Content is on the screen, the guide [" + guide.id + "] waits until it closes");
             return "wait";
@@ -8696,8 +8715,9 @@ class CountlyClass {
         }
         // step: the Step the server gave last; stepNumber: the number of the Step on the screen, from 1, as the embed's
         // events give it; shownOn: the page it was shown on; progress: the last progress call;
-        // moveTo: the page of the next Step once the embed asks for it; over, left: how the guide left the screen
-        var shown = { id: guide.id, step: guide.step || null, stepNumber: guide.step ? guide.step.index + 1 : 1, claimed: !!how.resume, endOnLeave: guide.leavePage === "end", shownOn: null, progress: null, moveTo: null, over: false, left: false };
+        // moveTo: the page of the next Step once the embed asks for it; over, left, failed: how the guide left the screen;
+        // claim: the ID of its claim in #guideRuns; seen: the embed said that the Step shows
+        var shown = { id: guide.id, step: guide.step || null, stepNumber: guide.step ? guide.step.index + 1 : 1, claimed: !!how.resume, endOnLeave: guide.leavePage === "end", shownOn: null, progress: null, moveTo: null, over: false, left: false, failed: false, claim: null, seen: false };
         this.#guideOnScreen = shown;
         if (how.resume) {
             this.#log(logLevelEnums.INFO, "guides, Resuming the guide [" + guide.id + "] at Step [" + (guide.step ? guide.step.index : "") + "]");
@@ -8705,7 +8725,12 @@ class CountlyClass {
             this.#showContentFrame(embed);
             return true;
         }
-        this.#guideCall("claim", guide.id, {}, (error, answer) => {
+        shown.claim = this.#addGuideRun(guide.id);
+        var claimAnswered = (claimed) => this.#guideClaimAnswered(guide.id, shown.claim, claimed);
+        this.#guideCall("claim", guide.id, {}, (error, answer, keptForRetry, unanswered) => {
+            if (!unanswered) {
+                claimAnswered(!!answer && answer.claimed === true);
+            }
             if (this.#guideOnScreen !== shown) {
                 this.#log(logLevelEnums.DEBUG, "guides, The guide [" + guide.id + "] ended while it was claimed");
                 return;
@@ -8739,7 +8764,7 @@ class CountlyClass {
             shown.shownOn = guidePageOf(here);
             this.#log(logLevelEnums.INFO, "guides, Showing the guide [" + guide.id + "]");
             this.#showContentFrame(embed);
-        });
+        }, (answer) => claimAnswered(answer.claimed === true));
         return true;
     };
 
@@ -8900,9 +8925,11 @@ class CountlyClass {
      * @param {String} action - "claim", "progress" or "close"
      * @param {String} guideId - the guide
      * @param {Object} extra - more parameters: step or reason
-     * @param {Function} callback - gets an error flag, the parsed answer, and whether the call was kept to be sent again
+     * @param {Function} callback - gets an error flag, the parsed answer, whether the call was kept to be sent again, and
+     *   whether it may have reached the server although there was no answer or a server error
+     * @param {Function} [late] - gets the parsed answer when it comes after the callback was called
      */
-    #guideCall = (action, guideId, extra, callback) => {
+    #guideCall = (action, guideId, extra, callback, late) => {
         if (this.#serverCallsOmitted()) {
             this.#log(logLevelEnums.DEBUG, "guides, The device ID is temporary or the SDK is in offline mode, not sending the guide " + action);
             callback(true, null);
@@ -8935,7 +8962,7 @@ class CountlyClass {
             else if (retry) {
                 this.#removeGuideRetry(retry);
             }
-            callback(failed, answer, !!(retry && keepForRetry));
+            callback(failed, answer, !!(retry && keepForRetry), !!keepForRetry);
             this.#guideCalls--;
             if (this.#guideCalls === 0 && this.#guideEndAfterCalls !== null) {
                 var ended = this.#guideEndAfterCalls;
@@ -8953,6 +8980,9 @@ class CountlyClass {
                 // a late answer: the call reached the server after all
                 if (retry && !failed) {
                     this.#removeGuideRetry(retry);
+                }
+                if (late && !failed) {
+                    late(answer);
                 }
                 return;
             }
@@ -9114,13 +9144,15 @@ class CountlyClass {
             this.#guides.guideLeft(shown.id);
             return;
         }
-        this.#guides.guideEnded(shown.id, shown.over);
+        // a guide whose frame did not show is not tried again in this page load; its run goes on
+        this.#guides.guideEnded(shown.id, shown.over || shown.failed);
     };
 
     /**
      * The visitor moved to another page in the same page load. When that leaves the page a Step was shown on, the Step
      * leaves the screen: a guide that ends on leaving (leavePage "end") is closed, any other run goes on, and its Step
-     * shows again when the visitor is back. A Step without a page may show on any page, so it stays
+     * shows again when the visitor is back. A run nobody saw yet is not closed either. A Step without a page may show on
+     * any page, so it stays
      * @param {String} fromPage - the page the visitor left
      * @param {String} toPage - the page the visitor is on
      */
@@ -9130,7 +9162,8 @@ class CountlyClass {
             // over: the embed said the run ended and closes next
             return;
         }
-        if (shown.endOnLeave) {
+        var unseen = this.#isGuideUnseen(shown.id);
+        if (shown.endOnLeave && !unseen) {
             this.#log(logLevelEnums.INFO, "guides, The visitor left the page [" + shown.shownOn + "], closing the guide [" + shown.id + "]");
             this.#closeLeftGuide(shown);
         }
@@ -9139,6 +9172,7 @@ class CountlyClass {
             shown.left = true;
         }
         else {
+            shown.shownOn = toPage;
             return;
         }
         this.#closeContentFrame();
@@ -9172,7 +9206,9 @@ class CountlyClass {
     /**
      * Looks at an event of the embed before it is forwarded. Keeps the number of the Step on the screen, and that the run
      * ended. The embed records Engaged once per Step, but only knows what happened since it was loaded: after a reload,
-     * or when the visitor is back on the page, the same Step would count again
+     * or when the visitor is back on the page, the same Step would count again. It records Started only for a guide the
+     * list gave as new. When the first try to show the run failed (its claim got no answer, the visitor left, the frame
+     * was blocked), the list gives it as in progress: Started is then recorded here, with the first event of the embed
      * @param {Object} event - the event the embed sent
      * @returns {Boolean} true when the run of the guide on the screen has this event already, so it is not recorded
      */
@@ -9184,6 +9220,19 @@ class CountlyClass {
         }
         if (typeof segmentation.step === "number") {
             shown.stepNumber = segmentation.step;
+        }
+        if (event.key === GUIDE_STARTED) {
+            if (this.#guideRuns().some((r) => r.id === shown.claim && r.started)) {
+                this.#log(logLevelEnums.DEBUG, "guides, Started is recorded already for the guide [" + shown.id + "]");
+                return true;
+            }
+            this.#guideRunStarted(shown.id);
+            return false;
+        }
+        if (this.#isGuideUnseen(shown.id)) {
+            this.#log(logLevelEnums.INFO, "guides, The run of the guide [" + shown.id + "] shows for the first time, recording Started");
+            this.#guideRunStarted(shown.id);
+            this.#add_cly_events({ key: GUIDE_STARTED, count: 1, segmentation: this.#withGlobalContentSegmentation({ guide_id: shown.id }) });
         }
         if (event.key === GUIDE_COMPLETED || event.key === GUIDE_CLOSED) {
             shown.over = true;
@@ -9204,6 +9253,108 @@ class CountlyClass {
             this.#setValueInStorage("cly_guide_engaged", engaged.slice(-GUIDE_RETRIES_MAX));
         }
         return false;
+    };
+
+    /**
+     * The runs this browser claimed, so that Started is recorded once for each run the visitor sees: { guide_id,
+     * device_id, id, at, sure, started }. at is when the claim was sent (ms), sure is false until it is known that the
+     * server has the claim, and started is true once Started is recorded. The tabs of the browser share them
+     * @returns {Array<Object>} the runs
+     */
+    #guideRuns = () => {
+        var stored = this.#getValueFromStorage("cly_guide_runs");
+        return (Array.isArray(stored) ? stored : this.#guideRunsKept).filter((r) => r && typeof r.guide_id === "string");
+    };
+
+    /**
+     * @param {Array<Object>} runs - the runs to keep, as #guideRuns gives them
+     */
+    #storeGuideRuns = (runs) => {
+        this.#guideRunsKept = runs.slice(-GUIDE_RETRIES_MAX);
+        this.#setValueInStorage("cly_guide_runs", this.#guideRunsKept);
+    };
+
+    /**
+     * @param {Object} run - a run, as #guideRuns gives it
+     * @param {String} guideId - the guide
+     * @returns {Boolean} true when it is a run of the guide by the current user
+     */
+    #isRunOfGuide = (run, guideId) => run.guide_id === guideId && run.device_id === this.device_id;
+
+    /**
+     * A claim is about to be sent: keeps its run, in place of the earlier runs of the guide. The run of another tab that
+     * claims the guide at the same time stays
+     * @param {String} guideId - the guide
+     * @returns {String} the ID of the claim
+     */
+    #addGuideRun = (guideId) => {
+        var now = Date.now();
+        var run = { guide_id: guideId, device_id: this.device_id, id: generateUUID(), at: now, sure: false, started: false };
+        this.#storeGuideRuns(this.#guideRuns().filter((r) => !this.#isRunOfGuide(r, guideId) || (!r.started && now - r.at < 2 * GUIDE_CALL_TIMEOUT_MS)).concat(run));
+        return run.id;
+    };
+
+    /**
+     * The server answered a claim, in time or late
+     * @param {String} guideId - the guide
+     * @param {String} claimId - the ID of the claim
+     * @param {Boolean} claimed - whether the claim started a run
+     */
+    #guideClaimAnswered = (guideId, claimId, claimed) => {
+        var runs = this.#guideRuns();
+        if (!claimed) {
+            this.#storeGuideRuns(runs.filter((r) => r.id !== claimId));
+            return;
+        }
+        runs.filter((r) => r.id === claimId).forEach((r) => {
+            r.sure = true;
+        });
+        this.#storeGuideRuns(runs);
+    };
+
+    /**
+     * A new guide list tells what became of the claims without an answer. A guide in progress has the claim, unless that
+     * was sent long ago: the run may then be one of another device, which recorded its own Started. A guide that is still
+     * new has no run, so an earlier claim did not arrive or its run is over
+     * @param {Array<Object>} guides - the guide list
+     */
+    #checkGuideRuns = (guides) => {
+        var now = Date.now();
+        var changed = false;
+        var left = this.#guideRuns().filter((r) => {
+            var guide = r.started ? null : guides.filter((g) => g && this.#isRunOfGuide(r, g.id))[0];
+            if (!guide) {
+                return true;
+            }
+            var keep = guide.status === "in-progress" ? r.sure || now - r.at < GUIDE_CLAIM_UNSURE_MS : now - r.at < 2 * GUIDE_CALL_TIMEOUT_MS;
+            if (keep && guide.status === "in-progress" && !r.sure) {
+                r.sure = true;
+                changed = true;
+            }
+            changed = changed || !keep;
+            return keep;
+        });
+        if (changed) {
+            this.#storeGuideRuns(left);
+        }
+    };
+
+    /**
+     * @param {String} guideId - the guide
+     * @returns {Boolean} true when this browser claimed the guide's run and the visitor has not seen it yet
+     */
+    #isGuideUnseen = (guideId) => this.#guideRuns().some((r) => this.#isRunOfGuide(r, guideId) && r.sure && !r.started);
+
+    /**
+     * Started is recorded for the guide's run: no tab records it again
+     * @param {String} guideId - the guide
+     */
+    #guideRunStarted = (guideId) => {
+        var runs = this.#guideRuns();
+        runs.filter((r) => this.#isRunOfGuide(r, guideId)).forEach((r) => {
+            r.started = true;
+        });
+        this.#storeGuideRuns(runs);
     };
 
     /**
@@ -9250,7 +9401,7 @@ class CountlyClass {
     #guidePageHidden = () => {
         var move = this.#guideMove;
         var shown = this.#guideOnScreen || (move !== null && !move.gone ? move.shown : null);
-        if (shown === null || !shown.endOnLeave || shown.over || shown.shownOn === null) {
+        if (shown === null || !shown.endOnLeave || shown.over || shown.shownOn === null || this.#isGuideUnseen(shown.id)) {
             return;
         }
         var kept = { action: "close", guide_id: shown.id, extra: { reason: "left page" }, device_id: this.device_id, not_on: [shown.shownOn], left: { step: shown.stepNumber, at: getMsTimestamp() } };
@@ -9760,6 +9911,12 @@ class CountlyClass {
             finalizeContentRequest(false);
             return;
         }
+        if (this.#isContentFrameBlocked()) {
+            // no request at all: an item the page can not show would be marked delivered
+            this.#log(logLevelEnums.DEBUG, "sendContentRequest, The page's content security policy blocks the content frame, asking for no content");
+            finalizeContentRequest(false);
+            return;
+        }
         if (this.#guideOnScreen !== null || this.#guideMove !== null) {
             // no request at all: the server marks an item delivered once it answers
             this.#log(logLevelEnums.DEBUG, "sendContentRequest, A guide is on the screen, content waits until it ends");
@@ -9919,27 +10076,93 @@ class CountlyClass {
 
     /**
      *  Keep the content hidden until its page has loaded, and close it when the page has not loaded within 60 seconds,
-     *  so that a page that never arrives does not hold the content zone; closing it lets content fetching go on
+     *  so that a page that never arrives does not hold the content zone; closing it lets content fetching go on.
+     *  A browser also reports an error page as loaded, and shows it over the page. A frame that the page's content
+     *  security policy blocks is closed at once, as the browser tells the page. A guide's frame stays hidden until the
+     *  guide says that its Step shows (see #showGuideFrame), and is closed when it has not said so 10 seconds after the load
      *  @param {HTMLIFrameElement} iframe - the content iframe, before it is added to the page
      */
     #watchContentLoad = (iframe) => {
-        sdkClearTimeout(this.#contentLoadTimer);
-        this.#contentLoadTimer = sdkSetTimeout(() => {
-            this.#contentLoadTimer = null;
-            if (document.getElementById(this.#contentIframeID) !== iframe) {
+        var guide = this.#guideOnScreen;
+        var isOpen = () => document.getElementById(this.#contentIframeID) === iframe;
+        var closeAfter = (delay, message) => {
+            sdkClearTimeout(this.#contentLoadTimer);
+            this.#contentLoadTimer = sdkSetTimeout(() => {
+                this.#contentLoadTimer = null;
+                if (isOpen()) {
+                    this.#log(logLevelEnums.WARNING, message);
+                    this.#closeFailedContentFrame();
+                }
+            }, delay);
+        };
+        closeAfter(60000, "displayContent, The content page did not load within 60 seconds, closing the content");
+        this.#removeContentPolicyListener();
+        this.#contentPolicyListener = (event) => {
+            var directive = event.effectiveDirective || event.violatedDirective || "";
+            // a report-only policy blocks nothing; the blocked address is an origin or the whole address
+            if (event.disposition === "report" || !/^(frame|child|default)-src/.test(directive) || !event.blockedURI || iframe.src.indexOf(event.blockedURI) !== 0 || !isOpen()) {
                 return;
             }
-            this.#log(logLevelEnums.WARNING, "displayContent, The content page did not load within 60 seconds, closing the content");
-            this.#closeContentFrame();
-        }, 60000);
+            this.#contentFrameBlockedFor = this.url;
+            this.#log(logLevelEnums.ERROR, "displayContent, The content security policy of this page blocks frames from [" + parseUrlParts(iframe.src).origin + "], so " + (guide ? "the guide [" + guide.id + "]" : "the content") + " can not show. Add that address to the frame-src directive of the policy");
+            this.#closeFailedContentFrame();
+        };
+        add_event_listener(document, "securitypolicyviolation", this.#contentPolicyListener);
         add_event_listener(iframe, "load", () => {
-            if (document.getElementById(this.#contentIframeID) !== iframe) {
+            if (!isOpen()) {
+                return;
+            }
+            if (guide) {
+                if (!guide.seen) {
+                    closeAfter(GUIDE_SHOW_TIMEOUT_MS, "guides, The page of the guide [" + guide.id + "] loaded but did not show the guide within " + (GUIDE_SHOW_TIMEOUT_MS / 1000) + " seconds, closing it");
+                }
                 return;
             }
             sdkClearTimeout(this.#contentLoadTimer);
             this.#contentLoadTimer = null;
             iframe.style.visibility = "";
         });
+    };
+
+    /**
+     *  The guide in the content frame says that its Step shows: makes the frame visible
+     *  @param {HTMLIFrameElement} iframe - the content iframe
+     *  @param {Object} event - the event the frame sent
+     */
+    #showGuideFrame = (iframe, event) => {
+        var shown = this.#guideOnScreen;
+        if (shown === null || shown.seen || !event || !event.segmentation || event.segmentation.guide_id !== shown.id) {
+            return;
+        }
+        shown.seen = true;
+        sdkClearTimeout(this.#contentLoadTimer);
+        this.#contentLoadTimer = null;
+        iframe.style.visibility = "";
+    };
+
+    /**
+     *  Closes the content frame because its page did not show. A guide is not tried again in this page load
+     */
+    #closeFailedContentFrame = () => {
+        if (this.#guideOnScreen !== null) {
+            this.#guideOnScreen.failed = true;
+        }
+        this.#closeContentFrame();
+    };
+
+    /**
+     *  @returns {Boolean} true when the page's content security policy blocked a frame of the server in this page load
+     */
+    #isContentFrameBlocked = () => this.#contentFrameBlockedFor !== null && this.#contentFrameBlockedFor === this.url;
+
+    /**
+     *  Stops listening to what the page's content security policy blocks
+     */
+    #removeContentPolicyListener = () => {
+        if (this.#contentPolicyListener) {
+            remove_event_listener(document, "securitypolicyviolation", this.#contentPolicyListener);
+            this.#contentPolicyListener = null;
+        }
     };
 
     #interpretContentMessage = (messageEvent) => {
@@ -9993,6 +10216,7 @@ class CountlyClass {
             // event is expected to be an array of events
             for (var i = 0; i < events.length; i++) {
                 var contentEvent = events[i];
+                this.#showGuideFrame(iframe, contentEvent);
                 if (this.#isGuideEventRepeated(contentEvent)) {
                     continue;
                 }
@@ -10057,6 +10281,7 @@ class CountlyClass {
     #closeContentFrame = () => {
         sdkClearTimeout(this.#contentLoadTimer);
         this.#contentLoadTimer = null;
+        this.#removeContentPolicyListener();
         this.#removeContentListeners();
         if (!isBrowser) {
             return;

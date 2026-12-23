@@ -146,6 +146,7 @@ class Guides {
      *   log(level, message);
      *   fetchList(callback): gets the guide list (from the behavior settings answer, or by asking the server), then
      *     callback(error, guides);
+     *   listTaken(guides): a new guide list is about to be used;
      *   currentUrl(): the address of the page the visitor is on;
      *   mayStartSoon(): whether the guides, off now, may still start: the server's answer or the start is on its way;
      *   showGuide(guide, how): the guide is due: how is { trigger, resume }, the trigger type that made it due and
@@ -279,6 +280,7 @@ class Guides {
     #useList(guides) {
         this.#guides = guides;
         this.#listLoaded = true;
+        this.#host.listTaken(guides);
         this.#host.log(logLevelEnums.DEBUG, "guides, The guide list has [" + guides.length + "] guides");
         this.#evaluate();
     }
@@ -307,8 +309,8 @@ class Guides {
      * The guide on the screen ended (completed, closed, refused or not shown): another guide may start, and the list
      * is asked for again
      * @param {String} guideId - the guide that ended
-     * @param {Boolean} [over] - true when its run is over, closed by the visitor or by the leave-page rule: it does not
-     *   resume in this page load, even when the server did not get the close yet
+     * @param {Boolean} [over] - true when it must not resume in this page load: its run is over, closed by the visitor or
+     *   by the leave-page rule, even when the server did not get the close yet, or its frame could not show
      */
     guideEnded(guideId, over) {
         if (over) {

@@ -516,6 +516,7 @@ function fakeHost(takeGuides) {
         logs: [],
         log: (level, message) => host.logs.push(message),
         fetchList: (callback) => host.fetches.push(callback),
+        listTaken: () => {},
         url: "https://example.com/pricing",
         currentUrl: () => host.url,
         showGuide: (g, how) => {
@@ -750,6 +751,11 @@ function frame(win) {
 // a message the embed in the content frame sends the page
 function fromEmbed(win, data, origin) {
     win.dispatchEvent(new win.MessageEvent("message", { data: data, origin: origin || SERVER, source: frame(win).contentWindow }));
+}
+
+// the embed says that its Step shows; until then the guide is not visible and its run counts as not seen
+function embedShows(win, step) {
+    fromEmbed(win, { event: [{ key: "[CLY]_content_shown", count: 1, segmentation: { content_id: "c" + (step || 1), guide_id: GUIDE_ID, step: step || 1 } }] });
 }
 
 // opens the page with the contract's new guide (trigger: the page /pricing) and goes to /pricing
@@ -1306,7 +1312,7 @@ describe("In-App Guides: moving through the Steps", () => {
         var server = tour(["/pricing", "/checkout"], "end");
         openTour(server);
         goTo("/pricing");
-        shows();
+        shows().then((win) => embedShows(win));
         goTo("/pricing?plan=2");
         cy.wait(200);
         shows();
@@ -1322,7 +1328,10 @@ describe("In-App Guides: moving through the Steps", () => {
         var server = tour(["/pricing", "/checkout"], "end");
         openTour(server);
         goTo("/pricing");
-        shows().then((win) => win.location.assign(HERE));
+        shows().then((win) => {
+            embedShows(win);
+            win.location.assign(HERE);
+        });
         cy.window().should((win) => {
             expect(win.loads).to.equal(2);
             expect(server.log.slice(-2)).to.deep.equal(["close:left page", "list"]);
@@ -1335,6 +1344,7 @@ describe("In-App Guides: moving through the Steps", () => {
         openTour(server);
         goTo("/pricing");
         shows().then((win) => {
+            embedShows(win);
             var leaveAndReturn = (meanwhile) => {
                 win.dispatchEvent(new win.PageTransitionEvent("pagehide", { persisted: true }));
                 expect(JSON.parse(win.localStorage.getItem(RETRIES_KEY))).to.have.length(1);
@@ -1828,6 +1838,312 @@ describe("In-App Guides: moving through the Steps", () => {
             goTo("/help");
             expectEvents([["started", {}]]);
         });
+
+        // the runs the browser claimed, as the SDK stores them
+        const RUNS_KEY = "GUIDES_APP_KEY/cly_guide_runs";
+        const contentRequests = (win) => win.guidesRun.requests.filter((r) => r.params && r.params.method === "queue");
+        const started = (win) => recorded(win).filter((e) => e[0] === "started").length;
+        function logCount(win, text) {
+            return win.guidesRun.logs.filter((m) => m.indexOf(text) !== -1).length;
+        }
+        // makes one time limit of the SDK shorter, on this page load and every later one
+        function shorten(from, to) {
+            cy.on("window:before:load", (win) => {
+                var setTimeoutBefore = win.setTimeout;
+                win.setTimeout = (callback, delay, ...rest) => setTimeoutBefore.call(win, callback, delay === from ? to : delay, ...rest);
+            });
+        }
+        // the server's answer for the page of the guide frame
+        function embedPage(reply) {
+            cy.intercept(SERVER + "/_external/content/render*", (req) => req.reply(Object.assign({ statusCode: 200, headers: { "content-type": "text/html" }, body: "<html><body>guide</body></html>" }, reply)));
+        }
+        // a second guide for the same page
+        const OTHER_ID = "6763a1f0c0ffee0000000009";
+        function withOther(server) {
+            var list = server.list;
+            server.list = () => ({ guides: list().guides.concat(guideWithEmbed({ id: OTHER_ID, trigger: { type: "screen", screen: "/pricing", match: "is" } })) });
+        }
+        // the stored runs get older, or change otherwise
+        function changeRuns(change) {
+            cy.window().then((win) => {
+                var runs = JSON.parse(win.localStorage.getItem(RUNS_KEY));
+                runs.forEach(change);
+                win.localStorage.setItem(RUNS_KEY, JSON.stringify(runs));
+            });
+        }
+
+        ["resume", "end"].forEach((leavePage) => {
+            it("removes a guide frame the page's policy blocks at once, tries no guide again, and records Started when it shows on a later page load, leavePage " + leavePage, () => {
+                var server = tour(["/pricing"], leavePage);
+                var extra = { policy: "frame-src 'self'", content: contentAnswer };
+                withOther(server);
+                openTour(server, undefined, extra);
+                goTo("/pricing");
+                cy.window().should((win) => {
+                    expect(logCount(win, "Add that address to the frame-src directive")).to.equal(1);
+                    expect(logCount(win, "blocks frames from [" + SERVER + "], so the guide [" + GUIDE_ID + "] can not show")).to.equal(1);
+                    expect(frame(win)).to.equal(null);
+                });
+                goTo("/help");
+                goTo("/pricing");
+                cy.window().then((win) => win.Countly.content.enterContentZone());
+                cy.wait(5000);
+                cy.window().then((win) => {
+                    expect(frame(win)).to.equal(null);
+                    // no other guide is claimed and no content is asked for: both would be lost
+                    expect(server.sent()).to.deep.equal(["claim"]);
+                    expect(contentRequests(win)).to.have.length(0);
+                    expect(logCount(win, "Add that address to the frame-src directive")).to.equal(1);
+                    expect(recorded(win)).to.deep.equal([]);
+                    delete extra.policy;
+                });
+                cy.visit(fixture);
+                loaded(2);
+                goTo("/pricing");
+                stepShows(1);
+                finish(1);
+                cy.window().then((win) => {
+                    // the run went on: the first call after its claim is its progress
+                    expect(server.sent().slice(0, 2)).to.deep.equal(["claim", "progress:s1"]);
+                    expect(recorded(win)).to.deep.equal([["started", {}], ["engaged", { step: 1 }], ["completed", { steps: 1, dur: 7 }]]);
+                });
+            });
+        });
+        it("keeps the guide when a report-only policy or the policy for another address reports", () => {
+            var server = tour(["/pricing"]);
+            openTour(server);
+            goTo("/pricing");
+            shows().then((win) => {
+                var report = (init) => win.document.dispatchEvent(new win.SecurityPolicyViolationEvent("securitypolicyviolation", Object.assign({ documentURI: win.location.href, violatedDirective: "frame-src", effectiveDirective: "frame-src", originalPolicy: "frame-src 'self'", disposition: "enforce", blockedURI: SERVER, statusCode: 200 }, init)));
+                report({ disposition: "report" });
+                report({ blockedURI: "https://other.example.com" });
+                report({ effectiveDirective: "img-src", violatedDirective: "img-src" });
+                expect(frame(win)).to.not.equal(null);
+                report({});
+                expect(frame(win)).to.equal(null);
+            });
+        });
+        it("never shows an error page in the guide frame, closes it after the limit, and lets another guide show", () => {
+            shorten(10000, 1500);
+            embedPage({ statusCode: 500, body: "<html><body>error</body></html>" });
+            var server = tour(["/pricing"]);
+            withOther(server);
+            openTour(server);
+            goTo("/pricing");
+            shows().then((win) => expect(frame(win).src).to.contain(GUIDE_ID));
+            cy.wait(800);
+            cy.window().then((win) => {
+                expect(frame(win).style.visibility, "the error page").to.equal("hidden");
+            });
+            cy.window().should((win) => {
+                expect(logCount(win, "guides, The page of the guide [" + GUIDE_ID + "] loaded but did not show the guide")).to.equal(1);
+                // the other guide has its turn
+                expect(calls(win, "claim").map((r) => r.params.guide_id)).to.deep.equal([GUIDE_ID, OTHER_ID]);
+            });
+            cy.window().should((win) => expect(logCount(win, "loaded but did not show the guide")).to.equal(2));
+            goTo("/help");
+            goTo("/pricing");
+            showsNothing().then((win) => {
+                expect(calls(win, "claim")).to.have.length(2);
+                expect(calls(win, "close")).to.have.length(0);
+                expect(allGuideEvents(win)).to.deep.equal([]);
+            });
+        });
+        it("shows the content that waited after a guide frame with an error page is closed", () => {
+            shorten(10000, 6000);
+            embedPage({ statusCode: 500, body: "<html><body>error</body></html>" });
+            var server = tour(["/pricing"]);
+            openTour(server, undefined, { content: contentAnswer });
+            goTo("/pricing");
+            shows().then((win) => win.Countly.content.enterContentZone());
+            cy.window({ timeout: 12000 }).should((win) => {
+                expect(logCount(win, "loaded but did not show the guide")).to.equal(1);
+                expect(frame(win)).to.not.equal(null);
+                expect(frame(win).src).to.contain("content-1");
+            });
+        });
+        it("keeps a slow guide hidden until it says that its Step shows, and does not cut it off", () => {
+            shorten(10000, 4000);
+            embedPage({});
+            var server = tour(["/pricing"]);
+            openTour(server);
+            goTo("/pricing");
+            shows();
+            cy.wait(2500);
+            cy.window().then((win) => {
+                expect(frame(win).style.visibility, "before the guide shows").to.equal("hidden");
+                // another message is not the Step on the screen
+                fromEmbed(win, { "content:ready": true });
+                expect(frame(win).style.visibility).to.equal("hidden");
+            });
+            stepShows(1, true);
+            cy.window().then((win) => expect(frame(win).style.visibility, "once the guide shows").to.equal(""));
+            cy.wait(3000);
+            cy.window().then((win) => {
+                expect(frame(win)).to.not.equal(null);
+                expect(recorded(win)).to.deep.equal([["started", {}]]);
+            });
+        });
+        it("shows and records nothing for a guide that comes after the limit", () => {
+            shorten(10000, 500);
+            var late = [{ key: "[CLY]_guide_started", count: 1, segmentation: { guide_id: GUIDE_ID } }];
+            embedPage({ body: "<html><body>guide<script>setTimeout(() => parent.postMessage({ event: " + JSON.stringify(late) + " }, '*'), 1500);</" + "script></body></html>" });
+            var server = tour(["/pricing"]);
+            openTour(server);
+            goTo("/pricing");
+            shows();
+            cy.wait(2500);
+            showsNothing().then((win) => {
+                expect(recorded(win)).to.deep.equal([]);
+                expect(server.status).to.equal("in-progress");
+            });
+        });
+        it("removes a content frame the page's policy blocks at once, and asks for no more content in that page load", () => {
+            open({ settings: { c: {} }, policy: "frame-src 'self'", content: contentAnswer });
+            cy.window().should((win) => expect(win.Countly).to.not.equal(undefined));
+            cy.window().then((win) => win.Countly.content.enterContentZone());
+            cy.window({ timeout: 10000 }).should((win) => {
+                expect(logCount(win, "blocks frames from [" + SERVER + "], so the content can not show. Add that address to the frame-src directive")).to.equal(1);
+                expect(frame(win)).to.equal(null);
+            });
+            cy.window().then((win) => {
+                win.Countly.content.refreshContentZone();
+            });
+            cy.wait(3000);
+            cy.window().then((win) => {
+                expect(contentRequests(win)).to.have.length(1);
+                expect(frame(win)).to.equal(null);
+            });
+        });
+
+        it("records Started once when the answer of the claim is lost, also after a reload and in a guide that goes on", () => {
+            var server = tour([HERE, "/checkout"]);
+            server.fail.claim = "no-answer";
+            openTour(server);
+            cy.window().should(() => expect(server.sent()).to.deep.equal(["claim"])).then(() => {
+                // the claim did reach the server
+                server.status = "in-progress";
+            });
+            cy.wait(5200);
+            stepShows(1);
+            cy.window().then((win) => expect(recorded(win)).to.deep.equal([["started", {}]]));
+            cy.reload();
+            loaded(2);
+            stepShows(1);
+            press(1);
+            next("s1", "/checkout");
+            cy.location("pathname").should("equal", "/checkout");
+            stepShows(2);
+            finish(2);
+            expectEvents([["started", {}], ["engaged", { step: 1 }], ["engaged", { step: 2 }], ["completed", { steps: 2, dur: 7 }]]);
+        });
+        it("records Started once when the claim is lost before it reaches the server", () => {
+            var server = tour([HERE]);
+            server.fail.claim = "no-answer";
+            openTour(server);
+            cy.wait(5500);
+            showsNothing().then((win) => {
+                expect(recorded(win)).to.deep.equal([]);
+                server.fail = {};
+            });
+            cy.reload();
+            loaded(2);
+            stepShows(1, true);
+            cy.window().then((win) => expect(recorded(win)).to.deep.equal([["started", {}]]));
+            cy.reload();
+            stepShows(1);
+            cy.window().then((win) => expect(recorded(win)).to.deep.equal([["started", {}]]));
+        });
+        it("records Started when the claim is answered after the limit and the guide shows much later", () => {
+            shorten(5000, 300);
+            var claimed = 0;
+            var server = tour([HERE]);
+            cy.intercept(SERVER + "/**", (req) => {
+                var path = new URL(req.url).pathname;
+                var body = "";
+                if (path === "/o/sdk") {
+                    body = { c: { eg: true } };
+                }
+                else if (path === "/o/sdk/guides") {
+                    // the list the SDK asks for after the limit does not have the slow claim yet
+                    body = server.list();
+                }
+                else if (path === "/o/sdk/guides/claim") {
+                    claimed++;
+                    req.reply({ delay: 1500, statusCode: 200, headers: { "access-control-allow-origin": "*" }, body: { claimed: true, step: guideWithEmbed().step } });
+                    return;
+                }
+                req.reply({ statusCode: 200, headers: { "access-control-allow-origin": "*" }, body: body });
+            });
+            open({ config: { fake_request_handler: null } });
+            cy.window().should((win) => {
+                expect(JSON.parse(win.localStorage.getItem(RUNS_KEY)).map((r) => [r.sure, r.started])).to.deep.equal([[true, false]]);
+            }).then(() => {
+                server.status = "in-progress";
+            });
+            changeRuns((run) => {
+                run.at -= 3600000;
+            });
+            open({ keepStorage: true, config: { fake_request_handler: null } });
+            stepShows(1);
+            cy.window().then((win) => {
+                expect(claimed).to.equal(1);
+                expect(started(win)).to.equal(1);
+            });
+        });
+        ["resume", "end"].forEach((leavePage) => {
+            it("keeps the run when the visitor leaves before the first Step shows, and records Started when it does, leavePage " + leavePage, () => {
+                var server = tour(["/pricing", "/checkout"], leavePage);
+                openTour(server);
+                goTo("/pricing");
+                shows();
+                goTo("/help");
+                showsNothing().then((win) => {
+                    expect(recorded(win)).to.deep.equal([]);
+                });
+                goTo("/pricing");
+                // now with a page load
+                shows().then((win) => win.location.assign(HERE));
+                loaded(2);
+                goTo("/pricing");
+                stepShows(1);
+                goTo("/help");
+                showsNothing().then((win) => {
+                    expect(server.sent()).to.deep.equal(leavePage === "end" ? ["claim", "close:left page"] : ["claim"]);
+                    expect(recorded(win)).to.deep.equal([["started", {}]].concat(leavePage === "end" ? [leftPage(1)] : []));
+                });
+            });
+        });
+        it("records Started once when a second tab shows the same run", () => {
+            var server = tour([HERE]);
+            openTour(server);
+            shows();
+            // the other tab showed the run first
+            changeRuns((run) => {
+                run.started = true;
+            });
+            stepShows(1, true);
+            cy.window().then((win) => expect(recorded(win)).to.deep.equal([]));
+        });
+        it("does not record Started for a run that another device or another user began", () => {
+            var server = tour([HERE]);
+            server.status = "in-progress";
+            openTour(server);
+            stepShows(1);
+            cy.window().then((win) => {
+                expect(recorded(win)).to.deep.equal([]);
+                var run = { guide_id: GUIDE_ID, device_id: "guides-device-1", id: "a", at: Date.now() - 3600000, sure: false, started: false };
+                // a claim without an answer from an hour ago, and one of another user
+                win.localStorage.setItem(RUNS_KEY, JSON.stringify([run, Object.assign({}, run, { device_id: "another-device", id: "b", sure: true })]));
+            });
+            cy.reload();
+            loaded(2);
+            stepShows(1);
+            cy.window().then((win) => {
+                expect(recorded(win)).to.deep.equal([]);
+                expect(JSON.parse(win.localStorage.getItem(RUNS_KEY)).map((r) => r.id)).to.deep.equal(["b"]);
+            });
+        });
     });
 });
 
@@ -1932,7 +2248,10 @@ describe("In-App Guides: every case of the contract", () => {
             });
             return;
         }
-        shows().then((win) => expect(calls(win, "claim")).to.have.length(must.claims));
+        shows().then((win) => {
+            expect(calls(win, "claim")).to.have.length(must.claims);
+            embedShows(win, must.step);
+        });
         expectLeftPage(must.step);
     }
 
