@@ -21,6 +21,15 @@ const visit = () => {
 };
 const keysSent = () => sent.filter((p) => p.events).flatMap((p) => (typeof p.events === 'string' ? JSON.parse(p.events) : p.events).map((e) => e.key));
 const storedText = () => JSON.stringify([{ ...localStorage }, { ...sessionStorage }]);
+/** Leave the page for another one of the site, which finds what this one stored. */
+const leavePage = () => {
+  const stored = [localStorage, sessionStorage].map((storage) => ({ ...storage }));
+  Countly.halt();
+  [localStorage, sessionStorage].forEach((storage, i) => {
+    storage.clear();
+    for (const key of Object.keys(stored[i])) storage.setItem(key, stored[i][key]);
+  });
+};
 
 beforeEach(() => { sent = []; localStorage.clear(); sessionStorage.clear(); });
 afterEach(() => { Countly.halt(); localStorage.clear(); sessionStorage.clear(); });
@@ -68,6 +77,18 @@ describe('enable_temp_consent_mode', () => {
     Countly.add_event({ key: 'after_refusal' });
     await sleep(600);
     expect(keysSent()).toEqual([]);
+  });
+
+  it('keeps the visitor who turns offline mode on before the decision and off on the next page', async () => {
+    await start().ready;
+    const id = Countly.get_device_id();
+    Countly.enable_offline_mode();
+    await sleep(50);
+    leavePage();
+    await start().ready;
+    expect(Countly.get_device_id()).toBe('[CLY]_temp_id');
+    Countly.disable_offline_mode();
+    await vi.waitFor(() => expect(Countly.get_device_id()).toBe(id));
   });
 
   it('does nothing without the option: a call before the consent is not kept', async () => {

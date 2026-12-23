@@ -1,5 +1,5 @@
-/** The values that are stored at once: the device ID, the opt-out, the word to the other tabs, and the queues, which hold back what is new themselves. */
-const STORED_AT_ONCE = /:(deviceId|optout|handover|queue|eventQueue)$/;
+/** The values that are stored at once: the device ID, also the one that offline mode gives back, the opt-out, the word to the other tabs, and the queues, which hold back what is new themselves. */
+const STORED_AT_ONCE = /:(deviceId|deviceIdBeforeOffline|optout|handover|queue|eventQueue)$/;
 
 /**
  * A storage backend that can keep what is written to it in memory for a while.

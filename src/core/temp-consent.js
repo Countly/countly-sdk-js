@@ -82,7 +82,9 @@ export function withTempConsent({ consent, bus, logger, decided = false, remembe
   };
 
   bus.on(BusEvent.DEVICE_ID_CHANGED, ({ merge } = {}) => {
-    if (merge !== false || !consent.isRequired()) return;
+    if (merge !== false) return;
+    answerInAdvance = null;
+    if (!consent.isRequired()) return;
     if (undecided) onRefused(resetFeatures, true);
     else resetFeatures();
     undecided = true;

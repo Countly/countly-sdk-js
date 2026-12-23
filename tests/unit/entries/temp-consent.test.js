@@ -155,4 +155,25 @@ describe('the temporary consent mode', () => {
     await vi.waitFor(() => expect(keysSent()).toContain('given_at_init'), { timeout: 2000 });
     expect(client.hasConsent('events')).toBe(true);
   });
+
+  it('does not take the answer that one user gave in advance for the next one', async () => {
+    let requiresIt = false;
+    const answer = globalThis.fetch;
+    globalThis.fetch = vi.fn(async (url, options) => {
+      const response = await answer(url, options);
+      return String(options?.body).includes('method=sc') ? { ...response, text: async () => JSON.stringify({ v: 1, t: 1, c: { cr: requiresIt } }) } : response;
+    });
+    // as the drop-in build does, which remembers a consent given while none is required
+    start({ requireConsent: false, webSdkRules: true });
+    await client.ready;
+    client.giveConsentAll();
+    requiresIt = true;
+    client.changeDeviceID('next_user', { merge: false });
+    await vi.waitFor(() => expect(client.hasConsent('events')).toBe(false), { timeout: 3000 });
+    client.events.track({ key: 'before_decision' });
+    await sleep(700);
+    expect(keysSent()).toEqual([]);
+    client.giveConsentAll();
+    await vi.waitFor(() => expect(keysSent()).toContain('before_decision'), { timeout: 3000 });
+  });
 });
