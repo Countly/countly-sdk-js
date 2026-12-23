@@ -168,6 +168,7 @@ const userDataCalls = (client) => ({
  * @param {object} client - core client (createClient result)
  * @param {Object} [deps]
  * @param {() => void} [deps.drainQueue] - replays the pre-init `Countly.q` buffer
+ * @param {boolean} [deps.idle] - true for a page the visitor has not opened yet, where the instance only answers
  * @param {{ get: () => any, set: (v: any) => void }} [deps.remoteConfig] - storage for the legacy `remote_config` flag/callback
  * @param {Array<[string, any[]]>} [deps.pendingCustom] - `userData.*` calls recorded before init, replayed in order
  * @param {Partial<Record<'getViewName'|'getViewUrl'|'getSearchQuery'|'serialize'|'deserialize', Function>>} [deps.hooks]
@@ -181,7 +182,7 @@ export function createLegacyInstance(client, deps = {}) {
     if (typeof deps.hooks?.[name] === 'function') hooks[name] = deps.hooks[name];
   }
   const facade = Object.create(client);
-  Object.defineProperty(facade, 'client', { value: client, enumerable: false });
+  Object.defineProperty(facade, 'client', { value: client, enumerable: false, configurable: true });
 
   const logger = () => client._internals?.logger;
   let unloadAttached = false;
@@ -612,7 +613,7 @@ export function createLegacyInstance(client, deps = {}) {
     set: (v) => { remoteConfigSlot?.set?.(v); },
   });
 
-  if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
+  if (deps.idle !== true && typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
     sdkAddListener(window, 'beforeunload', () => {
       client.events?.flush();
       client.suspendEventFold?.();

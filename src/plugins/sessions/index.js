@@ -400,7 +400,13 @@ export function sessions(opts = {}) {
         }
       });
 
-      ctx.onReady?.(() => { beginAutomatic(); });
+      ctx.onReady?.(() => {
+        // a page that was prepared in advance goes on with the session that the visitor has when they open it
+        if (client.config?.startWhen && typeof ctx.storage.getSync === 'function') {
+          cookieExpiryEpochSec = parseInt(ctx.storage.getSync(sessionCookieKey()), 10) || 0;
+        }
+        beginAutomatic();
+      });
 
       ctx.onDestroy(() => {
         stopTimer();

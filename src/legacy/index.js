@@ -34,7 +34,6 @@ import { clicks }       from '../plugins/browser/clicks/index.js';
 import { scrolls }      from '../plugins/browser/scrolls/index.js';
 import { testUtils }    from '../plugins/test-utils/index.js';
 import { wireLegacyShim, toWireParams } from './shim.js';
-import { publicDeviceIdType } from './instance.js';
 import { isCustomCodec, defaultGetViewName, defaultGetViewUrl } from './legacy-config.js';
 import { createJsStorageLayout } from './js-storage.js';
 import { isOpenersCopy } from '../adapters/browser/tab-coordination.js';
@@ -42,7 +41,6 @@ import { DeviceIdType } from '../core/constants.js';
 import { getGlobal } from '../core/global.js';
 import { callsWaitForInit } from './pre-init.js';
 import { isUsableDeviceId } from '../core/device-id.js';
-import { randomUUID } from '../core/runtime-uuid.js';
 import {
   readModernDeviceIdSync,
   readPersistedEventBufferSync,
@@ -131,49 +129,21 @@ const storageLayoutOf = (init, warn) => createJsStorageLayout({
   warn,
 });
 
+/** Sends nothing: a request never ends, so nothing of it is tried again. */
+const SILENT_TRANSPORT = /* @__PURE__ */ Object.freeze({ send: () => new Promise(() => {}), beacon: () => false });
+
 /**
- * What a page that the visitor has not opened yet can already ask for: the
- * device ID they will have, with its type, and the stored remote config. A new
- * visitor gets their ID now, which the start then finds in the storage. With
- * `clear_stored_id` only the start can tell the ID, as the page that is still
- * open uses the stored one.
- * @param {Record<string, any>} init - the translated options
- * @returns {Record<string, Function>} the functions, by their classic names
+ * A storage that is read as it is, while what is written stays in memory.
+ * @param {{ getItem: Function, setItem: Function, removeItem: Function, keys?: Function }} kv
+ * @returns {{ getItem: Function, setItem: Function, removeItem: Function }}
  */
-const storedForVisitor = (init) => {
-  let kv = null;
-  const storage = () => {
-    if (!kv) {
-      const layout = storageLayoutOf(init, () => { /* the start logs it */ });
-      layout.migrate();
-      kv = layout.kv;
-    }
-    return kv;
-  };
-  const visitor = () => {
-    if (init.clearStoredID) return null;
-    const stored = readModernDeviceIdSync(init.appKey, null, storage());
-    if (stored) return stored;
-    const given = typeof init.deviceId === 'number' ? String(init.deviceId) : init.deviceId;
-    if (isUsableDeviceId(given)) return { id: given, type: DeviceIdType.DEVELOPER_SUPPLIED };
-    const created = { id: randomUUID(), type: DeviceIdType.SDK_GENERATED };
-    writeModernDeviceIdSync(init.appKey, created, null, storage());
-    return created;
-  };
+const keepWritesInMemory = (kv) => {
+  const written = new Map();
   return {
-    get_device_id: () => visitor()?.id,
-    get_device_id_type: () => {
-      const state = visitor();
-      return state ? publicDeviceIdType(state.type) : undefined;
-    },
-    get_remote_config: (key) => {
-      const values = {};
-      try {
-        const entries = JSON.parse(storage().getItem(`countly:${init.appKey}:remote-config`)) ?? {};
-        for (const name of Object.keys(entries)) values[name] = entries[name].v;
-      } catch { /* nothing usable is stored */ }
-      return key === undefined ? values : values[key];
-    },
+    ...kv,
+    getItem: (key) => (written.has(key) ? written.get(key) : kv.getItem(key)),
+    setItem: (key, value) => { written.set(key, value); },
+    removeItem: (key) => { written.set(key, null); },
   };
 };
 
@@ -182,17 +152,20 @@ const storedForVisitor = (init) => {
  * @returns {Record<string, any>}
  */
 const createCountly = () => wireLegacyShim({
-  prerender: { isPrerendering, onceOpened, storedForVisitor },
+  prerender: { isPrerendering, onceOpened },
   buildClient: (init, hooks) => {
     const startupWarnings = Array.isArray(init.startupWarnings) ? init.startupWarnings.slice() : [];
     const layout = storageLayoutOf(init, (message, code) => startupWarnings.push(code ? { message, code } : message));
     init.startupWarnings = startupWarnings;
-    const kv = layout.kv;
-    const tabKv = layout.tabKv;
+    // the client of a page that the visitor may never open only answers the page: it stores and sends nothing, and it
+    // does not use the storage of the tab, which is a copy of what the page that is still open stored
+    const idle = init.waitsForVisitor === true;
+    const kv = idle ? keepWritesInMemory(layout.kv) : layout.kv;
+    const tabKv = idle ? null : layout.tabKv;
     init.storageMode = typeof init.storage === 'string' ? init.storage : (init.storage ? 'custom' : 'default');
     delete init.storage;
     layout.migrate();
-    if (isOpenersCopy()) layout.dropTabCopy();
+    if (!idle && isOpenersCopy()) layout.dropTabCopy();
     if (readOptOutSync(init.appKey, null, kv)) init.initialOptOut = true;
     captureCampaignUrlParamsSync(init.appKey, init.getSearchQuery, null, kv);
     if (!init.clearStoredID) {
@@ -232,17 +205,19 @@ const createCountly = () => wireLegacyShim({
         && userAgentSearchBotDetection()) {
       init.ignoreVisitor = true;
     }
-    if (init.ignoreVisitor !== true && init.ignorePrefetch !== false && isPrerendering()) {
+    // the ID that such a page got for a new visitor stays the visitor's
+    if (!init.freshDeviceState && init.shownDeviceId) init.freshDeviceState = { id: init.shownDeviceId, type: DeviceIdType.SDK_GENERATED };
+    if (!idle && init.ignoreVisitor !== true && init.ignorePrefetch !== false && isPrerendering()) {
       init.ignoreVisitor = true;
     }
-    if (maybeLoadHeatmapPreview({ appKey: init.appKey, url: init.url, whitelist: init.heatmapWhitelist, namespace: init.namespace, isGlobal: true })) {
+    if (!idle && maybeLoadHeatmapPreview({ appKey: init.appKey, url: init.url, whitelist: init.heatmapWhitelist, namespace: init.namespace, isGlobal: true })) {
       init.ignoreVisitor = true;
     }
-    const fakeHandlerBox = { handler: typeof init.fakeRequestHandler === 'function' ? init.fakeRequestHandler : null };
+    const fakeHandlerBox = { handler: !idle && typeof init.fakeRequestHandler === 'function' ? init.fakeRequestHandler : null };
     const client = createClient({
       transport: capturingTransport(
         fakeableTransport(
-          browserTransport({ headers: init.headers, useSendBeacon: init.useSendBeacon }),
+          idle ? SILENT_TRANSPORT : browserTransport({ headers: init.headers, useSendBeacon: init.useSendBeacon }),
           fakeHandlerBox,
         )
       ),
@@ -255,6 +230,7 @@ const createCountly = () => wireLegacyShim({
       // countly-sdk-js stores its queues at every change; a page closed right after an event keeps it
       persistDebounceMs: 0,
       ...init,
+      ...(idle ? { disableHeartbeat: true } : {}),
     })
       .use(metrics()).use(sessions({ sessionCookie: init.useSessionCookie !== false, sessionCookieTimeout: init.sessionCookieTimeout, inactivityMin: init.inactivityTime })).use(events()).use(orientation()).use(views()).use(users({ maxPictureSize: init.maxPictureSize }))
       .use(utm({ tags: init.utm, getSearchQuery: utmGetSearchQuery }))
@@ -266,7 +242,7 @@ const createCountly = () => wireLegacyShim({
       .use(apm()).use(abTesting()).use(feedback())
       .use(starRating()).use(attribution()).use(location())
       .use(spaViews({
-        automatic: init.enableAutomaticViewTracking === true,
+        automatic: !idle && init.enableAutomaticViewTracking === true,
         initialView: true,
         mode: init.automaticViewTrackingMode,
         exclusions: init.automaticViewTrackingExclusions,
@@ -274,7 +250,9 @@ const createCountly = () => wireLegacyShim({
         urlExtractor: typeof init.getViewUrl === 'function' && init.getViewUrl !== defaultGetViewUrl ? init.getViewUrl : undefined,
       })).use(clicks({ autoAttach: false })).use(scrolls({ autoAttach: false })).use(links({ autoAttach: false }))
       .use(forms({ autoAttach: false, collectValues: init.trackFormValues !== false }))
-      .use(content()).use(connectionTest()).use(webPush()).use(testUtils());
+      .use(content()).use(connectionTest()).use(testUtils());
+    if (idle) return client;
+    client.use(webPush());
 
     if (!init.clearStoredID) {
       writeModernDeviceIdSync(init.appKey, { id: client.deviceId, type: client.deviceIdType }, null, kv);

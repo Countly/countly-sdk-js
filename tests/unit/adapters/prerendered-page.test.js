@@ -50,10 +50,11 @@ describe('the classic SDK on a page that the browser prepares in advance', () =>
     instance.userData.save();
     await sleep(700);
     expect(sent).toEqual([]);
-    expect(Object.keys(Countly.i ?? {})).toEqual([]);
+    expect(Object.keys(localStorage).filter((key) => /cly_(id|session|queue|event)/.test(key)), 'stored before it is opened').toEqual([]);
+    expect(Countly.i[APP]).toBe(instance);
     const openedAt = Date.now();
     open();
-    expect(Countly.i[APP]).toBeTypeOf('object');
+    expect(Countly.i[APP], 'the instance the page got').toBe(instance);
     await vi.waitFor(() => expect(views_()).toEqual(['page']), { timeout: 3000 });
     expect(sent.filter((params) => params.begin_session)).toHaveLength(1);
     expect(Math.min(...recorded().map((e) => e.timestamp))).toBeGreaterThanOrEqual(openedAt);
@@ -64,27 +65,51 @@ describe('the classic SDK on a page that the browser prepares in advance', () =>
     expect(instance.get_device_id()).toBe(Countly.get_device_id());
   });
 
-  it('has the device ID and the stored remote config at once', () => {
+  it('has the device ID and the stored remote config', async () => {
     localStorage.setItem(`${APP}/cly_remote_configs`, JSON.stringify({ color: 'blue' }));
     Countly.init({ app_key: APP, url: URL_ });
     const id = Countly.get_device_id();
     expect(id).toMatch(/^[0-9a-f-]{36}$/);
     expect(Countly.get_device_id_type()).toBe(Countly.DeviceIdType.SDK_GENERATED);
+    await sleep(20);
     expect(Countly.get_remote_config('color')).toBe('blue');
     open();
     expect(Countly.get_device_id()).toBe(id);
     expect(Countly.get_device_id_type()).toBe(Countly.DeviceIdType.SDK_GENERATED);
   });
 
-  it('uses the ID the site gives, and the stored one before it', () => {
-    Countly.init({ app_key: APP, url: URL_, device_id: 'given' });
-    expect(Countly.get_device_id()).toBe('given');
-    expect(Countly.get_device_id_type()).toBe(Countly.DeviceIdType.DEVELOPER_SUPPLIED);
-    localStorage.setItem(`${APP}/cly_id`, 'stored');
-    localStorage.setItem(`${APP}/cly_id_type`, '0');
-    expect(Countly.get_device_id()).toBe('stored');
+  const link = window.location.pathname + '?cly_device_id=from%20link';
+  const { SDK_GENERATED, DEVELOPER_SUPPLIED, TEMPORARY_ID, URL_PROVIDED } = Countly.DeviceIdType;
+  it.each([
+    ['the ID the site gives', { device_id: 'given' }, {}, 'given', DEVELOPER_SUPPLIED],
+    ['the stored one before it', { device_id: 'given' }, { cly_id: 'stored', cly_id_type: '0' }, 'stored', DEVELOPER_SUPPLIED],
+    ['the ID in its address', { getSearchQuery: () => link.slice(link.indexOf('?')) }, {}, 'from link', URL_PROVIDED],
+    ['the temporary ID of offline mode', { offline_mode: true }, {}, '[CLY]_temp_id', TEMPORARY_ID],
+    ['one new ID without a storage', { storage: 'none' }, {}, null, SDK_GENERATED],
+    ['a new ID with clear_stored_id', { clear_stored_id: true }, { cly_id: 'stored', cly_id_type: '1' }, null, SDK_GENERATED],
+  ])('has %s, as once it is opened', (_, options, stored, id, type) => {
+    for (const key of Object.keys(stored)) localStorage.setItem(`${APP}/${key}`, stored[key]);
+    const instance = Countly.init({ app_key: APP, url: URL_, ...options });
+    const before = [Countly.get_device_id(), Countly.get_device_id(), instance.get_device_id(), Countly.get_device_id_type()];
+    if (id === null) expect(before[0]).toMatch(/^[0-9a-f-]{36}$/);
+    else expect(before[0]).toBe(id);
+    expect(before[3]).toBe(type);
     open();
-    expect(Countly.get_device_id()).toBe('stored');
+    expect([Countly.get_device_id(), Countly.get_device_id(), instance.get_device_id(), Countly.get_device_id_type()]).toEqual(before);
+  });
+
+  it('has everything that a page reads or calls right after init', () => {
+    const instance = Countly.init({ app_key: APP, url: URL_ });
+    Countly.init({ app_key: 'SECOND', url: URL_ });
+    expect(Countly.check_consent('events'), 'consent while none is required').toBe(true);
+    expect(Countly.check_any_consent()).toBe(true);
+    const { add_event: kept, userData } = instance;
+    Countly.i.SECOND.add_event({ key: 'for_second' });
+    open();
+    kept({ key: 'with_a_kept_function' });
+    userData.set('plan', 'gold');
+    const waitingEvents = (key) => Countly.i[key].client.snapshotQueues().eq.map((e) => e.key).filter((name) => !name.startsWith('[CLY]'));
+    expect([waitingEvents(APP), waitingEvents('SECOND')]).toEqual([['with_a_kept_function'], ['for_second']]);
   });
 
   it('sends the calls of each app to that app, and stops waiting when it is halted', async () => {
@@ -155,6 +180,38 @@ describe('a client on a page that the browser prepares in advance', () => {
     expect(client.deviceId).toBe(deviceId);
     expect(client.deviceIdType).toBe(DeviceIdType.SDK_GENERATED);
     await vi.waitFor(() => expect(JSON.parse(localStorage.getItem(`countly:${APP}:deviceId`)).id).toBe(deviceId));
+  });
+
+  it('loses nothing when it saves a profile, gives consent or signs the visitor in before the page is opened', async () => {
+    Object.defineProperty(document, 'hidden', { configurable: true, get: () => prerendering });
+    client = start({ requireConsent: true });
+    client.giveConsent(['sessions', 'events', 'views', 'users']);
+    client.events.track({ key: 'early' });
+    client.users.set({ name: 'Ada' });
+    client.users.save();
+    const before = client.deviceId;
+    client.changeDeviceID('user-1', { merge: true });
+    await sleep(900);
+    expect(sent).toEqual([]);
+    open();
+    await vi.waitFor(() => expect(sent.some((params) => (params.consent ?? '').includes('"events":true'))).toBe(true), { timeout: 4000 });
+    expect(sent.filter((params) => params.begin_session)).toHaveLength(1);
+    expect(recorded().map((e) => e.key)).toContain('early');
+    expect(sent.some((params) => (params.user_details ?? '').includes('Ada'))).toBe(true);
+    expect(sent.filter((params) => params.old_device_id).map((params) => [params.old_device_id, params.device_id])).toEqual([[before, 'user-1']]);
+    delete document.hidden;
+  });
+
+  it('goes on with the session that the open page began in the meantime, and keeps the device ID that it stored', async () => {
+    localStorage.setItem(`countly:${APP}:deviceId`, JSON.stringify({ id: 'visitor', type: 'sdk-generated' }));
+    client = start();
+    localStorage.setItem(`countly:${APP}:cly_session`, String(Math.floor(Date.now() / 1000) + 600));
+    localStorage.setItem(`countly:${APP}:deviceId`, JSON.stringify({ id: 'user-1', type: 'developer-supplied' }));
+    open();
+    await vi.waitFor(() => expect(client.sessions.isActive()).toBe(true), { timeout: 3000 });
+    await sleep(700);
+    expect(sent.some((params) => params.begin_session)).toBe(false);
+    expect(JSON.parse(localStorage.getItem(`countly:${APP}:deviceId`)).id).toBe('user-1');
   });
 
   it('takes the requests that the open page left unsent', async () => {

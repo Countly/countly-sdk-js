@@ -98,6 +98,9 @@ export function createRequestQueue(args) {
   };
 
   let envelopes = [];
+  // until the visitor opens a page that the browser only prepares, the requests stay in memory: the page may never be
+  // opened, and it does not have the storage of its tab yet
+  let notOpened = !!cfg.startWhen;
   const runtime = new Map();
   let halted = false;
   let persistTimer = null;
@@ -199,6 +202,7 @@ export function createRequestQueue(args) {
    * @returns {Promise<void>}
    */
   const handOver = (opts = {}) => {
+    if (notOpened) return Promise.resolve();
     const leave = (shared) => {
       const moving = envelopes.filter((env) => opts.includeInFlight || env.id !== inFlight);
       // the request on its way leaves this tab's list too: it has almost always reached the server already
@@ -345,6 +349,7 @@ export function createRequestQueue(args) {
    * @returns {Promise<void>}
    */
   const writeQueue = () => {
+    if (notOpened) return Promise.resolve();
     try {
       if (!tabStorage) {
         return Promise.resolve(syncCapable
@@ -579,8 +584,9 @@ export function createRequestQueue(args) {
       envelopes = arr.concat(envelopes);
     },
 
-    /** Give the requests recorded so far, and the events in them, the current time. */
+    /** The visitor opened the page: give the requests recorded so far, and the events in them, the current time. */
     restamp() {
+      notOpened = false;
       for (const env of api.snapshot()) {
         if (!env.payload || typeof env.payload !== 'object') continue;
         if (Array.isArray(env.payload.events)) restampEvents(env.payload.events);

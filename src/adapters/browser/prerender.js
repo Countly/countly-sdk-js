@@ -33,26 +33,33 @@ const isQueue = (key) => /:(queue|eventQueue)$/.test(key);
  */
 function heldStorage(inner, ofTab) {
   const written = new Map();
+  /** What the open page had stored for a key when this page first wrote it. */
+  const seen = new Map();
   let held = true;
+  const keep = (key, value) => {
+    if (!written.has(key) && typeof inner.getSync === 'function') seen.set(key, inner.getSync(key));
+    written.set(key, value);
+  };
   const get = (key) => (written.has(key) ? written.get(key) : (ofTab ? null : inner.get(key)));
   const storage = {
     ...inner,
     get: async (key) => (held ? get(key) : inner.get(key)),
-    set: async (key, value) => { if (held) written.set(key, value); else await inner.set(key, value); },
-    remove: async (key) => { if (held) written.set(key, null); else await inner.remove(key); },
+    set: async (key, value) => { if (held) keep(key, value); else await inner.set(key, value); },
+    remove: async (key) => { if (held) keep(key, null); else await inner.remove(key); },
   };
   if (typeof inner.getSync === 'function') {
     storage.getSync = (key) => {
       if (!held) return inner.getSync(key);
       return written.has(key) ? written.get(key) : (ofTab ? null : inner.getSync(key));
     };
-    storage.setSync = (key, value) => { if (held) written.set(key, value); else inner.setSync(key, value); };
-    storage.removeSync = (key) => { if (held) written.set(key, null); else inner.removeSync(key); };
+    storage.setSync = (key, value) => { if (held) keep(key, value); else inner.setSync(key, value); };
+    storage.removeSync = (key) => { if (held) keep(key, null); else inner.removeSync(key); };
   }
   const release = () => {
     held = false;
     written.forEach((value, key) => {
-      if (isQueue(key)) return;
+      // what the open page stored in the meantime is newer, for example the device ID after a login
+      if (isQueue(key) || (seen.has(key) && inner.getSync(key) !== seen.get(key))) return;
       Promise.resolve(value === null ? inner.remove(key) : inner.set(key, value)).catch(() => { /* the client stores it again at the next change */ });
     });
     written.clear();
