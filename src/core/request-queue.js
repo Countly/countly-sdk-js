@@ -449,6 +449,13 @@ export function createRequestQueue(args) {
         } catch (err) {
           result = { ok: false, status: 0, body: '', durationMs: Date.now() - start, error: err };
         }
+        if (result.pageLeft) {
+          // like a request on its way when the queue is handed over, it has almost always reached the server already
+          envelopes = envelopes.filter((env) => env !== envelope);
+          runtime.delete(envelope.id);
+          schedulePersist();
+          return false;
+        }
         backoff.recordResponseTime(result.durationMs ?? (Date.now() - start));
 
         const statusOk = result.status >= 200 && result.status < 300;
@@ -849,7 +856,8 @@ export function createRequestQueue(args) {
     async leave() {
       if (persistTimer) { sdkClearTimeout(persistTimer); persistTimer = null; }
       if (!tabStorage) {
-        await storage.set(queueStorageKey, JSON.stringify(envelopes));
+        // the request on its way has almost always reached the server already, the next page would send it a second time
+        await storage.set(queueStorageKey, JSON.stringify(envelopes.filter((env) => env.id !== inFlight)));
         return;
       }
       await handOverAll();

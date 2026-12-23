@@ -45,14 +45,12 @@ describe('browserTransport', () => {
     expect(r.status).toBe(0);
   });
 
-  // Chromium rejects keepalive requests whose body
-  // exceeds ~64KiB with a TypeError, which the queue treats as a retryable network
-  // failure and re-sends forever, wedging the head. Large POST bodies must omit
-  // keepalive so the fetch actually completes.
-  it('omits keepalive on POST bodies larger than the ~64KiB keepalive cap', async () => {
+  // A browser allows 64 KB of keepalive requests for each page, all tools of the page together.
+  it('gives keepalive only to requests that leave most of that to the tools of the page', async () => {
     const t = browserTransport();
-    await t.send({ url: 'https://t/i', method: 'POST', payload: { big: 'x'.repeat(70000) } });
-    expect(fetchSpy.mock.calls[0][1].keepalive).toBeFalsy();
+    await t.send({ url: 'https://t/i', method: 'POST', payload: { big: 'x'.repeat(16 * 1024 - 4) } });
+    await t.send({ url: 'https://t/i', method: 'POST', payload: { big: 'x'.repeat(16 * 1024 - 3) } });
+    expect(fetchSpy.mock.calls.map(([, init]) => init.keepalive)).toEqual([true, false]);
   });
 
   describe('a request that the browser refuses with keepalive', () => {
@@ -62,12 +60,12 @@ describe('browserTransport', () => {
       return new Response('{"result":"Success"}', { status: 200 });
     });
 
-    it('is sent without it; where custom headers are the reason, as before Chrome 81, the next ones go without it at once', async () => {
+    it('is sent without it each time, as it did not leave the browser, also with custom headers as before Chrome 81', async () => {
       const fetchSpy = refuseWhen(() => true);
       const transport = browserTransport({ headers: { 'X-Token': 't' } });
       expect((await transport.send(request)).ok).toBe(true);
       expect((await transport.send(request)).ok).toBe(true);
-      expect(fetchSpy.mock.calls.map(([, init]) => init.keepalive)).toEqual([true, false, false]);
+      expect(fetchSpy.mock.calls.map(([, init]) => init.keepalive)).toEqual([true, false, true, false]);
     });
 
     it('is sent without it when the page has too many of them on their way, and the next one can have it again', async () => {
@@ -80,10 +78,32 @@ describe('browserTransport', () => {
       expect(fetchSpy.mock.calls.map(([, init]) => init.keepalive)).toEqual([true, false, true]);
     });
 
-    it('counts as failed when it fails without it too', async () => {
+    it('is not sent a second time when it fails later, as the server may have it', async () => {
+      const fetchSpy = vi.spyOn(globalThis, 'fetch').mockImplementation(() => new Promise((_, reject) => { setTimeout(() => reject(new TypeError('Failed to fetch')), 80); }));
+      expect(await browserTransport().send(request)).toEqual(expect.objectContaining({ ok: false, status: 0 }));
+      expect(fetchSpy).toHaveBeenCalledTimes(1);
+    });
+
+    it('is not sent a second time when it ends because the page is left, and says so until the page is shown again', async () => {
+      const fetchSpy = vi.spyOn(globalThis, 'fetch').mockImplementation(async () => {
+        window.dispatchEvent(new Event('pagehide'));
+        throw new TypeError('Failed to fetch');
+      });
+      const transport = browserTransport();
+      expect(await transport.send(request)).toMatchObject({ ok: false, pageLeft: true });
+      expect(fetchSpy).toHaveBeenCalledTimes(1);
+      window.dispatchEvent(new Event('pageshow'));
+      fetchSpy.mockRejectedValue(new TypeError('Failed to fetch'));
+      expect(await transport.send(request)).not.toHaveProperty('pageLeft');
+    });
+
+    it('counts as failed when it fails without it too, and the next ones are tried once until one gets through', async () => {
       const fetchSpy = vi.spyOn(globalThis, 'fetch').mockRejectedValue(new TypeError('Failed to fetch'));
-      expect(await browserTransport().send(request)).toMatchObject({ ok: false, status: 0 });
-      expect(fetchSpy).toHaveBeenCalledTimes(2);
+      const transport = browserTransport();
+      const tries = async () => { const before = fetchSpy.mock.calls.length; const { ok } = await transport.send(request); return [ok, fetchSpy.mock.calls.length - before]; };
+      expect([await tries(), await tries(), await tries()]).toEqual([[false, 2], [false, 1], [false, 1]]);
+      fetchSpy.mockResolvedValueOnce(new Response('{"result":"Success"}', { status: 200 }));
+      expect([await tries(), await tries()]).toEqual([[true, 1], [false, 2]]);
     });
   });
 
