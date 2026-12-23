@@ -157,8 +157,8 @@ const toWireShape = (envelope, appKey) => {
  * @param {boolean} [opts.keepsCalls] - whether a call made before init waits for init; by default it does in a
  *   page or a web worker, and is ignored elsewhere, for example where a server renders the pages
  * @param {{ isPrerendering: () => boolean, onceOpened: (run: () => void) => (() => void) }} [opts.prerender]
- *   for pages that the browser prepares in advance: whether the visitor has not opened this page yet, a way to run
- *   something once they do, and the values that calls can give before that
+ *   for pages that the browser prepares in advance: whether the visitor has not opened this page yet, and a way to run
+ *   something once they do
  */
 export function wireLegacyShim({ buildClient, userAgent, keepsCalls, prerender }) {
   const callsWait = typeof keepsCalls === 'boolean' ? keepsCalls : callsWaitForInit();
