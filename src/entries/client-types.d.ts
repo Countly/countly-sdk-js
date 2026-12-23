@@ -262,12 +262,6 @@ export interface CountlyClientBase<Plugins> {
   /** Send again, for the given device ID or the one before. */
   disableOfflineMode(deviceId?: string): Promise<void>;
 
-  /** Record and send nothing for this visitor, also on the next pages. */
-  optOut(): void;
-  /** Record again after `optOut`. */
-  optIn(): void;
-  readonly isOptedOut: boolean;
-
   changeServerUrl(url: string): void;
   changeAppKey(appKey: string): void;
   addCustomNetworkRequestHeaders(headers: Record<string, string>): void;
