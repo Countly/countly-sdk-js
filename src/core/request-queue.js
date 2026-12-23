@@ -854,10 +854,11 @@ export function createRequestQueue(args) {
      * @returns {Promise<void>}
      */
     async leave() {
+      // the request on its way has almost always reached the server already, the next page would send it a second time
+      if (!tabStorage && inFlight !== null) envelopes = envelopes.filter((env) => env.id !== inFlight);
       if (persistTimer) { sdkClearTimeout(persistTimer); persistTimer = null; }
       if (!tabStorage) {
-        // the request on its way has almost always reached the server already, the next page would send it a second time
-        await storage.set(queueStorageKey, JSON.stringify(envelopes.filter((env) => env.id !== inFlight)));
+        await storage.set(queueStorageKey, JSON.stringify(envelopes));
         return;
       }
       await handOverAll();
