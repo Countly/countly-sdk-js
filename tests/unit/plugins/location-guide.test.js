@@ -92,6 +92,24 @@ describe('recording location: the guide\'s test scenarios (guide § Recording Lo
     expect(requests(client)).toEqual([['begin', { country_code: 'DE', city: 'Berlin' }], ['erase']]);
   });
 
+  it('stored server settings that require consent leave the config values for the consent', async () => {
+    const kept = new Map([['countly:TEST_KEY:sbs', JSON.stringify({ rawResponse: { v: 1, t: Date.now(), c: { cr: true } } })]]);
+    const storage = {
+      get: async (key) => (kept.has(key) ? kept.get(key) : null),
+      set: async (key, value) => { kept.set(key, value); },
+      remove: async (key) => { kept.delete(key); },
+      keys: async () => [...kept.keys()],
+    };
+    const { client } = build({ location: { country: 'DE', city: 'Berlin' }, storage, disableSBSUpdates: true });
+    await client.ready;
+    await settle();
+    expect(client.hasConsent('location'), 'before it is given').toBe(false);
+    client.giveConsent(['sessions', 'location']);
+    client.sessions.begin();
+    await settle();
+    expect(requests(client).filter(([kind]) => kind !== 'erase')).toEqual([['begin', { country_code: 'DE', city: 'Berlin' }]]);
+  });
+
   it('a consent given before the SDK is ready still brings the config values, which begin_session could not carry', async () => {
     const { client } = build({ location: { country: 'DE', city: 'Berlin' }, requireConsent: true });
     client.giveConsent(['sessions']);

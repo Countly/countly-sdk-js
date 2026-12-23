@@ -136,10 +136,12 @@ export function location() {
       ctx.onBehaviorSettingsChanged(reconsider);
       ctx.bus.on(BusEvent.SBS_ANSWER, reconsider);
 
-      ctx.onConsentChanged(({ silent } = {}) => {
+      ctx.onConsentChanged(({ silent, source } = {}) => {
         const has = ctx.consent.has('location');
         if (has === hadConsent) return;
         hadConsent = has;
+        // stored server settings that require consent are read while the SDK starts: the config values wait for it then
+        if (!has && !ready && source === 'requirement') return;
         if (!has) {
           values = {};
           if (!silent) sendErase();
