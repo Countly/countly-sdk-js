@@ -273,15 +273,15 @@ class CountlyClass {
     #orientationListening = false;
     #hcCountersLoaded = false;
     #idBeforeOfflineMode;
+    /** True while the visitor has not opened the page, which the browser only prepares in advance */
+    #waitsForVisitor = false;
+    /** The device ID generated for such a page, which its start uses, or null */
+    #shownId = null;
     #passwordFields = new WeakMap();
     #passwordWatchRoots = new WeakMap();
     #encodedCookiePrefix = "~cly~";
     /** App key the stored values are kept under: the init key, also after change_app_key */
     #storageAppKey;
-    /** True while the visitor has not opened the page, which the browser only prepares in advance */
-    #waitsForVisitor = false;
-    /** The device ID generated for such a page, which its start uses, or null */
-    #shownId = null;
     /** Counts the changes of the queued requests, so a request on its way can tell the queue changed */
     #queueEpoch = 0;
 
@@ -834,11 +834,11 @@ class CountlyClass {
             this.#HealthCheck.saveState(true);
         };
         this.#listenForAutomaticSessions(window, "beforeunload", leavePage);
-        // phones often leave a page without beforeunload; a page kept for the back and forward buttons only stops the clock
-        this.#listenForAutomaticSessions(window, "pagehide", (event) => {
-            if (!(event && event.persisted)) {
-                leavePage();
-            }
+        // phones often leave a page without beforeunload; a page that comes back with the back or forward button goes on with the session
+        this.#listenForAutomaticSessions(window, "pagehide", () => {
+            leavePage();
+            // the page has left its other requests to the next one already
+            this.#handOver();
         });
 
         // manage sessions on window visibility events
