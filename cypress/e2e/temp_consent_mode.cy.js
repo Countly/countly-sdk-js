@@ -79,6 +79,25 @@ describe("Temporary consent mode", () => {
         });
     });
 
+    it("sends all of it when consent is no longer required, as another tab of the site learned from the server", () => {
+        hp.haltAndClearStorage(() => {
+            init();
+            visit();
+            cy.wait(1000).then(() => {
+                expect(sent, "sent before that").to.deep.equal([]);
+                Countly._internals.onStorageChange("cly_config", "{\"v\":1,\"t\":1,\"c\":{\"cr\":false}}");
+                Countly.add_event({ key: "after_that" });
+            });
+            cy.wait(2500).then(() => {
+                expect(recorded().filter((p) => p.begin_session).length, "sessions").to.equal(1);
+                expect(keysSent().filter((key) => key === "before_decision" || key === "after_that")).to.deep.equal(["before_decision", "after_that"]);
+                expect(JSON.parse(sent.filter((p) => p.user_details)[0].user_details).name).to.equal("Ada");
+                expect(sent.filter((p) => p.crash).length, "crashes").to.equal(1);
+                expect(sent.filter((p) => p.method === "sc").length, "the settings request that waited").to.equal(1);
+            });
+        });
+    });
+
     it("deletes all of it when the visitor refuses, and records nothing after that until the consent is given", () => {
         hp.haltAndClearStorage(() => {
             init();

@@ -1299,7 +1299,14 @@ class CountlyClass {
             this.#SCEnableContent = cache.ecz;
         }
         if (this.#hasBooleanSetting(cache, "cr")) {
+            var waitedForVisitor = this.#consentUndecided();
             this.#SCEnableConsentRequired = cache.cr;
+            // at init nothing is recorded yet, and the stored queues are not read
+            if (waitedForVisitor && !cache.cr && this.#autoSessionReady) {
+                this.#log(logLevelEnums.INFO, "server_config, Consent is no longer required, so what was recorded before is stored and sent");
+                this.#storeWhatWasHeld();
+                this.#askWhatWaited();
+            }
             this.#releaseHeldLogLines();
             this.#giveInitialConsents();
         }
@@ -3019,9 +3026,18 @@ class CountlyClass {
      */
     #acceptConsent = () => {
         this.#log(logLevelEnums.INFO, "acceptConsent, The visitor gave the consent, so what was recorded before is stored and sent");
+        this.#consentDecided = true;
+        this.#storeWhatWasHeld();
+        this.#addConsent(featureList.slice());
+        this.#askWhatWaited();
+    };
+
+    /**
+     * Stores what was kept in memory, as usual from now on, and lets it be sent
+     */
+    #storeWhatWasHeld = () => {
         var requests = this.#heldRequests;
         var values = this.#heldValues;
-        this.#consentDecided = true;
         this.#heldRequests = [];
         this.#heldValues = {};
         Object.keys(values).forEach((key) => {
@@ -3043,8 +3059,6 @@ class CountlyClass {
         this.#saveRequestQueue();
         this.#saveEventQueue();
         this.#noteOrderSensitive(requests, true);
-        this.#addConsent(featureList.slice());
-        this.#askWhatWaited();
     };
 
     /**
