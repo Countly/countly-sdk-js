@@ -2,12 +2,13 @@
 // lib/countly.d.ts) and the stubs of the quick async loader must agree: a public function missing from either, or a
 // name either still has after the SDK dropped it, fails here. Left-out functions are listed with the reason.
 // api/countly-sdk-web.api records the public API, so a change to it fails here until the file is updated.
+// test/node/definitions-usage.ts holds calls the definitions must accept and calls they must refuse.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { existsSync, readFileSync } from "node:fs";
 import vm from "node:vm";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { dirname, join } from "node:path";
+import { dirname, join, relative } from "node:path";
 import ts from "typescript";
 import { addToJobSummary, apiDifference, apiReport, differenceReport, publicFunctions as functionsOf } from "../../scripts/api-report.mjs";
 import { preInitQueuedFunctions, preInitValueFunctions } from "../../modules/Constants.js";
@@ -16,6 +17,7 @@ const root = join(dirname(fileURLToPath(import.meta.url)), "..", "..");
 const typesPath = join(root, "types", "countly-sdk-web.d.ts");
 const loaderPath = join(root, "examples", "quick_loader", "quick_async_loader.js");
 const apiPath = join(root, "api", "countly-sdk-web.api");
+const usagePath = join(root, "test", "node", "definitions-usage.ts");
 
 const DEPRECATED = ["enableRatingWidgets", "enable_feedback", "initializeRatingWidgets", "initialize_feedback_popups", "presentRatingWidgetWithID", "show_feedback_popup", "report_conversion", "report_feedback"];
 const INTERNAL = ["halt", "test_mode_rq", "remove_consent_internal", "serialize", "deserialize"];
@@ -27,6 +29,7 @@ const NOT_QUEUED = [
     "init",
     // a queued call cannot give back what these return
     "check_consent", "check_any_consent", "get_device_id", "get_device_id_type", "get_remote_config", "sdk_name", "sdk_version", "cancel_event", "attribution.appLink",
+    "remoteConfig.testingGetAllVariants", "remoteConfig.testingGetVariantsForKey", "remoteConfig.testingGetAllExperimentInfo",
     // functions the SDK calls, which a site sets rather than calls
     "getViewName", "getViewUrl", "getSearchQuery"
 ].concat(DEPRECATED, INTERNAL);
@@ -167,6 +170,24 @@ const minus = (a, b) => a.filter((name) => b.indexOf(name) === -1);
 test("the definitions compile", () => {
     const program = ts.createProgram([typesPath], { noEmit: true, strict: true, lib: ["lib.es2020.d.ts", "lib.dom.d.ts"], types: [] });
     const problems = ts.getPreEmitDiagnostics(program).map((d) => ts.flattenDiagnosticMessageText(d.messageText, "\n"));
+    assert.deepEqual(problems, []);
+});
+
+test("the definitions accept the calls the SDK takes and refuse the calls it would get wrong", () => {
+    const options = {
+        noEmit: true,
+        strict: true,
+        target: ts.ScriptTarget.ES2020,
+        module: ts.ModuleKind.ESNext,
+        moduleResolution: ts.ModuleResolutionKind.Bundler,
+        lib: ["lib.es2020.d.ts", "lib.dom.d.ts"],
+        types: []
+    };
+    const program = ts.createProgram([typesPath, usagePath], options);
+    const problems = ts.getPreEmitDiagnostics(program).map((d) => {
+        const where = d.file ? relative(root, d.file.fileName) + ":" + (d.file.getLineAndCharacterOfPosition(d.start).line + 1) + " " : "";
+        return where + ts.flattenDiagnosticMessageText(d.messageText, "\n");
+    });
     assert.deepEqual(problems, []);
 });
 

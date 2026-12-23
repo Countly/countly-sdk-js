@@ -120,6 +120,7 @@
           "hour": "<masked>",
           "id": "<masked>",
           "key": "after_merge",
+          "peid": "<masked>",
           "segmentation": {},
           "timestamp": "<masked>"
         }
@@ -188,6 +189,7 @@
           "hour": "<masked>",
           "id": "<masked>",
           "key": "after_new_id",
+          "peid": "<masked>",
           "segmentation": {},
           "timestamp": "<masked>"
         }

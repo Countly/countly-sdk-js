@@ -5,7 +5,8 @@ var hp = require("../support/helper");
 
 function initMain() {
     Countly.init({
-        app_key: "YOUR_APP_KEY",
+        manual_session_control: true,
+        app_key: "TEST_APP_KEY",
         url: "https://your.domain.count.ly",
         use_session_cookie: false,
         test_mode: true,
@@ -31,7 +32,7 @@ describe("Time the page spends in the background", () => {
             Countly.track_sessions();
             hidePage();
             cy.wait(3000).then(() => {
-                Countly.end_session();
+                window.dispatchEvent(new Event("beforeunload"));
                 var ends = Countly._internals.getLocalQueues().requestQ.filter((r) => r.end_session);
                 expect(ends.length).to.equal(1);
                 expect(ends[0].session_duration).to.be.below(2);
@@ -55,6 +56,44 @@ describe("Time the page spends in the background", () => {
                 expect(first[0].dur).to.be.at.least(2);
                 expect(second.length).to.equal(1);
                 expect(second[0].dur).to.be.below(1);
+            });
+        });
+    });
+});
+
+describe("Session time when the page is left", () => {
+    it("is sent when the page is left with pagehide only, as phones often leave a page", () => {
+        hp.haltAndClearStorage(() => {
+            initMain();
+            Countly.track_sessions();
+            cy.wait(2500).then(() => {
+                window.dispatchEvent(new PageTransitionEvent("pagehide", { persisted: false }));
+                var ends = hp.waitingQueues().requestQ.filter((r) => r.end_session);
+                expect(ends.length).to.equal(1);
+                expect(ends[0].session_duration).to.be.within(2, 4);
+            });
+        });
+    });
+
+    it("is sent once when the browser fires both beforeunload and pagehide", () => {
+        hp.haltAndClearStorage(() => {
+            initMain();
+            Countly.track_sessions();
+            cy.wait(2500).then(() => {
+                window.dispatchEvent(new Event("beforeunload"));
+                window.dispatchEvent(new PageTransitionEvent("pagehide", { persisted: false }));
+                expect(hp.waitingQueues().requestQ.filter((r) => r.end_session || typeof r.session_duration !== "undefined")).to.have.length(1);
+            });
+        });
+    });
+
+    it("is not sent when the page goes into the back-forward cache, and the session goes on", () => {
+        hp.haltAndClearStorage(() => {
+            initMain();
+            Countly.track_sessions();
+            cy.wait(1500).then(() => {
+                window.dispatchEvent(new PageTransitionEvent("pagehide", { persisted: true }));
+                expect(hp.waitingQueues().requestQ.filter((r) => r.end_session || typeof r.session_duration !== "undefined")).to.have.length(0);
             });
         });
     });

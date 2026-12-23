@@ -9,7 +9,8 @@ var contentAnswer = JSON.stringify({ html: "https://your.domain.count.ly/_extern
 function initWithContent(hasContent) {
     var counts = { content: 0 };
     Countly.init({
-        app_key: "YOUR_APP_KEY",
+        manual_session_control: true,
+        app_key: "TEST_APP_KEY",
         url: "https://your.domain.count.ly",
         debug: true,
         test_mode_eq: true,
@@ -192,7 +193,8 @@ describe("Journey content", () => {
         var counts = { content: 0 };
         hp.haltAndClearStorage(() => {
             Countly.init({
-                app_key: "YOUR_APP_KEY",
+                manual_session_control: true,
+                app_key: "TEST_APP_KEY",
                 url: "https://your.domain.count.ly",
                 debug: true,
                 behavior_settings: { c: { jte: ["journey_start"] } },
@@ -225,7 +227,8 @@ describe("Journey content", () => {
         var counts = { content: 0 };
         hp.haltAndClearStorage(() => {
             Countly.init({
-                app_key: "YOUR_APP_KEY",
+                manual_session_control: true,
+                app_key: "TEST_APP_KEY",
                 url: "https://your.domain.count.ly",
                 debug: true,
                 behavior_settings: { c: { jte: ["journey_start"] } },
@@ -253,7 +256,8 @@ describe("Journey content", () => {
         var sentKeys = [];
         hp.haltAndClearStorage(() => {
             Countly.init({
-                app_key: "YOUR_APP_KEY",
+                manual_session_control: true,
+                app_key: "TEST_APP_KEY",
                 url: "https://your.domain.count.ly",
                 debug: true,
                 interval: 10000,
@@ -298,7 +302,8 @@ describe("Journey content", () => {
         var failedOnce = false;
         hp.haltAndClearStorage(() => {
             Countly.init({
-                app_key: "YOUR_APP_KEY",
+                manual_session_control: true,
+                app_key: "TEST_APP_KEY",
                 url: "https://your.domain.count.ly",
                 debug: true,
                 fail_timeout: 1,
@@ -329,6 +334,72 @@ describe("Journey content", () => {
                     });
                 });
             });
+        });
+    });
+});
+
+describe("Waiting for the content page", () => {
+    afterEach(() => {
+        document.querySelectorAll("#cly-content-iframe").forEach((frame) => frame.remove());
+    });
+
+    it("keeps the content hidden until its page has loaded", () => {
+        cy.intercept("https://your.domain.count.ly/_external/content*", (req) => {
+            req.reply({ delay: 3000, statusCode: 200, headers: { "content-type": "text/html" }, body: "<html><body>content</body></html>" });
+        });
+        hp.haltAndClearStorage(() => {
+            initWithContent(() => true);
+            Countly.content.enterContentZone();
+            hp.waitForContentZone(() => !!contentFrame(), "the content is added").then(() => {
+                expect(contentFrame().style.visibility, "while its page loads").to.equal("hidden");
+            });
+            cy.window({ timeout: hp.lWait }).should(() => {
+                expect(contentFrame().style.visibility, "once its page has loaded").to.equal("");
+            });
+        });
+    });
+
+    it("closes content whose page has not loaded within 60 seconds", () => {
+        cy.intercept("https://your.domain.count.ly/_external/content*", (req) => {
+            req.reply({ delay: 120000, statusCode: 200, headers: { "content-type": "text/html" }, body: "<html><body>late</body></html>" });
+        });
+        // the 60 second limit is shortened to 1 second for the test
+        const setTimeoutBefore = window.setTimeout;
+        cy.stub(window, "setTimeout").callsFake((callback, delay, ...rest) => setTimeoutBefore(callback, delay === 60000 ? 1000 : delay, ...rest));
+        hp.haltAndClearStorage(() => {
+            initWithContent(() => true);
+            Countly.content.enterContentZone();
+            hp.waitForContentZone(() => !!contentFrame(), "the content is added");
+            cy.wait(2000).then(() => {
+                expect(contentFrame(), "the content of the page that did not load").to.equal(null);
+            });
+        });
+    });
+});
+
+describe("Placing the content", () => {
+    var placedAnswer = JSON.stringify({ html: "https://your.domain.count.ly/_external/content?id=1", geo: { l: { x: 30, y: 40, w: 100, h: 100 }, p: { x: 30, y: 40, w: 100, h: 100 } } });
+
+    it("places the content on the screen where the server says, also on a page that is scrolled down", () => {
+        cy.visit("./cypress/fixtures/content_scrolled.html");
+        cy.window().then((win) => {
+            win.scrollTo(0, 2000);
+            win.Countly.init({
+                manual_session_control: true,
+                app_key: "TEST_APP_KEY",
+                url: "https://your.domain.count.ly",
+                test_mode_eq: true,
+                fake_request_handler: (req) => ({ status: 200, responseText: req.params && req.params.method === "queue" ? placedAnswer : "{\"result\":\"Success\"}" })
+            });
+            win.Countly.content.enterContentZone();
+        });
+        cy.window({ timeout: hp.lWait }).should((win) => {
+            var frame = win.document.getElementById("cly-content-iframe");
+            expect(frame, "content is shown").to.exist;
+            expect(win.scrollY, "the page stays scrolled down").to.equal(2000);
+            var box = frame.getBoundingClientRect();
+            expect(box.top, "distance from the top of the screen").to.equal(40);
+            expect(box.left, "distance from the left of the screen").to.equal(30);
         });
     });
 });

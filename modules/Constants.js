@@ -17,6 +17,7 @@ var featureEnums = {
     REMOTE_CONFIG: "remote-config",
     PUSH: "push",
     CONTENT: "content",
+    METRICS: "metrics",
 };
 
 // every feature in featureEnums, alphabetically, the order Countly.features lists them in
@@ -126,6 +127,8 @@ var logGatheringDefaultValues = {
     MIN_BATCH_SIZE: 10,
     // buffer cap while undecided, and so also the largest batch the server may ask for
     MAX_BUFFERED_LINES: 500,
+    // a line can be 4,096 characters long, so the buffer and each batch also hold at most this many characters (128 KB)
+    MAX_BUFFERED_CHARS: 131072,
     // milliseconds between time based flushes, checked on the heartbeat
     FLUSH_INTERVAL: 60000,
     MAX_MESSAGE_LENGTH: 4096,
@@ -189,6 +192,17 @@ var logLineConsent = Object.freeze({
     fetch_remote_config_explicit: featureEnums.REMOTE_CONFIG,
     get_remote_config: featureEnums.REMOTE_CONFIG,
     enrollUserToAb: featureEnums.REMOTE_CONFIG,
+    remoteConfig: featureEnums.REMOTE_CONFIG,
+    "remoteConfig.exitABTestsForKeys": featureEnums.REMOTE_CONFIG,
+    "remoteConfig.registerDownloadCallback": featureEnums.REMOTE_CONFIG,
+    "remoteConfig.clearAll": featureEnums.REMOTE_CONFIG,
+    "remoteConfig.testingEnrollIntoVariant": featureEnums.REMOTE_CONFIG,
+    "remoteConfig.ab_fetch_variants": featureEnums.REMOTE_CONFIG,
+    "remoteConfig.ab_fetch_experiments": featureEnums.REMOTE_CONFIG,
+    "remoteConfig.ab_enroll_variant": featureEnums.REMOTE_CONFIG,
+    ab_fetch_variants: featureEnums.REMOTE_CONFIG,
+    ab_fetch_experiments: featureEnums.REMOTE_CONFIG,
+    ab_enroll_variant: featureEnums.REMOTE_CONFIG,
     enable_push_notifications: featureEnums.PUSH,
     disable_push_notifications: featureEnums.PUSH,
     record_push_action: featureEnums.PUSH,
@@ -408,18 +422,32 @@ var preInitQueuedFunctions = [
     "enrollUserToAb", "recordDirectAttribution", "recordAdRevenue", "collect_from_forms", "collect_from_facebook",
     "get_available_feedback_widgets", "getFeedbackWidgetData", "present_feedback_widget", "reportFeedbackWidgetManually",
     "recordRatingWidgetWithID", "content.enterContentZone", "content.refreshContentZone", "content.exitContentZone",
-    "content.setGlobalContentSegmentation", "content.setTheme", "feedback.showNPS", "feedback.showSurvey",
+    "content.setGlobalContentSegmentation", "content.setTheme", "remoteConfig.exitABTestsForKeys",
+    "remoteConfig.registerDownloadCallback", "remoteConfig.removeDownloadCallback", "remoteConfig.clearAll",
+    "remoteConfig.testingDownloadVariantInformation", "remoteConfig.testingDownloadExperimentInformation",
+    "remoteConfig.testingEnrollIntoVariant", "feedback.showNPS", "feedback.showSurvey",
     "feedback.showRating", "userData.set", "userData.set_once", "userData.increment", "userData.increment_by",
     "userData.multiply", "userData.max", "userData.min", "userData.push", "userData.push_unique", "userData.pull",
     "userData.unset", "userData.save", "enable_push_notifications", "disable_push_notifications", "record_push_action",
     "set_push_notification_listener", "enableRatingWidgets", "enable_feedback", "initializeRatingWidgets",
-    "initialize_feedback_popups", "presentRatingWidgetWithID", "show_feedback_popup", "report_conversion", "report_feedback"
+    "initialize_feedback_popups", "presentRatingWidgetWithID", "show_feedback_popup", "report_conversion", "report_feedback",
+    "clear_crash_breadcrumbs", "set_consent", "add_all_consents", "remove_all_consents", "check_all_consents", "set_location",
+    "disable_location_tracking", "add_custom_network_request_headers"
 ];
 
 /**
  * The most calls made before init that wait in Countly.q, so that a page that never initializes the SDK keeps no more
  */
 var preInitCallLimit = 1000;
+
+/**
+ * The SDK's public functions that give a promise, with the flag of the result their promise gives when a call made
+ * before init does not run
+ */
+var preInitPromiseResults = {
+    enable_push_notifications: "subscribed",
+    disable_push_notifications: "unsubscribed"
+};
 
 /**
  * The SDK's public functions that return a value, with the value they return before init
@@ -430,6 +458,9 @@ var preInitValueFunctions = {
     get_device_id: undefined,
     get_device_id_type: undefined,
     get_remote_config: undefined,
+    "remoteConfig.testingGetAllVariants": undefined,
+    "remoteConfig.testingGetVariantsForKey": null,
+    "remoteConfig.testingGetAllExperimentInfo": undefined,
     cancel_event: false,
     sdk_name: SDK_NAME,
     sdk_version: SDK_VERSION,
@@ -437,4 +468,4 @@ var preInitValueFunctions = {
     "attribution.appLink": null
 };
 
-export { CDN, DeviceIdTypeInternalEnums, SDK_NAME, SDK_VERSION, configurationDefaultValues, contentReservedSegmentationKeys, contentReservedSegmentationPrefix, contentTriggerGaps, contentTriggerKeys, featureEnums, featureList, healthCheckCounterEnum, internalEventKeyEnums, internalEventKeyEnumsArray, landingsKeptPerTab, logGatheringDefaultValues, logLevelEnums, logLevelToListenerName, logLevelToWireChar, landingTriggerParams, logLineConsent, preInitCallLimit, preInitQueuedFunctions, preInitValueFunctions, pushConstants, pushMessageTypes, pushStorageKeys, pushWorkerParams, requestCompressionValues, tabHandoverTimes, urlParseRE };
+export { CDN, DeviceIdTypeInternalEnums, SDK_NAME, SDK_VERSION, configurationDefaultValues, contentReservedSegmentationKeys, contentReservedSegmentationPrefix, contentTriggerGaps, contentTriggerKeys, featureEnums, featureList, healthCheckCounterEnum, internalEventKeyEnums, internalEventKeyEnumsArray, landingsKeptPerTab, logGatheringDefaultValues, logLevelEnums, logLevelToListenerName, logLevelToWireChar, landingTriggerParams, logLineConsent, preInitCallLimit, preInitPromiseResults, preInitQueuedFunctions, preInitValueFunctions, pushConstants, pushMessageTypes, pushStorageKeys, pushWorkerParams, requestCompressionValues, tabHandoverTimes, urlParseRE };

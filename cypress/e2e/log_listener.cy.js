@@ -5,6 +5,7 @@ var hp = require("../support/helper");
 // Inits the SDK with the given log listener, answering every request and collecting its params in "sent" when given
 function initWithListener(listener, sent, extra) {
     var config = {
+        manual_session_control: true,
         app_key: hp.appKey,
         url: "https://your.domain.count.ly",
         log_listener: listener,
@@ -52,6 +53,16 @@ describe("Log listener", () => {
                 { message: "[Countly] log_listener_test, debug line", level: "debug" },
                 { message: "[Countly] log_listener_test, verbose line {\"key\":\"value\"}", level: "verbose" }
             ]);
+        });
+    });
+    it("names the request headers given at init without their values", () => {
+        hp.haltAndClearStorage(() => {
+            var lines = [];
+            initWithListener(function(message) {
+                lines.push(message);
+            }, null, { headers: { "X-Token": "secret-token-value", "X-Tenant": "tenant-value-42" } });
+            expect(lines).to.include("[Countly] initialize, header override:[X-Token, X-Tenant]");
+            expect(lines.filter((line) => line.indexOf("secret-token-value") !== -1 || line.indexOf("tenant-value-42") !== -1)).to.deep.equal([]);
         });
     });
     it("receives the printed line without its level prefix while debug is on", () => {

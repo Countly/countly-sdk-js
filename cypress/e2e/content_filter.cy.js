@@ -4,7 +4,8 @@ const hp = require("../support/helper");
 
 function initMain() {
     Countly.init({
-        app_key: "YOUR_APP_KEY",
+        manual_session_control: true,
+        app_key: "TEST_APP_KEY",
         url: "http://localhost:9000",
         debug: true
     });

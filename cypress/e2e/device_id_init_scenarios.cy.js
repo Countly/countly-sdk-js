@@ -89,6 +89,7 @@ var hp = require("../support/helper");
 
 function initMain(deviceId, offline, searchQuery, clear) {
     Countly.init({
+        manual_session_control: true,
         app_key: hp.appKey,
         url: "https://d.count.ly",
         device_id: deviceId,
@@ -159,15 +160,20 @@ function checkStoredReqQueueAfterIDChange(changedID, changedIDType, afterOffline
     }
 
     expect(queues.eventQ.length).to.eq(0);
+    // entering offline mode after init works like a device ID change without merge: the events of the user who leaves
+    // and the end of their session go out under their device ID first, 3 requests more than offline mode from init
     var expectedL = 6;
     if (afterOffline) {
-        expectedL = 3; // basic after offline tests where entering offline mode should not trigger session end and getting out of offline mode should not trigger session begin (default 6 with those)
+        expectedL = 3; // offline mode from init: leaving it begins no session (default 6 with those)
     }
     if (afterOffline == 2) {
-        expectedL = 7; // offline mode with change id
+        expectedL = 10; // offline mode after init with change id
     }
     if (afterOffline == 3) {
-        expectedL = 4; // offline mode with change id
+        expectedL = 7; // offline mode with change id
+    }
+    if (afterOffline == 4) {
+        expectedL = 6; // offline mode after init
     }
 
     expect(queues.requestQ.length).to.eq(expectedL);
@@ -204,8 +210,8 @@ function setURLCheck(deviceID) {
 
 function storedIDUsingTests(customID, offline, utm) {
     hp.haltAndClearStorage(() => {
-        cy.setLocalStorage("YOUR_APP_KEY/cly_id", "storedID");
-        cy.setLocalStorage("YOUR_APP_KEY/cly_id_type", DeviceIdTypeInternalEnumsTest.DEVELOPER_SUPPLIED).then(() => {
+        cy.setLocalStorage("TEST_APP_KEY/cly_id", "storedID");
+        cy.setLocalStorage("TEST_APP_KEY/cly_id_type", DeviceIdTypeInternalEnumsTest.DEVELOPER_SUPPLIED).then(() => {
 
             initMain(customID, offline, utm);
 
@@ -516,7 +522,7 @@ describe("Device Id tests during first init", ()=>{
                     checkEachDirectReqForIDandT(afterInitDeviceId, afterInitDeviceIdType, false, true);
 
                     // after ID events
-                    checkStoredReqQueueAfterIDChange(changedID, changedIDType, true); // no end and begin session in offline mode => device id change scenario
+                    checkStoredReqQueueAfterIDChange(changedID, changedIDType, 4); // entering offline mode after init ends the session of the user who leaves
                 });
             });
         });
@@ -592,7 +598,7 @@ describe("Device Id tests during first init", ()=>{
                     checkEachDirectReqForIDandT(afterInitDeviceId, afterInitDeviceIdType, false, true);
 
                     // after ID events
-                    checkStoredReqQueueAfterIDChange(changedID, changedIDType, true);
+                    checkStoredReqQueueAfterIDChange(changedID, changedIDType, 4); // entering offline mode after init ends the session of the user who leaves
                 });
             });
         });
@@ -744,7 +750,7 @@ describe("Device Id tests during first init", ()=>{
                     checkEachDirectReqForIDandT(afterInitDeviceId, DeviceIdTypeInternalEnumsTest.URL_PROVIDED, false, true);
 
                     // after ID events
-                    checkStoredReqQueueAfterIDChange(changedID, changedIDType, true);
+                    checkStoredReqQueueAfterIDChange(changedID, changedIDType, 4); // entering offline mode after init ends the session of the user who leaves
                 });
             });
         });
@@ -779,8 +785,8 @@ describe("Device Id tests during first init", ()=>{
     // Temporary ID  was present in the local storage before initialization
     it("25-Stored temp ID precedence, SDK is initialized with no device id, not offline mode, no utm device id", ()=>{
         hp.haltAndClearStorage(() => {
-            cy.setLocalStorage("YOUR_APP_KEY/cly_id", "[CLY]_temp_id");
-            cy.setLocalStorage("YOUR_APP_KEY/cly_id_type", DeviceIdTypeInternalEnumsTest.TEMPORARY_ID).then(() => {
+            cy.setLocalStorage("TEST_APP_KEY/cly_id", "[CLY]_temp_id");
+            cy.setLocalStorage("TEST_APP_KEY/cly_id_type", DeviceIdTypeInternalEnumsTest.TEMPORARY_ID).then(() => {
 
                 initMain(undefined, undefined, undefined);
 
@@ -804,8 +810,8 @@ describe("Device Id tests during first init", ()=>{
     });
     it("26-Stored temp ID precedence, SDK is initialized with device id, not offline mode, no utm device id", ()=>{
         hp.haltAndClearStorage(() => {
-            cy.setLocalStorage("YOUR_APP_KEY/cly_id", "[CLY]_temp_id");
-            cy.setLocalStorage("YOUR_APP_KEY/cly_id_type", DeviceIdTypeInternalEnumsTest.TEMPORARY_ID).then(() => {
+            cy.setLocalStorage("TEST_APP_KEY/cly_id", "[CLY]_temp_id");
+            cy.setLocalStorage("TEST_APP_KEY/cly_id_type", DeviceIdTypeInternalEnumsTest.TEMPORARY_ID).then(() => {
 
                 initMain("initID", undefined, undefined);
 
@@ -829,8 +835,8 @@ describe("Device Id tests during first init", ()=>{
     });
     it("27-Stored temp ID precedence, SDK is initialized with no device id, offline mode, no utm device id", ()=>{
         hp.haltAndClearStorage(() => {
-            cy.setLocalStorage("YOUR_APP_KEY/cly_id", "[CLY]_temp_id");
-            cy.setLocalStorage("YOUR_APP_KEY/cly_id_type", DeviceIdTypeInternalEnumsTest.TEMPORARY_ID).then(() => {
+            cy.setLocalStorage("TEST_APP_KEY/cly_id", "[CLY]_temp_id");
+            cy.setLocalStorage("TEST_APP_KEY/cly_id_type", DeviceIdTypeInternalEnumsTest.TEMPORARY_ID).then(() => {
 
                 initMain(undefined, true, undefined);
 
@@ -854,8 +860,8 @@ describe("Device Id tests during first init", ()=>{
     });
     it("28-Stored temp ID precedence, SDK is initialized with no device id, no offline mode, utm device id", ()=>{
         hp.haltAndClearStorage(() => {
-            cy.setLocalStorage("YOUR_APP_KEY/cly_id", "[CLY]_temp_id");
-            cy.setLocalStorage("YOUR_APP_KEY/cly_id_type", DeviceIdTypeInternalEnumsTest.TEMPORARY_ID).then(() => {
+            cy.setLocalStorage("TEST_APP_KEY/cly_id", "[CLY]_temp_id");
+            cy.setLocalStorage("TEST_APP_KEY/cly_id_type", DeviceIdTypeInternalEnumsTest.TEMPORARY_ID).then(() => {
 
                 initMain(undefined, undefined, "?cly_device_id=abab");
 
@@ -879,8 +885,8 @@ describe("Device Id tests during first init", ()=>{
     });
     it("29-Stored temp ID precedence, SDK is initialized with device id, offline mode, no utm device id", ()=>{
         hp.haltAndClearStorage(() => {
-            cy.setLocalStorage("YOUR_APP_KEY/cly_id", "[CLY]_temp_id");
-            cy.setLocalStorage("YOUR_APP_KEY/cly_id_type", DeviceIdTypeInternalEnumsTest.TEMPORARY_ID).then(() => {
+            cy.setLocalStorage("TEST_APP_KEY/cly_id", "[CLY]_temp_id");
+            cy.setLocalStorage("TEST_APP_KEY/cly_id_type", DeviceIdTypeInternalEnumsTest.TEMPORARY_ID).then(() => {
 
                 initMain("randomID", true, undefined);
 
@@ -904,8 +910,8 @@ describe("Device Id tests during first init", ()=>{
     });
     it("30-Stored temp ID precedence, SDK is initialized with device id, no offline mode, utm device id", ()=>{
         hp.haltAndClearStorage(() => {
-            cy.setLocalStorage("YOUR_APP_KEY/cly_id", "[CLY]_temp_id");
-            cy.setLocalStorage("YOUR_APP_KEY/cly_id_type", DeviceIdTypeInternalEnumsTest.TEMPORARY_ID).then(() => {
+            cy.setLocalStorage("TEST_APP_KEY/cly_id", "[CLY]_temp_id");
+            cy.setLocalStorage("TEST_APP_KEY/cly_id_type", DeviceIdTypeInternalEnumsTest.TEMPORARY_ID).then(() => {
 
                 initMain("randomID", undefined, "?cly_device_id=abab");
 
@@ -929,8 +935,8 @@ describe("Device Id tests during first init", ()=>{
     });
     it("31-Stored temp ID precedence, SDK is initialized with no device id, offline mode, utm device id", ()=>{
         hp.haltAndClearStorage(() => {
-            cy.setLocalStorage("YOUR_APP_KEY/cly_id", "[CLY]_temp_id");
-            cy.setLocalStorage("YOUR_APP_KEY/cly_id_type", DeviceIdTypeInternalEnumsTest.TEMPORARY_ID).then(() => {
+            cy.setLocalStorage("TEST_APP_KEY/cly_id", "[CLY]_temp_id");
+            cy.setLocalStorage("TEST_APP_KEY/cly_id_type", DeviceIdTypeInternalEnumsTest.TEMPORARY_ID).then(() => {
 
                 initMain(undefined, true, "?cly_device_id=abab");
 
@@ -954,8 +960,8 @@ describe("Device Id tests during first init", ()=>{
     });
     it("32-Stored temp ID precedence, SDK is initialized with device id, offline mode, utm device id", ()=>{
         hp.haltAndClearStorage(() => {
-            cy.setLocalStorage("YOUR_APP_KEY/cly_id", "[CLY]_temp_id");
-            cy.setLocalStorage("YOUR_APP_KEY/cly_id_type", DeviceIdTypeInternalEnumsTest.TEMPORARY_ID).then(() => {
+            cy.setLocalStorage("TEST_APP_KEY/cly_id", "[CLY]_temp_id");
+            cy.setLocalStorage("TEST_APP_KEY/cly_id_type", DeviceIdTypeInternalEnumsTest.TEMPORARY_ID).then(() => {
 
                 initMain("randomID", true, "?cly_device_id=abab");
 
@@ -982,8 +988,8 @@ describe("Device Id tests during first init", ()=>{
     // Auto generated or developer set device ID was present in the local storage before initialization
     it("33-Cleared ID precedence, SDK is initialized with no device id, not offline mode, no utm device id", ()=>{
         hp.haltAndClearStorage(() => {
-            cy.setLocalStorage("YOUR_APP_KEY/cly_id", "storedID");
-            cy.setLocalStorage("YOUR_APP_KEY/cly_id_type", DeviceIdTypeInternalEnumsTest.DEVELOPER_SUPPLIED).then(() => {
+            cy.setLocalStorage("TEST_APP_KEY/cly_id", "storedID");
+            cy.setLocalStorage("TEST_APP_KEY/cly_id_type", DeviceIdTypeInternalEnumsTest.DEVELOPER_SUPPLIED).then(() => {
 
                 initMain(undefined, undefined, undefined, true);
 
@@ -1007,8 +1013,8 @@ describe("Device Id tests during first init", ()=>{
     });
     it("34-Cleared ID precedence, SDK is initialized with device id, not offline mode, no utm device id", ()=>{
         hp.haltAndClearStorage(() => {
-            cy.setLocalStorage("YOUR_APP_KEY/cly_id", "storedID");
-            cy.setLocalStorage("YOUR_APP_KEY/cly_id_type", DeviceIdTypeInternalEnumsTest.DEVELOPER_SUPPLIED).then(() => {
+            cy.setLocalStorage("TEST_APP_KEY/cly_id", "storedID");
+            cy.setLocalStorage("TEST_APP_KEY/cly_id_type", DeviceIdTypeInternalEnumsTest.DEVELOPER_SUPPLIED).then(() => {
 
                 initMain("randomID", undefined, undefined, true);
 
@@ -1032,8 +1038,8 @@ describe("Device Id tests during first init", ()=>{
     });
     it("35-Cleared ID precedence, SDK is initialized with no device id, offline mode, no utm device id", ()=>{
         hp.haltAndClearStorage(() => {
-            cy.setLocalStorage("YOUR_APP_KEY/cly_id", "storedID");
-            cy.setLocalStorage("YOUR_APP_KEY/cly_id_type", DeviceIdTypeInternalEnumsTest.DEVELOPER_SUPPLIED).then(() => {
+            cy.setLocalStorage("TEST_APP_KEY/cly_id", "storedID");
+            cy.setLocalStorage("TEST_APP_KEY/cly_id_type", DeviceIdTypeInternalEnumsTest.DEVELOPER_SUPPLIED).then(() => {
 
                 initMain(undefined, true, undefined, true);
 
@@ -1057,8 +1063,8 @@ describe("Device Id tests during first init", ()=>{
     });
     it("36-Cleared ID precedence, SDK is initialized with no device id, no offline mode, utm device id", ()=>{
         hp.haltAndClearStorage(() => {
-            cy.setLocalStorage("YOUR_APP_KEY/cly_id", "storedID");
-            cy.setLocalStorage("YOUR_APP_KEY/cly_id_type", DeviceIdTypeInternalEnumsTest.DEVELOPER_SUPPLIED).then(() => {
+            cy.setLocalStorage("TEST_APP_KEY/cly_id", "storedID");
+            cy.setLocalStorage("TEST_APP_KEY/cly_id_type", DeviceIdTypeInternalEnumsTest.DEVELOPER_SUPPLIED).then(() => {
 
                 initMain(undefined, undefined, "?cly_device_id=abab", true);
 
@@ -1082,8 +1088,8 @@ describe("Device Id tests during first init", ()=>{
     });
     it("37-Cleared ID precedence, SDK is initialized with device id, offline mode, no utm device id", ()=>{
         hp.haltAndClearStorage(() => {
-            cy.setLocalStorage("YOUR_APP_KEY/cly_id", "storedID");
-            cy.setLocalStorage("YOUR_APP_KEY/cly_id_type", DeviceIdTypeInternalEnumsTest.DEVELOPER_SUPPLIED).then(() => {
+            cy.setLocalStorage("TEST_APP_KEY/cly_id", "storedID");
+            cy.setLocalStorage("TEST_APP_KEY/cly_id_type", DeviceIdTypeInternalEnumsTest.DEVELOPER_SUPPLIED).then(() => {
 
                 initMain("randomID", true, undefined, true);
 
@@ -1107,8 +1113,8 @@ describe("Device Id tests during first init", ()=>{
     });
     it("38-Cleared ID precedence, SDK is initialized with device id, no offline mode, utm device id", ()=>{
         hp.haltAndClearStorage(() => {
-            cy.setLocalStorage("YOUR_APP_KEY/cly_id", "storedID");
-            cy.setLocalStorage("YOUR_APP_KEY/cly_id_type", DeviceIdTypeInternalEnumsTest.DEVELOPER_SUPPLIED).then(() => {
+            cy.setLocalStorage("TEST_APP_KEY/cly_id", "storedID");
+            cy.setLocalStorage("TEST_APP_KEY/cly_id_type", DeviceIdTypeInternalEnumsTest.DEVELOPER_SUPPLIED).then(() => {
 
                 initMain("randomID", undefined, "?cly_device_id=abab", true);
 
@@ -1132,8 +1138,8 @@ describe("Device Id tests during first init", ()=>{
     });
     it("39-Cleared ID precedence, SDK is initialized with no device id, offline mode, utm device id", ()=>{
         hp.haltAndClearStorage(() => {
-            cy.setLocalStorage("YOUR_APP_KEY/cly_id", "storedID");
-            cy.setLocalStorage("YOUR_APP_KEY/cly_id_type", DeviceIdTypeInternalEnumsTest.DEVELOPER_SUPPLIED).then(() => {
+            cy.setLocalStorage("TEST_APP_KEY/cly_id", "storedID");
+            cy.setLocalStorage("TEST_APP_KEY/cly_id_type", DeviceIdTypeInternalEnumsTest.DEVELOPER_SUPPLIED).then(() => {
 
                 initMain(undefined, true, "?cly_device_id=abab", true);
 
@@ -1157,8 +1163,8 @@ describe("Device Id tests during first init", ()=>{
     });
     it("40-Cleared ID precedence, SDK is initialized with device id, offline mode, utm device id", ()=>{
         hp.haltAndClearStorage(() => {
-            cy.setLocalStorage("YOUR_APP_KEY/cly_id", "storedID");
-            cy.setLocalStorage("YOUR_APP_KEY/cly_id_type", DeviceIdTypeInternalEnumsTest.DEVELOPER_SUPPLIED).then(() => {
+            cy.setLocalStorage("TEST_APP_KEY/cly_id", "storedID");
+            cy.setLocalStorage("TEST_APP_KEY/cly_id_type", DeviceIdTypeInternalEnumsTest.DEVELOPER_SUPPLIED).then(() => {
 
                 initMain("randomID", true, "?cly_device_id=abab", true);
 
@@ -1184,8 +1190,8 @@ describe("Device Id tests during first init", ()=>{
     // Temporary ID  was present in the local storage before initialization
     it("41-Cleared temp ID precedence, SDK is initialized with no device id, not offline mode, no utm device id", ()=>{
         hp.haltAndClearStorage(() => {
-            cy.setLocalStorage("YOUR_APP_KEY/cly_id", "[CLY]_temp_id");
-            cy.setLocalStorage("YOUR_APP_KEY/cly_id_type", DeviceIdTypeInternalEnumsTest.TEMPORARY_ID).then(() => {
+            cy.setLocalStorage("TEST_APP_KEY/cly_id", "[CLY]_temp_id");
+            cy.setLocalStorage("TEST_APP_KEY/cly_id_type", DeviceIdTypeInternalEnumsTest.TEMPORARY_ID).then(() => {
 
                 initMain(undefined, undefined, undefined, true);
 
@@ -1209,8 +1215,8 @@ describe("Device Id tests during first init", ()=>{
     });
     it("42-Cleared temp ID precedence, SDK is initialized with device id, not offline mode, no utm device id", ()=>{
         hp.haltAndClearStorage(() => {
-            cy.setLocalStorage("YOUR_APP_KEY/cly_id", "[CLY]_temp_id");
-            cy.setLocalStorage("YOUR_APP_KEY/cly_id_type", DeviceIdTypeInternalEnumsTest.TEMPORARY_ID).then(() => {
+            cy.setLocalStorage("TEST_APP_KEY/cly_id", "[CLY]_temp_id");
+            cy.setLocalStorage("TEST_APP_KEY/cly_id_type", DeviceIdTypeInternalEnumsTest.TEMPORARY_ID).then(() => {
 
                 initMain("randomID", undefined, undefined, true);
 
@@ -1234,8 +1240,8 @@ describe("Device Id tests during first init", ()=>{
     });
     it("43-Cleared temp ID precedence, SDK is initialized with no device id, offline mode, no utm device id", ()=>{
         hp.haltAndClearStorage(() => {
-            cy.setLocalStorage("YOUR_APP_KEY/cly_id", "[CLY]_temp_id");
-            cy.setLocalStorage("YOUR_APP_KEY/cly_id_type", DeviceIdTypeInternalEnumsTest.TEMPORARY_ID).then(() => {
+            cy.setLocalStorage("TEST_APP_KEY/cly_id", "[CLY]_temp_id");
+            cy.setLocalStorage("TEST_APP_KEY/cly_id_type", DeviceIdTypeInternalEnumsTest.TEMPORARY_ID).then(() => {
 
                 initMain(undefined, true, undefined, true);
 
@@ -1259,8 +1265,8 @@ describe("Device Id tests during first init", ()=>{
     });
     it("44-Cleared temp ID precedence, SDK is initialized with no device id, no offline mode, utm device id", ()=>{
         hp.haltAndClearStorage(() => {
-            cy.setLocalStorage("YOUR_APP_KEY/cly_id", "[CLY]_temp_id");
-            cy.setLocalStorage("YOUR_APP_KEY/cly_id_type", DeviceIdTypeInternalEnumsTest.TEMPORARY_ID).then(() => {
+            cy.setLocalStorage("TEST_APP_KEY/cly_id", "[CLY]_temp_id");
+            cy.setLocalStorage("TEST_APP_KEY/cly_id_type", DeviceIdTypeInternalEnumsTest.TEMPORARY_ID).then(() => {
 
                 initMain(undefined, undefined, "?cly_device_id=abab", true);
 
@@ -1284,8 +1290,8 @@ describe("Device Id tests during first init", ()=>{
     });
     it("45-Cleared temp ID precedence, SDK is initialized with device id, offline mode, no utm device id", ()=>{
         hp.haltAndClearStorage(() => {
-            cy.setLocalStorage("YOUR_APP_KEY/cly_id", "[CLY]_temp_id");
-            cy.setLocalStorage("YOUR_APP_KEY/cly_id_type", DeviceIdTypeInternalEnumsTest.TEMPORARY_ID).then(() => {
+            cy.setLocalStorage("TEST_APP_KEY/cly_id", "[CLY]_temp_id");
+            cy.setLocalStorage("TEST_APP_KEY/cly_id_type", DeviceIdTypeInternalEnumsTest.TEMPORARY_ID).then(() => {
 
                 initMain("randomID", true, undefined, true);
 
@@ -1309,8 +1315,8 @@ describe("Device Id tests during first init", ()=>{
     });
     it("46-Cleared temp ID precedence, SDK is initialized with device id, no offline mode, utm device id", ()=>{
         hp.haltAndClearStorage(() => {
-            cy.setLocalStorage("YOUR_APP_KEY/cly_id", "[CLY]_temp_id");
-            cy.setLocalStorage("YOUR_APP_KEY/cly_id_type", DeviceIdTypeInternalEnumsTest.TEMPORARY_ID).then(() => {
+            cy.setLocalStorage("TEST_APP_KEY/cly_id", "[CLY]_temp_id");
+            cy.setLocalStorage("TEST_APP_KEY/cly_id_type", DeviceIdTypeInternalEnumsTest.TEMPORARY_ID).then(() => {
 
                 initMain("randomID", undefined, "?cly_device_id=abab", true);
 
@@ -1334,8 +1340,8 @@ describe("Device Id tests during first init", ()=>{
     });
     it("47-Cleared temp ID precedence, SDK is initialized with no device id, offline mode, utm device id", ()=>{
         hp.haltAndClearStorage(() => {
-            cy.setLocalStorage("YOUR_APP_KEY/cly_id", "[CLY]_temp_id");
-            cy.setLocalStorage("YOUR_APP_KEY/cly_id_type", DeviceIdTypeInternalEnumsTest.TEMPORARY_ID).then(() => {
+            cy.setLocalStorage("TEST_APP_KEY/cly_id", "[CLY]_temp_id");
+            cy.setLocalStorage("TEST_APP_KEY/cly_id_type", DeviceIdTypeInternalEnumsTest.TEMPORARY_ID).then(() => {
 
                 initMain(undefined, true, "?cly_device_id=abab", true);
 
@@ -1359,8 +1365,8 @@ describe("Device Id tests during first init", ()=>{
     });
     it("48-Cleared temp ID precedence, SDK is initialized with device id, offline mode, utm device id", ()=>{
         hp.haltAndClearStorage(() => {
-            cy.setLocalStorage("YOUR_APP_KEY/cly_id", "[CLY]_temp_id");
-            cy.setLocalStorage("YOUR_APP_KEY/cly_id_type", DeviceIdTypeInternalEnumsTest.TEMPORARY_ID).then(() => {
+            cy.setLocalStorage("TEST_APP_KEY/cly_id", "[CLY]_temp_id");
+            cy.setLocalStorage("TEST_APP_KEY/cly_id_type", DeviceIdTypeInternalEnumsTest.TEMPORARY_ID).then(() => {
 
                 initMain("randomID", true, "?cly_device_id=abab", true);
 
@@ -1813,7 +1819,7 @@ describe("Device Id tests during first init", ()=>{
                     checkEachDirectReqForIDandT(afterInitDeviceId, afterInitDeviceIdType, false, true);
 
                     // after ID events
-                    checkStoredReqQueueAfterIDChange(changedID, changedIDType, true); // no end and begin session in offline mode => device id change scenario
+                    checkStoredReqQueueAfterIDChange(changedID, changedIDType, 4); // entering offline mode after init ends the session of the user who leaves
                 });
             });
         });
@@ -1889,7 +1895,7 @@ describe("Device Id tests during first init", ()=>{
                     checkEachDirectReqForIDandT(afterInitDeviceId, afterInitDeviceIdType, false, true);
 
                     // after ID events
-                    checkStoredReqQueueAfterIDChange(changedID, changedIDType, true);
+                    checkStoredReqQueueAfterIDChange(changedID, changedIDType, 4); // entering offline mode after init ends the session of the user who leaves
                 });
             });
         });
@@ -2041,7 +2047,7 @@ describe("Device Id tests during first init", ()=>{
                     checkEachDirectReqForIDandT(afterInitDeviceId, DeviceIdTypeInternalEnumsTest.URL_PROVIDED, false, true);
 
                     // after ID events
-                    checkStoredReqQueueAfterIDChange(changedID, changedIDType, true);
+                    checkStoredReqQueueAfterIDChange(changedID, changedIDType, 4); // entering offline mode after init ends the session of the user who leaves
                 });
             });
         });
@@ -2050,15 +2056,15 @@ describe("Device Id tests during first init", ()=>{
 
 describe("Requests queued under a temporary device ID", () => {
     function seedTemporaryIdSession() {
-        cy.setLocalStorage("YOUR_APP_KEY/cly_id", "[CLY]_temp_id");
-        cy.setLocalStorage("YOUR_APP_KEY/cly_queue", JSON.stringify([{ app_key: "YOUR_APP_KEY", device_id: "[CLY]_temp_id", t: DeviceIdTypeInternalEnumsTest.TEMPORARY_ID, events: JSON.stringify([{ key: "while_temporary", count: 1 }]) }]));
-        return cy.setLocalStorage("YOUR_APP_KEY/cly_id_type", DeviceIdTypeInternalEnumsTest.TEMPORARY_ID);
+        cy.setLocalStorage("TEST_APP_KEY/cly_id", "[CLY]_temp_id");
+        cy.setLocalStorage("TEST_APP_KEY/cly_queue", JSON.stringify([{ app_key: "TEST_APP_KEY", device_id: "[CLY]_temp_id", t: DeviceIdTypeInternalEnumsTest.TEMPORARY_ID, events: JSON.stringify([{ key: "while_temporary", count: 1 }]) }]));
+        return cy.setLocalStorage("TEST_APP_KEY/cly_id_type", DeviceIdTypeInternalEnumsTest.TEMPORARY_ID);
     }
     function queuedWhileTemporary() {
         return Countly._internals.getLocalQueues().requestQ.filter((r) => r.events && r.events.indexOf("while_temporary") !== -1);
     }
     function initWithoutSending(deviceId, clear) {
-        Countly.init({ app_key: "YOUR_APP_KEY", url: "https://d.count.ly", device_id: deviceId, clear_stored_id: clear, test_mode: true, debug: true, getSearchQuery: () => "" });
+        Countly.init({ manual_session_control: true, app_key: "TEST_APP_KEY", url: "https://d.count.ly", device_id: deviceId, clear_stored_id: clear, test_mode: true, debug: true, getSearchQuery: () => "" });
     }
 
     it("are sent with the device ID the SDK starts with", () => {

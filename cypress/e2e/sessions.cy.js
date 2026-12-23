@@ -14,17 +14,18 @@ const eventObj = {
 
 function initMain() {
     Countly.init({
-        app_key: "YOUR_APP_KEY",
+        manual_session_control: true,
+        app_key: "TEST_APP_KEY",
         url: "https://your.domain.count.ly",
         session_update: 3,
         test_mode: true
     });
 }
 const dummyQueue = [
-    { begin_session: 1, metrics: "{\"_app_version\":\"0.0\",\"_ua\":\"Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:96.0) Gecko/20100101 Firefox/96.0\",\"_resolution\":\"1568x882\",\"_density\":1.2244897959183674,\"_locale\":\"en-US\"}", app_key: "YOUR_APP_KEY", device_id: "55669b9b-f9d7-4ed5-bc77-ec5ebb65ddd8", sdk_name: "javascript_native_web", sdk_version: "21.11.0", timestamp: 1644909864950, hour: 10, dow: 2, t: 1, rr: 0 },
-    { events: "[{\"key\":\"[CLY]_orientation\",\"count\":1,\"segmentation\":{\"mode\":\"portrait\"},\"timestamp\":1644909864949,\"hour\":10,\"dow\":2}]", app_key: "YOUR_APP_KEY", device_id: "55669b9b-f9d7-4ed5-bc77-ec5ebb65ddd8", sdk_name: "javascript_native_web", sdk_version: "21.11.0", timestamp: 1644909864958, hour: 10, dow: 2, t: 1, rr: 0 },
-    { session_duration: 4, metrics: "{\"_ua\":\"hey\"}", app_key: "YOUR_APP_KEY", device_id: "55669b9b-f9d7-4ed5-bc77-ec5ebb65ddd8", sdk_name: "javascript_native_web", sdk_version: "21.11.0", timestamp: 1644909868015, hour: 10, dow: 2, t: 1, rr: 0 },
-    { end_session: 1, session_duration: 10, metrics: "{\"_ua\":\"hey\"}", app_key: "YOUR_APP_KEY", device_id: "55669b9b-f9d7-4ed5-bc77-ec5ebb65ddd8", sdk_name: "javascript_native_web", sdk_version: "21.11.0", timestamp: 1644909869459, hour: 10, dow: 2, t: 1, rr: 0 }
+    { begin_session: 1, metrics: "{\"_app_version\":\"0.0\",\"_ua\":\"Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:96.0) Gecko/20100101 Firefox/96.0\",\"_resolution\":\"1568x882\",\"_density\":1.2244897959183674,\"_locale\":\"en-US\"}", app_key: "TEST_APP_KEY", device_id: "55669b9b-f9d7-4ed5-bc77-ec5ebb65ddd8", sdk_name: "javascript_native_web", sdk_version: "21.11.0", timestamp: 1644909864950, hour: 10, dow: 2, t: 1, rr: 0 },
+    { events: "[{\"key\":\"[CLY]_orientation\",\"count\":1,\"segmentation\":{\"mode\":\"portrait\"},\"timestamp\":1644909864949,\"hour\":10,\"dow\":2}]", app_key: "TEST_APP_KEY", device_id: "55669b9b-f9d7-4ed5-bc77-ec5ebb65ddd8", sdk_name: "javascript_native_web", sdk_version: "21.11.0", timestamp: 1644909864958, hour: 10, dow: 2, t: 1, rr: 0 },
+    { session_duration: 4, metrics: "{\"_ua\":\"hey\"}", app_key: "TEST_APP_KEY", device_id: "55669b9b-f9d7-4ed5-bc77-ec5ebb65ddd8", sdk_name: "javascript_native_web", sdk_version: "21.11.0", timestamp: 1644909868015, hour: 10, dow: 2, t: 1, rr: 0 },
+    { end_session: 1, session_duration: 10, metrics: "{\"_ua\":\"hey\"}", app_key: "TEST_APP_KEY", device_id: "55669b9b-f9d7-4ed5-bc77-ec5ebb65ddd8", sdk_name: "javascript_native_web", sdk_version: "21.11.0", timestamp: 1644909869459, hour: 10, dow: 2, t: 1, rr: 0 }
 ];
 
 describe("Session tests ", () => {
@@ -82,7 +83,8 @@ describe("Session tests ", () => {
                 return inRequests + waiting.eventQ.filter((e) => e.key === "[CLY]_orientation").length;
             };
             Countly.init({
-                app_key: "YOUR_APP_KEY",
+                manual_session_control: true,
+                app_key: "TEST_APP_KEY",
                 url: "https://your.domain.count.ly",
                 device_id: "first user",
                 fake_request_handler: (req) => {
@@ -273,6 +275,67 @@ describe("Check request related functions", () => {
             expect(reqObject.extraKey).to.equal("value");
             cy.check_commons(reqObject);
             cy.check_request_commons(reqObject);
+        });
+    });
+});
+describe("Manual session calls", () => {
+    function initManual(lines) {
+        Countly.init({
+            manual_session_control: true,
+            app_key: "TEST_APP_KEY",
+            url: "https://your.domain.count.ly",
+            test_mode: true,
+            log_listener: (message, level) => lines.push(level + " " + message)
+        });
+    }
+    function sessionRequests() {
+        return hp.waitingQueues().requestQ.filter((r) => r.begin_session || r.end_session || typeof r.session_duration !== "undefined");
+    }
+
+    it("end_session ends the session with end_session and clears the stored session, also with the session cookie", () => {
+        hp.haltAndClearStorage(() => {
+            initManual([]);
+            Countly.begin_session();
+            cy.wait(2500).then(() => {
+                Countly.end_session();
+                expect(localStorage.getItem("TEST_APP_KEY/cly_session"), "the stored session").to.equal(null);
+                Countly.begin_session();
+                cy.wait(1500).then(() => {
+                    var requests = sessionRequests();
+                    expect(requests.map((r) => (r.begin_session ? "begin" : r.end_session ? "end" : "update"))).to.deep.equal(["begin", "end", "begin"]);
+                    expect(requests[1].session_duration).to.be.within(2, 4);
+                });
+            });
+        });
+    });
+
+    it("end_session sends no new begin_session when the stored session has expired", () => {
+        hp.haltAndClearStorage(() => {
+            initManual([]);
+            Countly.begin_session();
+            cy.wait(1500).then(() => {
+                localStorage.setItem("TEST_APP_KEY/cly_session", JSON.stringify(1));
+                Countly.end_session();
+                cy.wait(1000).then(() => {
+                    expect(sessionRequests().filter((r) => r.begin_session), "begin_session requests").to.have.length(1);
+                });
+            });
+        });
+    });
+
+    it("session_duration is ignored with a warning while the SDK sends the updates itself, and sent after begin_session(true)", () => {
+        hp.haltAndClearStorage(() => {
+            var lines = [];
+            initManual(lines);
+            Countly.begin_session();
+            Countly.session_duration(30);
+            expect(lines.some((line) => line.indexOf("warning [Countly] session_duration, The SDK sends the session updates itself") === 0)).to.equal(true);
+            Countly.end_session();
+            Countly.begin_session(true);
+            Countly.session_duration(30);
+            cy.wait(1500).then(() => {
+                expect(sessionRequests().filter((r) => !r.begin_session && !r.end_session).map((r) => r.session_duration)).to.deep.equal([30]);
+            });
         });
     });
 });

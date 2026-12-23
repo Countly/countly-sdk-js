@@ -5,7 +5,8 @@ var hp = require("../support/helper.js");
 
 function initMain(name, version) {
     Countly.init({
-        app_key: "YOUR_APP_KEY",
+        manual_session_control: true,
+        app_key: "TEST_APP_KEY",
         url: "https://your.domain.count.ly",
         test_mode: true,
         debug: true,
