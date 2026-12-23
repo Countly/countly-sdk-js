@@ -135,8 +135,16 @@ export function sessions(opts = {}) {
         ? client.config.initialSessionExpiry : 0;
       // a stored 0 tells that a view started the visit already while no session has begun since then
       let visitClaimed = client.config?.initialSessionExpiry === 0;
-      const cookieLive = () =>
-        sessionCookie && cookieExpiryEpochSec > Math.floor(Date.now() / 1000);
+      /**
+       * Whether the session of the visit goes on. The other pages and tabs of the site extend or end it too, so the
+       * stored end counts where the storage can be read at once.
+       * @returns {boolean}
+       */
+      const cookieLive = () => {
+        if (!sessionCookie) return false;
+        if (typeof ctx.storage.getSync === 'function') cookieExpiryEpochSec = parseInt(ctx.storage.getSync(sessionCookieKey()), 10) || 0;
+        return cookieExpiryEpochSec > Math.floor(Date.now() / 1000);
+      };
       const persistSessionCookie = () => {
         if (!sessionCookie) return;
         const expiry = Math.floor(Date.now() / 1000) + sessionCookieTimeoutMin * 60;

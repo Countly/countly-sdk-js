@@ -4,6 +4,7 @@ import { sessions } from '../../../src/plugins/sessions/index.js';
 import { events } from '../../../src/plugins/events/index.js';
 import { views } from '../../../src/plugins/views/index.js';
 import { spaViews } from '../../../src/plugins/browser/spa-views/index.js';
+import { browserStorage, memoryBackend } from '../../../src/adapters/browser/storage.js';
 
 const SECOND = 1000;
 let hidden;
@@ -158,6 +159,22 @@ describe('the session time of a page that is left', () => {
     vi.advanceTimersByTime(31 * 60 * SECOND);
     pageEvent('pageshow', true);
     expect(requests(), 'a new session after the earlier one expired').toEqual(['begin', 'update 4', 'update 3', 'begin']);
+  });
+
+  it('goes on after a long time when the later pages of the visit extended it, and begins anew when one of them ended it', async () => {
+    const stored = memoryBackend();
+    await start({ storage: browserStorage(stored), manualSessionControl: false }, 'sessions');
+    const begins = () => client.snapshotQueues().rq.filter((envelope) => envelope.payload.begin_session).length;
+    expect(begins()).toBe(1);
+    pageEvent('pagehide', true);
+    vi.advanceTimersByTime(40 * 60 * SECOND);
+    stored.setItem('countly:K:cly_session', String(Math.floor(Date.now() / 1000) + 20 * 60));
+    pageEvent('pageshow', true);
+    expect(begins()).toBe(1);
+    pageEvent('pagehide', true);
+    stored.removeItem('countly:K:cly_session');
+    pageEvent('pageshow', true);
+    expect(begins()).toBe(2);
   });
 
   it('is sent for a session that the app began, which goes on too but is not begun anew', async () => {
