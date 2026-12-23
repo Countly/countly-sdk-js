@@ -22,9 +22,9 @@
  *     guide's fixed picture-field limit.
  */
 
+import { listNames } from '../../core/behavior-settings.js';
 import { normalizeImageInput } from '../../adapters/shared/normalize-image-input.js';
 import { isSegmentationValue } from '../../core/sanitize.js';
-import { listNames } from '../../core/behavior-settings.js';
 
 const STANDARD_FIELDS = new Set([
   'name', 'username', 'email', 'organization', 'phone', 'picture', 'gender', 'byear', 'custom',
