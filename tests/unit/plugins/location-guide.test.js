@@ -81,6 +81,17 @@ describe('recording location: the guide\'s test scenarios (guide § Recording Lo
     expect(requests(withoutSessions)).toEqual([['erase']]);
   });
 
+  it('a consent removed before the SDK is ready clears the values, and they do not come back with the consent', async () => {
+    const { client } = build({ location: { country: 'DE', city: 'Berlin' }, requireConsent: true });
+    client.giveConsent(['sessions', 'location']);
+    client.sessions.begin();
+    client.removeConsent('location');
+    client.giveConsent('location');
+    await client.ready;
+    await settle();
+    expect(requests(client)).toEqual([['begin', { country_code: 'DE', city: 'Berlin' }], ['erase']]);
+  });
+
   it('a consent given before the SDK is ready still brings the config values, which begin_session could not carry', async () => {
     const { client } = build({ location: { country: 'DE', city: 'Berlin' }, requireConsent: true });
     client.giveConsent(['sessions']);

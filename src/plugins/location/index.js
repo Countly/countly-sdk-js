@@ -140,13 +140,12 @@ export function location() {
         const has = ctx.consent.has('location');
         if (has === hadConsent) return;
         hadConsent = has;
-        if (!ready) return;
         if (!has) {
           values = {};
           if (!silent) sendErase();
           return;
         }
-        sendWhenUsable();
+        if (ready) sendWhenUsable();
       });
 
       ctx.onReady?.(() => {
