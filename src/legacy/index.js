@@ -259,7 +259,11 @@ const Countly = runningCountly && typeof runningCountly === 'object' && runningC
   : createCountly();
 if (callsWaitForInit()) globalObject.Countly = Countly;
 // `import` and `require()` give Countly itself. Code written as Countly.default.init, and what a compiler makes of a
-// default import without esModuleInterop, find it under `default`; neither shows when Countly is listed.
-Object.defineProperty(Countly, 'default', { value: Countly, enumerable: false, writable: true, configurable: true });
-Object.defineProperty(Countly, '__esModule', { value: true, enumerable: false, configurable: true });
+// default import without esModuleInterop, find it under `default`; neither shows when Countly is listed. The script
+// file of an earlier release on the page fixes the second one on its Countly.
+for (const [name, value] of [['default', Countly], ['__esModule', true]]) {
+  if (Object.getOwnPropertyDescriptor(Countly, name)?.configurable !== false) {
+    Object.defineProperty(Countly, name, { value, enumerable: false, writable: true, configurable: true });
+  }
+}
 export default Countly;

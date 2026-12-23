@@ -205,4 +205,14 @@ describe('the exported Countly', () => {
     expect(Object.keys(Entry)).not.toContain('default');
     expect(Object.keys(Entry)).not.toContain('__esModule');
   });
+
+  it('is shared with a copy on the page whose module mark is fixed', async () => {
+    const own = window.Countly;
+    vi.resetModules();
+    window.Countly = Object.defineProperty({ clySdk: true }, '__esModule', { value: true });
+    const shared = (await import('../../../src/legacy/index.js')).default;
+    expect(shared).toBe(window.Countly);
+    expect(shared.default).toBe(shared);
+    window.Countly = own;
+  });
 });
