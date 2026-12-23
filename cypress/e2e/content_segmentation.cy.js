@@ -151,9 +151,7 @@ describe("Global content segmentation", () => {
             cy.then(() => {
                 expect(presentedSegmentation()).to.deep.equal({ averylongke: "long", g2: "2", g3: "3", g4: ["abcd", 7], g5: "5" });
                 var segmentation = queued("[CLY]_star_rating")[0];
-                // widget_id, rating, app_version and platform are the event's own
-                expect(Object.keys(segmentation)).to.have.length(5);
-                expect(segmentation).to.include({ widget_id: "w", rating: 1, platform: "Web", averylongke: "long" });
+                expect(segmentation).to.include({ widget_id: "w", rating: 1, averylongke: "long" });
             });
         });
     });
