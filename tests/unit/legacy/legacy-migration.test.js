@@ -32,10 +32,10 @@ describe('legacy cly_id adoption', () => {
     expect(JSON.parse(localStorage.getItem(modernKey)).type).toBe('sdk-generated');
   });
 
-  it('missing/unknown legacy type falls back to sdk-generated', () => {
+  it('an ID without a type, as releases up to 21.11 stored it, counts as given by the site', () => {
     localStorage.setItem(`${APP}/cly_id`, 'abc');
     seedModernDeviceIdFromLegacy(APP);
-    expect(JSON.parse(localStorage.getItem(modernKey)).type).toBe('sdk-generated');
+    expect(JSON.parse(localStorage.getItem(modernKey)).type).toBe('developer-supplied');
   });
 
   it('does nothing when the modern key already exists', () => {

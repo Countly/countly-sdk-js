@@ -87,7 +87,10 @@ const removeLegacy = (store, key) => {
  * moves to it (guide § Device ID Management). It runs before the client is
  * created, which then finds the ID as one it stored itself, and does nothing
  * once there is one. The earlier value stays where it is. The placeholder ID
- * of the offline mode is no ID of a visitor, so it is not taken over.
+ * of the offline mode is no ID of a visitor, so it is not taken over. Releases
+ * up to 21.11 stored no type: such an ID counts as given by the site, as in
+ * the later ones, because it can be that of a user who logged in, and a login
+ * would merge that user into the next one otherwise.
  *
  * @param {string} appKey
  * @param {string} [namespace] - legacy `namespace` config (prefixes the key)
@@ -103,7 +106,7 @@ export function seedModernDeviceIdFromLegacy(appKey, namespace, codec, kv) {
     if (legacyId === null || legacyId === '' || legacyId === TEMPORARY_ID_VALUE) return;
     const rawType = decodeStored(readLegacy(store, legacyKey(appKey, 'cly_id_type', namespace)), codec);
     const legacyType = (rawType !== null ? LEGACY_TYPE_MAP[Number(rawType)] : undefined)
-      ?? DeviceIdType.SDK_GENERATED;
+      ?? DeviceIdType.DEVELOPER_SUPPLIED;
     store.setItem(modernKey, encodeStored(JSON.stringify({ id: String(legacyId), type: legacyType }), codec));
   } catch { /* storage unavailable/corrupt — fall through to normal acquisition */ }
 }

@@ -192,6 +192,17 @@ describe('browser entry — the stored data of countly-sdk-web without migrateLe
     expect(localStorage.getItem('WK/cly_event')).toContain('buffered_evt');
   });
 
+  it('does not merge the user of an ID without a type, which releases up to 21.11 stored, into the one who logs in next', async () => {
+    localStorage.setItem('UK/cly_id', 'user-a');
+    const client = build('UK');
+    await client.ready;
+    await client.setID('user-b');
+    await client.flush();
+    const sent = inspectRequests(client.config.transport).sent.map((request) => request.payload);
+    expect(client.deviceId).toBe('user-b');
+    expect(sent.filter((payload) => payload.old_device_id)).toEqual([]);
+  });
+
   it('is left where it is when migrateLegacyData is not the function the package exports, with a warning', async () => {
     seedWebData('XK');
     const logs = [];
