@@ -12,7 +12,7 @@ const crashReqs = (client) =>
   inspectRequests(client.config.transport).sent.filter((r) => r.payload && r.payload.crash);
 
 // ── crashFilter falsy return DROPS the crash ──
-describe('item 10 — the legacy crash filter contract (crash_filter_callback): a falsy return drops the crash', () => {
+describe('item 10 — the legacy crash filter contract (crash_filter_callback): only a returned object is sent', () => {
   it('crashFilter returning undefined drops the crash (no request sent)', async () => {
     const client = createTestClient({ legacyCrashFilter: () => undefined }).use(crashes());
     await client.flush();
@@ -49,14 +49,12 @@ describe('item 10 — the legacy crash filter contract (crash_filter_callback): 
     expect(sent[0].payload.crash).not.toHaveProperty('_type');
   });
 
-  it('crashFilter returning a truthy non-object (true) keeps the original enriched crash', async () => {
+  it('crashFilter returning true drops the crash, as in the other Countly SDKs', async () => {
     const client = createTestClient({ legacyCrashFilter: () => true }).use(crashes());
     await client.flush();
-    client.crashes.report(new Error('keepme'));
+    client.crashes.report(new Error('boom'));
     await client.flush();
-    const sent = inspectRequests(client.config.transport).sent;
-    expect(sent).toHaveLength(1);
-    expect(sent[0].payload.crash._name).toBe('keepme');
+    expect(inspectRequests(client.config.transport).sent).toHaveLength(0);
   });
 
   it('crashFilter that mutates in place and returns undefined STILL drops (legacy reversal)', async () => {
