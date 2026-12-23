@@ -165,6 +165,25 @@ describe('an earlier release of the SDK on the page', () => {
     expect(globalThis.fetch).not.toHaveBeenCalled();
   });
 
+  it('gives no error when another tab stores something, for which each release leaves a listener on the page', async () => {
+    window.Countly = earlierRelease();
+    const errors = [];
+    const passOn = (event) => {
+      const parts = `${event.key}`.split('/');
+      const key = parts.pop();
+      const instance = window.Countly.i?.[parts.pop()];
+      for (const target of [instance, instance._internals]) {
+        try { target.onStorageChange(key, event.newValue); } catch (e) { errors.push(e); }
+      }
+    };
+    window.addEventListener('storage', passOn);
+    const Countly = (await import('../../../src/legacy/index.js')).default;
+    await Countly.init(CONFIG).ready;
+    window.dispatchEvent(new StorageEvent('storage', { key: `${CONFIG.app_key}/cly_event`, newValue: '[]' }));
+    window.removeEventListener('storage', passOn);
+    expect(errors).toEqual([]);
+  });
+
   it('that was only loaded is replaced, and the calls and settings of the page stay', async () => {
     const earlier = earlierRelease();
     window.Countly = earlier;
