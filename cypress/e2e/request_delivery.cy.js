@@ -192,7 +192,7 @@ describe("The last requests of a page", () => {
             init();
             Countly.add_event({ key: "last_event" });
             cy.wait(2500).then(() => {
-                expect(own.filter((url) => String(url).indexOf(SERVER) === 0)).to.deep.equal([]);
+                expect(own.filter((url) => new URL(url, window.location.href).origin === SERVER)).to.deep.equal([]);
                 expect(xhrCalls).to.include("POST " + SERVER + "/i");
                 expect(Countly._internals.getLocalQueues().requestQ).to.deep.equal([]);
             });
