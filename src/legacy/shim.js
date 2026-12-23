@@ -238,7 +238,12 @@ export function wireLegacyShim({ buildClient, userAgent, keepsCalls }) {
   const startShimHeartbeat = () => {
     if (shimHeartbeatTimer !== null) return;
     if (typeof setInterval !== 'function') return;
-    shimHeartbeatTimer = sdkSetInterval(shimHeartbeatTick, SHIM_HEARTBEAT_MS);
+    // the first one runs right after init, for the calls that the page pushes next to it
+    shimHeartbeatTimer = sdkSetInterval(() => {
+      sdkClearInterval(shimHeartbeatTimer);
+      shimHeartbeatTimer = sdkSetInterval(shimHeartbeatTick, SHIM_HEARTBEAT_MS);
+      shimHeartbeatTick();
+    }, 1);
   };
 
   const existing = getGlobal().Countly;

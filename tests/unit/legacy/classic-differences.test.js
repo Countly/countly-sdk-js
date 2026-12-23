@@ -124,3 +124,12 @@ describe('crash_filter_callback', () => {
     expect(crash._ob).toBe(8);
   });
 });
+
+describe('Countly.q', () => {
+  it('runs a call that the page pushes right after init at once, and not with the next heartbeat', async () => {
+    start({ test_mode: true, test_mode_eq: true });
+    Countly.q.push(['add_event', { key: 'pushed_after_init' }]);
+    await new Promise((resolve) => setTimeout(resolve, 60));
+    expect(queues().eventQ.map((event) => event.key)).toContain('pushed_after_init');
+  });
+});
