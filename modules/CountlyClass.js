@@ -8227,8 +8227,8 @@ class CountlyClass {
                 var fieldsBefore = crashFieldTexts(obj);
                 try {
                     var filtered = this.#crashFilterCallback(obj);
-                    // a filter can also change the crash it gets and return true to keep it
-                    obj = filtered && typeof filtered !== "object" ? obj : filtered;
+                    // a filter gives back the crash to send; anything else drops it, also true, as in the other Countly SDKs
+                    obj = filtered && typeof filtered === "object" ? filtered : null;
                 }
                 catch (filterError) {
                     // the filter may exist to remove personal data, so a crash it could not handle is not sent

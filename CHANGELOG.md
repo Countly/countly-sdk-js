@@ -75,7 +75,8 @@
 * Mitigated an issue where a `content_zone_timer_interval` below 15 was raised to 15 instead of being ignored with a warning.
 * Mitigated an issue where the size limits did not apply to the metrics of `report_trace`.
 * Mitigated an issue where an error text that was short in total kept more lines, or longer lines, than the stack trace limits allow.
-* Mitigated an issue where a crash report did not say which of its fields the crash filter changed. It now carries that as `_ob`. A crash filter can also change the crash it gets and return `true`; such a crash was sent as an empty one.
+* Mitigated an issue where a crash report did not say which of its fields the crash filter changed. It now carries that as `_ob`.
+* Mitigated an issue where a crash that the crash filter dropped by returning `true`, as filters of the other Countly SDKs do, was sent as an empty crash.
 * Mitigated an issue where, with high stack trace limits, the error text of a crash had no upper limit. It is now cut to 20,000 characters.
 * Mitigated an issue where a `crash_filter_callback` that threw an error, or gave back a crash that JSON cannot encode, threw that error into the site's code, for example out of its `log_error` call, so the rest of that code did not run. The SDK now drops that crash and logs why.
 * Mitigated an issue where, after an init with `offline_mode`, the device ID that `disable_offline_mode` made was sent as a temporary ID until the next page load.

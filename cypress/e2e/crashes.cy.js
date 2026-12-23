@@ -351,12 +351,15 @@ describe("The mark for the crash fields that the crash filter changed (_ob)", ()
         crashWith(undefined).then((crash) => expect(crash._ob).to.equal(0));
     });
 
-    it("keeps the crash when the filter changes it in place and returns true", () => {
-        crashWith((crash) => {
-            crash._name = "other";
-            return true;
-        }).then((crash) => {
-            expect(crash).to.include({ _name: "other", _type: "TypeError", _ob: 64 });
+    [true, false, null, undefined, "yes", 1].forEach((answer) => {
+        it("is not needed when the filter answers " + answer + ", which drops the crash, as true does in the other Countly SDKs", () => {
+            hp.haltAndClearStorage(() => {
+                Countly.init({ app_key: hp.appKey, url: "https://your.domain.count.ly", test_mode: true, crash_filter_callback: () => answer });
+                Countly.log_error(new TypeError("failure"));
+                cy.fetch_local_request_queue().then((rq) => {
+                    expect(crashesIn(rq)).to.deep.equal([]);
+                });
+            });
         });
     });
 });

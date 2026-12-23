@@ -151,7 +151,7 @@ user_details
 "countly-sdk-web".Countly.InitConfig.content_whitelist: content_whitelist?: string[];
 "countly-sdk-web".Countly.InitConfig.content_zone_timer_interval: content_zone_timer_interval?: number;
 "countly-sdk-web".Countly.InitConfig.country_code: country_code?: string | null;
-"countly-sdk-web".Countly.InitConfig.crash_filter_callback: crash_filter_callback?: ((crash: Record<string, unknown>) => Record<string, unknown> | null | undefined) | null;
+"countly-sdk-web".Countly.InitConfig.crash_filter_callback: crash_filter_callback?: ((crash: Record<string, unknown>) => Record<string, unknown> | boolean | null | undefined) | null;
 "countly-sdk-web".Countly.InitConfig.debug: debug?: boolean;
 "countly-sdk-web".Countly.InitConfig.deserialize: deserialize?: (stored: unknown) => unknown;
 "countly-sdk-web".Countly.InitConfig.device_id: device_id?: string | number | null;
