@@ -63,7 +63,7 @@
 * Mitigated an issue where the request queue kept one request more than `queue_size`, and a queue far over a lowered limit shrank by only one request at a time.
 * Mitigated an issue where `queue_size`, `max_events`, `session_update` and `fail_timeout` were used as given, so a 0 kept no request in the queue or sent empty event requests on every heartbeat. A value that is not a whole number of at least 1 is now ignored with a warning, and the default applies.
 * Mitigated an issue where the remaining request count (`rr`) sent with a request was one too high.
-* Mitigated an issue where the request that was on its way when a visitor left the page could be lost. Where the browser supports it, requests of up to 60 KB are now sent with `fetch` and `keepalive`, which lets the browser finish them; with custom headers they are sent as before.
+* Mitigated an issue where the request that was on its way when a visitor left the page could be lost. Where the browser supports it, a page that is being left or is in the background now sends its requests with `fetch` and `keepalive`, which lets the browser finish them.
 * Mitigated an issue where, with a `salt`, nothing was sent from a page without `https`, where browsers have no Web Crypto. The SDK now computes the checksum itself there.
 * Mitigated an issue where the last view and the events of a session that `end_session` ends were sent after its end.
 * Mitigated an issue where, in a web worker with `force_post` turned off, the data of a request was in its URL.
