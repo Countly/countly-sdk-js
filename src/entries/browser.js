@@ -68,7 +68,7 @@ export function createClient(config) {
     const tabKv = resolveTabStorageBackend(storageOption, rest.namespace);
     if (tabKv) pre.tabStorage = browserStorage(tabKv);
     captureCampaignUrlParamsSync(rest.appKey, undefined, undefined, kv);
-    seedModernOptOutFromLegacy(rest.appKey, undefined, undefined, kv);
+    seedModernOptOutFromLegacy(rest.appKey, rest.namespace, undefined, kv);
     if (typeof migrate === 'function') migrate({ appKey: rest.appKey, kv, namespace: rest.namespace, clearStoredID: Boolean(rest.clearStoredID) });
     if (!rest.clearStoredID) seedModernDeviceIdFromLegacy(rest.appKey, rest.namespace, undefined, kv);
     if (readOptOutSync(rest.appKey, undefined, kv)) pre.initialOptOut = true;

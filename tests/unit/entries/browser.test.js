@@ -228,4 +228,14 @@ describe('browser entry — the stored data of countly-sdk-web without migrateLe
     seedWebData('OK');
     expect(build('OK').deviceId).toBe('own');
   });
+
+  it('keeps a visitor out who opted out there, also under a namespace', () => {
+    localStorage.setItem('shop/PK/cly_ignore', 'true');
+    const recorded = (extra) => {
+      const client = build('PK', extra);
+      client.events.track({ key: 'visit' });
+      return client.snapshotQueues().eq.length;
+    };
+    expect([recorded({ namespace: 'shop' }), recorded({ namespace: 'other' }), recorded()]).toEqual([0, 1, 1]);
+  });
 });
