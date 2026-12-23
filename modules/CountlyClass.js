@@ -116,6 +116,8 @@ class CountlyClass {
     // #SCRecording keeps the server's rec_* settings and this device's study answer (rec_st).
     #recordingBridge = null;
     #SCRecording = {};
+    // when the server gave the settings in #SCRecording (device clock, ms), undefined for the init option's
+    #SCRecordingAt = undefined;
     #recordingStream = null;
     #recordingInit = null;
     // Interaction capture shared by the public track_* calls and Behaviour studies:
@@ -750,6 +752,8 @@ class CountlyClass {
                     this.#log(logLevelEnums.DEBUG, "server_config, The server " + (gzipAccepted ? "reads" : "does not say it reads") + " compressed request bodies");
                 }
                 if (config) {
+                    // kept with the stored settings, so later pages and other tabs know when they arrived
+                    config.at = getMsTimestamp();
                     this.#populateServerConfig(config);
                     this.#syncPushWorkerConfig();
                 }
@@ -833,6 +837,7 @@ class CountlyClass {
             }
         }
         this.#SCRecording = recording;
+        this.#SCRecordingAt = typeof mainCache.at === "number" ? mainCache.at : undefined;
         if (this.#recordingBridge && typeof this.#recordingBridge.onServerConfig === "function") {
             this.#recordingBridge.onServerConfig(recording);
         }
@@ -10956,6 +10961,7 @@ class CountlyClass {
             setStream: (rsid) => { this.#recordingStream = rsid || null; },
             initConfig: () => this.#recordingInit,
             serverConfig: () => this.#SCRecording,
+            serverConfigAt: () => this.#SCRecordingAt,
             hasConsent: () => this.check_consent(featureEnums.SESSION_REPLAY),
             // nothing is recorded for an ignored (bot, opted-out) visitor or while the server turned tracking off
             isTracking: () => !this.ignore_visitor && this.#SCTrackingAll !== false,

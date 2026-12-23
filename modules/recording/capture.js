@@ -218,11 +218,14 @@ function createCapture(options) {
             }, interval);
         },
 
-        stop: function() {
+        /** @param {boolean} [discard] - drop the chunk in progress instead of handing it over */
+        stop: function(discard) {
             if (!running) {
                 return;
             }
-            finish();
+            if (!discard) {
+                finish();
+            }
             running = false;
             zoneFree.clearRepeat(timer);
             zoneFree.clearTimer(scrollTimer);

@@ -110,6 +110,18 @@ function matchesScope(pattern, path) {
 var CLOSING_PREFIX = "cly_rec_closing:";
 
 /**
+ * Does a privacy setting hide everything another one hides?
+ * @param {Object|undefined} privacy - {maskAllText, maskAllInputs}
+ * @param {Object} wanted - {maskAllText, maskAllInputs}
+ * @returns {boolean} true when it does
+ */
+function masksAsMuchAs(privacy, wanted) {
+    return ["maskAllText", "maskAllInputs"].every(function(key) {
+        return !wanted[key] || !!(privacy && privacy[key]);
+    });
+}
+
+/**
  * gzip a chunk's JSON with the browser's CompressionStream.
  * @param {Object} chunk - envelope
  * @returns {Promise<Blob>} gzip bytes
@@ -133,6 +145,8 @@ function createRecordingModule(Countly) {
     var clock = Date.now;
     var capture = null;
     var recorder = null;
+    // the privacy the running capture was started with
+    var capturePrivacy = null;
     // sealed chunks of the last `window` seconds (plus the one that reaches past it)
     var buffer = [];
     // triggered recordings still in their `after` seconds
@@ -195,6 +209,47 @@ function createRecordingModule(Countly) {
         return s;
     }
 
+    /**
+     * The settings a recording starts with, by their SDK Manager keys, and when the server gave them.
+     * @returns {Object} {at, values}
+     */
+    function usedSettings() {
+        var s = settings();
+        var privacy = capturePrivacy || s.privacy;
+        var crash = s.triggers.crash || {};
+        var names = function(list) {
+            return (list || []).map(function(rule) {
+                return typeof rule === "string" ? rule : rule && rule.key;
+            }).filter(function(name) {
+                return typeof name === "string";
+            }).slice(0, 50).map(function(name) {
+                return name.slice(0, 256);
+            });
+        };
+        var used = {
+            values: {
+                rec: !!s.enabled,
+                rec_mask: privacy.maskAllText ? "strict" : privacy.maskAllInputs ? "inputs" : "none",
+                rec_sr: Math.round(s.sampleRate * 10000) / 100,
+                rec_w: s.window,
+                rec_a: s.after,
+                rec_md: s.maxDuration,
+                rec_mb: s.maxBytes,
+                rec_pd: s.maxPerDay,
+                rec_tcf: !!crash.fatal,
+                rec_tcn: !!crash.nonfatal,
+                rec_te: names(s.triggers.events),
+                rec_tv: names(s.triggers.views)
+            }
+        };
+        // an SDK older than this module does not say when
+        var at = bridge.serverConfigAt && bridge.serverConfigAt();
+        if (at) {
+            used.at = at;
+        }
+        return used;
+    }
+
     /** @returns {string} this tab's recording stream id (kept for the tab's life) */
     function streamId() {
         var key = "cly_rsid";
@@ -247,7 +302,8 @@ function createRecordingModule(Countly) {
             sdk: { name: info.sdk_name, version: info.sdk_version },
             platform: "web",
             screen: { w: window.innerWidth, h: window.innerHeight, dpr: window.devicePixelRatio || 1 },
-            t0: rec.t0
+            t0: rec.t0,
+            settings: rec.settings
         };
         if (info.app_version) {
             m.app_version = String(info.app_version);
@@ -341,6 +397,8 @@ function createRecordingModule(Countly) {
      */
     function onChunk(chunk) {
         var s = settings();
+        // stays on the device: a later page keeps the chunk only if it masks enough for it
+        chunk.privacy = capturePrivacy;
         if (bufferWanted) {
             var tab = streamId();
             buffer.push(chunk);
@@ -427,6 +485,9 @@ function createRecordingModule(Countly) {
         study = s.study && (!s.study.scope || s.study.scope.some(function(p) {
             return matchesScope(p, window.location.pathname);
         })) ? s.study : null;
+        if (capture && !masksAsMuchAs(capturePrivacy, s.privacy)) {
+            dropLessMasked();
+        }
         if (!bufferWanted && !study) {
             return;
         }
@@ -439,6 +500,7 @@ function createRecordingModule(Countly) {
             if (!recorders[s.recorder]) {
                 log("warning", "recorder \"" + s.recorder + "\" is not loaded; using cly-wire");
             }
+            capturePrivacy = s.privacy;
             recorder = factory({ privacy: s.privacy, clock: clock });
             capture = createCapture({ recorder: recorder, keyframeInterval: s.keyframeInterval, clock: clock, onChunk: onChunk });
             bridge.setStream(streamId());
@@ -462,13 +524,34 @@ function createRecordingModule(Countly) {
     }
 
     /**
-     * Put back the chunks the tab's previous pages left in the window, ahead of this page's.
+     * The settings mask more than the running capture does: what it recorded and did not send yet is dropped, and
+     * the capture ends, for startCapture to begin a new one. Triggered recordings go on with what comes after.
+     */
+    function dropLessMasked() {
+        capture.stop(true);
+        capture = null;
+        capturePrivacy = null;
+        buffer = [];
+        mirror.clear(streamId());
+        var now = clock();
+        openTriggered.forEach(function(rec) {
+            rec.chunks = [];
+            rec.t0 = now;
+            rec.settings = usedSettings();
+        });
+        log("debug", "the masking became stricter: what was recorded before is dropped");
+    }
+
+    /**
+     * Put back the chunks the tab's previous pages left in the window, ahead of this page's; not those masked less.
      * @param {Object} s - settings
      */
     function restoreBuffer(s) {
-        var format = recorder.format;
-        mirror.load(streamId(), clock() - s.window * 1000, format).then(function(previous) {
-            if (!capture || !bufferWanted || recorder.format !== format || !previous.length) {
+        var started = capture;
+        mirror.load(streamId(), clock() - s.window * 1000, recorder.format, function(chunk) {
+            return masksAsMuchAs(chunk.privacy, s.privacy);
+        }).then(function(previous) {
+            if (capture !== started || !bufferWanted || !previous.length) {
                 return;
             }
             var firstHere = buffer.length ? buffer[0].t0 : Infinity;
@@ -482,7 +565,7 @@ function createRecordingModule(Countly) {
     /** Start a study recording (at load, and again after one ends at its maximum duration). */
     function startStudyRecording() {
         var t0 = clock();
-        studyRecording = { rid: randomId("r"), kind: "study", study: study.id, stream: streamId(), t0: t0, seq: 0 };
+        studyRecording = { rid: randomId("r"), kind: "study", study: study.id, stream: streamId(), t0: t0, seq: 0, settings: usedSettings() };
         lastRid = studyRecording.rid;
         bridge.recordStart({ rid: studyRecording.rid, kind: "study", study: study.id, fmt: recorder.format, rec_v: recorder.name + "@" + recorder.version }, t0);
         if (study.av) {
@@ -547,7 +630,7 @@ function createRecordingModule(Countly) {
         var t0 = chunks.length ? chunks[0].t0 : now;
         var rec = {
             rid: randomId("r"), kind: "triggered", stream: streamId(), t0: t0, seq: 0, chunks: chunks,
-            trigger: { type: type, ts: now }
+            trigger: { type: type, ts: now }, settings: usedSettings()
         };
         if (key) {
             rec.trigger.key = String(key).slice(0, 256);

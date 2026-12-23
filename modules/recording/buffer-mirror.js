@@ -160,12 +160,13 @@ function createBufferMirror(options) {
          * @param {string} tab - recording stream
          * @param {number} since - window start (ms)
          * @param {string} format - the recorder's format; chunks of another are dropped
+         * @param {function} accepts - (chunk) false for one that may not be used any more; it is dropped
          * @returns {Promise<Object[]>} chunks
          */
-        load: function(tab, since, format) {
+        load: function(tab, since, format, accepts) {
             var kept = readKept(tab, log);
             var wanted = function(row) {
-                return row.tab === tab && row.t1 >= since && row.format === format;
+                return row.tab === tab && row.t1 >= since && row.format === format && accepts(row.chunk);
             };
             // without IndexedDB, or when reading it fails, the kept chunks are still the next page's
             var keptOnly = function() {

@@ -130,14 +130,57 @@ function openBeforeInit(conf, opts) {
 /**
  * Delivers server settings to the page as a later answer would arrive (through the stored config)
  * @param {Object} c - the settings
+ * @param {number} [at] - when the server gave them
  */
-function deliverServerSettings(c) {
+function deliverServerSettings(c, at) {
     cy.window().then((win) => {
         var key = hp.appKey + "/cly_config";
-        var value = JSON.stringify({ v: 2, t: Date.now(), c: c });
+        var value = JSON.stringify({ v: 2, t: Date.now(), c: c, at: at });
         win.localStorage.setItem(key, value);
         win.dispatchEvent(new win.StorageEvent("storage", { key: key, newValue: value }));
     });
+}
+
+/**
+ * Reads what the page's uploads hold: their settings, and their chunks unpacked
+ * @returns {Object} watch() from the current page on, addText(text) to the page, expectAllStrict()
+ */
+function readChunkContents() {
+    var parts = [];
+    cy.intercept("POST", CHUNKS, { statusCode: 200, body: { result: "Success" } });
+    return {
+        watch: () => cy.window().then((win) => {
+            var append = win.FormData.prototype.append;
+            win.FormData.prototype.append = function(name, value) {
+                parts.push({ name: name, value: value });
+                return append.apply(this, arguments);
+            };
+        }),
+        addText: (text) => cy.window().then((win) => {
+            var p = win.document.createElement("p");
+            p.textContent = text;
+            win.document.body.appendChild(p);
+        }),
+        expectAllStrict: () => cy.wrap(null, { timeout: 15000 }).should(() => {
+            expect(parts.some((p) => p.name === "meta" && JSON.parse(p.value).settings)).to.equal(true);
+            expect(parts.some((p) => p.name === "chunk")).to.equal(true);
+        }).then(async() => {
+            await new Promise((resolve) => setTimeout(resolve, 2000));
+            for (var part of parts) {
+                if (part.name === "meta") {
+                    expect(JSON.parse(part.value).settings.values.rec_mask).to.equal("strict");
+                }
+                if (part.name === "chunk") {
+                    var packed = new Blob([await part.value.arrayBuffer()]).stream();
+                    var text = await new Response(packed.pipeThrough(new DecompressionStream("gzip"))).text();
+                    expect(text).to.include("cly-wire/1");
+                    ["SHOWNBEFORE", "SHOWNAFTER", "Recording fixture", "Pay now"].forEach((shown) => {
+                        expect(text.includes(shown), shown).to.equal(false);
+                    });
+                }
+            }
+        })
+    };
 }
 
 /**
@@ -299,6 +342,99 @@ describe("Session Replay recording", () => {
                 expect(uploads.every((u) => u.query.rid === rid), "the only recording").to.equal(true);
             });
         });
+    });
+
+    it("says with which settings a recording was made: the page's own, and no time while the server gave none", () => {
+        var uploads = acceptUploads();
+        var conf = { recording: { keyframeInterval: 2, window: 20, after: 1, sampleRate: 0.995, triggers: { events: ["from_init"] }, privacy: { maskAllText: true } } };
+        openPage(uploads, conf, true);
+        cy.window().its("Countly.recording").invoke("status").its("buffering").should("equal", true);
+        cy.window().then((win) => {
+            var rid = win.Countly.recording.send({ after: 1 });
+            recordingUploads(uploads, () => rid).then((chunks) => {
+                chunks.forEach((chunk) => {
+                    expect(chunk.meta.settings).to.deep.equal({
+                        values: {
+                            rec: true, rec_mask: "strict", rec_sr: 99.5, rec_w: 20, rec_a: 1, rec_md: 300, rec_mb: 2000000, rec_pd: 10,
+                            rec_tcf: true, rec_tcn: true, rec_te: ["from_init"], rec_tv: []
+                        }
+                    });
+                });
+            });
+        });
+    });
+
+    it("says when the server gave the settings, and a later change is in the next recording only", () => {
+        var uploads = acceptUploads();
+        var first = null;
+        var second = null;
+        openPage(uploads, { recording: { keyframeInterval: 2, after: 2 } }, true);
+        deliverServerSettings({ rec_w: 30, rec_te: [{ key: "checkout_failed", sg: { amount: 1 } }] }, 1000);
+        cy.window().then((win) => {
+            first = win.Countly.recording.send({ after: 2 });
+        });
+        deliverServerSettings({ rec_w: 50, rec_te: [] }, 2000);
+        cy.window().then((win) => {
+            second = win.Countly.recording.send({ after: 1 });
+        });
+        recordingUploads(uploads, () => first).then((chunks) => {
+            chunks.forEach((chunk) => {
+                expect(chunk.meta.settings.at).to.equal(1000);
+                expect(chunk.meta.settings.values).to.include({ rec_w: 30 });
+                expect(chunk.meta.settings.values.rec_te).to.deep.equal(["checkout_failed"]);
+            });
+        });
+        recordingUploads(uploads, () => second).then((chunks) => {
+            expect(chunks[0].meta.settings.at).to.equal(2000);
+            expect(chunks[0].meta.settings.values).to.include({ rec_w: 50 });
+        });
+    });
+
+    [false, true].forEach((open) => {
+        it("applies a stricter masking at once, and drops what was recorded without it" + (open ? ", in a recording under way too" : ""), () => {
+            var sent = readChunkContents();
+            openPage([], { recording: { keyframeInterval: 2, after: 3 } }, true);
+            cy.window().its("Countly.recording").invoke("status").its("buffering").should("equal", true);
+            sent.watch();
+            cy.wait(2500).then(() => {
+                sent.addText("SHOWNBEFORE");
+            });
+            if (open) {
+                cy.window().then((win) => {
+                    win.Countly.recording.send({ after: 4 });
+                });
+            }
+            deliverServerSettings({ rec_mask: "strict" }, 1000);
+            cy.window().then((win) => {
+                sent.addText("SHOWNAFTER");
+                if (!open) {
+                    win.Countly.recording.send({ after: 3 });
+                }
+            });
+            sent.expectAllStrict();
+        });
+    });
+
+    it("leaves out what the tab's earlier page recorded with less masking", () => {
+        var sent = readChunkContents();
+        var conf = { recording: { keyframeInterval: 2, after: 1 } };
+        openPage([], conf, true);
+        cy.window().its("Countly.recording").invoke("status").its("buffering").should("equal", true);
+        cy.wait(2500).then(() => {
+            sent.addText("SHOWNBEFORE");
+        });
+        cy.window().then((win) => {
+            // the settings reach the next page only
+            win.localStorage.setItem(hp.appKey + "/cly_config", JSON.stringify({ v: 2, t: Date.now(), c: { rec_mask: "strict" }, at: 1000 }));
+        });
+        cy.visit("./cypress/fixtures/recording.html?consent=1&keep=1&c=" + encodeURIComponent(JSON.stringify(conf)));
+        cy.window().its("Countly.recording").invoke("status").its("buffering").should("equal", true);
+        sent.watch();
+        cy.wait(1000);
+        cy.window().then((win) => {
+            win.Countly.recording.send({ after: 1 });
+        });
+        sent.expectAllStrict();
     });
 
     it("a study the server answered streams the visit as study recordings, and stop() sends its last chunk", () => {
@@ -1353,7 +1489,7 @@ describe("Session Replay recording", () => {
             mirror.put("s-late", chunk(now - 9000, 10));
             mirror.keepUnwritten();
             expect(kept(), "not written yet").to.have.length(1);
-            cy.wait(500).then(() => mirror.load("s-late", now - 40000, "cly-wire/1")).then((chunks) => {
+            cy.wait(500).then(() => mirror.load("s-late", now - 40000, "cly-wire/1", () => true)).then((chunks) => {
                 expect(chunks.map((c) => c.t0), "written and kept, there once").to.deep.equal([now - 9000]);
                 expect(kept()).to.deep.equal([]);
                 mirror.keepUnwritten();
@@ -1367,7 +1503,7 @@ describe("Session Replay recording", () => {
             var now = Date.now();
             expect(mirror.keepClosing("s-quick", chunk(now - 3000, 10))).to.equal(true);
             // the page in between: it starts to load, and is gone before anything is written
-            var loading = mirror.load("s-quick", now - 40000, "cly-wire/1");
+            var loading = mirror.load("s-quick", now - 40000, "cly-wire/1", () => true);
             expect(kept(), "while it is not stored yet").to.have.length(1);
             cy.then(() => loading).then((chunks) => {
                 expect(chunks.map((c) => c.t0)).to.deep.equal([now - 3000]);
@@ -1376,7 +1512,7 @@ describe("Session Replay recording", () => {
             // read twice, it is there once
             cy.then(() => {
                 mirror.keepClosing("s-quick", chunk(now - 3000, 10));
-                return mirror.load("s-quick", now - 40000, "cly-wire/1");
+                return mirror.load("s-quick", now - 40000, "cly-wire/1", () => true);
             }).then((chunks) => {
                 expect(chunks.map((c) => c.t0)).to.deep.equal([now - 3000]);
                 mirror.clear("s-quick");
@@ -1393,12 +1529,12 @@ describe("Session Replay recording", () => {
             expect(warnings[0]).to.match(/^warning: the closing page's last seconds are too large to keep for the next page \(\d+ KB\)$/);
             expect(kept()).to.have.length(1);
             // the next page takes it into its buffer, out of the tab's storage and into IndexedDB
-            cy.then(() => mirror.load("s-test", now - 40000, "cly-wire/1")).then((chunks) => {
+            cy.then(() => mirror.load("s-test", now - 40000, "cly-wire/1", () => true)).then((chunks) => {
                 expect(chunks.map((c) => c.t0)).to.deep.equal([now - 3000]);
                 expect(kept()).to.deep.equal([]);
             });
             // so the page after that has it too
-            cy.then(() => mirror.load("s-test", now - 40000, "cly-wire/1")).then((chunks) => {
+            cy.then(() => mirror.load("s-test", now - 40000, "cly-wire/1", () => true)).then((chunks) => {
                 expect(chunks.map((c) => c.t0)).to.deep.equal([now - 3000]);
                 mirror.clear("s-test");
             });
