@@ -642,7 +642,8 @@ class CountlyClass {
 
     /**
      * Gives the consent of the consents and give_all_consents init options, once consent is required: at init, or when
-     * the server's behavior settings start requiring it later. While consent is not required they have no effect.
+     * the server's behavior settings start requiring it later. While consent is not required they have no effect. In the
+     * temporary consent mode it also releases what was recorded when the settings stop requiring consent
      */
     #giveInitialConsents = () => {
         if (this.#consentUndecided() && !this.#consentWasRequired && this.#eventQueue.length) {
@@ -654,7 +655,13 @@ class CountlyClass {
             this.#eventQueue = [];
             this.#saveEventQueue();
         }
+        var waitedForVisitor = this.#consentWasRequired && this.#tempConsentMode && !this.#consentDecided;
         this.#consentWasRequired = !!this.#SCEnableConsentRequired;
+        if (waitedForVisitor && !this.#consentWasRequired) {
+            this.#log(logLevelEnums.INFO, "server_config, Consent is no longer required, so what was recorded before is stored and sent");
+            this.#storeWhatWasHeld();
+            this.#askWhatWaited();
+        }
         var features = this.#giveAllConsents ? Countly.features : this.#initialConsents;
         if (this.#initialConsentsGiven || !features || !features.length) {
             return;
@@ -1299,14 +1306,7 @@ class CountlyClass {
             this.#SCEnableContent = cache.ecz;
         }
         if (this.#hasBooleanSetting(cache, "cr")) {
-            var waitedForVisitor = this.#consentUndecided();
             this.#SCEnableConsentRequired = cache.cr;
-            // at init nothing is recorded yet, and the stored queues are not read
-            if (waitedForVisitor && !cache.cr && this.#autoSessionReady) {
-                this.#log(logLevelEnums.INFO, "server_config, Consent is no longer required, so what was recorded before is stored and sent");
-                this.#storeWhatWasHeld();
-                this.#askWhatWaited();
-            }
             this.#releaseHeldLogLines();
             this.#giveInitialConsents();
         }
