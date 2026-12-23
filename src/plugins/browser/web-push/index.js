@@ -106,21 +106,45 @@ export function webPush(opts = {}) {
       let identity = { id: client.deviceId, type: client.deviceIdType };
       const versionsWarned = [];
 
-      const records = {};
       const recordKey = (name) => `countly:${client.storageAppKey ?? cfg().appKey}:push:${name}`;
+      const canReadNow = typeof ctx.storage.getSync === 'function';
+      const inMemory = {};
+      const notStored = new Set();
+      /**
+       * The stored record, read at every use where the storage can do that:
+       * another tab can have turned web push off since, or someone else can
+       * have signed in there. A record that could not be stored stays in memory.
+       * @param {string} name
+       * @returns {any} undefined when there is none
+       */
+      const readRecord = (name) => {
+        if (!canReadNow || !recordsLoaded || notStored.has(name)) return inMemory[name];
+        try {
+          const raw = ctx.storage.getSync(recordKey(name));
+          return raw === null || raw === undefined ? undefined : JSON.parse(raw);
+        } catch { return undefined; }
+      };
+      const records = {};
+      for (const name of RECORD_NAMES) Object.defineProperty(records, name, { get: () => readRecord(name) });
       const setRecord = (name, value) => {
-        records[name] = value;
-        Promise.resolve(ctx.storage.set(recordKey(name), JSON.stringify(value))).catch(() => { /* best-effort */ });
+        const text = JSON.stringify(value);
+        inMemory[name] = value;
+        notStored.delete(name);
+        const written = Promise.resolve(ctx.storage.set(recordKey(name), text)).catch(() => { notStored.add(name); });
+        if (!canReadNow) return written;
+        try { if (ctx.storage.getSync(recordKey(name)) !== text) notStored.add(name); } catch { notStored.add(name); }
+        return written;
       };
       const removeRecord = (name) => {
-        delete records[name];
+        delete inMemory[name];
+        notStored.delete(name);
         Promise.resolve(ctx.storage.remove(recordKey(name))).catch(() => { /* best-effort */ });
       };
       const loadRecords = async () => {
         for (const name of RECORD_NAMES) {
           try {
             const raw = await ctx.storage.get(recordKey(name));
-            if (raw !== null && raw !== undefined) records[name] = JSON.parse(raw);
+            if (raw !== null && raw !== undefined) inMemory[name] = JSON.parse(raw);
           } catch { /* a broken record is treated as absent */ }
         }
       };
@@ -721,9 +745,11 @@ export function webPush(opts = {}) {
       /**
        * Take the token away from a user who left without this page seeing
        * it, as when the stored device ID was cleared at init: the token
-       * registered for them goes, unless they were merged into the current user.
+       * registered for them goes, unless they were merged into the current user,
+       * and so do the device IDs that were merged into theirs.
        */
       const releaseTokenOfUserLeftBefore = () => {
+        if (cfg().clearStoredID === true && !merges().some((pair) => String(pair[1]) === String(client.deviceId))) forgetMerges();
         const owner = records.tokenOwner;
         if (!records.endpoint || !owner || owner.id === client.deviceId || client.deviceId === TEMPORARY_ID_VALUE) return;
         if (otherOwner({ device_id: owner.id, t: owner.type }) === null) return;
@@ -745,11 +771,13 @@ export function webPush(opts = {}) {
         const owner = records.tokenOwner;
         ctx.logger.debug(`releasePushTokenWithoutPermission, the notification permission is:[${Notification.permission}]; clearing the push token once`);
         const wasInUse = isConfigured();
+        // looked up before the scope it was registered under goes with the records
+        const found = findRegistration();
         // without a stored owner, as in the records of countly-sdk-js, the token is the current user's
         if (!owner || owner.id !== TEMPORARY_ID_VALUE) sendToken(null, undefined, undefined, owner ? { id: owner.id, type: owner.type } : undefined);
         clearStoredSubscription();
         forgetMerges();
-        syncWorkerConfig(wasInUse);
+        found.then(() => syncWorkerConfig(wasInUse));
       };
 
       const start = () => {
