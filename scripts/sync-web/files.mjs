@@ -30,6 +30,13 @@ export const toWebBundle = (code) => BANNER + code.replace(/\r\n/g, '\n').replac
 export const toWebLoader = (code) => replaceOnce(code.replace(/\n\/\/# sourceMappingURL=[^\n]*\n?$/, '\n'), /import\((["'])countly-sdk-javascript\/legacy\1\)/, 'import("countly-sdk-web")');
 
 /**
+ * The push worker, whose comment names the file a site imports.
+ * @param {string} code
+ * @returns {string}
+ */
+export const toWebWorker = (code) => replaceOnce(code, /countly-sdk-javascript@<version>\/dist\/countly_sw\.js/, 'countly-sdk-web@<version>/lib/countly_sw.js');
+
+/**
  * The declarations of the classic API as the module "countly-sdk-web".
  * @param {string} text
  * @returns {string}
@@ -53,7 +60,7 @@ export const toWebLoaderTypes = (text) => replaceOnce(text, /^import Countly fro
 export const WEB_FILES = [
   ['lib/countly.js', 'dist/legacy/index.umd.js', toWebBundle],
   ['lib/countly.min.js', 'dist/legacy/index.umd.min.js', toWebBundle],
-  ['lib/countly_sw.js', 'dist/countly_sw.js', (code) => code],
+  ['lib/countly_sw.js', 'dist/countly_sw.js', toWebWorker],
   ['lib/countly.d.ts', 'dist/types/legacy/index.d.ts', toWebTypes],
   ['loader.js', 'dist/legacy/loader.esm.js', toWebLoader],
   ['loader.d.ts', 'dist/types/legacy/loader.d.ts', toWebLoaderTypes],

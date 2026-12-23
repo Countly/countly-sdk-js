@@ -2,7 +2,7 @@
 import { describe, it, expect } from 'vitest';
 import { readFileSync } from 'node:fs';
 import ts from 'typescript';
-import { isLower, toWebBundle, toWebLoader, toWebLoaderTypes, toWebTypes, withVersion } from '../../../scripts/sync-web/files.mjs';
+import { isLower, toWebBundle, toWebLoader, toWebLoaderTypes, toWebTypes, toWebWorker, withVersion } from '../../../scripts/sync-web/files.mjs';
 
 const read = (file) => readFileSync(new URL(`../../../${file}`, import.meta.url), 'utf8');
 
@@ -14,6 +14,12 @@ describe('sync:web, the files for countly-sdk-web', () => {
   it('the loader loads the SDK of its own package', () => {
     expect(toWebLoader("loading = import('countly-sdk-javascript/legacy');\n")).toBe('loading = import("countly-sdk-web");\n');
     expect(() => toWebLoader('nothing to load')).toThrow(/exactly once/);
+  });
+
+  it('the push worker names the file that a site imports from countly-sdk-web', () => {
+    const worker = toWebWorker(read('worker/countly_sw.js'));
+    expect(worker).toContain('countly-sdk-web@<version>/lib/countly_sw.js');
+    expect(worker).not.toContain('countly-sdk-javascript');
   });
 
   it('the declarations are those of the module "countly-sdk-web", with every member of the classic API', () => {
