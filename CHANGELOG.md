@@ -581,11 +581,11 @@ Available only through `createClient()` and the plugin imports:
   download callbacks, the event chain and the health check counts. Calls after
   it are ignored with a warning until `resume()`.
 - Consent: `ConsentFeature` names every feature, so apps don't type the
-  strings; `giveAllConsents()`, `removeAllConsents()`, `setConsent(features,
+  strings; `giveConsentAll()`, `removeConsentAll()`, `setConsent(features,
   given)`, `getConsent(feature)` (true or false; without a name the list of
   features with consent), `createFeatureGroup()` / `setConsentFeatureGroup()`
   (a group's state is true only while all its features have consent) and
-  `checkAllConsents()`, which logs the state of every feature.
+  `checkAllConsent()`, which logs the state of every feature.
 - Sessions: the browser entry tracks sessions automatically from init (page
   activity is followed, inactivity pauses the time); `manualSessionControl:
   true` hands the sessions to the app's own `begin()`/`update()`/`end()`, and
