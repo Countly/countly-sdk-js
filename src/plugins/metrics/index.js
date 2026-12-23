@@ -29,9 +29,11 @@ import { isReferrerUsable } from '../../legacy/utm-referrer.js';
 // implementation instead of duplicating the grease-brand/Windows-version
 // logic inside the plugin. Non-browser envs never call it (guard below).
 import { getUserAgentClientHints } from '../../adapters/browser/user-agent.js';
+import { storedBrowserDetails } from './stored-details.js';
 
 // PR#49 parity (countly-sdk-js "UA detection improvement"): how long the
-// request-queue drain may be held while getHighEntropyValues resolves.
+// request-queue drain may be held while getHighEntropyValues resolves, on a
+// page that finds no details stored by an earlier one.
 const CLIENT_HINTS_HOLD_MS = 1000;
 
 const STANDARD_FIELD_MAP = /* @__PURE__ */ Object.freeze({
@@ -91,9 +93,9 @@ export function metrics(opts = {}) {
         ? /** @type {any} */ (navigator).userAgentData : undefined;
       if (opts.autoCollectBrowserMetrics !== false
           && uaData && typeof uaData.getHighEntropyValues === 'function') {
-        ctx.queue.hold?.(CLIENT_HINTS_HOLD_MS);
-        clientHintsReady = getUserAgentClientHints(uaData)
-          .then((hints) => {
+        const details = storedBrowserDetails(client, ctx);
+        const use =
+          (hints) => {
             if (hints) {
               const patch = {};
               const apply = (apiKey, value) => {
@@ -115,6 +117,14 @@ export function metrics(opts = {}) {
               }
             }
             return hints;
+          };
+        const stored = details.read();
+        if (stored) use(stored);
+        else ctx.queue.hold?.(CLIENT_HINTS_HOLD_MS);
+        clientHintsReady = getUserAgentClientHints(uaData)
+          .then((hints) => {
+            if (hints) details.keep(hints);
+            return use(hints);
           })
           .catch(() => null)
           .finally(() => {
