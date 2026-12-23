@@ -581,7 +581,7 @@ export function createRequestQueue(args) {
 
     /** Give the requests recorded so far, and the events in them, the current time. */
     restamp() {
-      for (const env of envelopes) {
+      for (const env of api.snapshot()) {
         if (!env.payload || typeof env.payload !== 'object') continue;
         if (Array.isArray(env.payload.events)) restampEvents(env.payload.events);
         Object.assign(env.payload, timeNow());
