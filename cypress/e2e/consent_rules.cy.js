@@ -51,6 +51,31 @@ describe("Consent rules", () => {
         });
     });
 
+    it("enrolls the visitor in A/B tests only with the remote-config consent", () => {
+        hp.haltAndClearStorage(() => {
+            var enrolled = [];
+            Countly.init({
+                manual_session_control: true,
+                app_key: hp.appKey,
+                url: "https://example.count.ly",
+                require_consent: true,
+                consents: ["events"],
+                fake_request_handler: (req) => {
+                    if (req.params && req.params.method === "ab") {
+                        enrolled.push(JSON.parse(req.params.keys));
+                    }
+                    return { status: 200, responseText: "{\"result\":\"Success\"}" };
+                }
+            });
+            Countly.enrollUserToAb(["without"]);
+            Countly.add_consent("remote-config");
+            Countly.enrollUserToAb(["with"]);
+            cy.wrap(enrolled).should("have.length", 1).then(() => {
+                expect(enrolled).to.deep.equal([["with"]]);
+            });
+        });
+    });
+
     it("records the legacy rating calls with the star-rating consent", () => {
         hp.haltAndClearStorage(() => {
             initKeeping({ require_consent: true });

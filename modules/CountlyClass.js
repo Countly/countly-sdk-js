@@ -6087,6 +6087,10 @@ class CountlyClass {
             this.#HealthCheck.recordLogCode("w700");
             return;
         }
+        if (!this.check_consent(featureEnums.REMOTE_CONFIG)) {
+            this.#log(logLevelEnums.WARNING, "enrollUserToAb, The remote-config consent is not given");
+            return;
+        }
         if (this.#serverCallsOmitted()) {
             this.#log(logLevelEnums.WARNING, "enrollUserToAb, The device ID is temporary or the SDK is in offline mode, the call is omitted");
             return;
