@@ -76,6 +76,8 @@ class CountlyClass {
     #autoExtend;
     #autoSessionTracking;
     #developerAutoSessions = false;
+    /** Whether the site set manual_session_control, so that no session begins by itself after a view */
+    #sessionsLeftToSite = false;
     #serverAutoSessions;
     #autoSessionReady = false;
     #autoSessionListeners = [];
@@ -1368,6 +1370,7 @@ class CountlyClass {
         this.#inactivityTime = getConfig("inactivity_time", ob, configurationDefaultValues.INACTIVITY_TIME);
         this.#useSessionCookie = getConfig("use_session_cookie", ob, true);
         this.#developerAutoSessions = getConfig("manual_session_control", ob, true) === false;
+        this.#sessionsLeftToSite = getConfig("manual_session_control", ob, false) === true;
         this.#sessionCookieTimeout = getConfig("session_cookie_timeout", ob, configurationDefaultValues.SESSION_COOKIE_TIMEOUT);
         this.#offlineMode = getConfig("offline_mode", ob, false);
         this.#sdkName = getConfig("sdk_name", ob, SDK_NAME);
@@ -3437,7 +3440,7 @@ class CountlyClass {
                 this.#log(logLevelEnums.VERBOSE, "begin_session, Session state, forced: [" + force + "], useSessionCookie: [" + this.#useSessionCookie + "], seconds to expire: [" + (expire - this.#lastBeat) + "], expired: [" + (parseInt(expire) <= getTimestamp()) + "] ");
                 if (force || !this.#useSessionCookie || !expire || parseInt(expire) <= getTimestamp()) {
                     this.#log(logLevelEnums.INFO, "begin_session, Session started");
-                    this.#firstView = !this.#viewStartClaimedBeforeSession && !this.#markOpenViewAsFirst();
+                    this.#firstView = !this.#viewStartClaimedBeforeSession;
                     this.#viewStartClaimedBeforeSession = false;
                     var req = {};
                     req.begin_session = 1;
@@ -3458,21 +3461,6 @@ class CountlyClass {
             this.#lastParams.begin_session = [noHeartBeat, force, bySdk];
         }
         return false;
-    };
-
-    /**
-     * Makes the open view the first one of the session that begins now, when the page recorded it just before: a page often
-     * calls track_pageview, or lets the SDK record its views, before track_sessions
-     * @returns {boolean} true when the open view got the flag, false without one or when its event was sent already
-     */
-    #markOpenViewAsFirst = () => {
-        var event = this.#lastView && this.#eventQueue.filter((e) => e.key === internalEventKeyEnums.VIEW && e.id === this.#currentViewId && e.segmentation && e.segmentation.visit === 1)[0];
-        if (!event) {
-            return false;
-        }
-        event.segmentation.start = 1;
-        this.#saveEventQueue();
-        return true;
     };
 
     /**
@@ -6281,13 +6269,15 @@ class CountlyClass {
                     segments.start = 1;
                 }
             }
-            else if (this.#firstView === null && this.#autoSessionTracking && this.#SCTrackingSession && this.check_consent(featureEnums.SESSIONS)) {
+            else if (this.#firstView === null && !this.#sessionsLeftToSite && this.#SCTrackingSession && this.check_consent(featureEnums.SESSIONS)) {
                 // tracking view was called before tracking session, so we check expiration ourselves
                 var expire = this.#getValueFromStorage("cly_session");
-                if (!expire || parseInt(expire) <= getTimestamp()) {
+                // 0 stands for a view that got the flag while no session began since then, as on a site that tracks none
+                if (expire !== 0 && (!expire || parseInt(expire) <= getTimestamp())) {
                     this.#firstView = false;
                     this.#viewStartClaimedBeforeSession = true;
                     segments.start = 1;
+                    this.#setValueInStorage("cly_session", 0);
                 }
             }
         }

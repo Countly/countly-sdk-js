@@ -395,6 +395,44 @@ describe("The first view flag of a session (start)", () => {
         });
     });
 
+    it("gives the flag to the view a page recorded and sent long before it calls track_sessions, as after a consent banner", () => {
+        hp.haltAndClearStorage(() => {
+            var sent = [];
+            Countly.init({
+                app_key: "TEST_APP_KEY", url: "https://your.domain.count.ly", enable_orientation_tracking: false,
+                fake_request_handler: (req) => {
+                    sent = sent.concat(JSON.parse(req.params.events || "[]"));
+                }
+            });
+            Countly.track_view("first page");
+            cy.wait(1500).then(() => {
+                expect(sent.length, "events sent before the session").to.equal(1);
+                Countly.track_sessions();
+                Countly.track_view("second page");
+            });
+            cy.wait(1500).then(() => {
+                var starts = sent.filter((e) => e.segmentation.visit === 1).map((e) => e.segmentation.name + (e.segmentation.start ? " start" : ""));
+                expect(starts).to.deep.equal(["first page start", "second page"]);
+            });
+        });
+    });
+
+    it("gives the flag to one view only on a site that tracks no sessions", () => {
+        function load(view) {
+            Countly.init({ app_key: "TEST_APP_KEY", url: "https://your.domain.count.ly", test_mode: true, test_mode_eq: true });
+            Countly.track_view(view);
+        }
+        hp.haltAndClearStorage(() => {
+            load("first page");
+            Countly.track_view("second page");
+            Countly.halt();
+            load("third page");
+            cy.wait(1500).then(() => {
+                expect(viewStarts()).to.deep.equal(["first page start", "second page", "third page"]);
+            });
+        });
+    });
+
     it("gives the flag to the first automatic view, which init records before track_sessions is called", () => {
         hp.haltAndClearStorage(() => {
             Countly.init({ app_key: "TEST_APP_KEY", url: "https://your.domain.count.ly", test_mode: true, test_mode_eq: true, enable_automatic_view_tracking: true, getViewName: () => "page" });
