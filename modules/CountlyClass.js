@@ -1020,7 +1020,7 @@ class CountlyClass {
         for (var i = 0; i < buffer.length; i++) {
             var request = buffer[i];
             // Re-compute metrics for begin_session requests with now-resolved hints
-            if (request.begin_session && this.#mayCollectMetrics()) {
+            if (request.begin_session && this.check_consent(featureEnums.METRICS)) {
                 request.metrics = JSON.stringify(this.#getMetrics());
             }
             this.#makeRoomForRequest();
@@ -2604,8 +2604,10 @@ class CountlyClass {
             }
             var consentMessage = {};
             for (var i = 0; i < Countly.features.length; i++) {
-                if (Countly.features[i] === featureEnums.METRICS) {
-                    consentMessage[featureEnums.METRICS] = this.#mayCollectMetrics();
+                var members = this.#consents[Countly.features[i]].features;
+                if (members) {
+                    // a site can have a group of its own called "metrics"
+                    consentMessage[Countly.features[i]] = members.every(this.#hasConsent);
                 }
                 else if (this.#consents[Countly.features[i]].optin === true) {
                     consentMessage[Countly.features[i]] = true;
@@ -2908,15 +2910,6 @@ class CountlyClass {
         if (!this.#metricsConsentNamed && !this.#consents[featureEnums.METRICS].features) {
             this.#consents[featureEnums.METRICS].optin = given;
         }
-    };
-
-    /**
-     * Whether the device metrics may be sent: with the metrics consent, or with the sessions consent for a site that has a
-     * feature group of its own called "metrics"
-     * @returns {Boolean} true when they may be sent
-     */
-    #mayCollectMetrics = () => {
-        return this.check_consent(this.#consents[featureEnums.METRICS].features ? featureEnums.SESSIONS : featureEnums.METRICS);
     };
 
     /**
@@ -3515,7 +3508,7 @@ class CountlyClass {
                     this.#viewStartClaimedBeforeSession = false;
                     var req = {};
                     req.begin_session = 1;
-                    if (this.#mayCollectMetrics()) {
+                    if (this.check_consent(featureEnums.METRICS)) {
                         req.metrics = JSON.stringify(this.#getMetrics());
                     }
                     this.userData.save(true); // ensure user data is saved before session start
@@ -5959,7 +5952,7 @@ class CountlyClass {
         if (typeof callback === "function") {
             providedCall = callback;
         }
-        if (this.#mayCollectMetrics()) {
+        if (this.check_consent(featureEnums.METRICS)) {
             request.metrics = JSON.stringify(this.#getMetrics());
         }
         var fullValueUpdate = !request.keys && !request.omit_keys;
@@ -12399,7 +12392,7 @@ class CountlyClass {
             }
             var snapshot = this.#HealthCheck.snapshot();
             var request = { hc: JSON.stringify(snapshot) };
-            if (this.#mayCollectMetrics()) {
+            if (this.check_consent(featureEnums.METRICS)) {
                 request.metrics = JSON.stringify({ _app_version: this.metrics._app_version || this.app_version });
             }
             this.#prepareRequest(request);

@@ -79,7 +79,7 @@ describe("The metrics consent", () => {
         });
     });
 
-    it("leaves its name to a group of the site that is called metrics; the device metrics then go with the sessions consent", () => {
+    it("leaves its name to a group of the site that is called metrics, and goes with it", () => {
         hp.haltAndClearStorage(() => {
             initWithConsents([], []);
             Countly.group_features({ metrics: ["sessions", "events"], other: "views" });
@@ -95,17 +95,16 @@ describe("The metrics consent", () => {
         });
     });
 
-    it("is given with the sessions consent also when the site's group called metrics is not", () => {
+    it("can be a group of the site that lists itself, which then has only its other members", () => {
         hp.haltAndClearStorage(() => {
-            initWithConsents(["sessions"], []);
-            // a group that lists itself has only its other members
-            Countly.group_features({ metrics: ["events", "metrics"] });
-            Countly.begin_session();
-            expect(Countly.check_consent("metrics"), "the site's group").to.equal(false);
+            initWithConsents([], []);
+            Countly.group_features({ metrics: ["events", "metrics"], other: "other" });
+            Countly.add_consent("metrics");
+            expect(["metrics", "events", "sessions"].map(Countly.check_consent)).to.deep.equal([true, true, false]);
+            Countly.remove_consent("metrics");
+            expect(Countly.check_consent("events")).to.equal(false);
             cy.wait(1500).then(() => {
-                expect(metricKeys(waitingBegins()[0])).to.include.members(["_app_version", "_resolution", "_ua"]);
-                Countly.add_consent("metrics");
-                expect(["metrics", "events"].map(Countly.check_consent)).to.deep.equal([true, true]);
+                expect(lastConsentRequest()).to.include({ events: false, metrics: false });
             });
         });
     });
