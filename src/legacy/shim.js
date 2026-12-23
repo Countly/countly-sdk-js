@@ -162,8 +162,8 @@ const toWireShape = (envelope, appKey) => {
  */
 export function wireLegacyShim({ buildClient, userAgent, keepsCalls, prerender }) {
   const callsWait = typeof keepsCalls === 'boolean' ? keepsCalls : callsWaitForInit();
-  /** The instances of a page the visitor has not opened yet, by app key: { instance, stop }. */
-  const waiting = new Map();
+  /** The app keys of the instances that wait for the visitor to open the page. */
+  const waiting = new Set();
   /** An instance that starts now that its page is opened: { instance, deviceId }, or null. */
   let starting = null;
   let openedAt = 0;
@@ -351,7 +351,14 @@ export function wireLegacyShim({ buildClient, userAgent, keepsCalls, prerender }
       Promise.resolve(client.destroy()).catch(() => { /* it did nothing that has to end */ });
       try { Countly.init(cfg); } finally { starting = null; }
     });
-    waiting.set(appKey, { instance, stop });
+    waiting.add(appKey);
+    client.on?.(BusEvent.HALT, () => {
+      stop();
+      waiting.delete(appKey);
+      instances.delete(appKey);
+      if (defaultInstance === instance) defaultInstance = null;
+      Countly.i = instancesByAppKey(instances);
+    });
     return instance;
   };
 
@@ -519,8 +526,6 @@ export function wireLegacyShim({ buildClient, userAgent, keepsCalls, prerender }
 
     halt(preventProcessing) {
       stopShimHeartbeat();
-      waiting.forEach((entry) => entry.stop());
-      waiting.clear();
       openedAt = 0;
       if (preventProcessing) defaultInstance?.config?.storage?.destroy?.();
       for (const inst of instances.values()) {

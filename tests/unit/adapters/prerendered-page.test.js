@@ -135,6 +135,18 @@ describe('the classic SDK on a page that the browser prepares in advance', () =>
     expect(Countly.q).toEqual([]);
   });
 
+  it('does not start an instance that the site halted while it waited, but starts the others', async () => {
+    const first = Countly.init({ app_key: APP, url: URL_ });
+    const other = Countly.init({ app_key: 'OTHER', url: URL_ });
+    first.halt();
+    expect(Countly.i[APP]).toBeUndefined();
+    expect(Countly.i.OTHER).toBe(other);
+    open();
+    await vi.waitFor(() => expect(sent.some((params) => params.app_key === 'OTHER')).toBe(true), { timeout: 3000 });
+    expect(sent.filter((params) => params.app_key === APP)).toEqual([]);
+    other.halt();
+  });
+
   it('starts at once with ignore_prefetch turned off', async () => {
     Countly.init({ app_key: APP, url: URL_, ignore_prefetch: false });
     await vi.waitFor(() => expect(sent.some((params) => params.method === 'sc')).toBe(true));
