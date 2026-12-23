@@ -6171,6 +6171,26 @@ class CountlyClass {
     };
 
     /**
+     * Whether a view that is recorded while no session is tracked yet starts the visit: a page can call track_sessions
+     * later, for example after its consent banner. It does when the stored session has expired. A 0 is stored then, so that
+     * a site that tracks no sessions gets one such view for each visitor and not one for each page
+     * @returns {boolean} true when the view starts the visit; the session that begins after it then has its first view
+     */
+    #startsVisitBeforeSession = () => {
+        if (this.#firstView !== null || this.#sessionsLeftToSite || this.#autoSessionTracking || !this.#SCTrackingSession || !this.check_consent(featureEnums.SESSIONS)) {
+            return false;
+        }
+        var expire = this.#getValueFromStorage("cly_session");
+        if (expire === 0 || (expire && parseInt(expire) > getTimestamp())) {
+            return false;
+        }
+        this.#firstView = false;
+        this.#viewStartClaimedBeforeSession = true;
+        this.#setValueInStorage("cly_session", 0);
+        return true;
+    };
+
+    /**
     * Track page views user visits
     * @param {string=} page - optional name of the page, by default uses current url path
     * @param {array=} ignoreList - optional array of strings or regexps to test for the url/view name to ignore and not report
@@ -6269,16 +6289,17 @@ class CountlyClass {
                     segments.start = 1;
                 }
             }
-            else if (this.#firstView === null && !this.#sessionsLeftToSite && this.#SCTrackingSession && this.check_consent(featureEnums.SESSIONS)) {
+            else if (this.#firstView === null && this.#autoSessionTracking && this.#SCTrackingSession && this.check_consent(featureEnums.SESSIONS)) {
                 // tracking view was called before tracking session, so we check expiration ourselves
                 var expire = this.#getValueFromStorage("cly_session");
-                // 0 stands for a view that got the flag while no session began since then, as on a site that tracks none
-                if (expire !== 0 && (!expire || parseInt(expire) <= getTimestamp())) {
+                if (!expire || parseInt(expire) <= getTimestamp()) {
                     this.#firstView = false;
                     this.#viewStartClaimedBeforeSession = true;
                     segments.start = 1;
-                    this.#setValueInStorage("cly_session", 0);
                 }
+            }
+            else if (this.#startsVisitBeforeSession()) {
+                segments.start = 1;
             }
         }
         // if we are not using session cookie, there is no session state between refreshes
