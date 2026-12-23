@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { createClient, sessions, events, views, users, crashes, metrics, remoteConfig, location } from '../../../src/entries/browser.js';
+import { createClient, enableTempConsentMode, sessions, events, views, users, crashes, metrics, remoteConfig, location } from '../../../src/entries/browser.js';
 
 const APP = 'TEMP_CONSENT';
 let sent;
@@ -7,7 +7,7 @@ let client;
 let originalFetch;
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 const start = (extra) => {
-  client = createClient({ appKey: APP, url: 'https://try.count.ly', requireConsent: true, enableTempConsentMode: true, enableRemoteConfigAutomaticTriggers: true, ...extra })
+  client = createClient({ appKey: APP, url: 'https://try.count.ly', requireConsent: true, enableTempConsentMode, enableRemoteConfigAutomaticTriggers: true, ...extra })
     .use(metrics()).use(sessions()).use(events()).use(views()).use(users()).use(crashes()).use(remoteConfig()).use(location());
   return client;
 };
@@ -114,6 +114,60 @@ describe('the temporary consent mode', () => {
     visit();
     await vi.waitFor(() => expect(sent.some((p) => p.from_earlier_page)).toBe(true), { timeout: 2000 });
     expect(sent).toHaveLength(1);
+  });
+
+  it('sends the events that an earlier page with consent stored, once, whatever the visitor decides', async () => {
+    localStorage.setItem(`countly:${APP}:eventQueue`, JSON.stringify([{ key: 'from_earlier_page', count: 1, timestamp: Date.now() }]));
+    start();
+    await client.ready;
+    visit();
+    await vi.waitFor(() => expect(keysSent()).toEqual(['from_earlier_page']), { timeout: 2000 });
+    client.giveConsent('nothing');
+    client.removeConsent('all');
+    await client.destroy();
+    expect(stored()).not.toContain('from_earlier_page');
+    start();
+    await client.ready;
+    client.giveConsent('all');
+    await sleep(700);
+    expect(keysSent().filter((key) => key === 'from_earlier_page')).toHaveLength(1);
+  });
+
+  it('sends user properties that were not saved yet behind the start of the session', async () => {
+    start();
+    await client.ready;
+    client.users.set({ name: 'Ada' });
+    client.giveConsent('all');
+    await vi.waitFor(() => expect(sent.some((p) => p.user_details)).toBe(true), { timeout: 3000 });
+    expect(kinds().filter((kind) => kind === 'begin' || kind === 'user')).toEqual(['begin', 'user']);
+  });
+
+  it('works the same with a storage that the app brings', async () => {
+    const values = new Map();
+    const storage = {
+      async get(key) { return values.has(key) ? values.get(key) : null; },
+      async set(key, value) { values.set(key, value); },
+      async remove(key) { values.delete(key); },
+      async keys() { return [...values.keys()]; },
+    };
+    start({ storage });
+    await client.ready;
+    visit();
+    await sleep(700);
+    expect(sent).toEqual([]);
+    expect([...values.keys()]).toEqual([`countly:${APP}:deviceId`]);
+    client.giveConsent('all');
+    await vi.waitFor(() => expect(keysSent()).toContain('before_decision'), { timeout: 3000 });
+    expect([...values.keys()].length).toBeGreaterThan(1);
+  });
+
+  it('is ignored with a warning when the option is not the function of the package', async () => {
+    const warnings = [];
+    start({ enableTempConsentMode: true, logger: (message, level) => { if (level === 'warn') warnings.push(message); } });
+    await client.ready;
+    client.events.track({ key: 'without_consent' });
+    expect(warnings.filter((text) => text.includes('enableTempConsentMode must be the function'))).toHaveLength(1);
+    expect(client.snapshotQueues().eq).toEqual([]);
   });
 
   it('asks again for the next visitor after a device ID change without merge', async () => {

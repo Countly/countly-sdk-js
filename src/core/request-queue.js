@@ -98,8 +98,6 @@ export function createRequestQueue(args) {
   };
 
   let envelopes = [];
-  /** @type {Array<any> | null} the new requests while they are only kept in memory, see holdNew */
-  let held = null;
   const runtime = new Map();
   let halted = false;
   let persistTimer = null;
@@ -527,7 +525,7 @@ export function createRequestQueue(args) {
      * queue-inspection (`Countly._internals.getLocalQueues()`) so the cypress
      * harness reads live state without waiting on the persist debounce.
      */
-    snapshot() { return envelopes.concat(held || []); },
+    snapshot() { return envelopes.slice(); },
     /**
      * Whether the queue is currently in the post-failure cooldown window.
      * Exposed so `client.flush()` can short-circuit instead of spinning on
@@ -597,16 +595,9 @@ export function createRequestQueue(args) {
         const t = deviceIdTypeNumeric();
         if (t !== undefined) envelope.payload.t = t;
       }
+      // the temporary consent mode keeps new requests in memory
+      if (api.keep?.(envelope)) return;
       const cap = queueCap();
-      if (held) {
-        held.push(envelope);
-        if (held.length > cap) {
-          held.shift();
-          logger.warn('processRequestQueue, too many requests wait for the consent of the visitor; dropping the oldest');
-          logger.code?.('w310');
-        }
-        return;
-      }
       if (envelopes.length >= cap) {
         const before = envelopes.length;
         envelopes = envelopes.filter((env) => env.id === inFlight || !isTooOld(env));
@@ -662,11 +653,12 @@ export function createRequestQueue(args) {
      * touched — presence/consent decisions stay with the plugin that built
      * the request.
      * @param {Record<string, any>} fields - wire-keyed metrics values
+     * @param {any[]} [list] - the envelopes to change, by default those in the queue
      */
-    patchQueuedMetrics(fields) {
+    patchQueuedMetrics(fields, list = envelopes) {
       if (!fields || typeof fields !== 'object' || Object.keys(fields).length === 0) return;
       let touched = 0;
-      for (const env of envelopes.concat(held || [])) {
+      for (const env of list) {
         const p = env && env.payload;
         if (p && p.begin_session !== undefined && p.metrics && typeof p.metrics === 'object') {
           Object.assign(p.metrics, fields);
@@ -785,7 +777,7 @@ export function createRequestQueue(args) {
     rewriteDeviceId(newId, newTypeNumeric) {
       if (typeof newId !== 'string' || !newId) return;
       let touched = 0;
-      for (const env of envelopes.concat(held || [])) {
+      for (const env of envelopes) {
         if (env && env.payload && env.payload.device_id === TEMPORARY_ID_VALUE) {
           env.payload.device_id = newId;
           if (newTypeNumeric !== undefined) env.payload.t = newTypeNumeric;
@@ -807,7 +799,7 @@ export function createRequestQueue(args) {
     rewriteAppKey(newAppKey) {
       if (typeof newAppKey !== 'string' || !newAppKey) return;
       let touched = 0;
-      for (const env of envelopes.concat(held || [])) {
+      for (const env of envelopes) {
         if (env && env.payload && env.payload.app_key !== undefined) {
           env.payload.app_key = newAppKey;
           touched++;
@@ -842,7 +834,6 @@ export function createRequestQueue(args) {
      * client routes the event-queue clear separately.
      */
     clearAll() {
-      if (held) held = [];
       if (envelopes.length === 0) return;
       envelopes = [];
       runtime.clear();
@@ -851,26 +842,6 @@ export function createRequestQueue(args) {
     },
 
     flushPersist,
-
-    /**
-     * Keep the requests that come from now on in memory only: they are neither
-     * stored nor sent. The requests that wait already are sent as usual.
-     */
-    holdNew() { if (!held) held = []; },
-
-    /** Store and send the requests that were kept in memory, after the ones that waited before. */
-    releaseNew() {
-      const kept = held || [];
-      held = null;
-      if (!kept.length) return;
-      envelopes = envelopes.concat(kept);
-      schedulePersist();
-      kept.forEach((envelope) => bus.emit(BusEvent.REQUEST_ENQUEUED, { envelope }));
-      noteOrderSensitive(kept, true);
-    },
-
-    /** Delete the requests that were kept in memory. */
-    dropNew() { held = null; },
 
     /**
      * The page is being left: store the queue now. A tab with its own

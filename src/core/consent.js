@@ -159,6 +159,8 @@ export function createConsentManager(cfg) {
     },
 
     isRequired() { return required; },
+    /** Whether the visitor still has to decide, which only the temporary consent mode knows. */
+    isUndecided() { return false; },
 
     /**
      * Remove every consent without notifying the server, for a device ID
@@ -209,7 +211,7 @@ export function createConsentManager(cfg) {
 
     /** Log whether consent is required and the consent state of every feature. */
     checkAllConsent() {
-      const states = [...registered].map((f) => `${f}:[${api.has(f)}]`).join(', ');
+      const states = [...registered].map((f) => `${f}:[${!required || granted.has(f)}]`).join(', ');
       logger?.info?.(`checkAllConsent, consent required:[${required}], ${states}`);
     },
   };

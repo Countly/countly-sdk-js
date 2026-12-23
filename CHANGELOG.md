@@ -17,7 +17,7 @@ New for the users of `countly-sdk-web`:
 * Added content triggers. While the content zone is entered, whatever starts a journey or campaign with content, such as an event or a view, requests that content right away. `disable_auto_content_triggers` turns them off.
 * Added `enable_automatic_view_tracking` init option for recording a view for every page of a single-page app, with `automatic_view_tracking_mode` and `automatic_view_tracking_exclusions`.
 * Added `consents` and `give_all_consents` init options for giving consent at init.
-* Added `enable_temp_consent_mode` init option (`enableTempConsentMode` in `createClient`). Until the visitor decides about consent, the SDK records in memory only. `add_all_consents` then sends the data; `remove_all_consents` or leaving the page deletes it.
+* Added `enable_temp_consent_mode` init option (in `createClient`, pass the exported `enableTempConsentMode`). Until the visitor decides about consent, the SDK records in memory only; accepting sends the data, refusing or leaving the page deletes it.
 * Added `set_consent`, `add_all_consents`, `remove_all_consents` and `check_all_consents`.
 * Added `change_server_url`, `change_app_key`, `flush_queues`, `replace_all_app_keys_in_queue_with_current_app_key` and `remove_different_app_keys_from_queue`.
 * Added `add_custom_network_request_headers` for adding HTTP headers to requests after init.
