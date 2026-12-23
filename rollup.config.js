@@ -32,21 +32,6 @@ const versionInject = () => replace({
   },
 });
 
-const modern = (input, outDir, formats = ['esm', 'cjs']) => formats.map(fmt => ({
-  input,
-  external: externals,
-  output: {
-    // CJS MUST end in a real `.cjs` (not `.cjs.js`): under package.json
-    // `"type":"module"` Node parses every `.js` as ESM, so a `.cjs.js` CJS
-    // bundle crashes on load (require/exports is not defined). The `.cjs`
-    // extension forces CommonJS parsing regardless of the package type.
-    file: `${outDir}/index.${fmt === 'esm' ? 'esm.js' : 'cjs'}`,
-    format: fmt === 'esm' ? 'es' : 'cjs',
-    sourcemap: true,
-  },
-  plugins: [versionInject(), resolve({ preferBuiltins: true }), esbuild({ target: 'es2020', minify: false })],
-}));
-
 /**
  * Keeps the helpers that Babel adds free of two functions that old libraries
  * on a site replace, such as MooTools and Prototype.js. Their
@@ -74,6 +59,21 @@ function listOfIterable(iterable) {
     };
   },
 });
+
+const modern = (input, outDir, formats = ['esm', 'cjs']) => formats.map(fmt => ({
+  input,
+  external: externals,
+  output: {
+    // CJS MUST end in a real `.cjs` (not `.cjs.js`): under package.json
+    // `"type":"module"` Node parses every `.js` as ESM, so a `.cjs.js` CJS
+    // bundle crashes on load (require/exports is not defined). The `.cjs`
+    // extension forces CommonJS parsing regardless of the package type.
+    file: `${outDir}/index.${fmt === 'esm' ? 'esm.js' : 'cjs'}`,
+    format: fmt === 'esm' ? 'es' : 'cjs',
+    sourcemap: true,
+  },
+  plugins: [versionInject(), resolve({ preferBuiltins: true }), esbuild({ target: 'es2020', minify: false })],
+}));
 
 // Browser floor of the script-tag bundles. `ie 11` in the list makes Babel
 // down-level every construct to ES5 syntax; the other entries document the
