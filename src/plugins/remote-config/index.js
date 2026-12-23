@@ -74,8 +74,9 @@ const isPlainObject = (v) => v !== null && typeof v === 'object' && !Array.isArr
  *   config was actually enabled. The values are deleted or cached regardless.
  * @param {RCDownloadCallback} [opts.onAutomaticDownload] - hears the downloads
  *   the SDK starts itself, not the ones the app asks for
- * @param {boolean} [opts.useExplicitRcApi] - only `false` matters: it is
- *   ignored with a warning, because downloads always use `method=rc`.
+ * @param {boolean} [opts.useExplicitRcApi] - only `false` matters: downloads
+ *   always use `method=rc`, but enroll in the A/B tests of the values, as the
+ *   earlier API that this option asks for did.
  */
 export function remoteConfig(opts = {}) {
   return {
@@ -84,7 +85,7 @@ export function remoteConfig(opts = {}) {
     install(client, ctx) {
       const cfg = client.config;
       if (opts.useExplicitRcApi === false) {
-        ctx.logger.warn('remoteConfig, use_explicit_rc_api:false is ignored; remote config is always downloaded with method=rc');
+        ctx.logger.warn('remoteConfig, use_explicit_rc_api:false only enrolls in the A/B tests of the values; remote config is always downloaded with method=rc');
       }
       const triggersEnabled = cfg.enableRemoteConfigAutomaticTriggers === true;
       const valueCaching = cfg.enableRemoteConfigValueCaching === true;
@@ -194,7 +195,7 @@ export function remoteConfig(opts = {}) {
           ...localTimeFields(),
         };
         if (cfg.appVersion !== undefined) params.av = cfg.appVersion;
-        if (cfg.enrollABonRCDownload === true) params.oi = 1;
+        if (cfg.enrollABonRCDownload === true || opts.useExplicitRcApi === false) params.oi = 1;
         if (ctx.consent.has('metrics')) {
           const snapshot = client.metrics?.snapshot?.() ?? {};
           const metricsPayload = {};

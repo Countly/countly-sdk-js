@@ -298,8 +298,9 @@ Init options:
   instance with a warning instead of starting a second one.
 - **`rc_automatic_optin_for_ab` is off by default.** The old SDK enrolled the
   visitor into A/B tests on every remote config download. Pass
-  `rc_automatic_optin_for_ab: true` to keep that. `use_explicit_rc_api: false`
-  is ignored with a warning: remote config always uses the current API.
+  `rc_automatic_optin_for_ab: true` to keep that. Remote config always uses the
+  current API; with `use_explicit_rc_api: false` its downloads enroll, as those
+  of the earlier API did.
 - **`disable_health_check: true`** turns off the health check. The health
   check is now sent once per visit (when a new session begins, or once per
   page load without session tracking), keeps its counts across page loads until
