@@ -238,6 +238,9 @@ test("a picture that fills a box is its contents' ground, and a small one in it 
     assert.equal(hasPictureGround({ ...picture, backgroundSize: "100% 100%" }), true);
     assert.equal(hasPictureGround({ ...picture, backgroundSize: "16px" }), false);
     assert.equal(hasPictureGround({ ...picture, backgroundSize: "auto" }), false);
+    const page = { width: 1440, height: 9000 };
+    assert.equal(hasPictureGround({ ...picture, backgroundSize: "1870px" }, page), true);
+    assert.equal(hasPictureGround({ ...picture, backgroundSize: "300px" }, page), false);
     assert.equal(hasPictureGround({ backgroundImage: "none", backgroundSize: "cover" }), false);
 });
 
@@ -312,8 +315,9 @@ test("a text says where it is cut, and nothing when all of it shows", () => {
 test("a ring around a box is a shadow without a blur, over the box's own", () => {
     const plain = { outlineStyle: "none", outlineWidth: "3px", outlineColor: "rgb(1, 2, 3)", outlineOffset: "0px", boxShadow: "none" };
     assert.equal(shadowOf(plain), "none");
-    assert.equal(shadowOf({ ...plain, outlineStyle: "solid", outlineOffset: "2px" }), "rgb(1, 2, 3) 0px 0px 0px 5px");
-    assert.equal(shadowOf({ ...plain, outlineStyle: "solid", outlineOffset: "-3px", boxShadow: "rgb(0, 0, 0) 0px 1px 2px 0px" }), "rgb(1, 2, 3) 0px 0px 0px 6px inset, rgb(0, 0, 0) 0px 1px 2px 0px");
+    assert.equal(shadowOf({ ...plain, outlineStyle: "solid", outlineOffset: "2px" }), "rgb(1, 2, 3) 0px 0px 0px 3px");
+    assert.equal(shadowOf({ ...plain, outlineStyle: "solid", outlineWidth: "1px", outlineOffset: "-2px", backgroundColor: "rgb(255, 255, 255)" }), "rgb(255, 255, 255) 0px 0px 0px 1px inset, rgb(1, 2, 3) 0px 0px 0px 2px inset");
+    assert.equal(shadowOf({ ...plain, outlineStyle: "solid", outlineOffset: "-3px", boxShadow: "rgb(0, 0, 0) 0px 1px 2px 0px" }), "rgb(1, 2, 3) 0px 0px 0px 3px inset, rgb(0, 0, 0) 0px 1px 2px 0px");
     assert.equal(shadowOf({ ...plain, outlineStyle: "solid", outlineColor: "rgba(0, 0, 0, 0)" }), "none");
 });
 

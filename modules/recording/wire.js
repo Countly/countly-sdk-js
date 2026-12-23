@@ -802,8 +802,16 @@ function shadowOf(style) {
     if (!wide || TRANSPARENT.test(style.outlineColor)) {
         return style.boxShadow;
     }
-    var away = parseFloat(style.outlineOffset) || 0;
-    var ring = style.outlineColor + " 0px 0px 0px " + (away < 0 ? wide - away : wide + away) + "px" + (away < 0 ? " inset" : "");
+    var far = -(parseFloat(style.outlineOffset) || 0);
+    var line = " 0px 0px 0px ";
+    var ring = style.outlineColor + line + wide + "px";
+    if (far >= wide) {
+        // inside the box, with some of the box's own colour around it
+        var ground = String(style.backgroundColor || "");
+        ring = far > wide && /^rgb\(/.test(ground)
+            ? ground + line + (far - wide) + "px inset, " + style.outlineColor + line + far + "px inset"
+            : ring + " inset";
+    }
     return style.boxShadow === "none" ? ring : ring + ", " + style.boxShadow;
 }
 
@@ -1002,6 +1010,11 @@ function hasPictureGround(style, rect) {
     var size = String(style.backgroundSize || "");
     var share = /(\d+(?:\.\d+)?)%/.exec(size);
     if (/cover|contain/.test(size) || (!!share && Number(share[1]) >= 50)) {
+        return true;
+    }
+    // as wide as the box, or wider: a skin around the page
+    var fixedWidth = /^([\d.]+)px/.exec(size);
+    if (rect && fixedWidth && Number(fixedWidth[1]) >= rect.width * 0.9 && Math.min(rect.width, rect.height) >= 200) {
         return true;
     }
     // in its own size, which the page does not say: judged by where it is. Over a colour, the colour is the ground
@@ -2200,16 +2213,18 @@ function createWireRecorder(options) {
             // the page's own background: the root element's, or the body's, which then fills the page too
             var root = window.getComputedStyle(document.documentElement);
             var canvas = backgroundOf(root);
-            if (TRANSPARENT.test(canvas)) {
+            if (TRANSPARENT.test(canvas) && !hasPicture(root.backgroundImage)) {
                 canvas = backgroundOf(window.getComputedStyle(document.body));
                 bodyIsCanvas = true;
             }
-            if (!TRANSPARENT.test(canvas)) {
+            if (!TRANSPARENT.test(canvas) || hasPicture(root.backgroundImage)) {
                 var canvasId = idOf(document.documentElement);
+                var whole = document.documentElement.getBoundingClientRect();
+                var flags = hasPictureGround(root, whole) ? FLAG.PICTURE : isTexture(root, whole) ? FLAG.TEXTURE : 0;
                 out.push([
                     canvasId, 0, KIND.SURFACE, 0, 0,
                     Math.max(document.documentElement.scrollWidth, window.innerWidth), Math.max(document.documentElement.scrollHeight, vh),
-                    [canvas, root.color, "", "0px", root.fontSize, root.fontWeight, "", "left", "1", "", root.lineHeight, ""], null, 0
+                    [canvas, root.color, "", "0px", root.fontSize, root.fontWeight, "", "left", "1", "", root.lineHeight, ""], null, flags
                 ]);
             }
             var page = { id: 0, layers: [], start: out.length };

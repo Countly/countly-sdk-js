@@ -1311,6 +1311,25 @@ describe("Session Replay recording", () => {
             });
         });
 
+        it("records that a picture is behind the whole page, and a ring drawn inside a box as thin as it is", () => {
+            var uploads = acceptUploads();
+            openPage(uploads, { recording: { keyframeInterval: 2 } }, true);
+            cy.window().its("Countly.recording").invoke("status").its("buffering").should("equal", true);
+            cy.window().then((win) => {
+                win.document.documentElement.style.background = "rgb(2, 90, 14) url(data:image/gif;base64,R0lGODlhAQABAAAAACw=) 50% 0 / cover";
+                var box = win.document.createElement("div");
+                box.innerHTML = "<div style='width:310px;height:120px;background:rgb(255,255,255);outline:1px solid rgb(0,0,0);outline-offset:-2px'>Privacy</div>";
+                win.document.body.appendChild(box);
+            });
+            cy.wait(4800);
+            sealedNodes().then((nodes) => {
+                var all = [...nodes.values()];
+                var page = all.find((n) => n.style[0] === "rgb(2, 90, 14)");
+                expect(page.flags & 256, "a picture").to.equal(256);
+                expect(all.find((n) => n.w === 310 && n.h === 120).style[9]).to.equal("rgb(255, 255, 255) 0px 0px 0px 1px inset, rgb(0, 0, 0) 0px 0px 0px 2px inset");
+            });
+        });
+
         it("draws an open dialog over the whole page with its backdrop under it, wherever it is in the markup", () => {
             var uploads = acceptUploads();
             openPage(uploads, { recording: { keyframeInterval: 2 } }, true);
