@@ -1,5 +1,5 @@
 import { isResponseValidStrict, isResponseValidBroad } from '../core/request-builder.js';
-import { BusEvent, DEVICE_ID_TYPE_TO_NUMERIC, CONSENT_FEATURES, DeviceIdType } from '../core/constants.js';
+import { BusEvent, DEVICE_ID_TYPE_TO_NUMERIC, CONSENT_FEATURES } from '../core/constants.js';
 import { PRE_INIT_VALUES as VALUES_BEFORE_INIT, PRE_INIT_CALL_LIMIT, preInitCalls, isPreInitStandIn, callsWaitForInit } from './pre-init.js';
 import { createLegacyStorage } from './storage.js';
 import { randomUUID, secureRandom21 } from '../core/runtime-uuid.js';
@@ -15,6 +15,7 @@ import { coordinateTabs } from '../adapters/browser/tab-coordination.js';
 import { getGlobal } from '../core/global.js';
 import { formatLogLine } from '../core/logger.js';
 import { PRE_INIT_QUEUED_FUNCTIONS } from './pre-init.js';
+import { DeviceIdType } from '../core/constants.js';
 import { sdkSetInterval, sdkClearInterval } from '../core/zone-free.js';
 
 const instancesByAppKey = (instances) => {
@@ -334,9 +335,13 @@ export function wireLegacyShim({ buildClient, userAgent, keepsCalls, prerender }
    * @param {string} appKey
    * @param {Record<string, any>} instance
    * @param {any} client - the idle client of the instance
+   * @returns {Record<string, any>} the instance
    */
   const startOnceOpened = (cfg, appKey, instance, client) => {
     holdCalls(instance, appKey);
+    instances.set(appKey, instance);
+    if (!defaultInstance) defaultInstance = instance;
+    Countly.i = instancesByAppKey(instances);
     const stop = prerender.onceOpened(() => {
       waiting.delete(appKey);
       instances.delete(appKey);
@@ -347,6 +352,7 @@ export function wireLegacyShim({ buildClient, userAgent, keepsCalls, prerender }
       try { Countly.init(cfg); } finally { starting = null; }
     });
     waiting.set(appKey, { instance, stop });
+    return instance;
   };
 
   /**
@@ -453,16 +459,12 @@ export function wireLegacyShim({ buildClient, userAgent, keepsCalls, prerender }
         },
         hooks: hookFns,
       });
-      if (starting) instance = Object.defineProperties(starting.instance, Object.getOwnPropertyDescriptors(instance));
+      if (idle) return startOnceOpened(cfg, init.appKey, instance, client);
+      if (starting) instance = Object.setPrototypeOf(Object.defineProperties(starting.instance, Object.getOwnPropertyDescriptors(instance)), client);
       instances.set(init.appKey, instance);
       if (refreshesDefault) {
         defaultInstance = instance;
         client.on?.(BusEvent.DESTROY, stopShimHeartbeat);
-      }
-      if (idle) {
-        startOnceOpened(cfg, init.appKey, instance, client);
-        Countly.i = instancesByAppKey(instances);
-        return instance;
       }
       // as on the web SDK, the automatic session begins before the calls made before init run
       if (source.manual_session_control === false) instance.track_sessions();

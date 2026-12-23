@@ -114,21 +114,6 @@ const fakeableTransport = (inner, box) => ({
   },
 });
 
-/**
- * The storage of an instance. It keeps the countly-sdk-js layout and applies a
- * caller-supplied codec (legacy `serialize` / `deserialize`) the way
- * countly-sdk-js does, so reads give decoded values.
- * @param {Record<string, any>} init - the translated options
- * @param {(message: string, code?: string) => void} warn
- */
-const storageLayoutOf = (init, warn) => createJsStorageLayout({
-  mode: init.storage,
-  namespace: init.namespace,
-  appKey: init.appKey,
-  codec: isCustomCodec(init.serialize, init.deserialize) ? { serialize: init.serialize, deserialize: init.deserialize } : null,
-  warn,
-});
-
 /** Sends nothing: a request never ends, so nothing of it is tried again. */
 const SILENT_TRANSPORT = /* @__PURE__ */ Object.freeze({ send: () => new Promise(() => {}), beacon: () => false });
 
@@ -154,14 +139,31 @@ const keepWritesInMemory = (kv) => {
 const createCountly = () => wireLegacyShim({
   prerender: { isPrerendering, onceOpened },
   buildClient: (init, hooks) => {
+    const ns = init.namespace;
+    // The storage keeps the countly-sdk-js layout and applies a caller-supplied
+    // codec (legacy `serialize` / `deserialize`) the way countly-sdk-js does, so
+    // the reads below get decoded values.
+    const codec = isCustomCodec(init.serialize, init.deserialize)
+      ? { serialize: init.serialize, deserialize: init.deserialize }
+      : null;
     const startupWarnings = Array.isArray(init.startupWarnings) ? init.startupWarnings.slice() : [];
-    const layout = storageLayoutOf(init, (message, code) => startupWarnings.push(code ? { message, code } : message));
-    init.startupWarnings = startupWarnings;
+    const layout = createJsStorageLayout({
+      mode: init.storage,
+      namespace: ns,
+      appKey: init.appKey,
+      codec,
+      warn: (message, code) => startupWarnings.push(code ? { message, code } : message),
+    });
     // the client of a page that the visitor may never open only answers the page: it stores and sends nothing, and it
     // does not use the storage of the tab, which is a copy of what the page that is still open stored
     const idle = init.waitsForVisitor === true;
-    const kv = idle ? keepWritesInMemory(layout.kv) : layout.kv;
-    const tabKv = idle ? null : layout.tabKv;
+    if (idle) {
+      Object.assign(layout, { kv: keepWritesInMemory(layout.kv), tabKv: null });
+      delete init.fakeRequestHandler;
+    }
+    init.startupWarnings = startupWarnings;
+    const kv = layout.kv;
+    const tabKv = layout.tabKv;
     init.storageMode = typeof init.storage === 'string' ? init.storage : (init.storage ? 'custom' : 'default');
     delete init.storage;
     layout.migrate();
@@ -210,10 +212,10 @@ const createCountly = () => wireLegacyShim({
     if (!idle && init.ignoreVisitor !== true && init.ignorePrefetch !== false && isPrerendering()) {
       init.ignoreVisitor = true;
     }
-    if (!idle && maybeLoadHeatmapPreview({ appKey: init.appKey, url: init.url, whitelist: init.heatmapWhitelist, namespace: init.namespace, isGlobal: true })) {
+    if (maybeLoadHeatmapPreview({ appKey: init.appKey, url: init.url, whitelist: init.heatmapWhitelist, namespace: init.namespace, isGlobal: true })) {
       init.ignoreVisitor = true;
     }
-    const fakeHandlerBox = { handler: !idle && typeof init.fakeRequestHandler === 'function' ? init.fakeRequestHandler : null };
+    const fakeHandlerBox = { handler: typeof init.fakeRequestHandler === 'function' ? init.fakeRequestHandler : null };
     const client = createClient({
       transport: capturingTransport(
         fakeableTransport(

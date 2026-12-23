@@ -108,6 +108,9 @@ describe('the classic SDK on a page that the browser prepares in advance', () =>
     open();
     kept({ key: 'with_a_kept_function' });
     userData.set('plan', 'gold');
+    // what the instance gets from its client is there too, for example the content zone
+    for (const [key, given] of Object.entries(Countly.i)) expect(Object.getPrototypeOf(given), key).toBe(given.client);
+    expect(Countly.i[APP]).toBe(instance);
     const waitingEvents = (key) => Countly.i[key].client.snapshotQueues().eq.map((e) => e.key).filter((name) => !name.startsWith('[CLY]'));
     expect([waitingEvents(APP), waitingEvents('SECOND')]).toEqual([['with_a_kept_function'], ['for_second']]);
   });

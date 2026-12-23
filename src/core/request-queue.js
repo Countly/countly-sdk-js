@@ -98,9 +98,6 @@ export function createRequestQueue(args) {
   };
 
   let envelopes = [];
-  // until the visitor opens a page that the browser only prepares, the requests stay in memory: the page may never be
-  // opened, and it does not have the storage of its tab yet
-  let notOpened = !!cfg.startWhen;
   const runtime = new Map();
   let halted = false;
   let persistTimer = null;
@@ -109,6 +106,9 @@ export function createRequestQueue(args) {
   let currentDrain = null;
   let failTimeout = 0;
   let holdUntil = 0;
+  // until the visitor opens a page that the browser only prepares, the requests stay in memory: the page may never be
+  // opened, and it does not have the storage of its tab yet
+  let notOpened = !!cfg.startWhen;
   let waitingToRetry = false;
   let collectUntil = 0;
   let collectTimer = null;
