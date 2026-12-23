@@ -1,11 +1,12 @@
 import { createClient as createCore } from '../core/client.js';
 import { browserTransport, browserStorage, resolveStorageBackend, resolveTabStorageBackend, isBot, isPrerendering, currentUserAgentString, currentUserAgentDataString } from '../adapters/browser/index.js';
-import { captureCampaignUrlParamsSync, readModernDeviceIdSync, readPersistedEventBufferSync, seedModernOptOutFromLegacy, readOptOutSync, readUrlDeviceIdSync, writeModernDeviceIdSync, seedModernDeviceIdFromLegacy } from '../legacy/legacy-migration.js';
+import { captureCampaignUrlParamsSync, readModernDeviceIdSync, readPersistedEventBufferSync, seedModernOptOutFromLegacy, readOptOutSync, readUrlDeviceIdSync, writeModernDeviceIdSync } from '../legacy/legacy-migration.js';
 import { DeviceIdType, BusEvent } from '../core/constants.js';
 import { isUsableDeviceId } from '../core/device-id.js';
 import { maybeLoadHeatmapPreview } from '../adapters/browser/heatmap-preview.js';
 import { followDeviceIdAcrossTabs } from '../adapters/browser/cross-tab.js';
 import { sdkAddListener, sdkRemoveListener } from '../core/zone-free.js';
+import { seedModernDeviceIdFromLegacy } from '../legacy/legacy-migration.js';
 
 /**
  * True for a storage adapter that already has the core's asynchronous
@@ -24,10 +25,11 @@ const liveClients = new Map();
  * removeItem, or a core Storage adapter; `namespace` separates the stored data
  * of several setups that share an app key. A client for an app key and
  * namespace that already runs is returned instead of a new one, with a
- * warning; while several clients run, their log lines name their instance.
- * The client takes over the device ID that countly-sdk-web stored. A site that
- * moves from it passes the exported `migrateLegacyData` function as the
- * `migrateLegacyData` option to send its unsent requests and events too.
+ * warning; while several clients run, their log lines name their instance. A
+ * client without a device ID takes the one that countly-sdk-web stored.
+ * A site that moves from countly-sdk-web passes the exported `migrateLegacyData`
+ * function as the `migrateLegacyData` option to take over the device ID, the
+ * unsent requests and the events that countly-sdk-web stored.
  * @param {Record<string, any>} config
  */
 export function createClient(config) {
