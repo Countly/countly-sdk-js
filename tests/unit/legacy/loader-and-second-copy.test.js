@@ -144,6 +144,8 @@ describe('an earlier release of the SDK on the page', () => {
     };
     countly.add_event = (event) => { countly.calls.push(event.key); };
     countly.userData = { set: (key) => { countly.calls.push(key); } };
+    // as the script file of a release sets it
+    Object.defineProperty(countly, '__esModule', { value: true });
     return countly;
   };
 
