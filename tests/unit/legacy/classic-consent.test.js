@@ -60,6 +60,21 @@ describe('the metrics consent of the classic SDK', () => {
     expect(Countly.check_consent('metrics')).toBe(true);
   });
 
+  it('is not named by a call with every feature, so it goes on with the sessions consent after it', async () => {
+    await start([]).ready;
+    const known = Countly.features.filter((feature) => feature !== 'metrics');
+    Countly.add_consent(Countly.features);
+    Countly.remove_consent(known);
+    expect([Countly.check_consent('metrics'), Countly.check_any_consent()]).toEqual([false, false]);
+    Countly.remove_consent(Countly.features);
+    Countly.add_consent(known);
+    expect(Countly.check_consent('metrics')).toBe(true);
+    Countly.halt();
+    await start(Countly.features).ready;
+    Countly.remove_consent(known);
+    expect(Countly.check_consent('metrics')).toBe(false);
+  });
+
   it('follows the sessions consent of the next user too', async () => {
     await start(['sessions']).ready;
     Countly.change_id('next_user', false);
@@ -79,16 +94,29 @@ describe('the consent state of the classic SDK', () => {
     expect(consentRequests()[0]).toMatchObject({ events: true, sessions: false });
   });
 
-  it('remembers the consent given while consent is not required, for a server that starts to require it', async () => {
-    start(undefined, {
-      require_consent: false,
-      fake_request_handler: (req) => ({ status: 200, responseText: req.functionName === 'server_config' ? '{"v":1,"t":1,"c":{"cr":true}}' : '{"result":"Success"}' }),
-    });
-    Countly.add_consent(['sessions', 'events']);
+  const requiresItLater = {
+    require_consent: false,
+    fake_request_handler: (req) => ({ status: 200, responseText: req.functionName === 'server_config' ? '{"v":1,"t":1,"c":{"cr":true}}' : '{"result":"Success"}' }),
+  };
+
+  it.each([
+    ['by a call', undefined, () => Countly.add_consent(['sessions', 'events'])],
+    ['with the init option', ['sessions', 'events'], () => {}],
+  ])('remembers the consent given %s while consent is not required, for a server that starts to require it', async (_, consents, give) => {
+    start(consents, requiresItLater);
+    give();
     Countly.remove_consent('events');
     expect(Countly.check_consent('events'), 'while it is not required').toBe(true);
     await vi.waitFor(() => expect(Countly.check_consent('events')).toBe(false));
     expect(Countly.check_consent('sessions')).toBe(true);
+  });
+
+  it('does not give the remembered consent of a user to the next one', async () => {
+    start(['sessions', 'events'], requiresItLater);
+    Countly.change_id('next_user', false);
+    Countly.add_consent('views');
+    await vi.waitFor(() => expect(Countly.check_consent('events')).toBe(false));
+    expect([Countly.check_consent('sessions'), Countly.check_consent('views')]).toEqual([false, true]);
   });
 });
 

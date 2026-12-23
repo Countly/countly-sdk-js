@@ -489,6 +489,9 @@ export function createClient(userConfig) {
       if (consentMgr.isRequired()) {
         const granted = consentMgr.getConsent();
         if (granted.length > 0) consentMgr.clearAllSilently('deviceIdChangedNotMerged');
+      } else if (cfg.webSdkRules === true) {
+        // the remembered consent was that of the previous user
+        consentMgr.reset();
       }
     }
   });
@@ -547,12 +550,14 @@ export function createClient(userConfig) {
    * Give the consent of the init config (consent, giveAllConsents) once
    * consent is required: at init, or when the server's behavior settings
    * start requiring it later. While consent is not required it has no effect.
+   * With `webSdkRules` it is given at init in any case: consent is remembered
+   * while it is not required, and so is what the site removes from it.
    * @param {boolean} [atInit] - true for the call at the end of init
    */
   const giveInitialConsent = (atInit) => {
     const features = cfg.giveAllConsents === true ? 'all' : cfg.consent;
     if (initialConsentGiven || !features || (Array.isArray(features) && !features.length)) return;
-    if (!consentMgr.isRequired()) {
+    if (!consentMgr.isRequired() && cfg.webSdkRules !== true) {
       if (atInit) logger.child('ModuleConsent').info('initialize, consent is not required, so the consent of the init config has no effect for now');
       return;
     }

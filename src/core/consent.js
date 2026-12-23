@@ -16,6 +16,8 @@ import { BusEvent, CONSENT_FEATURES } from './constants.js';
  * consent until the app names "metrics" itself, in a call, an init option or a
  * group: the device metrics went with the sessions consent before they had one
  * of their own, and a site that lists its features does not know the new name.
+ * A call with every feature, as one with `Countly.features`, does not count as
+ * one that names it.
  *
  * @param {{ bus: any, requireConsent?: boolean, webSdkRules?: boolean, logger?: any }} cfg
  */
@@ -34,8 +36,8 @@ export function createConsentManager(cfg) {
    * @returns {string[]}
    */
   const withMetrics = (names) => {
-    if (names.includes('metrics')) metricsFollowSessions = false;
-    return metricsFollowSessions && names.includes('sessions') ? [...names, 'metrics'] : names;
+    if (names.includes('metrics') && !CONSENT_FEATURES.every((f) => names.includes(f))) metricsFollowSessions = false;
+    return metricsFollowSessions && names.includes('sessions') ? [...new Set([...names, 'metrics'])] : names;
   };
 
   const current = () => (required ? [...granted] : [...registered]);
