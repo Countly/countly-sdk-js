@@ -19,7 +19,7 @@ import { isBrowser } from "./Platform.js";
  * route when the hash starts with "#/". The query string is ignored, and so is any other "#" part. A full URL is cut
  * to its page, a path without its leading slash gets one, and one trailing slash is dropped (not on "/" or "#/").
  * Letter case is kept; sameGuidePage ignores it. Encoded characters are kept as they are, not decoded.
- * Same rule as the server's guidePageOf (ui/src/shared/types/in-app-guides/page.ts in countly-server).
+ * The server uses the same rule: change it only together with the server.
  * @param {String} value - a URL, a path or a saved page
  * @returns {String} the page, or "" when the value names none
  */
