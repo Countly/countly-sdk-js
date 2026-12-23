@@ -47,12 +47,6 @@ const modern = (input, outDir, formats = ['esm', 'cjs']) => formats.map(fmt => (
   plugins: [versionInject(), resolve({ preferBuiltins: true }), esbuild({ target: 'es2020', minify: false })],
 }));
 
-// Browser floor of the script-tag bundles. `ie 11` in the list makes Babel
-// down-level every construct to ES5 syntax; the other entries document the
-// runtime API floor (Promise, Map/Set, Object.assign/entries, XMLHttpRequest
-// or fetch) that the bundle assumes without polyfills. The IE11 bundle below
-// is the polyfilled variant for anything older. scripts/legacy-bundle-check.mjs
-// enforces the syntax floor on every build.
 /**
  * Keeps the helpers that Babel adds free of two functions that old libraries
  * on a site replace, such as MooTools and Prototype.js. Their
@@ -81,19 +75,25 @@ function listOfIterable(iterable) {
   },
 });
 
+// Browser floor of the script-tag bundles. `ie 11` in the list makes Babel
+// down-level every construct to ES5 syntax; the other entries document the
+// runtime API floor (Promise, Map/Set, Object.assign/entries, XMLHttpRequest
+// or fetch) that the bundle assumes without polyfills. The IE11 bundle below
+// is the polyfilled variant for anything older. scripts/legacy-bundle-check.mjs
+// enforces the syntax floor on every build.
 const LEGACY_UMD_TARGETS = ['ie 11', 'chrome 54', 'firefox 52', 'safari 10.1', 'edge 14', 'ios 10.3'];
 const legacyUmd = (input, outFile, { minify = false } = {}) => ({
   input,
   output: { file: outFile, format: 'umd', name: 'Countly', sourcemap: true, inlineDynamicImports: true },
   plugins: [
     versionInject(), resolve(),
+    oldLibrarySafeHelpers(),
     babel({
       babelHelpers: 'bundled',
       babelrc: false,
       configFile: false,
       presets: [['@babel/preset-env', { targets: LEGACY_UMD_TARGETS, useBuiltIns: false }]],
     }),
-    oldLibrarySafeHelpers(),
     ...(minify ? [terser({ ecma: 5 })] : []),
   ],
 });
