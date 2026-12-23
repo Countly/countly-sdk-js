@@ -100,7 +100,9 @@ export function metrics(opts = {}) {
                 if (value === null || value === undefined || value === '') return;
                 if (explicit[apiKey] !== undefined) return;
                 hinted[apiKey] = value;
-                patch[STANDARD_FIELD_MAP[apiKey]] = value;
+                // a value that the app gave under the name of the request stays, as in collect()
+                const wireKey = STANDARD_FIELD_MAP[apiKey];
+                if (customDev[wireKey] === undefined && configOverride[wireKey] === undefined) patch[wireKey] = value;
               };
               apply('device',         hints.model);
               apply('browser',        hints.browserName);

@@ -93,6 +93,24 @@ describe('metrics UA Client Hints (PR#49 port)', () => {
     expect(snap.browserVersion).toBe('151.0.7922.174');     // not explicit — hint applied
   });
 
+  it('leaves the metrics that the app overrides as they are in a waiting session', async () => {
+    const metricOverride = { _device: 'Kiosk 7', _os: 'KioskOS', _os_version: '1', _browser: 'KioskBrowser', _browser_version: '2' };
+    const client = createTestClient({ metricOverride }).use(metrics()).use(sessions());
+    const partly = createTestClient().use(metrics({ custom: { _browser: 'KioskBrowser' } })).use(sessions());
+    await Promise.all([client.ready, partly.ready]);
+    client.sessions.begin();
+    partly.sessions.begin();
+    ch.resolve({ platform: 'Android', platformVersion: '15.0.0', model: 'Pixel 9' });
+    const begins = [];
+    for (const c of [client, partly]) {
+      await c.metrics.clientHintsReady;
+      await c.flush();
+      begins.push(inspectRequests(c.config.transport).sent.map((r) => r.payload).find((p) => p.begin_session).metrics);
+    }
+    expect(begins[0]).toMatchObject(metricOverride);
+    expect(begins[1]).toMatchObject({ _browser: 'KioskBrowser', _device: 'Pixel 9', _os: 'Android' });
+  });
+
   it('recomputes metrics of an already-queued begin_session when hints resolve', async () => {
     const client = createTestClient().use(metrics()).use(sessions());
     await client.ready;
