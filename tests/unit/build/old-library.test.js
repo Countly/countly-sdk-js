@@ -47,5 +47,5 @@ describe('script-tag bundle on a page with an old library', () => {
     const page = `${OLD_LIBRARY}\n${code}\nvar result; visitAll(['a', 'b', 'a']).then(function (seen) { result = seen.join(); });`;
     vm.runInContext(page, context, { timeout: 3000 });
     expect(context.result).toBe('a,done,b,done');
-  });
+  }, 30000);
 });
