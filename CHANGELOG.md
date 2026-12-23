@@ -286,9 +286,9 @@ Init options:
   `Countly` before init or passed as an init option is used: view names and the
   `view` segment of views, clicks, scrolls, links and forms, the crash view,
   the URL query the SDK reads, and the storage codec. A custom
-  `serialize`/`deserialize` pair encodes everything the SDK persists except the
-  device ID, which is stored as it is, and decodes what the old SDK stored
-  through the same pair, the device ID included.
+  `serialize`/`deserialize` pair now encodes everything the SDK persists
+  (device id, queues, opt-out, session cookie) and decodes data the old SDK
+  stored through the same pair.
 - **An invalid setup stops the SDK instead of sending broken data.** A `url`
   that is not an `http` or `https` address, an empty `app_key` or the
   placeholder `YOUR_APP_KEY` logs an error, and every later call is ignored
