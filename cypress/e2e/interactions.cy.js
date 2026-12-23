@@ -142,6 +142,34 @@ describe("Interactions: frustration signals, inputs and scroll stops", () => {
         });
     });
 
+    it("a click on a suggestion is recorded without its label, and one on another button with it", () => {
+        openPage();
+        cy.window().then((win) => {
+            var box = win.document.createElement("div");
+            box.innerHTML = "<input id='mail'><p id='plain'>janedoe@gmail.com</p><ul role='listbox'><li id='marked' role='option'>janedoe@example.com</li></ul><button id='other' type='button'>Continue</button>";
+            win.document.body.prepend(box);
+            // the page keeps the focus in the field, as a list of suggestions does
+            win.document.getElementById("plain").addEventListener("mousedown", (e) => e.preventDefault());
+        });
+        cy.get("#mail").type("janedoe");
+        cy.wait(1500);
+        cy.get("#plain").click();
+        cy.wait(1500);
+        cy.get("#other").click();
+        cy.wait(1500);
+        cy.get("#marked").click();
+        cy.wait(1500);
+        actions().then((list) => {
+            ["p#plain", "li#marked"].forEach((sel) => {
+                var clicks = list.filter((a) => a.sel === sel);
+                expect(clicks.length, "clicks on " + sel).to.be.at.least(1);
+                clicks.forEach((a) => expect(a).not.to.have.property("txt"));
+            });
+            expect(list.find((a) => a.sel === "button#other").txt).to.equal("Continue");
+            expect(JSON.stringify(list)).not.to.contain("janedoe");
+        });
+    });
+
     it("a field names its form and its type, also from outside the form, and a field in no form names none", () => {
         openPage();
         cy.get("#nickname").type("Ada").blur();

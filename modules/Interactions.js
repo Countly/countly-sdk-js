@@ -68,14 +68,35 @@ function selectorOf(el) {
     return parts.join(" > ").slice(0, SELECTOR_LIMIT);
 }
 
+// clicked while the page kept the focus in a field, as a list of suggestions does
+var suggestions = new WeakSet();
+
 /**
- * The visible label of an element, unless the page masks it or it is something the user typed.
+ * Is the element in a list of suggestions, which can repeat what was typed? One the page does not
+ * mark as a list is known by the focus, which stays in the field beside it when it is clicked.
+ * @param {Element} el - element
+ * @returns {boolean} true when it is
+ */
+function isSuggestion(el) {
+    if (!el || el.nodeType !== 1) {
+        return false;
+    }
+    var focused = document.activeElement;
+    if (focused && !el.contains(focused) && !(el.tagName === "LABEL" && el.control === focused)
+        && (focused.isContentEditable || (focused.matches("input,textarea") && takesInput(focused) && !/^(checkbox|radio|range|color|file)$/i.test(focused.type || "")))) {
+        suggestions.add(el);
+    }
+    return suggestions.has(el) || !!el.closest("[role=option],[role=listbox]");
+}
+
+/**
+ * The visible label of an element, unless the page masks it or it is, or can repeat, something the user typed.
  * @param {Element} el - element
  * @param {boolean} maskAllText - the recording masks all text
  * @returns {string|undefined} label
  */
 function labelOf(el, maskAllText) {
-    if (!el || maskAllText || hasAncestorClass(el, "cly-mask") || hasAncestorClass(el, "cly-block")) {
+    if (!el || maskAllText || hasAncestorClass(el, "cly-mask") || hasAncestorClass(el, "cly-block") || isSuggestion(el)) {
         return undefined;
     }
     var tag = el.tagName && el.tagName.toLowerCase();
@@ -268,6 +289,8 @@ function createClickOutcomeWatcher(report) {
 
     return function(target) {
         start();
+        // reported later, when the focus may have moved
+        isSuggestion(target);
         var at = Date.now();
         var href = window.location.href;
         // a field takes the click without changing the page: never a dead click
