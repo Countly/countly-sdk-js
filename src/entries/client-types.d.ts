@@ -233,6 +233,7 @@ export interface CountlyClientBase<Plugins> {
   /** Resolves once the stored data is read and the SDK runs. */
   readonly ready: Promise<void>;
   readonly appKey: string;
+  /** The device ID in use. Empty where a server renders the page without a `deviceId`, as only the browser of the visitor knows it. */
   readonly deviceId: string;
   readonly deviceIdType: DeviceIdTypeName;
   /** The options in use. */

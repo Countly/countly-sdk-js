@@ -38,7 +38,17 @@ describe('the root import where a server renders the pages', () => {
     expect(fetch).not.toHaveBeenCalled();
     expect(timers.map((timer) => timer.mock.calls.length)).toEqual([0, 0]);
     expect(forbidden).not.toHaveBeenCalled();
-    expect([client.deviceId, client.deviceIdType]).toEqual(['server', DeviceIdType.SDK_GENERATED]);
+  });
+
+  it('has the device ID of the config, and none without one, so that a rendered link names no visitor', () => {
+    const forbidden = vi.fn(() => { throw new Error('not allowed while a module loads'); });
+    vi.stubGlobal('crypto', { randomUUID: forbidden, getRandomValues: forbidden });
+    for (const options of [{}, { clearStoredID: true }, { offlineMode: true }, { deviceId: '' }]) {
+      expect(createClient({ ...config, ...options }).use(root.events()).deviceId, JSON.stringify(options)).toBe('');
+    }
+    const client = createClient({ ...config, deviceId: 'user-1' });
+    expect([client.deviceId, client.deviceIdType]).toEqual(['user-1', DeviceIdType.DEVELOPER_SUPPLIED]);
+    expect(createClient({ ...config, deviceId: 42 }).deviceId).toBe('42');
   });
 
   it('gives a new client for every render, so that none stays in memory', () => {
