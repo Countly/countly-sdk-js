@@ -556,17 +556,13 @@ Methods:
 
 Available only through `createClient()` and the plugin imports:
 
-- One import for the page and for the server that renders it:
-  `countly-sdk-javascript` has the browser client and every plugin. On a
-  server, for example with Next.js, the client has every function but records
-  and sends nothing and starts no timer. To record from a server or an edge
-  function (Cloudflare Workers, Vercel Edge, Deno, Bun), import the client from
-  `countly-sdk-javascript/edge`.
+- Per-runtime entries: `countly-sdk-javascript/browser` and `/edge`
+  (Cloudflare Workers, Vercel Edge, Deno, Bun), with the package `exports`
+  field selecting the right one automatically.
 - Hand-written TypeScript declarations for the legacy `Countly.*` API
   (`countly-sdk-javascript/legacy`), carried over from `countly-sdk-web` and
-  compile-checked in CI. The modern entries type the options, the client and
-  the functions of the plugins it uses (`CountlyConfig`, `CountlyClient`,
-  `CountlyPlugin`), for ES modules and CommonJS.
+  compile-checked in CI; the modern entries and plugins ship declarations
+  inferred from their JSDoc.
 - Test helpers from `countly-sdk-javascript/testing`: `memoryStorage`,
   `fakeTransport`, `createTestClient`, and a frozen clock.
 - Runtime controls: `changeServerUrl()`, `changeAppKey()`, `flushQueues()`, `addDirectRequest()`,
@@ -585,11 +581,11 @@ Available only through `createClient()` and the plugin imports:
   download callbacks, the event chain and the health check counts. Calls after
   it are ignored with a warning until `resume()`.
 - Consent: `ConsentFeature` names every feature, so apps don't type the
-  strings; `giveAllConsents()`, `removeAllConsents()`, `setConsent(features,
+  strings; `giveConsentAll()`, `removeConsentAll()`, `setConsent(features,
   given)`, `getConsent(feature)` (true or false; without a name the list of
   features with consent), `createFeatureGroup()` / `setConsentFeatureGroup()`
   (a group's state is true only while all its features have consent) and
-  `checkAllConsents()`, which logs the state of every feature.
+  `checkAllConsent()`, which logs the state of every feature.
 - Sessions: the browser entry tracks sessions automatically from init (page
   activity is followed, inactivity pauses the time); `manualSessionControl:
   true` hands the sessions to the app's own `begin()`/`update()`/`end()`, and
