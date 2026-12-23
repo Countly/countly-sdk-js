@@ -35,6 +35,10 @@ describe('star-rating sticker flow', () => {
     expect(document.getElementById('cfbg')).not.toBeNull();
     expect(document.getElementById('countly-iframe-wrapper-E1')).not.toBeNull();
     expect(document.getElementById('countly-feedback-sticker-E1')).not.toBeNull(); // hasSticker=true
+    const smiley = document.getElementById('smileyPathInStickerSvg');
+    expect(smiley.getAttribute('d'), 'the outline has the two eyes').toMatch(/^M248 8C111 8.*M168 240.*m160 0/);
+    expect(smiley.style.fill).toBe('#FFF');
+    expect(document.getElementById('feedback-sticker-svg').getAttribute('class')).toBe('svg-inline--fa fa-grin fa-w-16');
   });
 
   it('enableRatingWidgets with no widgets logs an error and does not inject anything', async () => {
