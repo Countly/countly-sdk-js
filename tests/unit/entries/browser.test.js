@@ -197,10 +197,10 @@ describe('browser entry — the stored data of countly-sdk-web without migrateLe
     const client = build('UK');
     await client.ready;
     await client.setID('user-b');
-    await client.flush();
-    const sent = inspectRequests(client.config.transport).sent.map((request) => request.payload);
+    const requests = client.snapshotQueues().rq.map((request) => request.payload);
     expect(client.deviceId).toBe('user-b');
-    expect(sent.filter((payload) => payload.old_device_id)).toEqual([]);
+    expect(requests.some((payload) => payload.begin_session && payload.device_id === 'user-a')).toBe(true);
+    expect(requests.filter((payload) => payload.old_device_id)).toEqual([]);
   });
 
   it('is left where it is when migrateLegacyData is not the function the package exports, with a warning', async () => {
