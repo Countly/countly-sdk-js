@@ -6,7 +6,7 @@ import { createBackoff }        from './backoff.js';
 import { createRequestQueue }   from './request-queue.js';
 import { createEventQueue }     from './event-queue.js';
 import { createRequestBuilder, isResponseValidStrict, isResponseValidBroad, WIRE_KEY } from './request-builder.js';
-import { createBehaviorSettings, filterSegmentationBySBS } from './behavior-settings.js';
+import { createBehaviorSettings, filterSegmentationBySBS, listNames } from './behavior-settings.js';
 import { createEventMetadataTracker } from './event-metadata.js';
 import { createHealthCheck }      from './health-check.js';
 import { isHttpUrl }              from './sanitize.js';
@@ -403,8 +403,8 @@ export function createClient(userConfig) {
       const eb = behaviorSettings.get('eb');
       const ew = behaviorSettings.get('ew');
       const allowKey =
-        behaviorSettings.has('eb') ? !eb.includes(event.key)
-        : behaviorSettings.has('ew') && ew.length ? ew.includes(event.key)
+        behaviorSettings.has('eb') ? !listNames(eb, event.key, behaviorSettings.get('lkl'))
+        : behaviorSettings.has('ew') && ew.length ? listNames(ew, event.key, behaviorSettings.get('lkl'))
         : true;
       if (!allowKey) return null;
       if (event && event.segmentation && typeof event.segmentation === 'object') {

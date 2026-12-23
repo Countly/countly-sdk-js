@@ -24,6 +24,7 @@
 
 import { normalizeImageInput } from '../../adapters/shared/normalize-image-input.js';
 import { isSegmentationValue } from '../../core/sanitize.js';
+import { listNames } from '../../core/behavior-settings.js';
 
 const STANDARD_FIELDS = new Set([
   'name', 'username', 'email', 'organization', 'phone', 'picture', 'gender', 'byear', 'custom',
@@ -210,8 +211,8 @@ export function users(opts = {}) {
         const upw = ctx.behaviorSettings.get('upw');
         const hasList = (k) => (typeof ctx.behaviorSettings.has === 'function' ? ctx.behaviorSettings.has(k) : true);
         const allowed = (k) =>
-          hasList('upb') && Array.isArray(upb) ? !upb.includes(k)
-          : hasList('upw') && Array.isArray(upw) && upw.length ? upw.includes(k)
+          hasList('upb') && Array.isArray(upb) ? !listNames(upb, k, ctx.behaviorSettings.get('lkl'))
+          : hasList('upw') && Array.isArray(upw) && upw.length ? listNames(upw, k, ctx.behaviorSettings.get('lkl'))
           : true;
         const out = {};
         for (const [k, v] of Object.entries(details)) {
