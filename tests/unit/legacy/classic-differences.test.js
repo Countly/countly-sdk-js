@@ -41,16 +41,13 @@ describe('a crash_filter_callback that deletes fields', () => {
   });
 });
 
-describe('a crash_filter_callback that returns true', () => {
-  it('sends the crash with what it changed in it', async () => {
-    await start({
-      test_mode: true,
-      crash_filter_callback: (crash) => { crash._name = 'other'; crash._error = 'without the secret'; delete crash._custom; return true; },
-    }).ready;
-    Countly.log_error(new TypeError('a secret'), { token: 'secret' });
-    const [crash] = queues().requestQ.filter((request) => request.crash).map((request) => JSON.parse(request.crash));
-    expect(crash).toMatchObject({ _name: 'other', _error: 'without the secret', _type: 'TypeError', _nonfatal: true });
-    expect(crash).not.toHaveProperty('_custom');
+describe('a crash_filter_callback that gives back no crash', () => {
+  it.each([[true], [false], [null], [undefined], [''], ['text'], [1]])('drops the crash: %s', async (answer) => {
+    await start({ test_mode: true, crash_filter_callback: (crash) => (/secret/.test(crash._error) ? answer : crash) }).ready;
+    Countly.log_error(new TypeError('a secret'));
+    Countly.log_error(new TypeError('another failure'));
+    const crashes = queues().requestQ.filter((request) => request.crash).map((request) => JSON.parse(request.crash)._name);
+    expect(crashes).toEqual(['another failure']);
   });
 });
 
@@ -104,6 +101,16 @@ describe('Countly.halt', () => {
     second.halt();
     start({ device_id: undefined, test_mode: true });
     expect(Countly.get_device_id()).toBe(id);
+    expect(queues().eventQ.map((e) => e.key)).toContain('waiting');
+  });
+
+  it('keeps the events that wait for the next page, also when this one is left', async () => {
+    await start({ test_mode: true, test_mode_eq: true }).ready;
+    Countly.add_event({ key: 'waiting' });
+    Countly.halt();
+    window.dispatchEvent(new Event('beforeunload'));
+    window.dispatchEvent(new Event('pagehide'));
+    await start({ test_mode: true, test_mode_eq: true }).ready;
     expect(queues().eventQ.map((e) => e.key)).toContain('waiting');
   });
 });
@@ -180,5 +187,22 @@ describe('Countly.q', () => {
     Countly.q.push(['add_event', { key: 'pushed_after_init' }]);
     await new Promise((resolve) => setTimeout(resolve, 60));
     expect(queues().eventQ.map((event) => event.key)).toContain('pushed_after_init');
+  });
+
+  it('keeps its calls for a consent that the page gives a moment after init', async () => {
+    Countly.q.push(['add_event', { key: 'before_init' }]);
+    start({ test_mode: true, test_mode_eq: true, require_consent: true });
+    Countly.q.push(['add_event', { key: 'pushed_after_init' }]);
+    await new Promise((resolve) => setTimeout(resolve, 60));
+    Countly.add_consent(['events']);
+    await vi.waitFor(() => expect(queues().eventQ.map((event) => event.key)).toEqual(['before_init', 'pushed_after_init']), { timeout: 1500 });
+  });
+
+  it('runs at once with a consent that the page pushes right after init', async () => {
+    start({ test_mode: true, test_mode_eq: true, require_consent: true });
+    Countly.q.push(['add_event', { key: 'pushed_after_init' }]);
+    Countly.q.push(['add_consent', ['events']]);
+    await new Promise((resolve) => setTimeout(resolve, 60));
+    expect(queues().eventQ.map((event) => event.key)).toEqual(['pushed_after_init']);
   });
 });

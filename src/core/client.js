@@ -855,6 +855,7 @@ export function createClient(userConfig) {
    * queues and the health check counters are stored.
    */
   client._persistQueuesNow = () => {
+    if (halted) return;
     flushPendingUserData();
     Promise.resolve(requestQueue.leave()).catch(() => { /* best-effort */ });
     eventQueue.pausePersist();

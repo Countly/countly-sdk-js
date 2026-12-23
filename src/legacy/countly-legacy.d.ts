@@ -215,7 +215,7 @@ declare namespace Countly {
     disable_auto_content_triggers?: boolean;
 
     /** Changes a crash report before it is recorded; returning nothing drops it. */
-    crash_filter_callback?: ((crash: Record<string, unknown>) => Record<string, unknown> | null | undefined) | null;
+    crash_filter_callback?: ((crash: Record<string, unknown>) => Record<string, unknown> | boolean | null | undefined) | null;
 
     /** Behavior settings to use until the server's arrive. (default: {}) */
     behavior_settings?: Record<string, unknown>;

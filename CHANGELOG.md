@@ -429,10 +429,11 @@ Methods:
   the pending change first. An empty string deletes a property; `null` is
   ignored with a warning.
 - **`crash_filter_callback`** keeps its contract (return the crash, a changed
-  copy, or nothing to drop it). Crash reports also carry `_type` (the error
-  name), `_cvid` (the open view) and `_ob` (which fields the filter changed),
-  and stack traces keep at most 30 lines of 200 characters (server settings
-  `ltlpt`/`ltl`).
+  copy, or nothing to drop it). Returning `true` drops the crash too, as in the
+  filters of the other Countly SDKs; the old SDK sent an empty crash then.
+  Crash reports also carry `_type` (the error name), `_cvid` (the open view)
+  and `_ob` (which fields the filter changed), and stack traces keep at most 30
+  lines of 200 characters (server settings `ltlpt`/`ltl`).
 - **`reportFeedbackWidgetManually`** checks the answers (NPS 0 to 10, rating 1
   to 5), accepts an NPS score of 0, which the old SDK dropped, and sends the
   result right away. An answer out of range is ignored with a warning; the old

@@ -277,17 +277,15 @@ export function crashes(opts = {}) {
       };
 
       /**
-       * Run the legacy web callback: a falsy return drops the crash, a returned
-       * object replaces the crash fields, so that a field it does not have is
-       * not sent, and `true` keeps what the callback changed in the crash it
-       * got.
+       * Run the legacy web callback: a returned object replaces the crash
+       * fields, so that a field it does not have is not sent. Anything else
+       * drops the crash, also `true`, as in the filters of the other Countly
+       * SDKs.
        * @returns {boolean} true to drop
        */
       const runLegacyFilter = (data, state) => {
-        const crash = toWire(state);
-        const returned = legacyCrashFilter(crash);
-        const result = returned === true ? crash : returned;
-        if (!result) return true;
+        const result = legacyCrashFilter(toWire(state));
+        if (!result || typeof result !== 'object') return true;
         if (isPlainObject(result)) {
           if ('_name' in result) data.description = result._name;
           if ('_error' in result) data.stackTrace = result._error;

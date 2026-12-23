@@ -238,11 +238,13 @@ export function wireLegacyShim({ buildClient, userAgent, keepsCalls }) {
   const startShimHeartbeat = () => {
     if (shimHeartbeatTimer !== null) return;
     if (typeof setInterval !== 'function') return;
-    // the first one runs right after init, for the calls that the page pushes next to it
+    // the first one runs right after init, for the calls that the page pushes next to it; the calls that would need a
+    // consent stay for the next one, as a page often gives it a moment later
     shimHeartbeatTimer = sdkSetInterval(() => {
       sdkClearInterval(shimHeartbeatTimer);
       shimHeartbeatTimer = sdkSetInterval(shimHeartbeatTick, SHIM_HEARTBEAT_MS);
-      shimHeartbeatTick();
+      if (defaultInstance?.check_any_consent() === false) runQueuedConsentCalls();
+      if (defaultInstance?.check_any_consent() !== false) shimHeartbeatTick();
     }, 1);
   };
 
