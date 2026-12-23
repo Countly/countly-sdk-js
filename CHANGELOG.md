@@ -38,7 +38,7 @@
 * Added `clear_crash_breadcrumbs` for removing the breadcrumbs recorded so far.
 * Added the previous event ID to custom events.
 * Added support for the compact layout of the NPS widget in narrow windows, such as on phones (requires a Countly server with support for it).
-* Improved the sending on later pages: the browser and device details are now stored (`cly_ua_hints`), so only the first page of a visitor waits for them.
+* Improved the sending on later pages: the browser and device details are now stored (`cly_browser`), so only the first page of a visitor waits for them.
 * Improved internal logging.
 
 * Mitigated an issue where the TypeScript definitions refused some valid calls, such as `init` without options, and accepted some that could not work.

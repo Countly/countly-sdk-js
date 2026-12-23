@@ -4,7 +4,7 @@
 var Countly = require("../../Countly.js");
 var hp = require("../support/helper");
 
-const KEY = hp.appKey + "/cly_ua_hints";
+const KEY = hp.appKey + "/cly_browser";
 const NAMES = ["platform", "platformVersion", "model", "browserName", "browserVersion", "windowsVersion"];
 
 function openPage(options) {
@@ -102,7 +102,7 @@ describe("Browser details stored for the next pages", () => {
         });
         cy.wait(300).then(() => {
             expect(stored()).to.equal(null);
-            expect(document.cookie).to.not.contain("cly_ua_hints");
+            expect(document.cookie).to.not.contain("cly_browser");
         });
     });
 });

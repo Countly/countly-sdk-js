@@ -1001,7 +1001,7 @@ class CountlyClass {
      * @private
      */
     #useStoredClientHints = () => {
-        var stored = this.#getValueFromStorage("cly_ua_hints");
+        var stored = this.#getValueFromStorage("cly_browser");
         if (this.#uaClientHintsStatus !== "pending" || !stored || !stored.hints || stored.of !== currentUserAgentString()) {
             return;
         }
@@ -1024,8 +1024,8 @@ class CountlyClass {
             hints[name] = this.#uaClientHints[name];
         });
         var details = { of: currentUserAgentString(), hints: hints };
-        if (JSON.stringify(details) !== JSON.stringify(this.#getValueFromStorage("cly_ua_hints"))) {
-            this.#setValueInStorage("cly_ua_hints", details);
+        if (JSON.stringify(details) !== JSON.stringify(this.#getValueFromStorage("cly_browser"))) {
+            this.#setValueInStorage("cly_browser", details);
         }
     }
 
@@ -2654,7 +2654,7 @@ class CountlyClass {
                 this.#storeClientHints();
             }
             else {
-                this.#removeValueFromStorage("cly_ua_hints");
+                this.#removeValueFromStorage("cly_browser");
             }
         }, 1000);
     };

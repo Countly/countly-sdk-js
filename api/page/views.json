@@ -36,6 +36,7 @@
     "setTimeout 500"
   ],
   "localStorage": [
+    "<app_key>/cly_browser",
     "<app_key>/cly_config",
     "<app_key>/cly_hc_backoff_count",
     "<app_key>/cly_hc_consecutive_backoff_count",
@@ -47,8 +48,7 @@
     "<app_key>/cly_hc_warning_count",
     "<app_key>/cly_id",
     "<app_key>/cly_id_type",
-    "<app_key>/cly_session",
-    "<app_key>/cly_ua_hints"
+    "<app_key>/cly_session"
   ],
   "sessionStorage": [
     "<app_key>/cly_event",
