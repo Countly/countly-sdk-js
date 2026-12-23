@@ -167,14 +167,15 @@ describe('an earlier release of the SDK on the page', () => {
     const earlier = earlierRelease();
     window.Countly = earlier;
     earlier.q.push(['add_event', { key: 'from_page' }]);
+    Object.assign(earlier, CONFIG, { app_version: '2.5' });
     const Countly = (await import('../../../src/legacy/index.js')).default;
     expect(Countly).toBe(earlier);
-    const instance = Countly.init(CONFIG);
+    const instance = Countly.init();
     await instance.ready;
     Countly.add_event({ key: 'later' });
     expect(earlier.calls).toEqual([]);
     expect(Countly._internals.getLocalQueues().eventQ.map((e) => e.key)).toEqual(['from_page', 'later']);
-    expect(Countly.app_version).toBe('1.0');
+    expect([Countly.app_version, instance.client.config.appVersion]).toEqual(['2.5', '2.5']);
     Countly.userData.set('plan', 'gold');
     expect(earlier.calls).toEqual([]);
   });
