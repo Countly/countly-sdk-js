@@ -4,6 +4,7 @@
 import Countly from '../../src/legacy/countly-legacy';
 
 Countly.init({ app_key: 'APP_KEY', url: 'https://try.count.ly', debug: false });
+Countly.init({ app_key: 'APP_KEY', url: '/countly', crash_filter_callback: (crash) => (/secret/.test(String(crash._error)) ? true : crash) });
 Countly.q.push(['track_sessions']);
 Countly.q.push(['track_pageview']);
 Countly.q.push(function () { /* function items are legal queue entries */ });
