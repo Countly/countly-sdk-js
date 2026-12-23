@@ -2,6 +2,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { wireLegacyShim } from '../../../src/legacy/shim.js';
 import { createLegacyInstance, LEGACY_INSTANCE_METHOD_NAMES } from '../../../src/legacy/instance.js';
 import { createTestClient, fakeTransport } from '../../../src/testing/index.js';
+import { optOut } from '../../../src/legacy/opt-out.js';
 import { events } from '../../../src/plugins/events/index.js';
 import { users } from '../../../src/plugins/users/index.js';
 import { sessions } from '../../../src/plugins/sessions/index.js';
@@ -13,7 +14,7 @@ import { feedback } from '../../../src/plugins/feedback/index.js';
 beforeEach(() => vi.useFakeTimers());
 afterEach(() => vi.useRealTimers());
 
-const buildClient = (init) => createTestClient(init).use(events());
+const buildClient = (init) => createTestClient(init).use(optOut()).use(events());
 const shim = (opts) => { const C = wireLegacyShim(opts); C.noHeartBeat = true; return C; };
 const buildFull = (init) => createTestClient(init)
   .use(events()).use(users()).use(sessions()).use(crashes()).use(apm()).use(remoteConfig()).use(feedback());
@@ -33,7 +34,7 @@ describe('legacy instance facade leaves the core client untouched', () => {
 
   it('writes nothing onto the core client', () => {
     const Countly = shim({ buildClient });
-    const before = createTestClient({ appKey: 'X' }).use(events());
+    const before = buildClient({ appKey: 'X' });
     const baseline = new Set(Object.getOwnPropertyNames(before));
     const inst = Countly.init({ app_key: 'K', url: 'https://t', test_mode: true, ignore_referrers: ['spam.example'] });
     const extra = Object.getOwnPropertyNames(inst.client).filter(n => !baseline.has(n));

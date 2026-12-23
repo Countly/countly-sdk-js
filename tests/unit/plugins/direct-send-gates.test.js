@@ -6,6 +6,7 @@ import { abTesting } from '../../../src/plugins/ab-testing/index.js';
 import { feedback } from '../../../src/plugins/feedback/index.js';
 import { starRating } from '../../../src/plugins/star-rating/index.js';
 import { content } from '../../../src/plugins/browser/content/index.js';
+import { optOut } from '../../../src/legacy/opt-out.js';
 
 const settle = () => new Promise((r) => setTimeout(r, 0));
 
@@ -14,7 +15,7 @@ afterEach(() => vi.useRealTimers());
 describe('remote-config on the shared direct sender', () => {
   it('refuses to fetch while opted out', async () => {
     const transport = fakeTransport({ alwaysOk: true });
-    const client = createTestClient({ transport }).use(remoteConfig());
+    const client = createTestClient({ transport }).use(optOut()).use(remoteConfig());
     await client.ready;
     client.optOut();
     await expect(client.remoteConfig.fetch()).resolves.toEqual({});
@@ -28,7 +29,7 @@ describe('remote-config on the shared direct sender', () => {
 describe('ab-testing enrol is gated like its siblings', () => {
   const build = (extra = {}) => {
     const transport = fakeTransport({ alwaysOk: true });
-    const client = createTestClient({ transport, ...extra }).use(remoteConfig()).use(abTesting());
+    const client = createTestClient({ transport, ...extra }).use(optOut()).use(remoteConfig()).use(abTesting());
     return { client, transport };
   };
 
@@ -68,7 +69,7 @@ describe('ab-testing enrol is gated like its siblings', () => {
 describe('feedback on the shared direct sender', () => {
   it('refuses widget calls while opted out', async () => {
     const transport = fakeTransport({ alwaysOk: true });
-    const client = createTestClient({ transport }).use(feedback());
+    const client = createTestClient({ transport }).use(optOut()).use(feedback());
     await client.ready;
     client.optOut();
     await expect(client.feedback.getWidgets()).resolves.toEqual([]);
@@ -100,7 +101,7 @@ describe('star-rating on the shared direct sender', () => {
     offline.starRating.initializeRatingWidgets(['a']);
     await settle();
     expect(transport.sent).toHaveLength(0);
-    const online = createTestClient({ transport }).use(feedback()).use(starRating());
+    const online = createTestClient({ transport }).use(optOut()).use(feedback()).use(starRating());
     await online.ready;
     online.optOut();
     online.starRating.initializeRatingWidgets(['a']);
@@ -127,7 +128,7 @@ describe('content on the shared direct sender', () => {
   it('sends no content request while opted out or in temporary-id mode', async () => {
     vi.useFakeTimers();
     const transport = fakeTransport({ alwaysOk: true });
-    const optedOut = createTestClient({ transport }).use(content());
+    const optedOut = createTestClient({ transport }).use(optOut()).use(content());
     await optedOut.ready;
     optedOut.optOut();
     optedOut.content.enterContentZone();

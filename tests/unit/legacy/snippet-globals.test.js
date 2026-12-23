@@ -1,9 +1,10 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { wireLegacyShim } from '../../../src/legacy/shim.js';
 import { createTestClient } from '../../../src/testing/index.js';
+import { optOut } from '../../../src/legacy/opt-out.js';
 import { events } from '../../../src/plugins/events/index.js';
 
-const buildClient = (init) => createTestClient(init).use(events());
+const buildClient = (init) => createTestClient(init).use(optOut()).use(events());
 
 beforeEach(() => { vi.useFakeTimers(); delete globalThis.Countly; });
 afterEach(() => { vi.useRealTimers(); delete globalThis.Countly; });

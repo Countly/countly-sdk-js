@@ -17,26 +17,34 @@ const build = () => createClient({
 
 beforeEach(() => localStorage.clear());
 
-describe('browser entry — persisted opt-out', () => {
-  it('adopts the modern opt-out flag synchronously at construction', () => {
-    localStorage.setItem(`countly:${APP}:optout`, 'true');
+describe('browser entry — a visitor who opted out with countly-sdk-web', () => {
+  const recordsOnNextPage = async () => {
     const client = build();
-    expect(client.isOptedOut).toBe(true);
+    client.events.track({ key: 'buy' });
+    const recorded = client.snapshotQueues().eq.length === 1;
+    await client.ready;
+    await client.flush();
+    const sent = client.config.transport.sent.length > 0;
+    await client.destroy();
+    return { recorded, sent };
+  };
+
+  it('stays opted out on every page, from the first call on, also with consent', async () => {
+    localStorage.setItem(`${APP}/cly_ignore`, 'true');
+    expect(await recordsOnNextPage()).toEqual({ recorded: false, sent: false });
+    expect(await recordsOnNextPage()).toEqual({ recorded: false, sent: false });
+    const client = build();
+    client.giveConsent('all');
     client.events.track({ key: 'buy' });
     expect(client.snapshotQueues().eq).toHaveLength(0);
   });
 
-  it('adopts a legacy cly_ignore opt-out from the previous web SDK', () => {
+  it('is tracked again once the site removed the entry or opt_in() was called', async () => {
     localStorage.setItem(`${APP}/cly_ignore`, 'true');
-    const client = build();
-    expect(client.isOptedOut).toBe(true);
-  });
-
-  it('persists optOut() to localStorage under the modern key', async () => {
-    const client = build();
-    await client.ready;
-    client.optOut();
-    await Promise.resolve();
-    expect(localStorage.getItem(`countly:${APP}:optout`)).toBe('true');
+    expect(await recordsOnNextPage()).toEqual({ recorded: false, sent: false });
+    localStorage.removeItem(`${APP}/cly_ignore`);
+    expect(await recordsOnNextPage()).toEqual({ recorded: true, sent: true });
+    localStorage.setItem(`${APP}/cly_ignore`, 'false');
+    expect((await recordsOnNextPage()).recorded).toBe(true);
   });
 });

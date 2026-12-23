@@ -214,10 +214,8 @@ export function createClient(userConfig) {
 
   let bootstrapDeferred = false;
   const tracking = createTrackingGate({
-    appKey: cfg.appKey, storage: cfg.storage,
     ignoreVisitor: cfg.ignoreVisitor === true || notStarted,
     initialOptOut: cfg.initialOptOut === true,
-    logger: logger.child('ModuleConsent'),
     onChange: (optedOut) => {
       if (optedOut || tracking.blocked() || !bootstrapDeferred) return;
       bootstrapDeferred = false;
@@ -226,6 +224,8 @@ export function createClient(userConfig) {
   });
   if (tracking.isIgnoredVisitor()) {
     logger.info('ignoreVisitor=true (e.g. botDetection match) — tracking disabled for this visitor');
+  } else if (tracking.isOptedOut()) {
+    logger.info('the visitor opted out on an earlier page; nothing is recorded or sent');
   }
 
   const builder = createRequestBuilder(cfg, logger.child('ModuleRequestQueue'));
@@ -617,7 +617,6 @@ export function createClient(userConfig) {
       eventQueue.rehydrate(),
       consentMgr.rehydrate(),
       behaviorSettings.rehydrate(),
-      tracking.rehydrate(),
       healthCheck.rehydrate(),
     ]);
     await deviceIdMgr.rehydrate(cfg.clearStoredID
@@ -734,7 +733,6 @@ export function createClient(userConfig) {
   Object.defineProperty(client, 'deviceIdType', { get: () => deviceIdMgr.current().type });
   Object.defineProperty(client, 'config', { get: () => Object.freeze({ ...cfg }) });
   Object.defineProperty(client, 'ready', { get: () => ready });
-  Object.defineProperty(client, 'isOptedOut', { get: () => tracking.isOptedOut() });
 
   /**
    * Run a call that was made earlier, for example before init, with the time
@@ -903,27 +901,6 @@ export function createClient(userConfig) {
    */
   client.setTestMode = (value) => {
     cfg.testMode = value === true;
-  };
-
-  /**
-   * Stop recording and sending anything for this visitor. Events and requests
-   * are dropped at enqueue, queued data is held, and every direct server call
-   * is refused. The choice is persisted so it survives a reload. Reversed by
-   * `optIn()`.
-   */
-  client.optOut = () => {
-    tracking.optOut();
-    bus.emit(BusEvent.OPTED_OUT);
-  };
-
-  /**
-   * Lift a previous `optOut()`. A construction-time `ignoreVisitor` block (bot
-   * detection, heatmap preview) is not affected. Server-config and health-check
-   * sends that were skipped at start-up run once tracking is allowed again.
-   */
-  client.optIn = () => {
-    tracking.optIn();
-    bus.emit(BusEvent.OPTED_IN);
   };
 
   /**
