@@ -95,8 +95,12 @@ export function browserTransport(opts = {}) {
           // a browser refuses keepalive while the page has too many such requests on their way, and one before
           // Chrome 81 always with custom headers; the request did not leave the browser then
           if (!canBeRefusal || !repeatHelps || pageLeft || controller?.signal.aborted) throw e;
-          repeatHelps = false;
-          res = await sendWith({ keepalive: false });
+          try {
+            res = await sendWith({ keepalive: false });
+          } catch (again) {
+            repeatHelps = false;
+            throw again;
+          }
         }
         repeatHelps = true;
         const text = await res.text();

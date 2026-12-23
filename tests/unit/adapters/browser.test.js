@@ -78,6 +78,13 @@ describe('browserTransport', () => {
       expect(fetchSpy.mock.calls.map(([, init]) => init.keepalive)).toEqual([true, false, true]);
     });
 
+    it('is sent without it also when another refused one is just sent again', async () => {
+      const fetchSpy = refuseWhen(() => true);
+      const transport = browserTransport();
+      expect((await Promise.all([transport.send(request), transport.send(request), transport.send(request)])).map((r) => r.ok)).toEqual([true, true, true]);
+      expect(fetchSpy.mock.calls.filter(([, init]) => !init.keepalive)).toHaveLength(3);
+    });
+
     it('is not sent a second time when it fails later, as the server may have it', async () => {
       const fetchSpy = vi.spyOn(globalThis, 'fetch').mockImplementation(() => new Promise((_, reject) => { setTimeout(() => reject(new TypeError('Failed to fetch')), 80); }));
       expect(await browserTransport().send(request)).toEqual(expect.objectContaining({ ok: false, status: 0 }));
