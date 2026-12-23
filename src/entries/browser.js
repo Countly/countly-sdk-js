@@ -27,9 +27,7 @@ const liveClients = new Map();
  * warning; while several clients run, their log lines name their instance.
  * A site that moves from countly-sdk-web passes the exported `migrateLegacyData`
  * function as the `migrateLegacyData` option to take over the device ID, the
- * unsent requests and the events that countly-sdk-web stored. An app that
- * records before the visitor decides about consent passes the exported
- * `enableTempConsentMode` function as the option with that name.
+ * unsent requests and the events that countly-sdk-web stored.
  * @param {Record<string, any>} config
  */
 export function createClient(config) {
