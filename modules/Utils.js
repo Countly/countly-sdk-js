@@ -270,15 +270,19 @@ function makeJsonSafe(value, errorLog, logCall, name) {
 }
 
 /**
- * Whether segmentation accepts a value: a string, a finite number, a boolean or a list of those
- * @param {*} value - value to check
- * @returns {boolean} true when the value can be sent as a segmentation value
+ * What segmentation sends of a value. null, functions and numbers that are not finite say nothing, so they are left out,
+ * also from a list. An object is sent as it is: the server keeps it with the event, although the dashboard can not show it
+ * @param {*} value - the value, safe for JSON
+ * @returns {*} the value to send, or undefined for one that is left out
  */
-function isSegmentationValue(value) {
+function segmentationValue(value) {
     if (Array.isArray(value)) {
-        return value.every((item) => !Array.isArray(item) && isSegmentationValue(item));
+        return value.filter((item) => typeof segmentationValue(item) !== "undefined");
     }
-    return typeof value === "string" || typeof value === "boolean" || (typeof value === "number" && isFinite(value));
+    if (value === null || (typeof value === "number" && !isFinite(value))) {
+        return undefined;
+    }
+    return ["string", "number", "boolean", "object"].indexOf(typeof value) === -1 ? undefined : value;
 }
 
 /**
@@ -289,7 +293,7 @@ function isSegmentationValue(value) {
  * @param {Number} segmentLimit - limit for segments pairs
  * @param {string} errorLog - prefix for error log
  * @param {function} logCall - internal logging function
- * @param {boolean=} anyValue - keep also the values segmentation does not accept, such as objects and null
+ * @param {boolean=} anyValue - keep also the values that say nothing in segmentation, such as null
  * @returns {Object} - the new truncated object
  */
 function truncateObject(obj, keyLimit, valueLimit, segmentLimit, errorLog, logCall, anyValue) {
@@ -313,10 +317,19 @@ function truncateObject(obj, keyLimit, valueLimit, segmentLimit, errorLog, logCa
             if (typeof safeValue === "undefined" && typeof obj[key] !== "undefined") {
                 continue;
             }
-            if (!anyValue && typeof safeValue !== "undefined" && !isSegmentationValue(safeValue)) {
-                logCall(logLevelEnums.WARNING, errorLog + ", Removed the value of [" + key + "], segmentation accepts only strings, numbers, booleans and lists of those");
-                recordLogCode(logCall, "w206");
-                continue;
+            if (!anyValue && typeof safeValue !== "undefined") {
+                var sent = segmentationValue(safeValue);
+                if (typeof sent === "undefined" || (Array.isArray(sent) && sent.length < safeValue.length)) {
+                    logCall(logLevelEnums.WARNING, errorLog + ", Left out " + (sent ? "a value in the list of" : "the value of") + " [" + key + "], segmentation accepts strings, numbers, booleans and lists of those");
+                    recordLogCode(logCall, "w206");
+                }
+                if (typeof sent === "undefined") {
+                    continue;
+                }
+                if ([].concat(sent).some((item) => typeof item === "object")) {
+                    logCall(logLevelEnums.WARNING, errorLog + ", The value of [" + key + "] is or has an object, which the dashboard can only show as [object Object]");
+                }
+                safeValue = sent;
             }
             var newKey = truncateSingleValue(key, keyLimit, errorLog, logCall, "w201");
             var newValue = truncateSingleValue(safeValue, valueLimit, errorLog, logCall, "w202");

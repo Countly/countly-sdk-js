@@ -37,12 +37,33 @@ describe("The values segmentation accepts", () => {
         });
     });
 
-    it("removes every other value with a warning that names its key", () => {
+    it("sends an object as it is, with a warning, as the server keeps it although the dashboard can not show it", () => {
+        hp.haltAndClearStorage(() => {
+            init();
+            var given = { cart: [{ sku: "a", price: 2 }], user: { plan: "pro", tags: ["x"] }, matrix: [["a"], ["b"]] };
+            Countly.add_event({ key: "nested", segmentation: given });
+            expect(queuedEvents()[0].segmentation).to.deep.equal(given);
+            Object.keys(given).forEach((key) => {
+                expect(lines.filter((line) => line.indexOf("The value of [" + key + "] is or has an object") !== -1).length, "warnings for " + key).to.equal(1);
+            });
+        });
+    });
+
+    it("leaves out only the items of a list that say nothing", () => {
+        hp.haltAndClearStorage(() => {
+            init();
+            Countly.add_event({ key: "lists", segmentation: { tags: ["a", null, "b"], numbers: [1, NaN, 3], calls: [() => 1] } });
+            expect(queuedEvents()[0].segmentation).to.deep.equal({ tags: ["a", "b"], numbers: [1, 3], calls: [] });
+            expect(lines.length).to.equal(3);
+        });
+    });
+
+    it("leaves out every other value with a warning that names its key", () => {
         hp.haltAndClearStorage(() => {
             init();
             var circular = {};
             circular.self = circular;
-            var refused = { object: { a: 1 }, objects: [{ a: 1 }], nested: [["a"]], none: null, notANumber: NaN, infinite: Infinity, action: () => 1, circular: circular };
+            var refused = { none: null, notANumber: NaN, infinite: Infinity, action: () => 1, circular: circular };
             Countly.add_event({ key: "some", segmentation: Object.assign({ kept: "yes", missing: undefined }, refused) });
             expect(JSON.parse(JSON.stringify(queuedEvents()[0].segmentation))).to.deep.equal({ kept: "yes" });
             Object.keys(refused).forEach((key) => {
@@ -55,10 +76,10 @@ describe("The values segmentation accepts", () => {
     it("applies the same rule to the segmentation of views and errors", () => {
         hp.haltAndClearStorage(() => {
             init();
-            Countly.track_pageview("page", null, { color: "red", object: { a: 1 } });
-            Countly.log_error(new Error("test"), { color: "red", object: { a: 1 } });
+            Countly.track_pageview("page", null, { color: "red", none: null });
+            Countly.log_error(new Error("test"), { color: "red", none: null });
             expect(queuedEvents()[0].segmentation).to.include({ name: "page", color: "red" });
-            expect(queuedEvents()[0].segmentation).to.not.have.property("object");
+            expect(queuedEvents()[0].segmentation).to.not.have.property("none");
             cy.fetch_local_request_queue().then((rq) => {
                 expect(JSON.parse(rq.filter((r) => r.crash)[0].crash)._custom).to.deep.equal({ color: "red" });
             });
@@ -123,6 +144,17 @@ describe("What the internal limits cut", () => {
             init(limits);
             Countly.add_event({ key: "[CLY]_view", segmentation: { name: "the name of the page" } });
             expect(queuedEvents()[0]).to.deep.include({ key: "[CLY]_view", segmentation: { name: "the name" } });
+        });
+    });
+});
+
+describe("The events that observe AI models", () => {
+    it("are internal events, so a list of allowed events from the server does not drop them", () => {
+        hp.haltAndClearStorage(() => {
+            init({ behavior_settings: { c: { ew: ["purchase"] } } });
+            var keys = ["[CLY]_llm_interaction", "[CLY]_llm_tool_used", "[CLY]_llm_tool_usage_parameter", "[CLY]_llm_interaction_feedback", "purchase"];
+            keys.concat("other").forEach((key) => Countly.add_event({ key: key, segmentation: { model: "m" } }));
+            expect(queuedEvents().map((e) => e.key)).to.deep.equal(keys);
         });
     });
 });

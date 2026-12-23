@@ -35,6 +35,8 @@ var featureList = Object.keys(featureEnums).map(function (key) {
     [CLY]_push_action - "push" consent
     [CLY]_action - "clicks" or "scroll" consent
     [CLY]_content_shown, [CLY]_content_interacted - sent by the content the SDK shows, "content" consent
+    [CLY]_llm_interaction, [CLY]_llm_tool_used, [CLY]_llm_tool_usage_parameter, [CLY]_llm_interaction_feedback - recorded
+    by a site or a library that observes AI models, "events" consent
  */
 var internalEventKeyEnums = {
     NPS: "[CLY]_nps",
@@ -46,6 +48,10 @@ var internalEventKeyEnums = {
     PUSH_ACTION: "[CLY]_push_action",
     CONTENT_SHOWN: "[CLY]_content_shown",
     CONTENT_INTERACTED: "[CLY]_content_interacted",
+    LLM_INTERACTION: "[CLY]_llm_interaction",
+    LLM_TOOL_USED: "[CLY]_llm_tool_used",
+    LLM_TOOL_USAGE_PARAMETER: "[CLY]_llm_tool_usage_parameter",
+    LLM_INTERACTION_FEEDBACK: "[CLY]_llm_interaction_feedback",
 };
 
 var internalEventKeyEnumsArray = Object.values(internalEventKeyEnums);
