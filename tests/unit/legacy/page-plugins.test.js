@@ -97,6 +97,15 @@ describe('page plugins on the classic API', () => {
     Countly.halt();
   });
 
+  it('gives the global object the calls of a plugin before the onload callbacks run', () => {
+    const Countly = shim();
+    const seen = [];
+    loadPlugin(Countly, seen);
+    Countly.init(config({ onload: [() => Countly.track_performance('from a callback')] }));
+    expect(seen).toEqual([[Countly, 'from a callback']]);
+    Countly.halt();
+  });
+
   it('runs the onload callbacks that come after init with the next heartbeat, each once and before the queued calls', () => {
     const Countly = wireLegacyShim({ buildClient });
     const list = Countly.onload;

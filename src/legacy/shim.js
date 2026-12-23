@@ -385,6 +385,7 @@ export function wireLegacyShim({ buildClient, userAgent, keepsCalls }) {
         });
         return undefined;
       }
+      exposePluginCalls();
       const explicit = !!cfg && typeof cfg === 'object' && Object.keys(cfg).length > 0;
       const source = explicit ? { ...cfg } : readGlobalConfig(Countly);
       if (source.app_key === undefined && Countly.app_key != null) source.app_key = Countly.app_key;
@@ -465,6 +466,7 @@ export function wireLegacyShim({ buildClient, userAgent, keepsCalls }) {
       }
       if (Array.isArray(source.onload) && source.onload !== Countly.onload) runOnload(source.onload.slice(), instance);
       if (Array.isArray(Countly.onload)) runOnload(Countly.onload.splice(0), instance);
+      // the callbacks can add calls too
       exposePluginCalls();
       // as on the web SDK, the automatic session begins before the calls made before init run
       if (source.manual_session_control === false) instance.track_sessions();
