@@ -401,17 +401,21 @@ class Guides {
             this.#manualWanted.push(guideId);
             return true;
         }
-        if (!this.#startFirst((guide) => guide.id === guideId && guide.trigger.type === "manual") && !this.#waitingForPage[guideId]) {
+        var started = this.#startFirst((guide) => guide.id === guideId && guide.trigger.type === "manual");
+        var waits = this.#waitingForPage[guideId] || (this.#waiting !== null && this.#waiting.guide.id === guideId);
+        if (!started && !waits) {
             this.#host.log(logLevelEnums.WARNING, "guides, No guide with a manual trigger this user may start now has the ID:[" + guideId + "]");
         }
         return true;
     }
 
     /**
-     * The guides do not start after all: forgets the manual starts and the events that waited for it
+     * The guides do not start after all: forgets the manual starts, with a warning for each, and the events that waited
+     * for it
      */
     forgetWaitingCalls() {
         if (!this.#running) {
+            this.#manualWanted.forEach((guideId) => this.#host.log(logLevelEnums.WARNING, "guides, Guides are off, not starting the guide:[" + guideId + "]"));
             this.#manualWanted = [];
             this.#earlyEvents = [];
         }
@@ -531,18 +535,21 @@ class Guides {
     #offer(guide, how) {
         var key = this.#handedKey(guide, how.resume);
         this.#handed[key] = true;
+        // set before the call, as the guide may end within it
+        this.#active = guide.id;
         var taken = this.#host.showGuide(guide, how);
         if (taken === "wait") {
             // the guide is not handed yet: it is offered again when retry is called
             delete this.#handed[key];
+            this.#active = null;
             this.#waiting = { guide: guide, how: how, page: this.#page };
             this.#host.log(logLevelEnums.DEBUG, "guides, The guide [" + guide.id + "] waits until it can show");
             return false;
         }
         if (taken === false) {
+            this.#active = null;
             return false;
         }
-        this.#active = guide.id;
         return true;
     }
 }

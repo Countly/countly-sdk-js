@@ -1097,6 +1097,7 @@ declare module "countly-sdk-web" {
        * of the server's SDK behavior settings and, with require_consent, the content consent: a call made before that
        * consent is given is ignored. Called before the guide list arrives, it waits for the list; called on another page
        * than the one of the guide's first Step, the guide starts once the user is on that page, in the same page load.
+       * A guide starts at most once per page load.
        * @param {string} guideId - the guide's ID
        */
       startGuide(guideId: string): void;

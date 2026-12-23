@@ -217,13 +217,15 @@ class CountlyClass {
     #guideMove = null;
     // the claimed runs as last stored (see #guideRuns), for an SDK that can not store them
     #guideRunsKept = [];
+    // the progress and close calls that are not answered yet, for storage "none" (see #guideRetries)
+    #guideRetriesKept = [];
     #guidesNavigate = null;
     // when each content request on its way was sent (ms): a guide waits for their answers, as /o/sdk/content marks an
     // item delivered once it answers, so an item held back for a guide would be lost
     #contentRequestsSent = [];
     // a content request was skipped while a guide was claimed or shown: it is sent once the guide ends
     #contentWaitsForGuide = false;
-    // the stored progress and close calls that failed were sent again in this page load
+    // the stored progress and close calls were sent again, and none failed since then
     #guideRetriesSent = false;
     // a guide list for this device ID in a behavior settings answer whose request was sent before this time (ms) is not
     // used
@@ -2735,6 +2737,7 @@ class CountlyClass {
         this.#guideEndAfterCalls = null;
         this.#dropGuideMove();
         this.#guideRunsKept = [];
+        this.#guideRetriesKept = [];
         this.#contentFrameBlockedFor = null;
         this.#contentRequestsSent = [];
         this.#contentWaitsForGuide = false;
@@ -8424,7 +8427,7 @@ class CountlyClass {
          * of the server's SDK behavior settings and, with require_consent, the content consent: a call made before that
          * consent is given is ignored. Called before the guide list arrives, it waits for the list; called on
          * another page than the one of the guide's first Step, the guide starts once the visitor is on that page, in this
-         * page load
+         * page load. A guide starts at most once per page load
          * @param {String} guideId - the guide's ID
          */
         startGuide: (guideId) => {
@@ -8958,9 +8961,10 @@ class CountlyClass {
             sdkClearTimeout(timer);
             if (retry && keepForRetry) {
                 this.#log(logLevelEnums.DEBUG, "guides, Keeping the guide " + action + " for [" + guideId + "] to send it again before the next guide list");
+                this.#guideRetriesSent = false;
             }
             else if (retry) {
-                this.#removeGuideRetry(retry);
+                this.#guideCallTaken(retry);
             }
             callback(failed, answer, !!(retry && keepForRetry), !!keepForRetry);
             this.#guideCalls--;
@@ -8970,7 +8974,7 @@ class CountlyClass {
                 this.#guideLeftScreen(ended);
             }
         };
-        // no answer in time: a claim is not shown, a progress or close is sent again on the next page load
+        // no answer in time: a claim is not shown, a progress or close is sent again before the next guide list
         var timer = sdkSetTimeout(() => {
             this.#log(logLevelEnums.WARNING, "guides, The guide " + action + " for [" + guideId + "] got no answer in " + (GUIDE_CALL_TIMEOUT_MS / 1000) + " seconds");
             settle(true, null, true);
@@ -8979,7 +8983,7 @@ class CountlyClass {
             if (settled) {
                 // a late answer: the call reached the server after all
                 if (retry && !failed) {
-                    this.#removeGuideRetry(retry);
+                    this.#guideCallTaken(retry);
                 }
                 if (late && !failed) {
                     late(answer);
@@ -9016,15 +9020,33 @@ class CountlyClass {
     };
 
     /**
+     * The progress and close calls that are not answered yet, of every device ID. With storage "none" they are kept for
+     * this page load
+     * @returns {Array<Object>} the calls, as #storeGuideRetry gets them
+     */
+    #guideRetries = () => {
+        var stored = this.storage === "none" ? this.#guideRetriesKept : this.#getValueFromStorage("cly_guide_retries");
+        return Array.isArray(stored) ? stored : [];
+    };
+
+    /**
+     * Replaces the progress and close calls that are not answered yet
+     * @param {Array<Object>} retries - the calls, as #guideRetries gives them
+     */
+    #setGuideRetries = (retries) => {
+        this.#guideRetriesKept = retries;
+        if (retries.length) {
+            this.#setValueInStorage("cly_guide_retries", retries);
+        }
+        else {
+            this.#removeValueFromStorage("cly_guide_retries");
+        }
+    };
+
+    /**
      * @returns {Array<Object>} the stored progress and close calls to send again, of this device ID
      */
-    #storedGuideRetries = () => {
-        var stored = this.#getValueFromStorage("cly_guide_retries");
-        if (!Array.isArray(stored)) {
-            return [];
-        }
-        return stored.filter((r) => r && typeof r.action === "string" && typeof r.guide_id === "string" && r.device_id === this.device_id);
-    };
+    #storedGuideRetries = () => this.#guideRetries().filter((r) => r && typeof r.action === "string" && typeof r.guide_id === "string" && r.device_id === this.device_id);
 
     /**
      * Keeps a progress or close call until it is answered, to send it again before a later guide list
@@ -9033,13 +9055,11 @@ class CountlyClass {
      *   #guidePageHidden)
      */
     #storeGuideRetry = (retry) => {
-        var stored = this.#getValueFromStorage("cly_guide_retries");
-        stored = Array.isArray(stored) ? stored : [];
+        var stored = this.#guideRetries();
         var same = (r) => r && r.action === retry.action && r.guide_id === retry.guide_id && JSON.stringify(r.extra) === JSON.stringify(retry.extra) && r.device_id === retry.device_id;
         if (!stored.some(same)) {
             // a few calls at most: one guide shows at a time
-            stored.push(retry);
-            this.#setValueInStorage("cly_guide_retries", stored.slice(-GUIDE_RETRIES_MAX));
+            this.#setGuideRetries(stored.concat(retry).slice(-GUIDE_RETRIES_MAX));
         }
     };
 
@@ -9048,16 +9068,19 @@ class CountlyClass {
      * @param {Object} retry - { action, guide_id, extra, device_id }
      */
     #removeGuideRetry = (retry) => {
-        var stored = this.#getValueFromStorage("cly_guide_retries");
-        if (!Array.isArray(stored)) {
-            return;
-        }
-        var left = stored.filter((r) => !(r && r.action === retry.action && r.guide_id === retry.guide_id && JSON.stringify(r.extra) === JSON.stringify(retry.extra) && r.device_id === retry.device_id));
-        if (left.length) {
-            this.#setValueInStorage("cly_guide_retries", left);
-        }
-        else {
-            this.#removeValueFromStorage("cly_guide_retries");
+        this.#setGuideRetries(this.#guideRetries().filter((r) => !(r && r.action === retry.action && r.guide_id === retry.guide_id && JSON.stringify(r.extra) === JSON.stringify(retry.extra) && r.device_id === retry.device_id)));
+    };
+
+    /**
+     * The server answered a progress or close: it is not sent again, and a guide list that was asked for before now is not
+     * used, as it may not know the call
+     * @param {Object} retry - the call, as #storeGuideRetry got it
+     */
+    #guideCallTaken = (retry) => {
+        this.#removeGuideRetry(retry);
+        var fresh = this.#guideListFresh;
+        if (retry.device_id === this.device_id && (fresh.deviceId !== this.device_id || fresh.after < Date.now())) {
+            this.#guideListFresh = { deviceId: this.device_id, after: Date.now() };
         }
     };
 
@@ -9068,12 +9091,14 @@ class CountlyClass {
      * @param {String} newId - the new device ID
      */
     #moveGuideRecords = (oldId, newId) => {
-        ["cly_guide_retries", "cly_guide_runs", "cly_guide_engaged"].forEach((key) => {
-            var stored = this.#getValueFromStorage(key);
-            if (Array.isArray(stored) && stored.some((r) => r && r.device_id === oldId)) {
-                this.#setValueInStorage(key, stored.map((r) => (r && r.device_id === oldId ? Object.assign({}, r, { device_id: newId }) : r)));
+        var move = (records, store) => {
+            if (records.some((r) => r && r.device_id === oldId)) {
+                store(records.map((r) => (r && r.device_id === oldId ? Object.assign({}, r, { device_id: newId }) : r)));
             }
-        });
+        };
+        move(this.#guideRetries(), this.#setGuideRetries);
+        move(this.#guideRuns(), this.#storeGuideRuns);
+        move(this.#storedGuideEngaged(), (engaged) => this.#setValueInStorage("cly_guide_engaged", engaged));
     };
 
     /**
@@ -9143,10 +9168,6 @@ class CountlyClass {
      * @param {Object} shown - the guide, as #guideOnScreen held it
      */
     #guideLeftScreen = (shown) => {
-        if (shown.progress && shown.progress.unanswered) {
-            // the next list must see the progress the server did not get
-            this.#guideRetriesSent = false;
-        }
         var move = this.#guideMove;
         if (move !== null && move.shown === shown && !move.gone) {
             this.#goToGuidePage(move);

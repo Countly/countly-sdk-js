@@ -2462,8 +2462,8 @@ describe("In-App Guides: the consent, the user and content while a guide starts"
     }
 
     // opens the page with a server whose answers take a moment, unlike the test page's own: settings, guidesOf(user) and
-    // delays in ms (settings, claim, close). calls are the guide calls it got: "<action> <last sign of the guide's ID> <user>",
-    // and content the users it was asked for content for
+    // delays in ms (settings, claim, close), and answers of guide calls other than the contract's samples. calls are the guide
+    // calls it got: "<action> <last sign of the guide's ID> <user>", and content the users it was asked for content for
     function openWithServer(server, config, afterInit) {
         server.calls = [];
         server.content = [];
@@ -2486,7 +2486,7 @@ describe("In-App Guides: the consent, the user and content while a guide starts"
             }
             else if (action) {
                 server.calls.push(action + " " + fields.get("guide_id").slice(-1) + " " + user);
-                body = contractCalls()(action, { params: { step: fields.get("step") } });
+                body = contractCalls(server.answers)(action, { params: { step: fields.get("step") } });
                 if (server.got) {
                     server.got(action, user);
                 }
@@ -2673,6 +2673,121 @@ describe("In-App Guides: the consent, the user and content while a guide starts"
         open({ keepStorage: true, settings: switchOn, guides: { guides: [] }, calls: contractCalls({ close: "no-answer" }) });
         cy.window().should((win) => expect(calls(win, "close")).to.have.length(1));
         cy.window().then((win) => expect(JSON.parse(win.localStorage.getItem("GUIDES_APP_KEY/cly_guide_retries"))).to.deep.equal([kept]));
+    });
+    ["default", "none"].forEach((storage) => {
+        it("sends a failed close again before the next guide list, storage " + storage, () => {
+            var failures = 1;
+            open({
+                settings: switchOn,
+                guides: { guides: [anywhere({ type: "app-start" })] },
+                calls: contractCalls({ close: () => (failures-- > 0 ? { httpStatus: 503, body: { result: "Error" } } : answers["close-closed"].body) }),
+                config: { storage: storage }
+            });
+            cy.window().should((win) => expect(frame(win)).to.not.equal(null));
+            cy.window().then((win) => {
+                embedShows(win);
+                fromEmbed(win, { guide: "close", guide_id: GUIDE_ID, reason: "closed" });
+                fromEmbed(win, { close: 1 });
+            });
+            cy.window().should((win) => {
+                expect(calls(win, "close")).to.have.length(2);
+                expect(guideRequests(win)).to.have.length(2);
+            });
+            cy.window().then((win) => {
+                var requests = win.guidesRun.requests;
+                expect(requests.indexOf(calls(win, "close")[1])).to.be.below(requests.indexOf(guideRequests(win)[1]));
+                expect(frame(win)).to.equal(null);
+            });
+        });
+    });
+    it("does not show a finished guide again when its last progress fails and the SDK stores nothing", () => {
+        var status = "new";
+        open({
+            settings: switchOn,
+            guides: () => ({ guides: [anywhere({ type: "app-start" }, { status: status })] }),
+            calls: contractCalls({
+                claim: () => {
+                    status = "in-progress";
+                    return answers["claim-claimed"].body;
+                },
+                progress: { httpStatus: 503, body: { result: "Error" } }
+            }),
+            config: { storage: "none" }
+        });
+        cy.window().should((win) => expect(frame(win)).to.not.equal(null));
+        cy.window().then((win) => {
+            embedShows(win);
+            fromEmbed(win, { guide: "progress", guide_id: GUIDE_ID, step: "s1" });
+            fromEmbed(win, { close: 1 });
+        });
+        cy.window().should((win) => expect(guideRequests(win)).to.have.length(2));
+        cy.wait(200);
+        cy.window().then((win) => expect(frame(win)).to.equal(null));
+    });
+    it("does not take a guide list that was asked for before the last progress was answered", () => {
+        var done = false;
+        var server = {
+            delay: { settings: (user, asked) => (asked > 1 ? 1500 : 50) },
+            answers: { progress: answers["progress-completed"].body },
+            guidesOf: () => (done ? [] : [anywhere({ type: "app-start" }, { status: server.calls.length ? "in-progress" : "new" })]),
+            got: (action) => {
+                done = done || action === "progress";
+            }
+        };
+        openWithServer(server, { test_mode: false });
+        cy.window().should((win) => expect(frame(win)).to.not.equal(null));
+        // the settings are asked for again once the merge is sent
+        cy.window().then((win) => win.Countly.change_id("guides-device-2", true));
+        cy.window({ timeout: 10000 }).should(() => expect(server.asked).to.equal(2));
+        cy.window().then((win) => {
+            embedShows(win);
+            fromEmbed(win, { guide: "progress", guide_id: GUIDE_ID, step: "s1" });
+            fromEmbed(win, { close: 1 });
+        });
+        cy.wait(2500);
+        cy.window().then((win) => {
+            expect(done).to.equal(true);
+            expect(frame(win)).to.equal(null);
+        });
+    });
+    it("starts another guide after a refused claim", () => {
+        var other = anywhere({ type: "event", eventKey: "tour" }, { id: "6763a1f0c0ffee0000000002" });
+        open({
+            settings: switchOn,
+            guides: { guides: [anywhere({ type: "app-start" }), other] },
+            calls: contractCalls({ claim: (req) => answers[req.params.guide_id === GUIDE_ID ? "claim-not-claimed" : "claim-claimed"].body })
+        });
+        cy.window().should((win) => expect(calls(win, "claim")).to.have.length(1));
+        cy.window().then((win) => {
+            expect(frame(win)).to.equal(null);
+            win.Countly.add_event({ key: "tour" });
+        });
+        cy.window().should((win) => {
+            expect(calls(win, "claim").map((r) => r.params.guide_id)).to.deep.equal([GUIDE_ID, other.id]);
+            expect(frame(win)).to.not.equal(null);
+        });
+    });
+    it("warns about a manual start only when its guide does not start: not while it waits, but when the guides stay off", () => {
+        var off = "guides, Guides are off, not starting the guide:[g-manual]";
+        var unknown = "guides, No guide with a manual trigger this user may start now has the ID:[";
+        var host = fakeHost("wait");
+        var guides = new Guides(host);
+        guides.start();
+        host.fetches[0](false, [guide("g-manual", { type: "manual" })]);
+        guides.startManual("g-manual");
+        expect(host.shown).to.deep.equal(["g-manual:manual"]);
+        expect(host.logs).to.not.include(unknown + "g-manual]");
+        guides.startManual("g-unknown");
+        expect(host.logs).to.include(unknown + "g-unknown]");
+        guides.stop("test");
+
+        var offHost = fakeHost(false);
+        var offGuides = new Guides(offHost);
+        offHost.mayStartSoon = () => true;
+        offGuides.startManual("g-manual");
+        expect(offHost.logs).to.not.include(off);
+        offGuides.forgetWaitingCalls();
+        expect(offHost.logs).to.include(off);
     });
     it("starts the guide of a custom event recorded before the guide list arrived, on the first visit", () => {
         var server = { delay: { settings: 500 }, guidesOf: () => [anywhere({ type: "event", eventKey: "signup" })] };
