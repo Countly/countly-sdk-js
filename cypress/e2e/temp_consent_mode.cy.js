@@ -6,7 +6,7 @@ var hp = require("../support/helper");
 var sent = [];
 
 // the SDK with the temporary consent mode, whose requests are answered in the page and kept in "sent"
-function init(options) {
+function init(options, settings) {
     sent = [];
     Countly.init(Object.assign({
         manual_session_control: true,
@@ -17,7 +17,7 @@ function init(options) {
         debug: true,
         fake_request_handler: (req) => {
             sent.push(req.params);
-            return { status: 200, responseText: req.params.method === "sc" ? "{\"v\":1,\"t\":1,\"c\":{}}" : "{\"result\":\"Success\"}" };
+            return { status: 200, responseText: req.params.method === "sc" ? settings || "{\"v\":1,\"t\":1,\"c\":{}}" : "{\"result\":\"Success\"}" };
         }
     }, options || {}));
 }
@@ -81,11 +81,13 @@ describe("Temporary consent mode", () => {
 
     it("sends all of it when consent is no longer required, as another tab of the site learned from the server", () => {
         hp.haltAndClearStorage(() => {
-            init();
+            // the server gives every tab the same settings
+            var settings = "{\"v\":1,\"t\":1,\"c\":{\"cr\":false}}";
+            init({}, settings);
             visit();
             cy.wait(1000).then(() => {
                 expect(sent, "sent before that").to.deep.equal([]);
-                Countly._internals.onStorageChange("cly_config", "{\"v\":1,\"t\":1,\"c\":{\"cr\":false}}");
+                Countly._internals.onStorageChange("cly_config", settings);
                 Countly.add_event({ key: "after_that" });
             });
             cy.wait(2500).then(() => {
