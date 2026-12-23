@@ -30,6 +30,8 @@ describe('a long request queue while the server cannot be reached', () => {
   });
   afterEach(() => {
     vi.restoreAllMocks();
+    // a test can leave the page, the next one is on it again
+    window.dispatchEvent(new Event('pageshow'));
     Countly.halt();
     vi.useRealTimers();
     vi.unstubAllGlobals();
