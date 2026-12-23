@@ -1,0 +1,205 @@
+/* eslint-disable cypress/no-unnecessary-waiting */
+/* eslint-disable require-jsdoc */
+var Countly = require("../../Countly.js");
+var hp = require("../support/helper");
+
+var sent = [];
+
+// the SDK with the temporary consent mode, whose requests are answered in the page and kept in "sent"
+function init(options) {
+    sent = [];
+    Countly.init(Object.assign({
+        manual_session_control: true,
+        app_key: hp.appKey,
+        url: "https://your.domain.count.ly",
+        require_consent: true,
+        enable_temp_consent_mode: true,
+        debug: true,
+        fake_request_handler: (req) => {
+            sent.push(req.params);
+            return { status: 200, responseText: req.params.method === "sc" ? "{\"v\":1,\"t\":1,\"c\":{}}" : "{\"result\":\"Success\"}" };
+        }
+    }, options || {}));
+}
+
+function visit() {
+    Countly.track_sessions();
+    Countly.track_pageview("/home");
+    Countly.add_event({ key: "before_decision" });
+    Countly.user_details({ name: "Ada" });
+    Countly.log_error(new Error("early"));
+}
+
+var eventsSent = () => sent.filter((p) => p.events).reduce((all, p) => all.concat(JSON.parse(p.events)), []);
+var keysSent = () => eventsSent().map((e) => e.key);
+var recorded = () => sent.filter((p) => p.begin_session || p.events || p.user_details || p.crash);
+var stored = () => JSON.stringify([Object.assign({}, localStorage), Object.assign({}, sessionStorage)]);
+
+describe("Temporary consent mode", () => {
+    it("records before the decision, but sends nothing and stores only the device ID", () => {
+        hp.haltAndClearStorage(() => {
+            init();
+            visit();
+            cy.wait(1500).then(() => {
+                expect(sent, "sent before the decision").to.deep.equal([]);
+                expect(Object.keys(localStorage).sort()).to.deep.equal([hp.appKey + "/cly_id", hp.appKey + "/cly_id_type"]);
+                expect(stored()).to.not.contain("before_decision").and.to.not.contain("Ada");
+                expect(Countly._internals.getLocalQueues().requestQ.length, "requests in memory").to.be.above(2);
+                expect(Countly.check_consent("events")).to.equal(false);
+                expect(Countly.check_any_consent()).to.equal(false);
+            });
+        });
+    });
+
+    it("sends all of it once the visitor accepts, with the time it was recorded", () => {
+        hp.haltAndClearStorage(() => {
+            init();
+            visit();
+            var visitedAt = Date.now();
+            var decidedAt;
+            cy.wait(1000).then(() => {
+                decidedAt = Date.now();
+                Countly.add_all_consents();
+                expect(Countly.check_consent("events")).to.equal(true);
+                Countly.add_event({ key: "after_decision" });
+            });
+            cy.wait(3000).then(() => {
+                expect(sent.filter((p) => p.begin_session), "sessions").to.have.length(1);
+                expect(recorded()[0].begin_session, "the first recorded request").to.equal(1);
+                expect(keysSent()).to.include.members(["[CLY]_view", "before_decision", "after_decision"]);
+                expect(sent.filter((p) => p.user_details && p.user_details.indexOf("Ada") !== -1)).to.have.length(1);
+                expect(sent.filter((p) => p.crash)).to.have.length(1);
+                var event = eventsSent().filter((e) => e.key === "before_decision")[0];
+                expect(event.timestamp).to.be.at.least(visitedAt - 100).and.to.be.below(decidedAt);
+                expect(sent.some((p) => p.method === "sc"), "the settings are fetched").to.equal(true);
+                expect(sent.some((p) => p.hc), "the health check is sent").to.equal(true);
+                var consent = JSON.parse(sent.filter((p) => p.consent)[0].consent);
+                expect(Object.keys(consent).every((feature) => consent[feature] === true)).to.equal(true);
+            });
+        });
+    });
+
+    it("deletes all of it when the visitor refuses, and records nothing after that until the consent is given", () => {
+        hp.haltAndClearStorage(() => {
+            init();
+            visit();
+            cy.wait(1000).then(() => {
+                Countly.remove_all_consents();
+                Countly.add_event({ key: "after_refusal" });
+            });
+            cy.wait(2500).then(() => {
+                expect(recorded(), "recorded data sent").to.deep.equal([]);
+                var consent = JSON.parse(sent.filter((p) => p.consent)[0].consent);
+                expect(Object.keys(consent).some((feature) => consent[feature])).to.equal(false);
+                expect(stored()).to.not.contain("before_decision").and.to.not.contain("after_refusal");
+                Countly.add_all_consents();
+                Countly.add_event({ key: "with_consent" });
+            });
+            cy.wait(3500).then(() => {
+                expect(keysSent()).to.include("with_consent").and.to.not.include("before_decision");
+                expect(sent.filter((p) => p.begin_session), "a session after the consent").to.have.length(1);
+            });
+        });
+    });
+
+    it("takes only a decision about all features; Countly.features and a group with every feature count as one", () => {
+        hp.haltAndClearStorage(() => {
+            init();
+            visit();
+            Countly.add_consent("events");
+            Countly.remove_consent(["views", "sessions"]);
+            Countly.set_consent("users", true);
+            cy.wait(1000).then(() => {
+                expect(sent).to.deep.equal([]);
+                Countly.q.push(["add_consent", Countly.features]);
+            });
+            cy.wait(3500).then(() => {
+                expect(keysSent()).to.include("before_decision");
+            });
+            cy.then(() => hp.haltAndClearStorage(() => {
+                init();
+                visit();
+                Countly.group_features({ all: Countly.features });
+                Countly.add_consent("all");
+                cy.wait(3500).then(() => {
+                    expect(keysSent()).to.include("before_decision");
+                });
+            }));
+        });
+    });
+
+    it("sends the requests and events of an earlier page with consent as usual", () => {
+        hp.haltAndClearStorage(() => {
+            sessionStorage.setItem(hp.appKey + "/cly_queue", JSON.stringify([{ app_key: hp.appKey, device_id: "x", t: 0, timestamp: Date.now(), from_earlier_page: 1 }]));
+            sessionStorage.setItem(hp.appKey + "/cly_event", JSON.stringify([{ key: "event_of_earlier_page", count: 1, timestamp: Date.now(), hour: 1, dow: 1 }]));
+            init();
+            visit();
+            cy.wait(3000).then(() => {
+                expect(sent.filter((p) => p.from_earlier_page)).to.have.length(1);
+                expect(keysSent()).to.deep.equal(["event_of_earlier_page"]);
+            });
+        });
+    });
+
+    it("asks again for the next visitor after a device ID change without merge", () => {
+        hp.haltAndClearStorage(() => {
+            init({ device_id: "first" });
+            Countly.add_event({ key: "undecided_first" });
+            Countly.change_id("second", false);
+            Countly.add_event({ key: "undecided_second" });
+            Countly.add_all_consents();
+            Countly.add_event({ key: "accepted_second" });
+            Countly.change_id("third", false);
+            Countly.add_event({ key: "undecided_third" });
+            cy.wait(6000).then(() => {
+                expect(keysSent()).to.include.members(["undecided_second", "accepted_second"]);
+                expect(keysSent()).to.not.include("undecided_first").and.to.not.include("undecided_third");
+                expect(sent.filter((p) => p.device_id === "third"), "requests of the third visitor").to.deep.equal([]);
+            });
+        });
+    });
+
+    it("sends nothing for an ignored visitor, also with the consent", () => {
+        hp.haltAndClearStorage(() => {
+            init({ ignore_visitor: true });
+            visit();
+            Countly.add_all_consents();
+            cy.wait(2500).then(() => {
+                expect(sent).to.deep.equal([]);
+            });
+        });
+    });
+
+    it("keeps a limited number of requests in memory", () => {
+        hp.haltAndClearStorage(() => {
+            init({ queue_size: 5 });
+            for (var i = 0; i < 12; i++) {
+                Countly.userData.set("n", i);
+                Countly.userData.save();
+            }
+            cy.wait(1500).then(() => {
+                var kept = Countly._internals.getLocalQueues().requestQ;
+                expect(kept).to.have.length(5);
+                expect(JSON.parse(kept[4].user_details).custom.n).to.equal(11);
+            });
+        });
+    });
+
+    it("has no effect without require_consent, and give_all_consents decides at init", () => {
+        hp.haltAndClearStorage(() => {
+            init({ require_consent: false });
+            Countly.add_event({ key: "not_required" });
+            cy.wait(3000).then(() => {
+                expect(keysSent()).to.include("not_required");
+            });
+            cy.then(() => hp.haltAndClearStorage(() => {
+                init({ give_all_consents: true });
+                Countly.add_event({ key: "given_at_init" });
+                cy.wait(3000).then(() => {
+                    expect(keysSent()).to.include("given_at_init");
+                    expect(Countly.check_consent("events")).to.equal(true);
+                });
+            }));
+        });
+    });
+});

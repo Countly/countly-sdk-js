@@ -19,6 +19,7 @@
 * Added `consents` and `give_all_consents` init options, which give consent for the listed features, or for all of them, at init while `require_consent` is on, or once the server's behavior settings start requiring consent. The calls made before init then get that consent.
 * Added `countly-sdk-web/loader`, a module of about 1.7 kB (gzip) that has all of the SDK's functions and loads the SDK itself only when `init` is called, so that a page can leave the SDK out of its first download. The calls made before the SDK loads wait as calls made before init do. A bundler names the file it loads after the SDK, such as `countly-[hash].js`, which some content blockers stop.
 * Added SDK method usage and log codes to the health check.
+* Added `enable_temp_consent_mode` init option (default `false`) for sites that ask for consent with a banner. While `require_consent` is on and the visitor has not decided yet, the SDK records as with consent, but keeps everything in memory, up to the queue size, and sends nothing; only the device ID is stored. `add_all_consents` stores and sends what was recorded, and `remove_all_consents`, or leaving the page without a decision, deletes it. With this option consent is given and removed for all features at once only: a call for single features is ignored with a warning, and one with `Countly.features` counts as all.
 * Added `change_server_url` to change the server URL after init.
 * Added `change_app_key` to change the app key after init.
 * Added `flush_queues` to clear the event and request queues.
