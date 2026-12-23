@@ -16,6 +16,9 @@ var windowResponses = ["beforeunload", "pagehide", "blur", "beforeprint"];
  */
 var pressResponses = ["transitionrun", "animationstart"];
 
+/** Elements that show nothing on the page. Scripts, such as those of trackers, add them at any time */
+var silentTags = ["script", "noscript", "template", "meta", "title", "base"];
+
 /** Names of rejections that say a request or a page change was given up on purpose, in the browser, axios and Vue Router */
 var harmlessRejections = ["AbortError", "CanceledError", "NavigationDuplicated"];
 
@@ -63,14 +66,28 @@ function isControl(element) {
 }
 
 /**
+ * Tells whether a tab, page or option is the chosen one already. Some libraries say so on its parent, and some mark an open
+ * tab only with the class "active"
+ * @param {Element} control - the clicked link or button
+ * @returns {Boolean} true when it is
+ */
+function isChosen(control) {
+    var role = control.getAttribute("role");
+    return (role === "radio" && control.getAttribute("aria-checked") === "true") || [control, control.parentNode].some((element) => {
+        var current = element.nodeType === 1 && element.getAttribute("aria-current");
+        return element.nodeType === 1 && (element.getAttribute("aria-selected") === "true" || (!!current && current !== "false") || (role === "tab" && classesOf(element).indexOf("active") !== -1));
+    });
+}
+
+/**
  * Tells whether a click on a control has nothing to change on this page
  * @param {Element} control - the clicked link or button
- * @returns {Boolean} true for a tab or an option that is chosen already, a download, a link to another tab or window, one
- * that another app opens, such as "mailto:", and one to the address the page has already, such as its own link in a menu
+ * @returns {Boolean} true for a control that says it is disabled, a menu that is open already, such as one that opens under
+ * the pointer, a tab or an option that is chosen already, a download, a link to another tab or window, one that another app
+ * opens, such as "mailto:", and one to the address the page has already, such as its own link in a menu
  */
 function needsNoResponse(control) {
-    var current = control.getAttribute("aria-current");
-    if (control.getAttribute("aria-selected") === "true" || (current && current !== "false") || (control.getAttribute("role") === "radio" && control.getAttribute("aria-checked") === "true")) {
+    if (control.getAttribute("aria-disabled") === "true" || control.getAttribute("aria-expanded") === "true" || isChosen(control)) {
         return true;
     }
     if (control.tagName.toLowerCase() !== "a" || !control.hasAttribute("href")) {
@@ -95,25 +112,59 @@ function leadsToAnotherPage(control) {
 }
 
 /**
- * Tells whether the SDK can see what the page shows. It can not see what is drawn on a canvas
- * @returns {Boolean} true when a missing response can be trusted
+ * Lists a root and the open shadow roots under it. Most of what happens in a shadow root can only be seen there
+ * @param {Document|ShadowRoot} root - the root
+ * @param {Array} found - the roots that are listed already
+ * @returns {Array} all of them
  */
-function canSeeThePage() {
-    return typeof MutationObserver === "function" && !document.querySelector("canvas");
+function rootsUnder(root, found) {
+    if (found.indexOf(root) === -1) {
+        found.push(root);
+        root.querySelectorAll("*").forEach((element) => {
+            if (element.shadowRoot) {
+                rootsUnder(element.shadowRoot, found);
+            }
+        });
+    }
+    return found;
 }
 
 /**
- * Lets an observer see every change of the DOM under a root, also in the open shadow roots under it
- * @param {MutationObserver} observer - the observer
- * @param {Document|ShadowRoot} root - the root
+ * Tells whether a visitor has an element in view
+ * @param {Element} element - the element
+ * @returns {Boolean} true when a part of it is in the window
  */
-function observeAll(observer, root) {
-    observer.observe(root, { childList: true, subtree: true, attributes: true, characterData: true });
-    root.querySelectorAll("*").forEach((element) => {
-        if (element.shadowRoot) {
-            observeAll(observer, element.shadowRoot);
-        }
-    });
+function isInView(element) {
+    var box = element.getBoundingClientRect();
+    var view = element.ownerDocument.defaultView;
+    return box.width > 0 && box.height > 0 && box.bottom > 0 && box.right > 0 && box.top < view.innerHeight && box.left < view.innerWidth;
+}
+
+/**
+ * Tells whether a node never shows anything itself
+ * @param {Node} node - the node
+ * @returns {Boolean} true for a comment, a script and the like, and a link element that is no style sheet
+ */
+function isSilent(node) {
+    // a form gives its field named "nodeName" instead of its own name
+    var name = String(node.nodeName).toLowerCase();
+    return name === "#comment" || silentTags.indexOf(name) !== -1 || (name === "link" && !/\bstylesheet\b/i.test(node.getAttribute("rel")));
+}
+
+/**
+ * Tells whether a visitor can see a change of the DOM
+ * @param {MutationRecord} change - the change
+ * @returns {Boolean} false when only nodes that show nothing come or go, and when the same value is written again
+ */
+function canBeSeen(change) {
+    var target = change.target;
+    if (change.type === "childList") {
+        return !isSilent(target) && Array.from(change.addedNodes).concat(Array.from(change.removedNodes)).some((node) => !isSilent(node));
+    }
+    if (change.type === "attributes") {
+        return !isSilent(target) && change.oldValue !== target.getAttributeNS(change.attributeNamespace, change.attributeName);
+    }
+    return !(target.parentNode && isSilent(target.parentNode)) && change.oldValue !== target.data;
 }
 
 /**
@@ -126,18 +177,21 @@ function looksOf(control) {
 }
 
 /**
- * Sums up what the form fields hold, which a script can change without a change of the DOM. Password fields are not read,
- * and of a long text only the length and the beginning
+ * Sums up what the form fields hold, which a script can change without a change of the DOM. Fields of the type password are
+ * not read, and of a long text only the length and the beginning
+ * @param {Array} roots - the documents and shadow roots to look in
  * @returns {Number} a number that differs when a field does, so that no text of a field is kept
  */
-function sumOfFields() {
+function sumOfFields(roots) {
     var sum = 0;
-    document.querySelectorAll("input:not([type='password']):not([autocomplete*='password']), select, textarea").forEach((field) => {
-        var state = field.checked + ":" + field.value.length + ":" + field.value.slice(0, 200);
+    roots.forEach((root) => root.querySelectorAll("input:not([type='password']):not([autocomplete*='password']), select, textarea").forEach((field) => {
+        // a list with more than one choice gives only the first one as its value
+        var choices = field.multiple && field.options ? Array.from(field.options).map((option) => +option.selected).join("") : "";
+        var state = field.checked + ":" + choices + ":" + field.value.length + ":" + field.value.slice(0, 200);
         for (var i = 0; i < state.length; i++) {
             sum = (sum * 31 + state.charCodeAt(i)) | 0;
         }
-    });
+    }));
     return sum;
 }
 
@@ -174,12 +228,13 @@ function selectorOf(element) {
 
 /**
  * Watches the page for a response to one link or button. It starts when the button goes down, as some pages respond to that
- * and not to the click after it
+ * and not to the click after it. Where the SDK can not see everything the page shows, it counts as answered at once
  */
 class ResponseWatch {
     #path;
+    #roots;
     #before;
-    #fields = sumOfFields();
+    #fields;
     #address = pageAddress();
     #observer;
     #timer;
@@ -193,15 +248,16 @@ class ResponseWatch {
         this.control = control;
         this.#path = path;
         this.click = null;
-        this.responded = false;
-        this.hasEnded = false;
+        this.#roots = [document, control.ownerDocument, control.getRootNode()].reduce((found, root) => rootsUnder(root, found), []);
+        // what is drawn on a canvas can not be seen
+        this.responded = this.hasEnded = typeof MutationObserver !== "function" || this.#roots.some((root) => Array.from(root.querySelectorAll("canvas")).some(isInView));
+        if (this.hasEnded) {
+            return;
+        }
         this.#before = looksOf(control);
+        this.#fields = sumOfFields(this.#roots);
         this.#observer = new MutationObserver(this.#onChange);
-        [document, control.ownerDocument, control.getRootNode()].forEach((root, index, roots) => {
-            if (roots.indexOf(root) === index) {
-                observeAll(this.#observer, root);
-            }
-        });
+        this.#roots.forEach((root) => this.#observer.observe(root, { childList: true, subtree: true, attributes: true, attributeOldValue: true, characterData: true, characterDataOldValue: true }));
         this.#listen(add_event_listener);
         this.#timer = sdkSetTimeout(this.end, frustrationClickRules.RESPONSE_MS);
     }
@@ -214,8 +270,10 @@ class ResponseWatch {
      */
     wait = (click, event, onDead) => {
         var checked = click.time;
-        // changes that the observer did not report yet came before the click
-        this.#onChange(this.#observer.takeRecords());
+        if (!this.hasEnded) {
+            // changes that the observer did not report yet came before the click
+            this.#onChange(this.#observer.takeRecords());
+        }
         if (this.hasEnded) {
             return;
         }
@@ -255,20 +313,21 @@ class ResponseWatch {
      * @param {Function} change - add_event_listener or remove_event_listener
      */
     #listen = (change) => {
-        documentResponses.concat(pressResponses, "submit").forEach((name) => change(document, name, this.#onEvent, true));
+        this.#roots.forEach((root) => documentResponses.concat(pressResponses, "submit").forEach((name) => change(root, name, this.#onEvent, true)));
         windowResponses.forEach((name) => change(window, name, this.#onEvent));
-        if (window.navigation) {
+        // the page can have a variable or a function with this name
+        if (typeof Navigation === "function" && window.navigation instanceof Navigation) {
             change(window.navigation, "navigate", this.#onEvent);
         }
     };
 
     /**
-     * Ends the watch when the DOM changes. Before the click a change of the control itself can be only its pressed look, so
-     * it is compared at the end of the wait
+     * Ends the watch when the DOM changes in a way that a visitor can see. Before the click a change of the control itself
+     * can be only its pressed look, so it is compared at the end of the wait
      * @param {Array} changes - the changes
      */
     #onChange = (changes) => {
-        if (this.click || changes.some((change) => !this.control.contains(change.target))) {
+        if (changes.some((change) => canBeSeen(change) && (this.click || !this.control.contains(change.target)))) {
             this.#respond();
         }
     };
@@ -333,7 +392,7 @@ class ResponseWatch {
      * a single-page app can change it with no change of the DOM
      */
     #looksDifferent = () => {
-        return pageAddress() !== this.#address || sumOfFields() !== this.#fields || looksOf(this.control) !== this.#before;
+        return pageAddress() !== this.#address || sumOfFields(this.#roots) !== this.#fields || looksOf(this.control) !== this.#before;
     };
 }
 
@@ -545,7 +604,7 @@ class FrustrationClicks {
      * @returns {Boolean} true for a watched link or button that has to do something the SDK can see
      */
     #isCheckable = (found) => {
-        return !!found.types.dead && !!found.control && !found.ignored && !needsNoResponse(found.control) && canSeeThePage();
+        return !!found.types.dead && !!found.control && !found.ignored && !needsNoResponse(found.control);
     };
 
     /**

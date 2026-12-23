@@ -261,7 +261,7 @@ var configurationDefaultValues = {
  * CHECK_MS: how often a click that waits for a response looks at the clock, in milliseconds
  * STOPPED_MS: when two of these looks are further apart, a message box or the print dialog stopped the page, which is a
  * response, in milliseconds
- * MAX_PER_VIEW: how many events of each type are recorded while the page path stays the same
+ * MAX_PER_VIEW: how many events of each type are recorded until the visitor clicks on another page
  * SELECTOR_LENGTH: how long the name of the clicked element can be
  * IGNORE_CLASS: the class of elements whose clicks are left out
  */

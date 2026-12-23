@@ -36,7 +36,25 @@
     });
     customElements.define("my-counter", class extends HTMLElement {
       connectedCallback() {
-        this.attachShadow({ mode: "open" }).innerHTML = "<b>0</b><button id='idle'>Does nothing</button>";
+        this.attachShadow({ mode: "open" }).innerHTML = "<b>0</b><button id='idle'>Does nothing</button>" +
+          "<input id='amount' type='number' value='1'><div id='row' style='width: 100px; overflow: auto'><p style='width: 900px'>Row</p></div>" +
+          "<div id='tip' popover>Popover</div><video id='clip' width='10' height='10'></video>" +
+          ["adds", "slides", "opens", "plays"].map(function (id) {
+            return "<button id='" + id + "'>" + id + "</button>";
+          }).join("");
+        var root = this.shadowRoot;
+        root.getElementById("adds").addEventListener("click", function () {
+          root.getElementById("amount").value++;
+        });
+        root.getElementById("slides").addEventListener("click", function () {
+          root.getElementById("row").scrollLeft += 50;
+        });
+        root.getElementById("opens").addEventListener("click", function () {
+          root.getElementById("tip").showPopover();
+        });
+        root.getElementById("plays").addEventListener("click", function () {
+          root.getElementById("clip").dispatchEvent(new Event("play"));
+        });
       }
       count() {
         this.shadowRoot.querySelector("b").textContent++;
@@ -80,6 +98,12 @@
     <button id="mutes" onclick="clip.dispatchEvent(new Event('volumechange'))">Mutes a clip</button>
     <button id="enlarges" onclick="document.dispatchEvent(new Event('fullscreenchange'))">Goes full screen</button>
     <button id="prints" onclick="window.dispatchEvent(new Event('beforeprint'))">Prints</button>
+    <button id="leaves" onclick="window.dispatchEvent(new Event('pagehide'))">Leaves the page</button>
+    <button id="opensfile" onclick="window.dispatchEvent(new Event('blur'))">Opens a file dialog</button>
+    <button id="selectsall" onclick="Array.from(sizes.options).forEach(function (option) { option.selected = true; })">Selects all</button>
+    <select id="sizes" multiple><option selected>S</option><option>M</option><option>L</option></select>
+    <button id="styles" onclick="document.head.appendChild(document.createElement('style')).textContent = 'body { color: #111; }'">Adds a style sheet</button>
+    <button id="links" onclick="document.head.appendChild(Object.assign(document.createElement('link'), { rel: 'stylesheet', href: 'data:text/css,body{color:%23222}' }))">Adds a link to a style sheet</button>
     <input id="amount" type="number" value="1"><input id="choice" type="checkbox"><input id="secret" type="password"><video id="clip" width="10" height="10"></video>
   </div>
   <form action="/slow-page"><button id="submits">Slow form</button></form>
@@ -90,6 +114,12 @@
   <button id="tab" aria-selected="true">Open tab</button>
   <button id="current" aria-current="page">Current page</button>
   <button id="option" role="radio" aria-checked="true">Chosen option</button>
+  <button id="disabled" aria-disabled="true">Says it is disabled</button>
+  <button id="expanded" aria-expanded="true">Menu that opened under the pointer</button>
+  <ul><li aria-selected="true"><a id="selectedparent" href="#panel" onclick="event.preventDefault()">Open tab whose parent says so</a></li></ul>
+  <ul><li class="nav active"><a id="activeparent" href="#panel" role="tab" onclick="event.preventDefault()">Open tab whose parent has a class</a></li></ul>
+  <ul><li class="nav"><a id="closedtab" href="#other-panel" role="tab" onclick="event.preventDefault()">Tab that is not open</a></li></ul>
+  <button id="activebutton" class="active">No tab, but with that class</button>
   <a id="placeholder" href="#">Placeholder link</a>
   <a id="slow" href="/slow-page">Slow page</a>
   <a id="newtab" href="https://example.com/" target="_blank" onclick="event.preventDefault()">New tab</a>
