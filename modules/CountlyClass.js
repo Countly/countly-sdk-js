@@ -5354,7 +5354,8 @@ class CountlyClass {
                 return;
             }
             var target = actionTarget(get_event_target(event));
-            if (isIgnored(target) || isOverHidden(event)) {
+            var bridge = this.#recordingBridge;
+            if (isIgnored(target) || isOverHidden(event) || (bridge && bridge.hidesScreen && bridge.hidesScreen())) {
                 return;
             }
             get_page_coord(event);

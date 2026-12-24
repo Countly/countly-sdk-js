@@ -41,6 +41,7 @@
 //            16 text cut at the end of its box, 64 cut with an ellipsis,
 //            128 a video (another node of kind 5 is a canvas or a sound),
 //            256 a picture fills the box, under its contents; as with every picture, only that it is there,
+//            2048 the box stands for a whole screen the project does not record,
 //            512 a drawing (an svg, or a picture the pointer goes through): what is behind it shows where
 //            nothing is drawn,
 //            1024 a picture in its own size is somewhere in a large box, once or repeated: how much of it, the page
@@ -52,6 +53,7 @@
 //     have fixed nodes anywhere, and a player draws those over the page.
 // The format's renderer is in the Countly dashboard (session-replays plugin).
 
+import { CHANGE_MS, HIDES } from "./screens.js";
 import * as zoneFree from "./zone-free.js";
 import { isTypedEditor, isEditorGutter } from "../CodeEditors.js";
 
@@ -64,7 +66,7 @@ var MAX_TEXT = 2000;
 var BAND = 1.5;
 
 var KIND = { SURFACE: 0, TEXT: 1, BUTTON: 2, FIELD: 3, IMAGE: 4, MEDIA: 5, BLOCKED: 6, FRAME: 7 };
-var FLAG = { FIXED: 1, MASKED: 2, FIELD: 4, CHECKED: 8, CLIP: 16, ELLIPSIS: 64, VIDEO: 128, PICTURE: 256, DRAWING: 512, TEXTURE: 1024 };
+var FLAG = { FIXED: 1, MASKED: 2, FIELD: 4, CHECKED: 8, CLIP: 16, ELLIPSIS: 64, VIDEO: 128, PICTURE: 256, DRAWING: 512, TEXTURE: 1024, HIDDEN_SCREEN: 2048 };
 // the flags that say how a node looks
 var LOOKS = FLAG.CHECKED | FLAG.PICTURE | FLAG.DRAWING | FLAG.TEXTURE;
 
@@ -1395,12 +1397,15 @@ function kindOf(el) {
 
 /**
  * Creates a cly-wire recorder for one document.
- * @param {Object} options - {privacy: {maskAllText, maskAllInputs}, clock}
+ * @param {Object} options - {privacy: {maskAllText, maskAllInputs}, clock, screens (from followScreens)}
  * @returns {Object} recorder adapter: start, stop, keyframe, nodeId, packChunk
  */
 function createWireRecorder(options) {
     var privacy = (options && options.privacy) || {};
     var clock = (options && options.clock) || Date.now;
+    var screens = options && options.screens;
+    // what the project hid on the screen when it was read last, one of HIDES
+    var hides = HIDES.NOTHING;
     var ids = new WeakMap();
     // an element's text, when it is drawn as a node of its own
     var textIds = new WeakMap();
@@ -1466,6 +1471,8 @@ function createWireRecorder(options) {
     };
     var nextId = 1;
     var previous = new Map();
+    // reads the page again once the screen left behind is no longer hidden
+    var unhiding = null;
     var sink = null;
     var observer = null;
     var pending = null;
@@ -1790,6 +1797,13 @@ function createWireRecorder(options) {
         faded = 1;
         shape = null;
         haze = 0;
+        if (hides === HIDES.ALL) {
+            var screenId = generatedIdOf(document.documentElement, 3);
+            return new Map([[screenId, [
+                screenId, 0, KIND.BLOCKED, 0, 0, window.innerWidth, window.innerHeight,
+                ["", "", "", "0px", "", "", "", "", "1", "", "", ""], null, FLAG.FIXED | FLAG.HIDDEN_SCREEN
+            ]]]);
+        }
         var fullscreen = document.fullscreenElement || null;
         // the nodes of the layer being read
         var out = [];
@@ -1798,7 +1812,7 @@ function createWireRecorder(options) {
         var vh = window.innerHeight;
         var top = -vh * BAND;
         var bottom = vh * (1 + BAND);
-        var maskAll = !!privacy.maskAllText;
+        var maskAll = !!privacy.maskAllText || hides !== HIDES.NOTHING;
         var count = 0;
         var range = document.createRange();
         var mirrored = [];
@@ -2463,6 +2477,18 @@ function createWireRecorder(options) {
             return;
         }
         var started = clock();
+        var hidBefore = hides;
+        hides = screens ? screens.now() : HIDES.NOTHING;
+        if (hides > hidBefore && previous.size) {
+            // the screen can have been drawn before the address named it
+            sink.hide(started - CHANGE_MS);
+            previous = new Map();
+            full = true;
+        }
+        if (screens && screens.isSettling()) {
+            zoneFree.clearTimer(unhiding);
+            unhiding = zoneFree.setTimer(schedule, CHANGE_MS);
+        }
         var scene = readScene(full);
         var upserts = [];
         var removes = [];
@@ -2513,8 +2539,8 @@ function createWireRecorder(options) {
         var frame = {
             t: started,
             full: full,
-            docW: Math.max(document.documentElement.scrollWidth, window.innerWidth),
-            docH: Math.max(document.documentElement.scrollHeight, window.innerHeight),
+            docW: hides === HIDES.ALL ? window.innerWidth : Math.max(document.documentElement.scrollWidth, window.innerWidth),
+            docH: hides === HIDES.ALL ? window.innerHeight : Math.max(document.documentElement.scrollHeight, window.innerHeight),
             upserts: upserts,
             removes: removes,
             captureMs: clock() - started
@@ -2617,6 +2643,7 @@ function createWireRecorder(options) {
             pending = null;
             zoneFree.clearTimer(settling);
             settling = null;
+            zoneFree.clearTimer(unhiding);
             listeners.forEach(function(l) {
                 zoneFree.unlisten(l[0], l[1], l[2], true);
             });

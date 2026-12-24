@@ -1101,6 +1101,54 @@ describe("Session Replay recording", () => {
             });
         });
 
+        it("hides the screens the project names, also what was drawn just before their address came", () => {
+            var uploads = acceptUploads();
+            openPage(uploads, { recording: { keyframeInterval: 2 }, behavior_settings: { c: { rec_scr: [{ v: "/quiet/*", m: "text" }, { v: "/pin", m: "all" }] } } }, true);
+            cy.window().its("Countly.recording").invoke("status").its("buffering").should("equal", true);
+            var show = (win, text) => {
+                win.document.body.innerHTML = "<h1>" + text + "</h1>";
+            };
+            var press = (win, x) => win.document.body.dispatchEvent(new win.MouseEvent("mousedown", { bubbles: true, composed: true, clientX: x, clientY: 9 }));
+            var home;
+            cy.window().then((win) => {
+                home = win.location.pathname;
+                show(win, "Welcome home");
+                press(win, 601);
+            });
+            cy.wait(2500);
+            cy.window().then((win) => show(win, "Card 4242 early"));
+            cy.wait(400);
+            cy.window().then((win) => {
+                win.history.pushState({}, "", "/pin");
+                show(win, "Card 4242 late");
+                press(win, 501);
+            });
+            cy.wait(2500);
+            cy.window().then((win) => {
+                win.history.pushState({}, "", "/quiet/jane@example.com");
+                show(win, "Balance 12500");
+            });
+            cy.wait(2500);
+            cy.window().then((win) => {
+                win.history.pushState({}, "", home);
+                show(win, "Back home");
+            });
+            cy.wait(3500);
+            sealedRows().then((rows) => {
+                var kept = JSON.stringify(rows.map((row) => row.chunk));
+                ["4242", "12500", "jane@"].forEach((text) => expect(kept, text).not.to.include(text));
+                ["Welcome home", "Back home", "******* *****", "/quiet/*"].forEach((text) => expect(kept, text).to.include(text));
+                var screens = rows.flatMap((row) => row.chunk.data.frames).flatMap((frame) => frame[4]).filter((node) => node[9] & 2048);
+                expect(screens.length, "the box of the screen that is not recorded").to.be.above(0);
+                expect(screens[0][2]).to.equal(6);
+                var across = rows.flatMap((row) => row.chunk.overlay.pointer.map((entry) => entry[1]));
+                expect(across).to.include(601);
+                expect(across).not.to.include(501);
+                var addresses = rows.flatMap((row) => row.chunk.overlay.location.map((entry) => entry[1]));
+                expect(addresses).to.include.members([home, "/pin", "/quiet/*"]);
+            });
+        });
+
         it("keeps the look of a hidden key as it is pressed, and changes that of others", () => {
             var uploads = acceptUploads();
             openPage(uploads, { recording: { keyframeInterval: 2 } }, true);

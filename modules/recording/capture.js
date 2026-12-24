@@ -4,6 +4,7 @@
 
 import * as zoneFree from "./zone-free.js";
 import { isOverHidden } from "../HiddenPlaces.js";
+import { HIDES } from "./screens.js";
 
 var POINTER_INTERVAL = 50;
 var SCROLL_INTERVAL = 100;
@@ -39,7 +40,7 @@ function addressOf(location, maskAllText) {
 }
 
 /**
- * @param {Object} options - {recorder, keyframeInterval (s), clock, onChunk(chunk), screen, maskAllText}
+ * @param {Object} options - {recorder, keyframeInterval (s), clock, onChunk(chunk), onHide(since), screens (from followScreens), maskAllText}
  * @returns {Object} capture: start, stop, seal, isRunning, lastActivity
  */
 function createCapture(options) {
@@ -57,6 +58,10 @@ function createCapture(options) {
     var lastLocation = null;
     // rrweb carries its own cursor and scroll; the overlay keeps only what it lacks
     var ownPointer = recorder.format !== "rrweb/2";
+    /** @returns {number} what the project hides on this screen, one of HIDES */
+    var hides = function() {
+        return options.screens ? options.screens.now() : HIDES.NOTHING;
+    };
 
     /** @returns {Object} an empty chunk starting now */
     function newChunk() {
@@ -103,6 +108,27 @@ function createCapture(options) {
             }
             current.frames.push(frame);
             current.t1 = Math.max(current.t1, t);
+            // a page that changes its address with history.pushState draws the new screen right after
+            noteLocation();
+        },
+        /** A screen that hides more came up: nothing since a moment before is kept, and a keyframe follows. */
+        hide: function(since) {
+            if (options.onHide) {
+                options.onHide(since);
+            }
+            if (!current) {
+                return;
+            }
+            current.frames = current.frames.filter(function(frame) {
+                return frame.t <= since;
+            });
+            current.overlay.pointer = current.overlay.pointer.filter(function(entry) {
+                return entry[0] <= since;
+            });
+            if (current.frames.length) {
+                finish();
+            }
+            current = null;
         }
     };
 
@@ -138,7 +164,7 @@ function createCapture(options) {
 
     /** Address-bar track; also catches SPA navigations between captures. */
     function noteLocation() {
-        var href = addressOf(window.location, options.maskAllText);
+        var href = addressOf(window.location, options.maskAllText || hides() !== HIDES.NOTHING);
         if (current && href !== lastLocation) {
             lastLocation = href;
             current.overlay.location.push([clock(), href]);
@@ -162,7 +188,7 @@ function createCapture(options) {
     function pointer(kind) {
         return function(event) {
             activity();
-            if (!current || !ownPointer || isOverHidden(event)) {
+            if (!current || !ownPointer || isOverHidden(event) || hides() === HIDES.ALL) {
                 return;
             }
             var t = clock();
@@ -191,7 +217,7 @@ function createCapture(options) {
             listen(document, "touchmove", pointer(4));
             listen(document, "touchend", pointer(5));
             listen(document, "keydown", activity);
-            // the address as soon as it changes; history.pushState is caught by the timer below
+            // the address as soon as it changes; history.pushState is caught by the next frame
             listen(window, "hashchange", noteLocation);
             listen(window, "popstate", noteLocation);
             listen(window, "scroll", function() {

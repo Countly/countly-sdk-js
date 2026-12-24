@@ -15,6 +15,7 @@ import { createWireRecorder } from "./wire.js";
 import { createCapture } from "./capture.js";
 import { createOutbox } from "./outbox.js";
 import { createBufferMirror } from "./buffer-mirror.js";
+import { HIDES, followScreens, hidesAsMuchAs, matchesScope, readRules } from "./screens.js";
 import * as zoneFree from "./zone-free.js";
 
 var VERSION = "0.1.0";
@@ -94,31 +95,19 @@ function matchesRule(value, rule) {
     });
 }
 
-/**
- * @param {string} pattern - "/checkout/*" style URL pattern
- * @param {string} path - location path
- * @returns {boolean} true when the path matches
- */
-function matchesScope(pattern, path) {
-    var re = new RegExp("^" + pattern.split("*").map(function(part) {
-        return part.replace(/[.+?^${}()|[\]\\]/g, "\\$&");
-    }).join(".*") + "$");
-    return re.test(path);
-}
-
 // chunks a closing page could not compress, as `<prefix><rid>:<seq>` (see keepForNextPage)
 var CLOSING_PREFIX = "cly_rec_closing:";
 
 /**
  * Does a privacy setting hide everything another one hides?
- * @param {Object|undefined} privacy - {maskAllText, maskAllInputs}
- * @param {Object} wanted - {maskAllText, maskAllInputs}
+ * @param {Object|undefined} privacy - {maskAllText, maskAllInputs, screens}
+ * @param {Object} wanted - {maskAllText, maskAllInputs, screens}
  * @returns {boolean} true when it does
  */
 function masksAsMuchAs(privacy, wanted) {
     return ["maskAllText", "maskAllInputs"].every(function(key) {
         return !wanted[key] || !!(privacy && privacy[key]);
-    });
+    }) && hidesAsMuchAs(privacy && privacy.screens, wanted.screens);
 }
 
 /**
@@ -147,6 +136,14 @@ function createRecordingModule(Countly) {
     var recorder = null;
     // the privacy the running capture was started with
     var capturePrivacy = null;
+    // what the project hides on the screen the page is on
+    var screens = followScreens({
+        rules: function() {
+            return settings().privacy.screens;
+        },
+        location: window.location,
+        clock: clock
+    });
     // sealed chunks of the last `window` seconds (plus the one that reaches past it)
     var buffer = [];
     // triggered recordings still in their `after` seconds
@@ -206,6 +203,11 @@ function createRecordingModule(Countly) {
         if (typeof server.rec_mask === "string" && server.rec_mask !== "inputs" && server.rec_mask !== "none") {
             s.privacy.maskAllText = true;
         }
+        s.privacy.screens = readRules(server.rec_scr);
+        // only cly-wire knows how to hide a screen
+        if (s.privacy.screens.length) {
+            s.recorder = "wire";
+        }
         s.study = server.rec_st && server.rec_st.until > Date.now() ? server.rec_st : null;
         return s;
     }
@@ -243,6 +245,11 @@ function createRecordingModule(Countly) {
                 rec_tv: names(s.triggers.views)
             }
         };
+        if (privacy.screens && privacy.screens.length) {
+            used.values.rec_scr = privacy.screens.map(function(rule) {
+                return { v: rule.v.slice(0, 256), m: rule.m };
+            });
+        }
         // an SDK older than this module does not say when
         var at = bridge.serverConfigAt && bridge.serverConfigAt();
         if (at) {
@@ -502,8 +509,8 @@ function createRecordingModule(Countly) {
                 log("warning", "recorder \"" + s.recorder + "\" is not loaded; using cly-wire");
             }
             capturePrivacy = s.privacy;
-            recorder = factory({ privacy: s.privacy, clock: clock });
-            capture = createCapture({ recorder: recorder, keyframeInterval: s.keyframeInterval, clock: clock, onChunk: onChunk, maskAllText: s.privacy.maskAllText });
+            recorder = factory({ privacy: s.privacy, clock: clock, screens: screens });
+            capture = createCapture({ recorder: recorder, keyframeInterval: s.keyframeInterval, clock: clock, onChunk: onChunk, onHide: dropSince, screens: screens, maskAllText: s.privacy.maskAllText });
             bridge.setStream(streamId());
             capture.start();
             log("debug", "capture started with " + recorder.format + (study ? " for study " + study.id : ""));
@@ -541,6 +548,46 @@ function createRecordingModule(Countly) {
             rec.settings = usedSettings();
         });
         log("debug", "the masking became stricter: what was recorded before is dropped");
+    }
+
+    /**
+     * The page came to a screen that hides more: what the last chunks show since a moment before is dropped too.
+     * @param {number} since - ms
+     */
+    function dropSince(since) {
+        var tab = streamId();
+        var cut = [];
+        var trim = function(chunk) {
+            if (chunk.t1 <= since || !chunk.data || !Array.isArray(chunk.data.frames)) {
+                return true;
+            }
+            if (cut.indexOf(chunk) === -1) {
+                cut.push(chunk);
+                chunk.data.frames = chunk.data.frames.filter(function(frame) {
+                    return frame[0] <= since;
+                });
+                chunk.overlay.pointer = chunk.overlay.pointer.filter(function(entry) {
+                    return entry[0] <= since;
+                });
+            }
+            return chunk.data.frames.length > 0;
+        };
+        var before = buffer;
+        buffer = buffer.filter(trim);
+        before.forEach(function(chunk) {
+            if (cut.indexOf(chunk) === -1) {
+                return;
+            }
+            if (buffer.indexOf(chunk) === -1) {
+                mirror.remove(tab, chunk);
+            }
+            else {
+                mirror.put(tab, chunk);
+            }
+        });
+        openTriggered.forEach(function(rec) {
+            rec.chunks = rec.chunks.filter(trim);
+        });
     }
 
     /**
@@ -695,7 +742,10 @@ function createRecordingModule(Countly) {
             return !!capture;
         },
         maskAllText: function() {
-            return !!settings().privacy.maskAllText;
+            return !!settings().privacy.maskAllText || screens.now() !== HIDES.NOTHING;
+        },
+        hidesScreen: function() {
+            return screens.now() === HIDES.ALL;
         },
         nodeId: function(el) {
             return recorder && capture ? recorder.nodeId(el) : undefined;
