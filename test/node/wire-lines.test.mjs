@@ -1,7 +1,7 @@
 // How the wire recorder finds the lines of a text, and what it says of how a text is drawn.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { linesOf, splitLines, textCutOf, shadowOf, decorationOf, sidesOf, generatedText, isCut, markerOf, isMirrored, isCopyOf, backgroundOf, inkOf, transformText, turnOf, movedOf, cutOf, pictureOf, radiusOf, backdropOf, layerOf, settle, animationsLeft, isClippedAway, shiftOf, ratioOf, drawnSize, hasPictureGround, hasPicture, insetOf, shadowCutOf, matrixOf, productOf, facesAway } from "../../modules/recording/wire.js";
+import { linesOf, splitLines, textCutOf, shadowOf, decorationOf, sidesOf, generatedText, isCut, markerOf, isMirrored, isCopyOf, backgroundOf, inkOf, transformText, turnOf, movedOf, cutOf, pictureOf, radiusOf, backdropOf, layerOf, settle, animationsLeft, isClippedAway, shiftOf, ratioOf, drawnSize, hasPictureGround, hasPicture, insetOf, shadowCutOf, matrixOf, productOf, facesAway, holdLooks, KIND, FLAG } from "../../modules/recording/wire.js";
 import { addressOf } from "../../modules/recording/capture.js";
 
 const rect = (left, top, width, height = 18) => ({ left, top, right: left + width, bottom: top + height, width, height });
@@ -373,4 +373,48 @@ test("a large first letter is a line of its own, but not in a tilted box, whose 
     const rects = [rect(0, 0, 40, 60), rect(44, 0, 200), rect(44, 20, 200)];
     assert.equal(linesOf(rects).length, 3);
     assert.equal(linesOf([rect(0, 0, 300, 60), rect(0, 20, 60, 24)], true).length, 1);
+});
+
+/** A masked key as the recorder keeps it: 60 by 40, with one "*" */
+const key = (changes = {}, style = {}) => {
+    const look = ["rgb(240, 240, 240)", "rgb(0, 0, 0)", "", "8px", "16px", "400", "Arial", "center", "1", "", "20px", ""];
+    Object.keys(style).forEach((at) => {
+        while (look.length <= at) {
+            look.push("");
+        }
+        look[at] = style[at];
+    });
+    const node = [7, 1, KIND.BUTTON, 100, 200, 60, 40, look, "*", FLAG.MASKED];
+    Object.keys(changes).forEach((at) => {
+        node[at] = changes[at];
+    });
+    return node;
+};
+const held = (was, now, hidden = [7]) => {
+    const scene = new Map((Array.isArray(now[0]) ? now : [now]).map((node) => [node[0], node]));
+    holdLooks(scene, new Set(hidden), new Map(was.map((node) => [node[0], node])));
+    return scene;
+};
+
+test("a hidden key keeps its look while it is pressed", () => {
+    const pressed = key({ 3: 103, 4: 202, 5: 54, 6: 36, 9: FLAG.MASKED | FLAG.PICTURE }, { 0: "rgb(0, 0, 255)", 1: "rgb(255, 255, 255)", 2: "2px solid rgb(0, 0, 0)", 8: "0.2", 9: "rgb(0, 0, 0) 0px 0px 4px 0px", 18: "4" });
+    assert.deepEqual(held([key()], pressed).get(7), key());
+    assert.deepEqual(held([key()], pressed, []).get(7), pressed, "one that is not hidden");
+});
+
+test("what is hidden still follows the page: its text, its place, a fade in and what cuts it", () => {
+    assert.deepEqual(held([key()], key({ 5: 90, 8: "****" })).get(7), key({ 5: 90, 8: "****" }));
+    assert.deepEqual(held([key()], key({ 4: 260 })).get(7), key({ 4: 260 }));
+    assert.deepEqual(held([key({}, { 8: "0.3" })], key()).get(7), key());
+    assert.deepEqual(held([key()], key({}, { 17: "0 0 8 0" })).get(7), key({}, { 17: "0 0 8 0" }));
+    assert.deepEqual(held([key({}, { 17: "0 0 8 0" })], key()).get(7), key());
+    assert.deepEqual(held([key()], key({ 2: KIND.BLOCKED, 8: null })).get(7), key({ 2: KIND.BLOCKED, 8: null }));
+});
+
+test("a box that comes up in a hidden button is not recorded, other new content is", () => {
+    const ripple = key({ 0: 8, 1: 7, 2: KIND.SURFACE, 8: null, 9: 0 });
+    assert.equal(held([key()], [key(), ripple], [7, 8]).has(8), false);
+    assert.equal(held([], [key(), ripple], [7, 8]).has(8), true, "there from the start");
+    assert.equal(held([key()], [key(), key({ 0: 8, 1: 7, 2: KIND.TEXT })], [7, 8]).has(8), true, "a text");
+    assert.equal(held([key()], [key(), ripple], []).has(8), true, "a button that is not hidden");
 });

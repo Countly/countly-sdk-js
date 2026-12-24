@@ -63,6 +63,16 @@ var BAND = 1.5;
 
 var KIND = { SURFACE: 0, TEXT: 1, BUTTON: 2, FIELD: 3, IMAGE: 4, MEDIA: 5, BLOCKED: 6, FRAME: 7 };
 var FLAG = { FIXED: 1, MASKED: 2, FIELD: 4, CHECKED: 8, CLIP: 16, ELLIPSIS: 64, VIDEO: 128, PICTURE: 256, DRAWING: 512, TEXTURE: 1024 };
+// the flags that say how a node looks
+var LOOKS = FLAG.CHECKED | FLAG.PICTURE | FLAG.DRAWING | FLAG.TEXTURE;
+
+// where a node's opacity and what cuts its text are in its style
+var OPACITY = 8;
+var TEXT_CUT = 17;
+// a hidden box up to this size that grows, shrinks or moves this little is one that is pressed
+var PRESSED_SIZE = 200;
+var PRESSED_SCALE = 0.25;
+var PRESSED_SHIFT = 4;
 
 // an animation longer than this is part of the page (a slideshow), not something opening
 var LONGEST_ANIMATION = 3000;
@@ -401,6 +411,70 @@ function styleOf(fields, more) {
         out.pop();
     }
     return out;
+}
+
+/**
+ * Is the box of a node the one it had, as it is drawn while it is pressed?
+ * @param {Array} was - the node as it was recorded last
+ * @param {Array} node - as it is now
+ * @returns {boolean} true when its box can stay as it was
+ */
+function isPressedBox(was, node) {
+    return [0, 1].every(function(axis) {
+        var size = was[5 + axis];
+        return Math.max(size, node[5 + axis]) <= PRESSED_SIZE && Math.abs(node[5 + axis] - size) <= size * PRESSED_SCALE &&
+            Math.abs(node[3 + axis] + node[5 + axis] / 2 - was[3 + axis] - size / 2) <= PRESSED_SHIFT;
+    });
+}
+
+/**
+ * Keeps the look of what the page hides as it was first recorded: a key that looks pressed tells what is
+ * entered. Its texts, and where it is, still follow the page.
+ * @param {Map} scene - id -> node, changed in place
+ * @param {Set} hidden - the ids of the nodes that are masked or blocked
+ * @param {Map} previous - the scene recorded last
+ */
+function holdLooks(scene, hidden, previous) {
+    var parents = new Set();
+    scene.forEach(function(node) {
+        parents.add(node[1]);
+    });
+    hidden.forEach(function(id) {
+        var node = scene.get(id);
+        var was = previous.get(id);
+        if (!node) {
+            return;
+        }
+        if (!was) {
+            // a box that comes up in a button that was there is how it shows a press
+            var button = previous.get(node[1]);
+            if (button && button[2] === KIND.BUTTON && node[2] === KIND.SURFACE && node[8] === null && !parents.has(id)) {
+                scene.delete(id);
+            }
+            return;
+        }
+        if ((node[2] === KIND.BLOCKED) !== (was[2] === KIND.BLOCKED) || (node[8] === null) !== (was[8] === null)) {
+            return;
+        }
+        var held = node.slice();
+        var look = was[7].slice(0, TEXT_CUT);
+        while (look.length <= TEXT_CUT + 1) {
+            look.push("");
+        }
+        // (one first seen while it faded in is shown in full once it is)
+        look[OPACITY] = Number(node[7][OPACITY]) > Number(look[OPACITY]) ? node[7][OPACITY] : look[OPACITY];
+        look[TEXT_CUT] = node[7][TEXT_CUT] || "";
+        look[TEXT_CUT + 1] = was[7][TEXT_CUT + 1] || "";
+        held[2] = was[2];
+        held[7] = styleOf(look.slice(0, 12), look.slice(12));
+        held[9] = node[9] & ~LOOKS | was[9] & LOOKS;
+        if (node[8] === was[8] && isPressedBox(was, node)) {
+            [3, 4, 5, 6].forEach(function(at) {
+                held[at] = was[at];
+            });
+        }
+        scene.set(id, held);
+    });
 }
 
 /**
@@ -1640,6 +1714,14 @@ function createWireRecorder(options) {
         var count = 0;
         var range = document.createRange();
         var mirrored = [];
+        // the nodes in what the page masks or blocks, and whether the element being read is in it
+        var hidden = new Set();
+        var hiding = false;
+        var hide = function(nodes, from) {
+            for (var n = from; n < nodes.length; n++) {
+                hidden.add(nodes[n][0]);
+            }
+        };
         // the body's background fills the page (CSS moves it to the canvas), and its own box then has none
         var bodyIsCanvas = false;
 
@@ -1678,6 +1760,9 @@ function createWireRecorder(options) {
             var fadedAround = faded;
             var shapeAround = shape;
             var hazeAround = haze;
+            var hidingAround = hiding;
+            var start = out.length;
+            hiding = hiding || !!el.classList && (el.classList.contains("cly-mask") || el.classList.contains("cly-block"));
             var layer = el === document.body ? null : layerOf(style, inFlex, near);
             if (isOnTop(el) || el === fullscreen) {
                 layer = { z: TOP_LAYER, context: true };
@@ -1694,6 +1779,10 @@ function createWireRecorder(options) {
             // draw() adds the element's own angle to it, and its children start from both
             if (!layer) {
                 draw(el, style, rect, parentId, masked, fixedAncestor, clip, outer, context, false);
+                if (hiding && !hidingAround) {
+                    hide(out, start);
+                }
+                hiding = hidingAround;
                 ratio = around;
                 spun = spunAround;
                 faded = fadedAround;
@@ -1730,6 +1819,10 @@ function createWireRecorder(options) {
                 out.splice(own.start, 0, words);
             }
             place.nodes = layer.context ? settle(out, own.start, own.layers) : out;
+            if (hiding) {
+                hide(place.nodes, 0);
+            }
+            hiding = hidingAround;
             out = before;
         }
 
@@ -2159,6 +2252,9 @@ function createWireRecorder(options) {
                 ];
                 if (placed) {
                     context.layers.push({ z: made.z, nodes: [node] });
+                    if (hiding) {
+                        hidden.add(madeId);
+                    }
                 }
                 else {
                     out.push(node);
@@ -2253,6 +2349,7 @@ function createWireRecorder(options) {
                 }
             });
         });
+        holdLooks(scene, hidden, previous);
         return scene;
     }
 
@@ -2473,4 +2570,4 @@ function createWireRecorder(options) {
     };
 }
 
-export { createWireRecorder, maskedValue, linesOf, splitLines, decorationOf, sidesOf, generatedText, isCut, markerOf, isMirrored, isCopyOf, backgroundOf, textCutOf, shadowOf, paddingOf, inkOf, transformText, turnOf, movedOf, cutOf, pictureOf, radiusOf, backdropOf, layerOf, settle, animationsLeft, isClippedAway, shiftOf, ratioOf, drawnSize, hasPictureGround, hasPicture, insetOf, shadowCutOf, matrixOf, productOf, facesAway, KIND, FLAG };
+export { createWireRecorder, holdLooks, maskedValue, linesOf, splitLines, decorationOf, sidesOf, generatedText, isCut, markerOf, isMirrored, isCopyOf, backgroundOf, textCutOf, shadowOf, paddingOf, inkOf, transformText, turnOf, movedOf, cutOf, pictureOf, radiusOf, backdropOf, layerOf, settle, animationsLeft, isClippedAway, shiftOf, ratioOf, drawnSize, hasPictureGround, hasPicture, insetOf, shadowCutOf, matrixOf, productOf, facesAway, KIND, FLAG };

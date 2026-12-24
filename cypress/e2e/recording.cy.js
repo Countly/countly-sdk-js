@@ -1101,6 +1101,39 @@ describe("Session Replay recording", () => {
             });
         });
 
+        it("keeps the look of a hidden key as it is pressed, and changes that of others", () => {
+            var uploads = acceptUploads();
+            openPage(uploads, { recording: { keyframeInterval: 2 } }, true);
+            cy.window().its("Countly.recording").invoke("status").its("buffering").should("equal", true);
+            cy.window().then((win) => {
+                var doc = win.document;
+                var box = doc.createElement("div");
+                var look = "style='background:rgb(1, 2, 3);width:60px;height:40px;";
+                box.innerHTML = "<div class='cly-mask'><button class='key' " + look + "'>5</button><button class='key' " + look + "position:relative;z-index:1'>6</button></div>" +
+                    "<button class='key cly-block' " + look + "'>7</button><button class='key' " + look + "'>Open</button>";
+                doc.body.appendChild(box);
+            });
+            cy.wait(600);
+            cy.window().then((win) => {
+                win.document.querySelectorAll(".key").forEach((key) => {
+                    key.style.background = "rgb(9, 8, 7)";
+                    key.style.transform = "scale(0.9)";
+                });
+            });
+            cy.wait(2500);
+            sealedRows().then((rows) => {
+                var looks = {};
+                rows.forEach((row) => row.chunk.data.frames.forEach((frame) => frame[4].forEach((node) => {
+                    var fill = row.chunk.data.styles[node[7]][0];
+                    if (fill === "rgb(1, 2, 3)" || fill === "rgb(9, 8, 7)") {
+                        looks[node[0]] = (looks[node[0]] || new Set()).add(fill + " " + node[5]);
+                    }
+                })));
+                var seen = Object.keys(looks).map((id) => [...looks[id]].join(", ")).sort();
+                expect(seen).to.deep.equal(["rgb(1, 2, 3) 60", "rgb(1, 2, 3) 60", "rgb(1, 2, 3) 60", "rgb(1, 2, 3) 60, rgb(9, 8, 7) 54"]);
+            });
+        });
+
         it("draws what a script animates in once it is there, inside a web component too, and hides a shown password's length", () => {
             var uploads = acceptUploads();
             openPage(uploads, { recording: { keyframeInterval: 4 } }, true);
