@@ -368,6 +368,34 @@ describe("Agent signals", () => {
         });
     });
 
+    it("Puts the label on the automatic session, which init begins before set_agent can run", () => {
+        hp.haltAndClearStorage(() => {
+            initMain({ manual_session_control: false });
+            Countly.set_agent("chatgpt-agent");
+            Countly.set_agent(null);
+            recordEvent("after_clear");
+            queuedMetrics().then((queued) => {
+                var starts = queued.filter((q) => q.request.begin_session);
+                expect(starts).to.have.length(1);
+                expect(starts[0].metrics._agent).to.equal(hp.agentEvidence() + ",d:chatgpt-agent");
+                expect(starts[0].metrics, "the metrics of a session start").to.include.keys("_resolution", "_locale", "_ua");
+                expect(withEvent(queued, "after_clear").metrics._agent).to.equal(hp.agentEvidence());
+            });
+        });
+    });
+
+    it("Leaves the label off the automatic session with agent_signals off", () => {
+        hp.haltAndClearStorage(() => {
+            initMain({ manual_session_control: false, agent_signals: false });
+            Countly.set_agent("chatgpt-agent");
+            queuedMetrics().then((queued) => {
+                var starts = queued.filter((q) => q.request.begin_session);
+                expect(starts).to.have.length(1);
+                expect(starts[0].metrics).to.not.have.property("_agent");
+            });
+        });
+    });
+
     it("Applies a label queued before init", () => {
         hp.haltAndClearStorage(() => {
             Countly.q.push(["set_agent", "queued-agent"]);
@@ -418,6 +446,37 @@ describe("Agent signals", () => {
             queuedMetrics().then((queued) => {
                 expect(queued.filter((q) => q.request.begin_session)).to.have.length(1);
             });
+        });
+    });
+});
+
+// the page hides the test browser's own evidence, as an agent that drives a normal browser shows none
+describe("Agent signals, a label on a page without evidence", () => {
+    const fixture = "./cypress/fixtures/agent_behavior.html";
+
+    [["early", "before init"], ["late", "right after init"]].forEach(([param, when]) => {
+        it("Reaches the start of the automatic session when given " + when, () => {
+            cy.visit(fixture + "?" + param + "=bot-manager");
+            cy.window().its("sentRequests").should((sent) => {
+                var starts = sent.filter((params) => params.begin_session);
+                expect(starts).to.have.length(1);
+                expect(JSON.parse(starts[0].metrics)._agent).to.equal("d:bot-manager");
+            });
+        });
+
+        it("Keeps the page from sending anything with ignore_agents on when given " + when, () => {
+            cy.visit(fixture + "?iga=1&" + param + "=bot-manager");
+            cy.wait(1500);
+            cy.window().then((win) => expect(win.sentRequests).to.eql([]));
+        });
+    });
+
+    it("Leaves a visit without a label its session start and its one health check with ignore_agents on", () => {
+        cy.visit(fixture + "?iga=1");
+        cy.wait(1500);
+        cy.window().then((win) => {
+            expect(win.sentRequests.filter((params) => params.begin_session)).to.have.length(1);
+            expect(win.sentRequests.filter((params) => params.hc)).to.have.length(1);
         });
     });
 });

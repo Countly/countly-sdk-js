@@ -616,7 +616,7 @@ declare module "countly-sdk-web" {
     function change_id(newId: string, merge?: boolean): void;
 
     /**
-     * Reports the site's own verdict that an AI agent drives this visit, such as the label its bot manager gives. It is sent in the "_agent" metric of the following requests.
+     * Reports the site's own verdict that an AI agent drives this visit, such as the label its bot manager gives. It is sent in the "_agent" metric of the following requests and, when called before init or right after it, with the start of the automatic session.
      * @param {string|null} label - the agent or its operator, such as "chatgpt-agent"; null clears it
      */
     function set_agent(label: string | null): void;

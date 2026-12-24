@@ -252,6 +252,8 @@ class CountlyClass {
     #agentSignalsStarted = false;
     #behaviorWatchEnded = false;
     #pageRequests = new WeakSet();
+    #firstCallsRan = false;
+    #healthCheckHeld = false;
     #hcLogCodes = {};
     #hcSent = false;
     #hcDirty = false;
@@ -494,9 +496,10 @@ class CountlyClass {
             } else {
                 this.#log(logLevelEnums.WARNING, "initialize, Heartbeat disabled. This is for testing purposes only!");
             }
+            this.#firstCallsRan = true;
             // runs after the first heartbeat took the calls queued in Countly.q: a page that tracks no session sends the
             // health check of its page load, a page that does sends it when a new session begins
-            if (!this.#hcSent && !this.#sessionStarted && !this.#halted && !this.ignore_visitor) {
+            if (!this.#hcSent && (!this.#sessionStarted || this.#healthCheckHeld) && !this.#halted && !this.ignore_visitor) {
                 this.#HealthCheck.sendInstantHCRequest();
             }
 
@@ -7039,6 +7042,7 @@ class CountlyClass {
     /**
      * Reports the site's own verdict that an AI agent drives this visit, such as the label its bot manager gives. The
      * label goes out with the following requests in the "_agent" metric, so the server counts the visit as an agent's.
+     * Called before init or right after it, the label also goes out with the start of the automatic session.
      * @param {string|null} label - the agent or its operator, such as "chatgpt-agent"; null, an empty string or one that
      * holds only commas, spaces and control characters clears it
      */
@@ -7062,7 +7066,9 @@ class CountlyClass {
         if (this.#SCIgnoreAgents) {
             this.#log(logLevelEnums.INFO, "set_agent, Visits with agent evidence are ignored, nothing more will be sent from this visit");
             this.#dropPageRequests();
+            return;
         }
+        this.#labelSessionStart();
     };
 
     /**
@@ -8460,6 +8466,31 @@ class CountlyClass {
             this.#log(logLevelEnums.INFO, "agent_signals, Visits with agent evidence are ignored, nothing more will be sent from this visit");
             this.#dropPageRequests();
         }
+    };
+
+    /**
+     *  Adds the site's label to the automatic session's start that this page queued without one and has not sent yet. That
+     *  session begins within init, before set_agent can run, and the server counts a session by what its start says
+     */
+    #labelSessionStart = () => {
+        if (!this.#autoSessionTracking || !this.#agentMetric()) {
+            return;
+        }
+        var start = this.#requestQueue.concat(this.#pendingRequestBuffer || []).find((request) => {
+            return this.#pageRequests.has(request) && request.begin_session && request !== this.#requestOnItsWay;
+        });
+        if (!start) {
+            return;
+        }
+        var metrics = JSON.parse(start.metrics);
+        var tokens = metrics._agent ? metrics._agent.split(",") : [];
+        if (tokens.some((token) => token.indexOf(agentEvidenceEnums.LABEL_PREFIX) === 0)) {
+            return;
+        }
+        metrics._agent = tokens.concat(agentEvidenceEnums.LABEL_PREFIX + this.#agentLabel).join(",");
+        start.metrics = JSON.stringify(metrics);
+        this.#saveRequestQueue();
+        this.#log(logLevelEnums.DEBUG, "agent_signals, Added the site's label to the session start that waits to be sent");
     };
 
     /**
@@ -12596,6 +12627,12 @@ class CountlyClass {
             }
             if (this.#agentBlocked()) {
                 this.#log(logLevelEnums.DEBUG, "sendInstantHCRequest, Visits with agent evidence are ignored, not sending the health check.");
+                return;
+            }
+            // a site gives its label with set_agent before init or right after it, and both run after the automatic session began
+            if (this.#SCIgnoreAgents && !this.#firstCallsRan) {
+                this.#log(logLevelEnums.DEBUG, "sendInstantHCRequest, Visits with agent evidence are ignored, the health check waits for the calls made around init.");
+                this.#healthCheckHeld = true;
                 return;
             }
             this.#hcSent = true;
