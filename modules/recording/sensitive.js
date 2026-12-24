@@ -258,9 +258,10 @@ function standAlone(nodes) {
  * number in four boxes.
  * @param {Array} pieces - the page's text nodes in order, and "\n" where a block starts or ends
  * @param {WeakMap} known - text node -> {value, marked}: what was found in each on its own before
+ * @param {Function} areBeside - whether text nodes are drawn beside each other, as the parts of one number are
  * @returns {Map} text node -> its text from markFound, for those with something in them
  */
-function markTexts(pieces, known) {
+function markTexts(pieces, known, areBeside) {
     var marked = new Map();
     var all = "";
     var places = [];
@@ -291,9 +292,12 @@ function markTexts(pieces, known) {
         for (var i = next; i < places.length && places[i].at < part.to; i++) {
             over.push(places[i]);
         }
-        if (all.slice(part.from, part.to).indexOf(BLOCK) !== -1 && !standAlone(over.map(function(place) {
+        var nodes = over.map(function(place) {
             return place.node;
-        }))) {
+        });
+        // (parts beside each other are texts of their own, with nothing else in them)
+        var isWhole = !/\S/.test(all.slice(over[0].at, part.from) + all.slice(part.to, over[over.length - 1].at + nodes[nodes.length - 1].nodeValue.length));
+        if (all.slice(part.from, part.to).indexOf(BLOCK) !== -1 && !standAlone(nodes) && !(isWhole && areBeside(nodes))) {
             return;
         }
         over.forEach(function(place, i) {

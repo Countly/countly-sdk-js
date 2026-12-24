@@ -161,6 +161,31 @@ function pageTexts() {
     return pieces;
 }
 
+// how far apart the parts of one number are at most, in heights of their text
+var MOST_GAP = 2.5;
+
+/**
+ * @param {Array} nodes - text nodes
+ * @returns {boolean} true when they are drawn in one row, close together, and are not the cells of a table
+ */
+function areBeside(nodes) {
+    var range = document.createRange();
+    var before = null;
+    return nodes.every(function(node) {
+        // (white space between them)
+        if (!/\S/.test(node.nodeValue)) {
+            return true;
+        }
+        selectText(node, range);
+        var box = range.getBoundingClientRect();
+        var high = before ? Math.max(box.height, before.height) : 0;
+        var beside = !before || (Math.abs(box.top + box.bottom - before.top - before.bottom) <= high
+            && Math.max(box.left - before.right, before.left - box.right) <= high * MOST_GAP);
+        before = box;
+        return beside && !(node.parentElement && node.parentElement.closest("td,th,[role=cell],[role=gridcell]"));
+    });
+}
+
 /**
  * An element's children as the page draws them: a web component's own (its open shadow root), and
  * in a slot what the page put there.
@@ -1866,7 +1891,7 @@ function createWireRecorder(options) {
         var top = -vh * BAND;
         var bottom = vh * (1 + BAND);
         var maskAll = !!privacy.maskAllText || hides >= HIDES.TEXT;
-        marked = !maskAll && (privacy.maskSensitiveText || hides === HIDES.SENSITIVE) ? markTexts(pageTexts(), foundIn) : null;
+        marked = !maskAll && (privacy.maskSensitiveText || hides === HIDES.SENSITIVE) ? markTexts(pageTexts(), foundIn, areBeside) : null;
         var count = 0;
         var range = document.createRange();
         var mirrored = [];

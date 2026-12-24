@@ -13,8 +13,8 @@ function page(line, beside = "") {
 }
 
 /** The page's texts as they are recorded. */
-function shown(pieces) {
-    const marked = markTexts(pieces, new WeakMap());
+function shown(pieces, areBeside = () => false) {
+    const marked = markTexts(pieces, new WeakMap(), areBeside);
     marked.forEach((text, node) => assert.equal(text.length, node.nodeValue.length));
     return pieces.map(piece => piece === BLOCK ? "\n" : labelFound(marked.get(piece) || piece.nodeValue));
 }
@@ -34,6 +34,11 @@ test("one over several elements is hidden in all of them", () => {
 
 test("the text beside one stays", () => {
     assert.deepEqual(shown(page("jane@example.com|Admin")), ["[email]", "Admin"]);
+});
+
+test("a card number in boxes beside each other is hidden, whatever else is around them", () => {
+    assert.deepEqual(shown(page("Card\n4111\n1111\n1111\n1111"), () => true), ["Card", "\n", "[card]", "\n", "", "\n", "", "\n", ""]);
+    assert.deepEqual(shown(page("Row 4111\n1111\n1111\n1111", "Visits"), () => true), ["Row 4111", "\n", "1111", "\n", "1111", "\n", "1111"]);
 });
 
 test("numbers of a table are no card: there is more around them", () => {

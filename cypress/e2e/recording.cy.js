@@ -1156,7 +1156,7 @@ describe("Session Replay recording", () => {
             cy.window().then((win) => {
                 win.history.pushState({}, "", "/users/jane@example.com/orders/12345");
                 win.document.body.innerHTML = "<style>.after::after { content: 'joe@example.org' }</style><p>Welcome <b>jane</b>@example.com to your page</p>" +
-                    "<p style='width:90px'>Pay with 4111 1111 1111 1111 now</p><div><div>5555</div><div>5555</div><div>5555</div><div>4444</div></div>" +
+                    "<p style='width:90px'>Pay with 4111 1111 1111 1111 now</p><div style='display:flex;gap:20px'><div>Card</div><div>5555</div><div>5555</div><div>5555</div><div>4444</div></div>" +
                     "<table><tr><td>4111</td><td>1111</td><td>1111</td><td>1111</td><td>visits</td></tr></table>" +
                     "<button>Call +90 532 123 45 67</button><input type='submit' value='TR33 0006 1005 1978 6457 8413 26'>" +
                     "<input placeholder='you@example.net'><p class='after'>Order 1234567 costs 19.90</p><p class='cly-mask'>kim@example.com</p><div id='host'></div>";
