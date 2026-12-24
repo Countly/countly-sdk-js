@@ -1,7 +1,8 @@
 // The screens the project hides more of (the server's rec_scr): which rule holds now, by the page's address.
 
-/** What is hidden on a screen: what the privacy settings hide, every text, or all of it. */
-var HIDES = { NOTHING: 0, TEXT: 1, ALL: 2 };
+/** What is hidden on a screen: what the privacy settings hide, what reads as sensitive too, every text, or all of it. */
+var HIDES = { NOTHING: 0, SENSITIVE: 1, TEXT: 2, ALL: 3 };
+var LEVELS = { sensitive: HIDES.SENSITIVE, text: HIDES.TEXT, all: HIDES.ALL };
 // a page can draw the next screen a little before or after its address changes
 var CHANGE_MS = 1000;
 var MOST_RULES = 50;
@@ -22,13 +23,13 @@ function matchesScope(pattern, path) {
 /**
  * The server's rules as the module uses them. Something to hide this version does not know counts as all.
  * @param {*} value - rec_scr
- * @returns {Array} [{v: pattern, m: "text" or "all"}]
+ * @returns {Array} [{v: pattern, m: "sensitive", "text" or "all"}]
  */
 function readRules(value) {
     return (Array.isArray(value) ? value : []).filter(function(rule) {
         return rule && typeof rule.v === "string" && rule.v;
     }).slice(0, MOST_RULES).map(function(rule) {
-        return { v: rule.v, m: rule.m === "text" ? "text" : "all" };
+        return { v: rule.v, m: rule.m === "text" || rule.m === "sensitive" ? rule.m : "all" };
     });
 }
 
@@ -53,7 +54,7 @@ function hiddenOn(rules, location) {
         var holds = paths.some(function(path) {
             return matchesScope(rule.v, path);
         });
-        return holds ? Math.max(most, rule.m === "text" ? HIDES.TEXT : HIDES.ALL) : most;
+        return holds ? Math.max(most, LEVELS[rule.m]) : most;
     }, HIDES.NOTHING);
 }
 
@@ -66,7 +67,7 @@ function hiddenOn(rules, location) {
 function hidesAsMuchAs(rules, wanted) {
     return (wanted || []).every(function(want) {
         return (rules || []).some(function(rule) {
-            return rule.v === want.v && (rule.m === want.m || rule.m === "all");
+            return rule.v === want.v && LEVELS[rule.m] >= LEVELS[want.m];
         });
     });
 }

@@ -3,6 +3,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { linesOf, splitLines, textCutOf, shadowOf, decorationOf, sidesOf, generatedText, isCut, markerOf, isMirrored, isCopyOf, backgroundOf, inkOf, transformText, turnOf, movedOf, cutOf, pictureOf, radiusOf, backdropOf, layerOf, settle, animationsLeft, isClippedAway, shiftOf, ratioOf, drawnSize, hasPictureGround, hasPicture, insetOf, shadowCutOf, matrixOf, productOf, facesAway, angleOf, tiltOf, laidFlat, laidBack, holdLooks, KIND, FLAG } from "../../modules/recording/wire.js";
 import { addressOf } from "../../modules/recording/capture.js";
+import { HIDES } from "../../modules/recording/screens.js";
 
 const rect = (left, top, width, height = 18) => ({ left, top, right: left + width, bottom: top + height, width, height });
 
@@ -182,7 +183,7 @@ test("an address keeps the place in the site, and no value that follows it", () 
 });
 
 test("while every text is masked, an address keeps no part that can name a person or a record", () => {
-    const at = (pathname, hash = "") => addressOf({ pathname, hash }, true);
+    const at = (pathname, hash = "") => addressOf({ pathname, hash }, HIDES.TEXT);
     assert.equal(at("/shop/checkout"), "/shop/checkout");
     assert.equal(at("/v2/step-3"), "/v2/step-3");
     assert.equal(at("/users/jane@example.com/edit"), "/users/*/edit");

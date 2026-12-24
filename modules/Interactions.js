@@ -93,9 +93,10 @@ function isSuggestion(el) {
  * The visible label of an element, unless the page masks it or it is, or can repeat, something the user typed.
  * @param {Element} el - element
  * @param {boolean} maskAllText - the recording masks all text
+ * @param {Function} [shownText] - a text of the page as the recording may show it
  * @returns {string|undefined} label
  */
-function labelOf(el, maskAllText) {
+function labelOf(el, maskAllText, shownText) {
     if (!el || maskAllText || hasAncestorClass(el, "cly-mask") || hasAncestorClass(el, "cly-block") || isSuggestion(el)) {
         return undefined;
     }
@@ -106,22 +107,24 @@ function labelOf(el, maskAllText) {
     if (tag === "input") {
         var type = (el.getAttribute("type") || "text").toLowerCase();
         // only buttons show their value as a label; anything else is what the user typed
-        return type === "submit" || type === "button" || type === "reset" ? trimLabel(el.value) : undefined;
+        return type === "submit" || type === "button" || type === "reset" ? trimLabel(el.value, shownText) : undefined;
     }
     var named = el.getAttribute("aria-label");
     // what is around an editable element shows what was typed in it as its own text
     if (!named && el.querySelector && el.querySelector(EDITABLE)) {
         return undefined;
     }
-    return trimLabel(named || el.innerText || el.textContent || "");
+    return trimLabel(named || el.innerText || el.textContent || "", shownText);
 }
 
 /**
  * @param {string} text - raw text
+ * @param {Function} [shownText] - the text as the recording may show it
  * @returns {string|undefined} first line, trimmed and shortened
  */
-function trimLabel(text) {
-    var line = String(text || "").trim().split("\n")[0].trim();
+function trimLabel(text, shownText) {
+    var whole = String(text || "").trim();
+    var line = (shownText ? shownText(whole) : whole).split("\n")[0].trim();
     return line ? line.slice(0, TEXT_LIMIT) : undefined;
 }
 
@@ -182,12 +185,14 @@ function takesInput(el) {
 /**
  * The segments every interaction event carries.
  * @param {Element} el - described element
- * @param {Object} options - {maskAllText, nodeId}
+ * @param {Object} options - {maskAllText, shownText, nodeId}
  * @returns {Object} sel, tag, txt and, while recording, nid
  */
 function describeElement(el, options) {
-    var segments = { sel: selectorOf(el), tag: el && el.tagName ? el.tagName.toLowerCase() : "" };
-    var txt = labelOf(el, options && options.maskAllText);
+    var shownText = options && options.shownText;
+    var sel = selectorOf(el);
+    var segments = { sel: shownText ? shownText(sel) : sel, tag: el && el.tagName ? el.tagName.toLowerCase() : "" };
+    var txt = labelOf(el, options && options.maskAllText, shownText);
     if (txt) {
         segments.txt = txt;
     }

@@ -1149,6 +1149,47 @@ describe("Session Replay recording", () => {
             });
         });
 
+        it("records what reads as an email, a card, an IBAN or a phone number only as what it is", () => {
+            var uploads = acceptUploads();
+            openPage(uploads, { recording: { keyframeInterval: 2 }, behavior_settings: { c: { rec_mask: "sensitive" } } }, true);
+            cy.window().its("Countly.recording").invoke("status").its("buffering").should("equal", true);
+            cy.window().then((win) => {
+                win.history.pushState({}, "", "/users/jane@example.com/orders/12345");
+                win.document.body.innerHTML = "<style>.after::after { content: 'joe@example.org' }</style><p>Welcome <b>jane</b>@example.com to your page</p>" +
+                    "<p style='width:90px'>Pay with 4111 1111 1111 1111 now</p><div><div>5555</div><div>5555</div><div>5555</div><div>4444</div></div>" +
+                    "<table><tr><td>4111</td><td>1111</td><td>1111</td><td>1111</td><td>visits</td></tr></table>" +
+                    "<button>Call +90 532 123 45 67</button><input type='submit' value='TR33 0006 1005 1978 6457 8413 26'>" +
+                    "<input placeholder='you@example.net'><p class='after'>Order 1234567 costs 19.90</p><p class='cly-mask'>kim@example.com</p><div id='host'></div>";
+                win.document.getElementById("host").attachShadow({ mode: "open" }).innerHTML = "<p>shadow@example.com</p>";
+            });
+            cy.wait(2500);
+            cy.window().then((win) => {
+                win.document.querySelector("b").textContent = "someone.else";
+                win.Countly.track_clicks();
+                win.document.querySelector("button").click();
+            });
+            cy.wait(500);
+            cy.fetch_local_request_queue().then((requests) => cy.fetch_local_event_queue().then((events) => {
+                var sent = JSON.stringify([requests, events]);
+                expect(sent, "the clicked button's label").to.include("Call [phone]");
+                expect(sent).not.to.include("Call +90");
+            }));
+            cy.wait(2500);
+            sealedRows().then((rows) => {
+                var kept = JSON.stringify(rows.map((row) => row.chunk));
+                ["@", "jane", "someone", "joe", "kim"].forEach((text) => expect(kept, text).not.to.include(text));
+                var nodes = rows.flatMap((row) => row.chunk.data.frames).flatMap((frame) => frame[4]);
+                var texts = nodes.map((node) => node[8]).filter(Boolean);
+                ["5555", "4444", "532", "0006", "8413"].forEach((text) => expect(texts.join("|"), text).not.to.include(text));
+                ["Welcome ", " to your page"].forEach((text) => expect(texts.some((shown) => shown.trim() === text.trim()), text).to.equal(true));
+                ["Call [phone]", "[iban]", "[email]", "4111", "visits", "Order 1234567 costs 19.90"].forEach((text) => expect(texts, text).to.include(text));
+                expect(texts.filter((text) => text.includes("[card]")).length, "both cards").to.be.above(1);
+                nodes.filter((node) => node[8]).forEach((node) => expect(!!(node[9] & 4096), node[8]).to.equal(/\[(email|card|iban|phone)\]/.test(node[8])));
+                var addresses = rows.flatMap((row) => row.chunk.overlay.location.map((entry) => entry[1]));
+                expect(addresses).to.include("/users/*/orders/12345");
+            });
+        });
+
         it("keeps the look of a hidden key as it is pressed, and changes that of others", () => {
             var uploads = acceptUploads();
             openPage(uploads, { recording: { keyframeInterval: 2 } }, true);

@@ -5413,6 +5413,7 @@ class CountlyClass {
             var bridge = this.#recordingBridge;
             var described = describeElement(target, {
                 maskAllText: !!(bridge && bridge.maskAllText && bridge.maskAllText()),
+                shownText: bridge && bridge.shownText,
                 nodeId: bridge && bridge.nodeId
             });
             for (var key in described) {

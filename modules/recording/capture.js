@@ -5,6 +5,7 @@
 import * as zoneFree from "./zone-free.js";
 import { isOverHidden } from "../HiddenPlaces.js";
 import { HIDES } from "./screens.js";
+import { hideInPath } from "./sensitive.js";
 
 var POINTER_INTERVAL = 50;
 var SCROLL_INTERVAL = 100;
@@ -26,21 +27,22 @@ function maskedPath(path) {
  * the site ("#/orders/5"). Sites put keys there too ("#access_token=...", "#/reset?token=..."): it
  * ends before the first part that holds a value.
  * @param {Object} location - {pathname, hash}
- * @param {boolean} [maskAllText] - the recording masks all text, and what the address can name too
+ * @param {number} [hides] - what the recording hides of the texts, one of HIDES: it hides as much of the address
  * @returns {string} e.g. "/shop#/orders/5"
  */
-function addressOf(location, maskAllText) {
+function addressOf(location, hides) {
     var hash = String(location.hash || "").replace(/%3f/gi, "?").replace(/%26/g, "&").replace(/%3d/gi, "=").split("?")[0];
     var value = hash.indexOf("=");
     if (value !== -1) {
         hash = hash.slice(0, Math.max(hash.lastIndexOf("/", value), hash.lastIndexOf("&", value), 0));
     }
     hash = hash === "#" ? "" : hash;
-    return maskAllText ? maskedPath(location.pathname) + maskedPath(hash) : location.pathname + hash;
+    var shown = hides >= HIDES.TEXT ? maskedPath : hides === HIDES.SENSITIVE ? hideInPath : String;
+    return shown(location.pathname) + shown(hash);
 }
 
 /**
- * @param {Object} options - {recorder, keyframeInterval (s), clock, onChunk(chunk), onHide(since), screens (from followScreens), maskAllText}
+ * @param {Object} options - {recorder, keyframeInterval (s), clock, onChunk(chunk), onHide(since), screens (from followScreens), textHides(): what is hidden of the texts, one of HIDES}
  * @returns {Object} capture: start, stop, seal, isRunning, lastActivity
  */
 function createCapture(options) {
@@ -164,7 +166,7 @@ function createCapture(options) {
 
     /** Address-bar track; also catches SPA navigations between captures. */
     function noteLocation() {
-        var href = addressOf(window.location, options.maskAllText || hides() !== HIDES.NOTHING);
+        var href = addressOf(window.location, options.textHides ? options.textHides() : hides());
         if (current && href !== lastLocation) {
             lastLocation = href;
             current.overlay.location.push([clock(), href]);

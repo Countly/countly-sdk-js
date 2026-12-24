@@ -113,8 +113,11 @@ declare module "countly-sdk-web" {
           events?: Array<string | { key: string; sg?: Record<string, unknown> }>;
           views?: string[];
         };
-        /** Masking: all text, all inputs (default: { maskAllText: false, maskAllInputs: true }) */
-        privacy?: { maskAllText?: boolean; maskAllInputs?: boolean };
+        /**
+         * Masking: all text, what reads as an email, a card number, an IBAN or a phone number, all inputs
+         * (default: { maskAllText: false, maskSensitiveText: false, maskAllInputs: true })
+         */
+        privacy?: { maskAllText?: boolean; maskSensitiveText?: boolean; maskAllInputs?: boolean };
       } | null;
       /**
        * Where the SDK keeps its data: "localstorage", "cookie", "none" (memory only, gone with the page), "default"

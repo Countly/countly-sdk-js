@@ -16,6 +16,7 @@ import { createCapture } from "./capture.js";
 import { createOutbox } from "./outbox.js";
 import { createBufferMirror } from "./buffer-mirror.js";
 import { HIDES, followScreens, hidesAsMuchAs, matchesScope, readRules } from "./screens.js";
+import { hideSensitive } from "./sensitive.js";
 import * as zoneFree from "./zone-free.js";
 
 var VERSION = "0.1.0";
@@ -32,7 +33,7 @@ var DEFAULTS = {
     sampleRate: 1,
     recorder: "wire",
     triggers: { crash: { fatal: true, nonfatal: true }, events: [], views: [] },
-    privacy: { maskAllText: false, maskAllInputs: true }
+    privacy: { maskAllText: false, maskSensitiveText: false, maskAllInputs: true }
 };
 var SERVER_KEYS = {
     rec: "enabled", rec_sr: "sampleRate", rec_w: "window", rec_a: "after", rec_md: "maxDuration",
@@ -100,13 +101,13 @@ var CLOSING_PREFIX = "cly_rec_closing:";
 
 /**
  * Does a privacy setting hide everything another one hides?
- * @param {Object|undefined} privacy - {maskAllText, maskAllInputs, screens}
- * @param {Object} wanted - {maskAllText, maskAllInputs, screens}
+ * @param {Object|undefined} privacy - {maskAllText, maskSensitiveText, maskAllInputs, screens}
+ * @param {Object} wanted - {maskAllText, maskSensitiveText, maskAllInputs, screens}
  * @returns {boolean} true when it does
  */
 function masksAsMuchAs(privacy, wanted) {
-    return ["maskAllText", "maskAllInputs"].every(function(key) {
-        return !wanted[key] || !!(privacy && privacy[key]);
+    return ["maskAllText", "maskSensitiveText", "maskAllInputs"].every(function(key) {
+        return !wanted[key] || !!(privacy && (privacy[key] || (key === "maskSensitiveText" && privacy.maskAllText)));
     }) && hidesAsMuchAs(privacy && privacy.screens, wanted.screens);
 }
 
@@ -199,17 +200,26 @@ function createRecordingModule(Countly) {
         if (server.rec_r && server.rec_r.web) {
             s.recorder = server.rec_r.web;
         }
+        if (server.rec_mask === "sensitive") {
+            s.privacy.maskSensitiveText = true;
+        }
         // a masking level this version does not know may ask to mask all text, as "strict" does
-        if (typeof server.rec_mask === "string" && server.rec_mask !== "inputs" && server.rec_mask !== "none") {
+        else if (typeof server.rec_mask === "string" && server.rec_mask !== "inputs" && server.rec_mask !== "none") {
             s.privacy.maskAllText = true;
         }
         s.privacy.screens = readRules(server.rec_scr);
-        // only cly-wire knows how to hide a screen
-        if (s.privacy.screens.length) {
+        // only cly-wire knows how to hide a screen, or what is sensitive in a text
+        if (s.privacy.screens.length || (s.privacy.maskSensitiveText && !s.privacy.maskAllText)) {
             s.recorder = "wire";
         }
         s.study = server.rec_st && server.rec_st.until > Date.now() ? server.rec_st : null;
         return s;
+    }
+
+    /** @returns {number} what is hidden of the texts of the screen the page is on, one of HIDES */
+    function textHides() {
+        var privacy = settings().privacy;
+        return Math.max(privacy.maskAllText ? HIDES.TEXT : privacy.maskSensitiveText ? HIDES.SENSITIVE : HIDES.NOTHING, screens.now());
     }
 
     /**
@@ -232,7 +242,7 @@ function createRecordingModule(Countly) {
         var used = {
             values: {
                 rec: !!s.enabled,
-                rec_mask: privacy.maskAllText ? "strict" : privacy.maskAllInputs ? "inputs" : "none",
+                rec_mask: privacy.maskAllText ? "strict" : privacy.maskSensitiveText ? "sensitive" : privacy.maskAllInputs ? "inputs" : "none",
                 rec_sr: Math.round(s.sampleRate * 10000) / 100,
                 rec_w: s.window,
                 rec_a: s.after,
@@ -510,7 +520,7 @@ function createRecordingModule(Countly) {
             }
             capturePrivacy = s.privacy;
             recorder = factory({ privacy: s.privacy, clock: clock, screens: screens });
-            capture = createCapture({ recorder: recorder, keyframeInterval: s.keyframeInterval, clock: clock, onChunk: onChunk, onHide: dropSince, screens: screens, maskAllText: s.privacy.maskAllText });
+            capture = createCapture({ recorder: recorder, keyframeInterval: s.keyframeInterval, clock: clock, onChunk: onChunk, onHide: dropSince, screens: screens, textHides: textHides });
             bridge.setStream(streamId());
             capture.start();
             log("debug", "capture started with " + recorder.format + (study ? " for study " + study.id : ""));
@@ -742,7 +752,11 @@ function createRecordingModule(Countly) {
             return !!capture;
         },
         maskAllText: function() {
-            return !!settings().privacy.maskAllText || screens.now() !== HIDES.NOTHING;
+            return textHides() >= HIDES.TEXT;
+        },
+        /** @returns {string} a text of the page, or a name in it, as an event may carry it */
+        shownText: function(text) {
+            return textHides() === HIDES.SENSITIVE ? hideSensitive(text) : text;
         },
         hidesScreen: function() {
             return screens.now() === HIDES.ALL;

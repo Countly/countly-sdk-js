@@ -179,7 +179,7 @@ user_details
 "countly-sdk-web".Countly.InitConfig.push_vapid_public_key: push_vapid_public_key?: string | null;
 "countly-sdk-web".Countly.InitConfig.queue_size: queue_size?: number;
 "countly-sdk-web".Countly.InitConfig.rc_automatic_optin_for_ab: rc_automatic_optin_for_ab?: boolean;
-"countly-sdk-web".Countly.InitConfig.recording: recording?: { enabled?: boolean; window?: number; after?: number; maxDuration?: number; maxBytes?: number; maxPerDay?: number; keyframeInterval?: number; sampleRate?: number; recorder?: "wire" | "rrweb"; triggers?: { crash?: { fatal?: boolean; nonfatal?: boolean; }; events?: Array<string | { key: string; sg?: Record<string, unknown>; }>; views?: string[]; }; privacy?: { maskAllText?: boolean; maskAllInputs?: boolean; }; } | null;
+"countly-sdk-web".Countly.InitConfig.recording: recording?: { enabled?: boolean; window?: number; after?: number; maxDuration?: number; maxBytes?: number; maxPerDay?: number; keyframeInterval?: number; sampleRate?: number; recorder?: "wire" | "rrweb"; triggers?: { crash?: { fatal?: boolean; nonfatal?: boolean; }; events?: Array<string | { key: string; sg?: Record<string, unknown>; }>; views?: string[]; }; privacy?: { maskAllText?: boolean; maskSensitiveText?: boolean; maskAllInputs?: boolean; }; } | null;
 "countly-sdk-web".Countly.InitConfig.remote_config: remote_config?: boolean | ((error: unknown, configs: Record<string, unknown>) => void);
 "countly-sdk-web".Countly.InitConfig.require_consent: require_consent?: boolean;
 "countly-sdk-web".Countly.InitConfig.salt: salt?: string | null;

@@ -7,6 +7,7 @@ const rules = readRules([{ v: "/account/*", m: "text" }, { v: "/account/card", m
 
 test("what the server sends that is no rule is left out, and what is not known hides all", () => {
     assert.deepEqual(readRules([null, 5, {}, { v: "" }, { v: 7, m: "text" }, { v: "/a", m: "text", l: "random" }, { v: "/b" }]), [{ v: "/a", m: "text" }, { v: "/b", m: "all" }]);
+    assert.deepEqual(readRules([{ v: "/a", m: "sensitive" }]), [{ v: "/a", m: "sensitive" }]);
     assert.deepEqual(readRules("/a"), []);
     assert.deepEqual(readRules(undefined), []);
 });
@@ -43,4 +44,6 @@ test("a recording kept from before a rule came hides less than it asks for", () 
     assert.equal(hidesAsMuchAs(undefined, rules), false);
     assert.equal(hidesAsMuchAs([{ v: "/a", m: "all" }], [{ v: "/a", m: "text" }]), true);
     assert.equal(hidesAsMuchAs([{ v: "/a", m: "text" }], [{ v: "/a", m: "all" }]), false);
+    assert.equal(hidesAsMuchAs([{ v: "/a", m: "text" }], [{ v: "/a", m: "sensitive" }]), true);
+    assert.equal(hidesAsMuchAs([{ v: "/a", m: "sensitive" }], [{ v: "/a", m: "text" }]), false);
 });
