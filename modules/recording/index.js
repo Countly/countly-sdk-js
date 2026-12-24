@@ -202,7 +202,8 @@ function createRecordingModule(Countly) {
         if (server.rec_r && server.rec_r.web) {
             s.recorder = server.rec_r.web;
         }
-        if (server.rec_mask === "strict") {
+        // a masking level this version does not know may ask to mask all text, as "strict" does
+        if (typeof server.rec_mask === "string" && server.rec_mask !== "inputs" && server.rec_mask !== "none") {
             s.privacy.maskAllText = true;
         }
         s.study = server.rec_st && server.rec_st.until > Date.now() ? server.rec_st : null;
@@ -502,7 +503,7 @@ function createRecordingModule(Countly) {
             }
             capturePrivacy = s.privacy;
             recorder = factory({ privacy: s.privacy, clock: clock });
-            capture = createCapture({ recorder: recorder, keyframeInterval: s.keyframeInterval, clock: clock, onChunk: onChunk });
+            capture = createCapture({ recorder: recorder, keyframeInterval: s.keyframeInterval, clock: clock, onChunk: onChunk, maskAllText: s.privacy.maskAllText });
             bridge.setStream(streamId());
             capture.start();
             log("debug", "capture started with " + recorder.format + (study ? " for study " + study.id : ""));

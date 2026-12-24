@@ -181,6 +181,18 @@ test("an address keeps the place in the site, and no value that follows it", () 
     assert.equal(at("#map=14/40.99/29.01"), "/shop");
 });
 
+test("while every text is masked, an address keeps no part that can name a person or a record", () => {
+    const at = (pathname, hash = "") => addressOf({ pathname, hash }, true);
+    assert.equal(at("/shop/checkout"), "/shop/checkout");
+    assert.equal(at("/v2/step-3"), "/v2/step-3");
+    assert.equal(at("/users/jane@example.com/edit"), "/users/*/edit");
+    assert.equal(at("/users/jane%40example.com"), "/users/*");
+    assert.equal(at("/orders/482113"), "/orders/*");
+    assert.equal(at("/find/Jane%20Smith/"), "/find/*/");
+    assert.equal(at("/shop", "#/orders/482113/items"), "/shop#/orders/*/items");
+    assert.equal(addressOf({ pathname: "/orders/482113", hash: "" }), "/orders/482113");
+});
+
 test("a button's own picture is drawn at its size, in the middle of the button", () => {
     const rect = { left: 100, top: 10, right: 130, bottom: 40 };
     const picture = 'url("data:image/svg+xml,x")';

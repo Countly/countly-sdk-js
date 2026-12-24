@@ -55,6 +55,26 @@ describe("Interactions: frustration signals, inputs and scroll stops", () => {
         });
     });
 
+    ["cly-mask", "cly-block"].forEach((hidden) => {
+        it("a click inside " + hidden + " is not recorded, whatever it does, and the next one outside of it is", () => {
+            openPage();
+            cy.window().then((win) => {
+                var pad = win.document.createElement("div");
+                pad.className = hidden;
+                pad.innerHTML = "<button id='key5' type='button'><span id='five'>5</span></button>";
+                win.document.body.insertBefore(pad, win.document.body.firstChild);
+            });
+            cy.get("#five").click().click().click().click();
+            cy.wait(1200);
+            cy.get("#works").click();
+            cy.wait(1200);
+            actions().then((list) => {
+                expect(list.map((a) => a.sel).filter((sel) => sel !== "button#works").join(", "), "the hidden button").to.equal("");
+                expect(ofType(list, "click"), "the button outside of it").to.have.length(1);
+            });
+        });
+    });
+
     it("a click on a button that changes nothing is a dead click, and one that changes the page is not", () => {
         openPage();
         cy.get("#dead").click();

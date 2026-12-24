@@ -3,28 +3,43 @@
 // this file owns the chunk timer and the format-independent overlay tracks.
 
 import * as zoneFree from "./zone-free.js";
+import { isOverHidden } from "../HiddenPlaces.js";
 
 var POINTER_INTERVAL = 50;
 var SCROLL_INTERVAL = 100;
+
+/**
+ * A path without the parts that can name a person or a record: an email, a number of three digits or
+ * more, or a text with characters a URL has to encode.
+ * @param {string} path - parts between slashes
+ * @returns {string} the path, those parts as "*"
+ */
+function maskedPath(path) {
+    return path.split("/").map(function(part) {
+        return /@|%|\d{3,}/.test(part) ? "*" : part;
+    }).join("/");
+}
 
 /**
  * The address as a recording keeps it: the path, and of what follows a "#" only what names a place in
  * the site ("#/orders/5"). Sites put keys there too ("#access_token=...", "#/reset?token=..."): it
  * ends before the first part that holds a value.
  * @param {Object} location - {pathname, hash}
+ * @param {boolean} [maskAllText] - the recording masks all text, and what the address can name too
  * @returns {string} e.g. "/shop#/orders/5"
  */
-function addressOf(location) {
+function addressOf(location, maskAllText) {
     var hash = String(location.hash || "").replace(/%3f/gi, "?").replace(/%26/g, "&").replace(/%3d/gi, "=").split("?")[0];
     var value = hash.indexOf("=");
     if (value !== -1) {
         hash = hash.slice(0, Math.max(hash.lastIndexOf("/", value), hash.lastIndexOf("&", value), 0));
     }
-    return location.pathname + (hash === "#" ? "" : hash);
+    hash = hash === "#" ? "" : hash;
+    return maskAllText ? maskedPath(location.pathname) + maskedPath(hash) : location.pathname + hash;
 }
 
 /**
- * @param {Object} options - {recorder, keyframeInterval (s), clock, onChunk(chunk), screen}
+ * @param {Object} options - {recorder, keyframeInterval (s), clock, onChunk(chunk), screen, maskAllText}
  * @returns {Object} capture: start, stop, seal, isRunning, lastActivity
  */
 function createCapture(options) {
@@ -123,7 +138,7 @@ function createCapture(options) {
 
     /** Address-bar track; also catches SPA navigations between captures. */
     function noteLocation() {
-        var href = addressOf(window.location);
+        var href = addressOf(window.location, options.maskAllText);
         if (current && href !== lastLocation) {
             lastLocation = href;
             current.overlay.location.push([clock(), href]);
@@ -147,7 +162,7 @@ function createCapture(options) {
     function pointer(kind) {
         return function(event) {
             activity();
-            if (!current || !ownPointer) {
+            if (!current || !ownPointer || isOverHidden(event)) {
                 return;
             }
             var t = clock();

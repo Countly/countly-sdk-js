@@ -1,4 +1,5 @@
 import { actionTarget, createClickOutcomeWatcher, createRageDetector, describeElement, describeField, isIgnored } from "./Interactions.js";
+import { isOverHidden } from "./HiddenPlaces.js";
 import { DeviceIdTypeInternalEnums, SDK_NAME, SDK_VERSION, configurationDefaultValues, contentReservedSegmentationKeys, contentReservedSegmentationPrefix, contentTriggerGaps, contentTriggerKeys, featureEnums, featureList, healthCheckCounterEnum, internalEventKeyEnums, internalEventKeyEnumsArray, logGatheringDefaultValues, logLevelEnums, logLevelToListenerName, logLevelToWireChar, logLineConsent, pushConstants, pushMessageTypes, pushStorageKeys, pushWorkerParams, requestCompressionValues, tabHandoverTimes, urlParseRE } from "./Constants.js";
 import { runConnectionTest, probeViaFetch, capReport } from "./ConnectionTest.js";
 import {
@@ -5353,7 +5354,7 @@ class CountlyClass {
                 return;
             }
             var target = actionTarget(get_event_target(event));
-            if (isIgnored(target)) {
+            if (isIgnored(target) || isOverHidden(event)) {
                 return;
             }
             get_page_coord(event);

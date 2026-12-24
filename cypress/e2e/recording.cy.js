@@ -437,6 +437,25 @@ describe("Session Replay recording", () => {
         });
     });
 
+    it("masks every text for a masking level it does not know, and not for a value of another type", () => {
+        [["a level to come", "strict"], [5, "inputs"], ["inputs", "inputs"], ["none", "inputs"]].forEach((level) => {
+            openPage([], { behavior_settings: { c: { rec_mask: level[0] } } }, true);
+            cy.window().its("Countly.recording").invoke("status").its("buffering").should("equal", true);
+            var parts = [];
+            cy.intercept("POST", CHUNKS, (req) => {
+                parts.push(readUpload(req).meta);
+                req.reply({ statusCode: 200, body: { result: "Success" } });
+            });
+            cy.window().then((win) => {
+                win.Countly.recording.send({ after: 1 });
+            });
+            cy.wrap(null, { timeout: 15000 }).should(() => {
+                expect(parts.length, "an upload").to.be.above(0);
+                expect(parts[0].settings.values.rec_mask, String(level[0])).to.equal(level[1]);
+            });
+        });
+    });
+
     it("leaves out what the tab's earlier page recorded with less masking", () => {
         var sent = readChunkContents();
         var conf = { recording: { keyframeInterval: 2, after: 1 } };
@@ -1053,6 +1072,32 @@ describe("Session Replay recording", () => {
                 var places = rows.flatMap((row) => row.chunk.overlay.location.map((entry) => entry[1]));
                 expect(places.some((place) => /#\/account$/.test(place)), "the place in the site").to.equal(true);
                 expect(JSON.stringify(rows)).to.not.include("topsecret");
+            });
+        });
+
+        it("keeps no place of the pointer over what the page hides, also in a web component", () => {
+            var uploads = acceptUploads();
+            openPage(uploads, { recording: { keyframeInterval: 2 } }, true);
+            cy.window().its("Countly.recording").invoke("status").its("buffering").should("equal", true);
+            cy.window().then((win) => {
+                var doc = win.document;
+                var box = doc.createElement("div");
+                box.innerHTML = "<div class='cly-mask'><button id='key'>5</button></div><div class='cly-block'><button id='blocked'>6</button></div><div class='cly-mask' id='host'></div>";
+                doc.body.appendChild(box);
+                doc.getElementById("host").attachShadow({ mode: "open" }).innerHTML = "<button>7</button>";
+                var at = (el, type, x) => el.dispatchEvent(new win.MouseEvent(type, { bubbles: true, composed: true, clientX: x, clientY: 9 }));
+                [["key", 501], ["blocked", 502]].forEach((hidden) => {
+                    ["mousedown", "mouseup"].forEach((type) => at(doc.getElementById(hidden[0]), type, hidden[1]));
+                });
+                at(doc.getElementById("host").shadowRoot.querySelector("button"), "mousedown", 503);
+                at(doc.getElementById("key"), "mousemove", 504);
+                at(doc.getElementById("pay"), "mousedown", 601);
+            });
+            cy.wait(2500);
+            sealedRows().then((rows) => {
+                var across = rows.flatMap((row) => row.chunk.overlay.pointer.map((entry) => entry[1]));
+                expect(across, "the button that is not hidden").to.include(601);
+                expect(across.filter((x) => x > 500 && x < 600), "the hidden ones").to.deep.equal([]);
             });
         });
 
