@@ -777,6 +777,15 @@ export function webPush(opts = {}) {
       const recordsReady = loadRecords().then(() => { recordsLoaded = true; }, () => { recordsLoaded = true; });
       recordsReady.then(start).catch((e) => ctx.logger.error(`webPush, could not start: ${e}`));
 
+      /** End push for a visitor who withdrew or refused the consent, also a subscription still being made. */
+      const withdraw = () => {
+        consentWithdrawals++;
+        syncWorkerConfig();
+        unsubscribe({});
+      };
+      // an earlier visit can have subscribed this browser
+      ctx.bus.on(BusEvent.CONSENT_REFUSED, () => { if (records.endpoint && isSupported(false)) withdraw(); });
+
       ctx.onConsentChanged(({ silent } = {}) => {
         const has = ctx.consent.has('push');
         if (has === hadPushConsent) return;
@@ -790,9 +799,7 @@ export function webPush(opts = {}) {
           // consents reset for a new user: the previous user's token is taken back with the device ID change
           syncWorkerConfig();
         } else if (isSupported(false)) {
-          consentWithdrawals++;
-          syncWorkerConfig();
-          unsubscribe({});
+          withdraw();
         }
       });
 
