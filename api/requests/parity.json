@@ -85,6 +85,7 @@
           "hour": "<masked>",
           "id": "<masked>",
           "key": "purchase",
+          "peid": "<masked>",
           "segmentation": {
             "boolList": [
               true,

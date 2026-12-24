@@ -4,7 +4,8 @@ var hp = require("../support/helper");
 
 function initWithUrl(url) {
     Countly.init({
-        app_key: "YOUR_APP_KEY",
+        manual_session_control: true,
+        app_key: "TEST_APP_KEY",
         url: url,
         test_mode: true,
         debug: true
@@ -35,7 +36,8 @@ describe("Feedback widget URL values", () => {
     it("reach the widget page unchanged, whatever characters they hold", () => {
         hp.haltAndClearStorage(() => {
             Countly.init({
-                app_key: "YOUR_APP_KEY",
+                manual_session_control: true,
+                app_key: "TEST_APP_KEY",
                 url: "https://your.domain.count.ly",
                 device_id: "john+test@mail.com&x#y 100%",
                 app_version: "1.0+beta&rc#2",
@@ -54,7 +56,8 @@ describe("Feedback widget URL values", () => {
     it("reach the older rating widget page unchanged, whatever characters they hold", () => {
         hp.haltAndClearStorage(() => {
             Countly.init({
-                app_key: "YOUR_APP_KEY",
+                manual_session_control: true,
+                app_key: "TEST_APP_KEY",
                 url: "https://your.domain.count.ly",
                 device_id: "john+test@mail.com&x#y 100%",
                 test_mode: true,
@@ -71,6 +74,20 @@ describe("Feedback widget URL values", () => {
             expect(iframe, "rating iframe should be created").to.exist;
             expect(readLikeTheWidgetPage(iframe.getAttribute("src"), "device_id")).to.equal("john+test@mail.com&x#y 100%");
             expect(readLikeTheWidgetPage(iframe.getAttribute("src"), "widget_id")).to.equal("legacy123");
+        });
+    });
+});
+
+describe("Feedback widget compact layout", () => {
+    it("is offered to the widget page next to the window size, which decides whether the page uses it", () => {
+        hp.haltAndClearStorage(() => {
+            initWithUrl("https://your.domain.count.ly");
+            Countly.present_feedback_widget(npsWidget);
+            var custom = JSON.parse(readLikeTheWidgetPage(presentedIframeSrc(), "custom"));
+            expect(custom.cm).to.equal(1);
+            expect(custom.tc).to.equal(1);
+            expect(custom.width).to.be.a("number").and.to.be.above(0);
+            expect(custom.height).to.be.a("number").and.to.be.above(0);
         });
     });
 });

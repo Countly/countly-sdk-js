@@ -4,6 +4,7 @@ var hp = require("../support/helper");
 
 function initMain(extra) {
     Countly.init(Object.assign({
+        manual_session_control: true,
         app_key: hp.appKey,
         url: "https://your.domain.count.ly",
         test_mode: true
@@ -342,6 +343,7 @@ describe("Agent signals", () => {
 
     it("Sends no health check, remote config, A/B or content request from an ignored agent visit", () => {
         var sent = [];
+        var answers = [];
         hp.haltAndClearStorage(() => {
             Countly.init({
                 app_key: hp.appKey,
@@ -355,12 +357,13 @@ describe("Agent signals", () => {
                     return { status: 200, responseText: "{\"result\":\"Success\"}" };
                 }
             });
-            Countly.begin_session();
             Countly.fetch_remote_config();
             Countly.enrollUserToAb(["key"]);
+            Countly.remoteConfig.testingDownloadVariantInformation((result, error) => answers.push([result, error]));
             Countly.content.enterContentZone();
             cy.wait(1500).then(() => {
                 expect(sent).to.eql([]);
+                expect(answers).to.eql([["Error", "Visits with agent evidence are ignored"]]);
             });
         });
     });

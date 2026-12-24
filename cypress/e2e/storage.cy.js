@@ -4,7 +4,8 @@ var hp = require("../support/helper");
 
 function initMain(val) {
     Countly.init({
-        app_key: "YOUR_APP_KEY",
+        manual_session_control: true,
+        app_key: "TEST_APP_KEY",
         url: "https://your.domain.count.ly",
         test_mode_eq: true,
         test_mode: true,
@@ -270,6 +271,7 @@ describe("Cookie storage contents", () => {
             // the first requests wait for the client hints before they reach the stored queue
             cy.wait(hp.sWait2).then(() => {
                 Countly.user_details({ name: "Kept across pages" });
+                Countly.userData.save();
                 Countly.halt();
                 initMain("cookie");
                 var kept = Countly._internals.getLocalQueues().requestQ.filter((r) => r.user_details && r.user_details.indexOf("Kept across pages") !== -1);
@@ -282,7 +284,8 @@ describe("Cookie storage contents", () => {
 describe("Saved SDK behavior settings", () => {
     function initWithSettings(extra) {
         Countly.init(Object.assign({
-            app_key: "YOUR_APP_KEY",
+            manual_session_control: true,
+            app_key: "TEST_APP_KEY",
             url: "https://your.domain.count.ly",
             test_mode: true,
             test_mode_eq: true,
@@ -302,21 +305,21 @@ describe("Saved SDK behavior settings", () => {
 
     it("are read from the storage of the given namespace", () => {
         hp.haltAndClearStorage(() => {
-            localStorage.setItem("shop/YOUR_APP_KEY/cly_config", JSON.stringify({ c: { tracking: false } }));
+            localStorage.setItem("shop/TEST_APP_KEY/cly_config", JSON.stringify({ c: { tracking: false } }));
             initWithSettings({ namespace: "shop" });
             Countly.add_event({ key: "while_tracking_is_off" });
             expect(Countly._internals.getLocalQueues().eventQ.length, "events recorded while the saved settings turn tracking off").to.equal(0);
-            expect(localStorage.getItem("YOUR_APP_KEY/cly_config"), "settings saved outside the namespace").to.equal(null);
+            expect(localStorage.getItem("TEST_APP_KEY/cly_config"), "settings saved outside the namespace").to.equal(null);
         });
     });
 
     it("are read from cookies when storage is cookie", () => {
         hp.haltAndClearStorage(() => {
-            document.cookie = "YOUR_APP_KEY/cly_config=" + JSON.stringify({ c: { tracking: false } }) + "; path=/";
+            document.cookie = "TEST_APP_KEY/cly_config=" + JSON.stringify({ c: { tracking: false } }) + "; path=/";
             initWithSettings({ storage: "cookie" });
             Countly.add_event({ key: "while_tracking_is_off" });
             expect(Countly._internals.getLocalQueues().eventQ.length, "events recorded while the saved settings turn tracking off").to.equal(0);
-            expect(localStorage.getItem("YOUR_APP_KEY/cly_config"), "settings saved in localStorage").to.equal(null);
+            expect(localStorage.getItem("TEST_APP_KEY/cly_config"), "settings saved in localStorage").to.equal(null);
         });
     });
 });
@@ -328,7 +331,7 @@ describe("Storage left by older SDK versions", () => {
             document.cookie = "cly_id=returning-visitor; path=/";
             document.cookie = "cly_id_type=0; path=/";
             document.cookie = "cly_queue=" + JSON.stringify([
-                { app_key: "YOUR_APP_KEY", device_id: "returning-visitor", events: JSON.stringify([{ key: "kept_from_old_version", count: 1 }]), timestamp: 1700000000000 },
+                { app_key: "TEST_APP_KEY", device_id: "returning-visitor", events: JSON.stringify([{ key: "kept_from_old_version", count: 1 }]), timestamp: 1700000000000 },
                 { app_key: "ANOTHER_APP_KEY", device_id: "returning-visitor", events: JSON.stringify([{ key: "of_another_app", count: 1 }]), timestamp: 1700000000000 }
             ]) + "; path=/";
             initMain();
@@ -337,6 +340,55 @@ describe("Storage left by older SDK versions", () => {
             expect(waiting).to.deep.equal(["kept_from_old_version"]);
             var oldCookies = document.cookie.split(";").map((c) => c.trim().split("=")[0]).filter((name) => ["cly_id", "cly_id_type"].indexOf(name) !== -1);
             expect(oldCookies).to.deep.equal([]);
+        });
+    });
+});
+
+describe("Custom serialize and deserialize", () => {
+    var encoding = {
+        serialize: (value) => "x" + JSON.stringify(value),
+        deserialize: (stored) => (typeof stored === "string" && stored.charAt(0) === "x" ? JSON.parse(stored.slice(1)) : null)
+    };
+    function initEncoded(extra) {
+        Countly.init(Object.assign({
+            manual_session_control: true,
+            app_key: "TEST_APP_KEY",
+            url: "https://your.domain.count.ly",
+            test_mode: true,
+            test_mode_eq: true,
+            debug: true
+        }, encoding, extra));
+    }
+
+    it("Writes values to a custom storage object through serialize and reads them back, with the device ID as it is", () => {
+        hp.haltAndClearStorage(() => {
+            var stored = {};
+            var storage = {
+                getItem: (k) => (Object.prototype.hasOwnProperty.call(stored, k) ? stored[k] : null),
+                setItem: (k, v) => { stored[k] = v; },
+                removeItem: (k) => { delete stored[k]; }
+            };
+            initEncoded({ storage: storage });
+            Countly._internals.setValueInStorage("cly_test", { a: 1 });
+            expect(stored["TEST_APP_KEY/cly_test"], "the stored value").to.equal("x{\"a\":1}");
+            expect(Countly._internals.getValueFromStorage("cly_test"), "the value read back").to.deep.equal({ a: 1 });
+            var id = Countly.get_device_id();
+            expect(stored["TEST_APP_KEY/cly_id"], "the stored device ID").to.equal(id);
+            Countly.halt();
+            initEncoded({ storage: storage });
+            expect(Countly.get_device_id(), "the device ID on the next page").to.equal(id);
+            expect(Countly.get_device_id_type(), "its type on the next page").to.equal(Countly.DeviceIdType.SDK_GENERATED);
+        });
+    });
+
+    it("Keeps the device ID in localStorage as it is, so it stays the same on the next page", () => {
+        hp.haltAndClearStorage(() => {
+            initEncoded({});
+            var id = Countly.get_device_id();
+            expect(localStorage.getItem("TEST_APP_KEY/cly_id"), "the stored device ID").to.equal(id);
+            Countly.halt();
+            initEncoded({});
+            expect(Countly.get_device_id(), "the device ID on the next page").to.equal(id);
         });
     });
 });

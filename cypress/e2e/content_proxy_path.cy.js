@@ -18,7 +18,8 @@ describe("Content proxy path rebasing", () => {
             cy.task("setResponseDelay", 0);
             cy.task("startServer");
             Countly.init({
-                app_key: "YOUR_APP_KEY",
+                manual_session_control: true,
+                app_key: "TEST_APP_KEY",
                 url: "http://localhost:9000/countly", // proxied: Countly reached under a /countly prefix
                 debug: true
             });
@@ -41,7 +42,7 @@ describe("Content proxy path rebasing", () => {
 describe("parseUrlParts helper", () => {
     beforeEach(() => {
         hp.haltAndClearStorage(() => {
-            Countly.init({ app_key: "YOUR_APP_KEY", url: "https://your.domain.count.ly", test_mode: true });
+            Countly.init({ manual_session_control: true, app_key: "TEST_APP_KEY", url: "https://your.domain.count.ly", test_mode: true });
         });
     });
 
@@ -80,7 +81,8 @@ describe("Content request size on an iPhone", () => {
         var contentRequests = [];
         hp.haltAndClearStorage(() => {
             Countly.init({
-                app_key: "YOUR_APP_KEY",
+                manual_session_control: true,
+                app_key: "TEST_APP_KEY",
                 url: "https://your.domain.count.ly",
                 debug: true,
                 fake_request_handler: (req) => {
@@ -134,7 +136,8 @@ describe("Content link safety", () => {
     it("opens a safe content link without access to this page and refuses an executable one", () => {
         hp.haltAndClearStorage(() => {
             Countly.init({
-                app_key: "YOUR_APP_KEY",
+                manual_session_control: true,
+                app_key: "TEST_APP_KEY",
                 url: "https://your.domain.count.ly",
                 debug: true,
                 fake_request_handler: (req) => {
@@ -168,7 +171,8 @@ describe("Content consent", () => {
 
     function initWithContent(onContentRequest) {
         Countly.init({
-            app_key: "YOUR_APP_KEY",
+            manual_session_control: true,
+            app_key: "TEST_APP_KEY",
             url: "https://your.domain.count.ly",
             debug: true,
             require_consent: true,

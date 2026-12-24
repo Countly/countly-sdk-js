@@ -312,6 +312,7 @@ function connectWorker(source) {
 
 function initMain(config) {
     Countly.init(Object.assign({
+        manual_session_control: true,
         app_key: hp.appKey,
         url: "https://your.domain.count.ly",
         device_id: "web push tester",
@@ -779,6 +780,32 @@ describe("Web push tests", () => {
             cy.wait(hp.sWait).then(() => {
                 // the next page's silent registration does not add a second worker at the default scope
                 expect(push.registerCalls.map((call) => call.scope)).to.deep.equal([ownScope]);
+            });
+        });
+    });
+
+    it("Takes the token away once when the notification permission was withdrawn since the token was registered", () => {
+        hp.haltAndClearStorage(() => {
+            localStorage.setItem(hp.appKey + "/cly_push_endpoint", "https://push.example/endpoint1");
+            push.setPermission("denied");
+            initMain({ push_vapid_public_key: VAPID_KEY });
+            cy.wait(1500).then(() => {
+                var tokens = hp.waitingQueues().requestQ.filter((request) => request.token_session);
+                expect(tokens.map((request) => [request.device_id, request.web_token])).to.deep.equal([["web push tester", "BLACKLISTED"]]);
+                expect(localStorage.getItem(hp.appKey + "/cly_push_endpoint"), "the record of the registered token").to.equal(null);
+                expect(push.subscribeCalls).to.equal(0);
+            });
+        });
+    });
+
+    it("Keeps the token while the notification permission stays granted", () => {
+        hp.haltAndClearStorage(() => {
+            localStorage.setItem(hp.appKey + "/cly_push_endpoint", "https://push.example/endpoint1");
+            push.grantPermission();
+            initMain({ push_vapid_public_key: VAPID_KEY, push_auto_register: false });
+            cy.wait(1500).then(() => {
+                expect(hp.waitingQueues().requestQ.filter((request) => request.web_token === "BLACKLISTED")).to.have.length(0);
+                expect(localStorage.getItem(hp.appKey + "/cly_push_endpoint")).to.equal("https://push.example/endpoint1");
             });
         });
     });
@@ -1597,16 +1624,15 @@ describe("Web push tests", () => {
     it("Sends the token again with automatic session tracking when a new session begins while the page is open", () => {
         hp.haltAndClearStorage(() => {
             push.grantPermission();
-            initMain({ push_vapid_public_key: VAPID_KEY });
+            initMain({ push_vapid_public_key: VAPID_KEY, session_update: 1 });
             cy.then(() => Countly.track_sessions());
             cy.wait(hp.sWait);
             expectTokenRequestCount(1);
             cy.then(() => {
-                // the visitor comes back after the session expired
+                // the session expires while the page stays open, and the next session update begins a new one
                 localStorage.removeItem(hp.appKey + "/cly_session");
-                Countly.session_duration(30);
             });
-            cy.wait(hp.sWait);
+            cy.wait(2500);
             cy.fetch_local_request_queue().then((rq) => {
                 expect(rq.filter((request) => request.begin_session).length).to.equal(2);
                 expect(rq.filter((request) => request.token_session).length).to.equal(2);
@@ -1902,7 +1928,22 @@ describe("Web push tests", () => {
         });
     });
 
-    it("Keeps the token with the user when offline mode ends under the same ID", () => {
+    it("Takes the token away from the user when offline mode starts after init, before anyone else signs in", () => {
+        hp.haltAndClearStorage(() => {
+            initMain({ push_vapid_public_key: VAPID_KEY });
+            enablePush();
+            cy.then(() => {
+                Countly.enable_offline_mode();
+            });
+            cy.wait(hp.sWait);
+            tokenRequests((requests) => {
+                var forLeavingUser = requests.filter((r) => r.device_id === "web push tester").map((r) => (r.web_token === "BLACKLISTED" ? "BLACKLISTED" : "token"));
+                expect(forLeavingUser, "the token requests of the user who left").to.deep.equal(["token", "BLACKLISTED"]);
+            });
+        });
+    });
+
+    it("Registers the token again for the user when offline mode ends under the same ID", () => {
         hp.haltAndClearStorage(() => {
             initMain({ push_vapid_public_key: VAPID_KEY });
             enablePush();
@@ -1911,7 +1952,12 @@ describe("Web push tests", () => {
                 Countly.disable_offline_mode("web push tester");
             });
             cy.wait(hp.sWait);
-            expectTokenRequestCount(1);
+            tokenRequests((requests) => {
+                expect(requests.length).to.equal(3);
+                expect(requests[1]).to.include({ device_id: "web push tester", web_token: "BLACKLISTED" });
+                expect(requests[2].device_id).to.equal("web push tester");
+                expect(requests[2].web_token).to.not.equal("BLACKLISTED");
+            });
         });
     });
 
@@ -2033,7 +2079,7 @@ describe("Web push tests", () => {
             enablePush();
             cy.then(() => {
                 // a second Countly app of the site, with a keypair of its own, under the same default scope
-                other = Countly.init({ app_key: "another_app", url: "https://your.domain.count.ly", device_id: "another app user", test_mode: true, test_mode_eq: true, debug: true, push_vapid_public_key: OTHER_VAPID_KEY });
+                other = Countly.init({ manual_session_control: true, app_key: "another_app", url: "https://your.domain.count.ly", device_id: "another app user", test_mode: true, test_mode_eq: true, debug: true, push_vapid_public_key: OTHER_VAPID_KEY });
                 return other.enable_push_notifications();
             }).then((result) => {
                 expect(result.subscribed).to.equal(true);
@@ -2185,7 +2231,7 @@ describe("Web push tests", () => {
             var other = null;
             cy.then(() => {
                 expect(push.subscription).to.not.equal(null);
-                other = Countly.init({ app_key: "another_app", url: "https://your.domain.count.ly", device_id: "another app user", test_mode: true, test_mode_eq: true, require_consent: true, push_service_worker_scope: "countly-push-other/" });
+                other = Countly.init({ manual_session_control: true, app_key: "another_app", url: "https://your.domain.count.ly", device_id: "another app user", test_mode: true, test_mode_eq: true, require_consent: true, push_service_worker_scope: "countly-push-other/" });
                 other.add_consent(Countly.features);
             });
             cy.wait(hp.sWait).then(() => {
@@ -2419,7 +2465,7 @@ describe("Web push tests", () => {
 
     it("Gives the worker no server details in offline mode, and the real id once it ends", () => {
         hp.haltAndClearStorage(() => {
-            Countly.init({ app_key: hp.appKey, url: "https://your.domain.count.ly", offline_mode: true, test_mode: true, test_mode_eq: true, debug: true, push_vapid_public_key: VAPID_KEY });
+            Countly.init({ manual_session_control: true, app_key: hp.appKey, url: "https://your.domain.count.ly", offline_mode: true, test_mode: true, test_mode_eq: true, debug: true, push_vapid_public_key: VAPID_KEY });
             cy.wait(hp.sWait).then(() => {
                 expect(workerMessages("countly_push_ready").map((m) => m.config)).to.deep.equal([null]);
                 Countly.disable_offline_mode("real user");
@@ -2617,7 +2663,7 @@ describe("Web push tests", () => {
             initMain({ push_vapid_public_key: VAPID_KEY });
             var other = null;
             cy.then(() => {
-                other = Countly.init({ app_key: "another_app", url: "https://your.domain.count.ly", device_id: "another app user", test_mode: true, test_mode_eq: true });
+                other = Countly.init({ manual_session_control: true, app_key: "another_app", url: "https://your.domain.count.ly", device_id: "another app user", test_mode: true, test_mode_eq: true });
                 push.emit({ type: "countly_push_action", messageId: MESSAGE_ID, buttonIndex: 0, aid: "shared-1" });
             });
             recordedPushActions((actions) => {
@@ -2638,7 +2684,7 @@ describe("Web push tests", () => {
             var worker = { postMessage: (m) => acks.push(m) };
             cy.then(() => {
                 // each app has a worker of its own scope, and every instance on the page hears both workers
-                other = Countly.init({ app_key: "another_app", url: "https://your.domain.count.ly", device_id: "another app user", test_mode: true, test_mode_eq: true, push_vapid_public_key: VAPID_KEY, push_service_worker_scope: "/b/" });
+                other = Countly.init({ manual_session_control: true, app_key: "another_app", url: "https://your.domain.count.ly", device_id: "another app user", test_mode: true, test_mode_eq: true, push_vapid_public_key: VAPID_KEY, push_service_worker_scope: "/b/" });
                 push.emit({ type: "countly_push_action", messageId: MESSAGE_ID, buttonIndex: 0, aid: "from-a", scope: new URL("/a/", location.href).href }, worker);
                 push.emit({ type: "countly_push_action", messageId: MESSAGE_ID, buttonIndex: 1, aid: "from-b", scope: new URL("/b/", location.href).href }, worker);
             });
@@ -2677,7 +2723,7 @@ describe("Web push tests", () => {
             var other = null;
             cy.then(() => {
                 // neither app has a worker yet, so both reach whichever worker controls the page
-                other = Countly.init({ app_key: "another_app", url: "https://your.domain.count.ly", device_id: "another app user", test_mode: true, test_mode_eq: true, push_vapid_public_key: VAPID_KEY, push_service_worker_scope: "/b/" });
+                other = Countly.init({ manual_session_control: true, app_key: "another_app", url: "https://your.domain.count.ly", device_id: "another app user", test_mode: true, test_mode_eq: true, push_vapid_public_key: VAPID_KEY, push_service_worker_scope: "/b/" });
             });
             cy.wait(hp.sWait).then(() => {
                 expect(workerMessages("countly_push_ready").map((m) => [m.config.app_key, m.scope])).to.deep.equal([[hp.appKey, scopeA], ["another_app", scopeB]]);
@@ -3479,6 +3525,7 @@ describe("Web push tests", () => {
     it("Files gathered log lines under the current user also when a batch fills while another user's kept click is queued", () => {
         hp.haltAndClearStorage(() => {
             Countly.init({
+                manual_session_control: true,
                 app_key: hp.appKey,
                 url: "https://your.domain.count.ly",
                 device_id: "web push tester",
@@ -3548,7 +3595,7 @@ describe("Web push tests", () => {
     it("Records a kept click for the user its device ID was merged into, also on a later page", () => {
         hp.haltAndClearStorage(() => {
             // an anonymous visitor, with the ID the SDK generated for them
-            Countly.init({ app_key: hp.appKey, url: "https://your.domain.count.ly", test_mode: true, test_mode_eq: true, debug: true, push_vapid_public_key: VAPID_KEY });
+            Countly.init({ manual_session_control: true, app_key: hp.appKey, url: "https://your.domain.count.ly", test_mode: true, test_mode_eq: true, debug: true, push_vapid_public_key: VAPID_KEY });
             var anonymous = null;
             cy.then(() => {
                 anonymous = Countly.get_device_id();
@@ -3571,7 +3618,7 @@ describe("Web push tests", () => {
         it("Keeps no merged device IDs on the device once " + when, () => {
             hp.haltAndClearStorage(() => {
                 // an anonymous visitor, with the ID the SDK generated for them
-                Countly.init({ app_key: hp.appKey, url: "https://your.domain.count.ly", test_mode: true, test_mode_eq: true, debug: true, push_vapid_public_key: VAPID_KEY });
+                Countly.init({ manual_session_control: true, app_key: hp.appKey, url: "https://your.domain.count.ly", test_mode: true, test_mode_eq: true, debug: true, push_vapid_public_key: VAPID_KEY });
                 cy.then(() => {
                     var anonymous = Countly.get_device_id();
                     Countly.set_id("alice@example.com");
@@ -3585,7 +3632,7 @@ describe("Web push tests", () => {
 
     // alice signed in with merge on this tab; then someone else signed in on another tab, which deleted the merges and changed the device ID here
     function signedInHereThenSomeoneElseOnAnotherTab() {
-        Countly.init({ app_key: hp.appKey, url: "https://your.domain.count.ly", test_mode: true, test_mode_eq: true, debug: true, push_vapid_public_key: VAPID_KEY });
+        Countly.init({ manual_session_control: true, app_key: hp.appKey, url: "https://your.domain.count.ly", test_mode: true, test_mode_eq: true, debug: true, push_vapid_public_key: VAPID_KEY });
         return cy.then(() => {
             var anonymous = Countly.get_device_id();
             Countly.set_id("alice@example.com");

@@ -14,7 +14,8 @@ const limits = {
 
 function initMain() {
     Countly.init({
-        app_key: "YOUR_APP_KEY",
+        manual_session_control: true,
+        app_key: "TEST_APP_KEY",
         url: "https://your.domain.count.ly",
         test_mode_eq: true,
         test_mode: true,
@@ -84,6 +85,24 @@ const customProperties = {
     pull: ["gender", "III Fernando Valdez"]
 };
 
+/**
+ * The custom property requests that the customProperties changes make, merged into one request: a different modifier
+ * for a key with a pending one saves the pending changes first, so "byear" and "gender" go out in six requests
+ * @param {Array} rq - the request queue
+ * @returns {Object} the first request, with the custom properties of all of them
+ */
+function mergedCustomRequest(rq) {
+    expect(rq.length, "one request per different change of a key, in call order").to.equal(6);
+    var custom = {};
+    rq.forEach((req) => {
+        var part = JSON.parse(req.user_details).custom;
+        Object.keys(part).forEach((key) => {
+            custom[key] = part[key] && typeof part[key] === "object" ? Object.assign(custom[key] || {}, part[key]) : part[key];
+        });
+    });
+    return Object.assign({}, rq[0], { user_details: JSON.stringify({ custom: custom }) });
+}
+
 describe("Internal limit tests ", () => {
     it("Checks if custom event limits works", () => {
         hp.haltAndClearStorage(() => {
@@ -150,8 +169,36 @@ describe("Internal limit tests ", () => {
             Countly.userData.pull(customProperties.pull[0], customProperties.pull[1]); // remove value from array under property with key as name
             Countly.userData.save();
             cy.fetch_local_request_queue().then((rq) => {
-                expect(rq.length).to.equal(1);
-                cy.check_custom_properties_limit(rq[0], customProperties, limits);
+                cy.check_custom_properties_limit(mergedCustomRequest(rq), customProperties, limits);
+            });
+        });
+    });
+    it("Applies the key and segmentation limits to the name and the metrics of a performance trace", () => {
+        hp.haltAndClearStorage(() => {
+            initMain();
+            Countly.report_trace({
+                type: "device",
+                name: "a very long trace name",
+                stz: 1000,
+                etz: 2000,
+                apm_metrics: { "first long metric": 1, "second long metric": 2, "third long metric": 3, "fourth long metric": 4 }
+            });
+            cy.fetch_local_request_queue().then((rq) => {
+                var traces = rq.filter((req) => req.apm).map((req) => JSON.parse(req.apm));
+                expect(traces.length, "trace requests").to.equal(1);
+                expect(traces[0].name, "the trace name, cut to the key limit").to.equal("a very l");
+                expect(traces[0].apm_metrics, "the metrics, cut to the segmentation and key limits").to.deep.equal({ "first lo": 1, "second l": 2, "third lo": 3 });
+            });
+        });
+    });
+    it("Applies the stack trace line limit and line length limit also to an error text shorter than both together", () => {
+        hp.haltAndClearStorage(() => {
+            initMain();
+            Countly.log_error("1\n2\n3\n4\n5");
+            Countly.log_error("abcdefghijklmnopqrstu");
+            cy.fetch_local_request_queue().then((rq) => {
+                var errors = rq.filter((req) => req.crash).map((req) => JSON.parse(req.crash)._error);
+                expect(errors, "the error texts, cut to 3 lines and to 10 characters a line").to.deep.equal(["1\n2\n3", "abcdefghij"]);
             });
         });
     });
@@ -166,7 +213,8 @@ const userDetailJson = JSON.stringify(userDetail);
  */
 function initWithServerLimits() {
     Countly.init({
-        app_key: "YOUR_APP_KEY",
+        manual_session_control: true,
+        app_key: "TEST_APP_KEY",
         url: "https://your.domain.count.ly",
         test_mode_eq: true,
         test_mode: true,
@@ -233,8 +281,34 @@ describe("Internal limit tests with the limits from the SDK behavior settings", 
             Countly.userData.pull(customProperties.pull[0], customProperties.pull[1]);
             Countly.userData.save();
             cy.fetch_local_request_queue().then((rq) => {
-                expect(rq.length).to.equal(1);
-                cy.check_custom_properties_limit(rq[0], customProperties, limits);
+                cy.check_custom_properties_limit(mergedCustomRequest(rq), customProperties, limits);
+            });
+        });
+    });
+});
+
+describe("Developer limits below 1", () => {
+    it("Ignores a limit below 1 with a warning and keeps the default", () => {
+        hp.haltAndClearStorage(() => {
+            var lines = [];
+            Countly.init({
+                manual_session_control: true,
+                app_key: "TEST_APP_KEY",
+                url: "https://your.domain.count.ly",
+                test_mode_eq: true,
+                test_mode: true,
+                max_key_length: 0,
+                max_value_size: -5,
+                max_segmentation_values: 0,
+                log_listener: (message, level) => lines.push(level + " " + message)
+            });
+            Countly.add_event({ key: "a_key_of_some_length", segmentation: { color: "a value of some length" } });
+            ["max_key_length", "max_value_size", "max_segmentation_values"].forEach((option) => {
+                expect(lines.some((line) => line.indexOf("warning [Countly] initialize, " + option + " must be") === 0), option).to.equal(true);
+            });
+            cy.fetch_local_event_queue().then((eq) => {
+                expect(eq[0].key).to.equal("a_key_of_some_length");
+                expect(eq[0].segmentation.color).to.equal("a value of some length");
             });
         });
     });

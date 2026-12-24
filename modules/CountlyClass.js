@@ -18,6 +18,7 @@ import {
     prepareParams,
     prepareFormFields,
     stripTrailingSlash,
+    isWholeNumberFrom,
     createNewObjectFromProperties,
     addNewProperties,
     makeJsonSafe,
@@ -76,10 +77,19 @@ class CountlyClass {
     #crashSegments;
     #autoExtend;
     #autoSessionTracking;
+    #developerAutoSessions = false;
+    #serverAutoSessions;
+    #autoSessionReady = false;
+    #autoSessionListeners = [];
+    #inactivityTimer = null;
+    #developerAutoCrashes = false;
+    #developerCrashSegments;
+    #serverAutoCrashes;
     #halted;
     #serverConfigTimer;
     #serverConfigAfterMerge;
     #remoteConfigAfterMerge;
+    #remoteConfigWaitsForConsent;
     #tabStore;
     #sendingUpTo;
     #requestOnItsWay;
@@ -108,13 +118,19 @@ class CountlyClass {
     #startTime;
     #lsSupport;
     #firstView;
+    #viewStartClaimedBeforeSession;
     #deviceIdType;
     #isScrollRegistryOpen;
     #scrollRegistryTopPosition;
+    #scrollRegistryView;
+    #scrollRegistryWidth;
+    #scrollRegistryHeight;
     #trackingScrolls;
+    #previousCustomEventId;
     #currentViewId;
     #previousViewId;
     #freshUTMTags;
+    #initialUTMTags;
     #sdkName;
     #sdkVersion;
     #shouldSendHC;
@@ -126,6 +142,7 @@ class CountlyClass {
     #contentZoneWanted;
     #contentZoneExited = false;
     #contentZoneTimer;
+    #contentLoadTimer;
     #contentZoneEntryTimer;
     #contentMessageListener;
     #contentResizeListener;
@@ -158,6 +175,16 @@ class CountlyClass {
     #SCTrackingCrashes;
     #SCTrackingEvents;
     #SCTrackingLocation;
+    #ltGiven = false;
+    #gpsCoordinates = null;
+    #locationOffByApp = false;
+    #limitPictureSize;
+    #initialUserProperties = null;
+    #storageWriteFailing = false;
+    #immediateFlushEvents = [internalEventKeyEnums.NPS, internalEventKeyEnums.SURVEY, internalEventKeyEnums.STAR_RATING, internalEventKeyEnums.PUSH_ACTION];
+    #rcDownloadCallbacks = [];
+    #abVariants = {};
+    #abExperiments = {};
     #SCEnableContent;
     #SCEnableConsentRequired;
     #SCEnableRefreshContentZone;
@@ -173,6 +200,7 @@ class CountlyClass {
     #SCBackoffRequestAge;
     #SCBackoffDuration;
     #SCDropOldRequestTime;
+    #SCUserPropertyCacheLimit;
     #SCEventBlacklist;
     #SCEventWhitelist;
     #SCUserPropertyBlacklist;
@@ -206,6 +234,8 @@ class CountlyClass {
     #requestCompressionEnabled;
     #gzipAcceptingUrl;
     #requestCompressionBlocked;
+    #rcAutoOptinTurnedOff;
+    #developerSC;
     #connectionTestRunning = false;
     #standingInForAnotherUser = false;
     #lastRequestDuration;
@@ -285,6 +315,7 @@ class CountlyClass {
         this.#serverConfigTimer = null;
         this.#serverConfigAfterMerge = false;
         this.#remoteConfigAfterMerge = false;
+        this.#remoteConfigWaitsForConsent = false;
         this.#tabStore = false;
         this.#sendingUpTo = null;
         this.#requestOnItsWay = null;
@@ -312,13 +343,19 @@ class CountlyClass {
         this.#startTime = getTimestamp();
         this.#lsSupport = true;
         this.#firstView = null;
+        this.#viewStartClaimedBeforeSession = false;
         this.#deviceIdType = DeviceIdTypeInternalEnums.SDK_GENERATED;
         this.#isScrollRegistryOpen = false;
         this.#scrollRegistryTopPosition = 0;
+        this.#scrollRegistryView = null;
+        this.#scrollRegistryWidth = 0;
+        this.#scrollRegistryHeight = 0;
         this.#trackingScrolls = false;
+        this.#previousCustomEventId = "";
         this.#currentViewId = null; // this is the global variable for tracking the current view's ID. Used in view tracking. Becomes previous view ID at the end.
         this.#previousViewId = null; // this is the global variable for tracking the previous view's ID. Used in view tracking. First view has no previous view ID.
         this.#freshUTMTags = null;
+        this.#initialUTMTags = null;
         this.#shouldSendHC = false;
         this.#hcSent = false;
         this.#log.recordLogCode = (code) => this.#HealthCheck.recordLogCode(code);
@@ -327,16 +364,18 @@ class CountlyClass {
         this.#inContentZone = false;
         this.#contentZoneWanted = false;
         this.#contentZoneTimer = null;
+        this.#contentLoadTimer = null;
         this.#contentZoneEntryTimer = null;
         this.#contentMessageListener = null;
         this.#contentResizeListener = null;
         this.#contentIframeID = "cly-content-iframe";
         this.#crashFilterCallback = null;
         this.#SCNetwork = true;
-        this.#SCSizeReqQueue = getConfig("queue_size", ob, configurationDefaultValues.QUEUE_SIZE);
-        this.#SCSizeEventBatch = getConfig("max_events", ob, configurationDefaultValues.MAX_EVENT_BATCH);
-        this.#SCIntervalSessionUpdate = getConfig("session_update", ob, configurationDefaultValues.SESSION_UPDATE);
-        this.#SCIntervalContent = Math.max(getConfig("content_zone_timer_interval", ob, 30), 15) * 1000; // min 15 seconds
+        this.#SCSizeReqQueue = this.#limitOrDefault(getConfig("queue_size", ob, configurationDefaultValues.QUEUE_SIZE), configurationDefaultValues.QUEUE_SIZE);
+        this.#SCSizeEventBatch = this.#limitOrDefault(getConfig("max_events", ob, configurationDefaultValues.MAX_EVENT_BATCH), configurationDefaultValues.MAX_EVENT_BATCH);
+        this.#SCIntervalSessionUpdate = this.#limitOrDefault(getConfig("session_update", ob, configurationDefaultValues.SESSION_UPDATE), configurationDefaultValues.SESSION_UPDATE);
+        var contentInterval = getConfig("content_zone_timer_interval", ob, 30);
+        this.#SCIntervalContent = (isWholeNumberFrom(contentInterval, 15) ? contentInterval : 30) * 1000;
         this.#SCInterval = 4; // 4 hours
         this.#SCTrackingAll = true;
         this.#SCTrackingSession = true;
@@ -349,12 +388,14 @@ class CountlyClass {
         this.#SCEnableConsentRequired = getConfig("require_consent", ob, false);
         this.#initialConsents = getConfig("consents", ob, []);
         this.#giveAllConsents = getConfig("give_all_consents", ob, false) === true;
-        this.#SCLimitKeyLength = getConfig("max_key_length", ob, configurationDefaultValues.MAX_KEY_LENGTH);
-        this.#SCLimitValueSize = getConfig("max_value_size", ob, configurationDefaultValues.MAX_VALUE_SIZE);
-        this.#SCLimitSegmentationValues = getConfig("max_segmentation_values", ob, configurationDefaultValues.MAX_SEGMENTATION_VALUES);
-        this.#SCLimitBreadcrumbCount = getConfig("max_breadcrumb_count", ob, configurationDefaultValues.MAX_BREADCRUMB_COUNT);
-        this.#SCLimitStackTraceLinesPerThread = getConfig("max_stack_trace_lines_per_thread", ob, configurationDefaultValues.MAX_STACKTRACE_LINES_PER_THREAD);
-        this.#SCLimitStackTraceLineLength = getConfig("max_stack_trace_line_length", ob, configurationDefaultValues.MAX_STACKTRACE_LINE_LENGTH);
+        this.#SCLimitKeyLength = this.#limitOrDefault(getConfig("max_key_length", ob, configurationDefaultValues.MAX_KEY_LENGTH), configurationDefaultValues.MAX_KEY_LENGTH);
+        this.#SCLimitValueSize = this.#limitOrDefault(getConfig("max_value_size", ob, configurationDefaultValues.MAX_VALUE_SIZE), configurationDefaultValues.MAX_VALUE_SIZE);
+        this.#SCLimitSegmentationValues = this.#limitOrDefault(getConfig("max_segmentation_values", ob, configurationDefaultValues.MAX_SEGMENTATION_VALUES), configurationDefaultValues.MAX_SEGMENTATION_VALUES);
+        this.#SCLimitBreadcrumbCount = this.#limitOrDefault(getConfig("max_breadcrumb_count", ob, configurationDefaultValues.MAX_BREADCRUMB_COUNT), configurationDefaultValues.MAX_BREADCRUMB_COUNT);
+        this.#SCLimitStackTraceLinesPerThread = this.#limitOrDefault(getConfig("max_stack_trace_lines_per_thread", ob, configurationDefaultValues.MAX_STACKTRACE_LINES_PER_THREAD), configurationDefaultValues.MAX_STACKTRACE_LINES_PER_THREAD);
+        this.#SCLimitStackTraceLineLength = this.#limitOrDefault(getConfig("max_stack_trace_line_length", ob, configurationDefaultValues.MAX_STACKTRACE_LINE_LENGTH), configurationDefaultValues.MAX_STACKTRACE_LINE_LENGTH);
+        var pictureSize = getConfig("max_value_size_picture", ob, 4096);
+        this.#limitPictureSize = isWholeNumberFrom(pictureSize, 1) ? pictureSize : 4096;
         this.#SCBackoffMechanismEnabled = !getConfig("disable_backoff_mechanism", ob, false);
         this.#disableHealthCheck = !!getConfig("disable_health_check", ob, false);
         this.#autoContentTriggersDisabled = !!getConfig("disable_auto_content_triggers", ob, false);
@@ -362,7 +403,16 @@ class CountlyClass {
         this.#SCBackoffRQPercentage = 0.5; // 50% of the request queue
         this.#SCBackoffRequestAge = 24; // 24 hours
         this.#SCBackoffDuration = 60; // 60 seconds
-        this.#SCDropOldRequestTime = 0; // hours, 0 keeps every request
+        var dropAge = getConfig("request_drop_age_hours", ob, 0);
+        this.#SCDropOldRequestTime = isWholeNumberFrom(dropAge, 0) ? dropAge : 0; // hours, 0 keeps every request
+        this.#SCUserPropertyCacheLimit = 100;
+        this.#developerSC = {
+            rqs: this.#SCSizeReqQueue, eqs: this.#SCSizeEventBatch, sui: this.#SCIntervalSessionUpdate, czi: this.#SCIntervalContent / 1000,
+            lkl: this.#SCLimitKeyLength, lvs: this.#SCLimitValueSize, lsv: this.#SCLimitSegmentationValues, lbc: this.#SCLimitBreadcrumbCount,
+            ltlpt: this.#SCLimitStackTraceLinesPerThread, ltl: this.#SCLimitStackTraceLineLength, scui: this.#SCInterval, dort: this.#SCDropOldRequestTime,
+            bom_at: this.#SCBackoffAcceptedTimeout, bom_rqp: this.#SCBackoffRQPercentage, bom_ra: this.#SCBackoffRequestAge, bom_d: this.#SCBackoffDuration,
+            upcl: this.#SCUserPropertyCacheLimit
+        };
         this.#SCEventBlacklist = [];
         this.#SCEventWhitelist = [];
         this.#SCUserPropertyBlacklist = [];
@@ -385,7 +435,8 @@ class CountlyClass {
         this.#contentTriggerChain = 0;
         // undecided until the server answers, so the init lines below are captured and adopted or dropped later
         this.#resetLogGathering(false);
-        this.#requestTimeoutDuration = 30000; // 30 seconds
+        var requestTimeout = getConfig("request_timeout_duration", ob, 30);
+        this.#requestTimeoutDuration = (isWholeNumberFrom(requestTimeout, 1) ? requestTimeout : 30) * 1000;
         this.#contentFilterCallback = null;
         this.#isProcessingAsyncFromUserDataSave = false;
         this.#journeyTriggerInProgress = false;
@@ -399,7 +450,12 @@ class CountlyClass {
         this.#clientHintsBufferTimeoutId = null;
         this.app_key = getConfig("app_key", ob, null);
         this.#storageAppKey = this.app_key;
-        this.url = stripTrailingSlash(getConfig("url", ob, ""));
+        var configuredUrl = getConfig("url", ob, "");
+        var urlEnd = typeof configuredUrl === "string" ? configuredUrl.length : 0;
+        while (urlEnd > 0 && configuredUrl.charAt(urlEnd - 1) === "/") {
+            urlEnd--;
+        }
+        this.url = typeof configuredUrl === "string" ? configuredUrl.slice(0, urlEnd) : configuredUrl;
         this.serialize = getConfig("serialize", ob, Countly.serialize);
         this.deserialize = getConfig("deserialize", ob, Countly.deserialize);
         this.#isSCDisabled = getConfig("disable_sdk_behavior_settings_updates", ob, false);
@@ -453,7 +509,10 @@ class CountlyClass {
         }
         this.#initTimestamp = getMsTimestamp();
         if (isBrowser) {
-            add_event_listener(window, "pagehide", () => this.#HealthCheck.saveState(true));
+            add_event_listener(window, "pagehide", () => {
+                this.userData.save();
+                this.#HealthCheck.saveState(true);
+            });
             add_event_listener(document, "visibilitychange", () => {
                 if (document.visibilityState === "hidden") {
                     this.#HealthCheck.saveState(true);
@@ -461,12 +520,127 @@ class CountlyClass {
             });
         }
         this.#giveInitialConsents();
+        this.#saveInitialUTMTags();
         if (this.#contentZoneEnabledAtInit) {
             this.#enterContentZoneInternal();
             this.#initContentSent = true;
         }
+        this.#sendInitialUserProperties();
+        this.#autoSessionReady = true;
+        this.#syncAutomaticSessions();
         this.#startAutomaticViewTracking();
         this.#log(logLevelEnums.INFO, "initialize, Countly initialized");
+    };
+
+    /**
+     * Whether a [CLY]_star_rating event that the app records itself may be recorded: the star-rating consent or the
+     * feedback consent allows it, as the rating widget of the feedback widgets records it too. The legacy rating calls
+     * need the star-rating consent
+     * @returns {Boolean} true when either consent is given
+     */
+    #hasRatingConsent = () => {
+        return this.check_consent(featureEnums.STAR_RATING) || this.check_consent(featureEnums.FEEDBACK);
+    };
+
+    /**
+     * Tells whether a stored queue can not be read: anything stored that is not a list. The caller resets it, and the
+     * health check counts e503
+     * @param {Varies} stored - the stored value
+     * @param {String} key - the storage key
+     * @returns {Boolean} true when the stored value can not be read
+     */
+    #unreadableQueue = (stored, key) => {
+        if (Array.isArray(stored) || stored === null || typeof stored === "undefined" || stored === "") {
+            return false;
+        }
+        this.#log(logLevelEnums.ERROR, "storage, The stored [" + key + "] can not be read and is reset");
+        this.#HealthCheck.recordLogCode("e503");
+        return true;
+    };
+
+    /**
+     * Reads a limit of the init options: a whole number of at least 1 is used, anything else gives the default.
+     * #initialize logs the values it ignores
+     * @param {Varies} value - the value of the init option
+     * @param {Number} fallback - the default
+     * @returns {Number} the limit to use
+     */
+    #limitOrDefault = (value, fallback) => {
+        return isWholeNumberFrom(value, 1) ? value : fallback;
+    };
+
+    /**
+     * Checks GPS coordinates: the latitude and the longitude in decimal degrees, separated by a comma
+     * @param {Varies} value - the coordinates
+     * @returns {String|null} the coordinates as "latitude,longitude", or null when they are not valid
+     */
+    #coordinates = (value) => {
+        if (typeof value !== "string") {
+            return null;
+        }
+        var parts = value.split(",");
+        if (parts.length !== 2) {
+            return null;
+        }
+        var latitude = parts[0].trim();
+        var longitude = parts[1].trim();
+        var decimal = /^-?\d+(\.\d+)?$/;
+        if (!decimal.test(latitude) || !decimal.test(longitude) || Math.abs(Number(latitude)) > 90 || Math.abs(Number(longitude)) > 180) {
+            return null;
+        }
+        return latitude + "," + longitude;
+    };
+
+    /**
+     * Sends the user_properties of the init options at the end of init, as user_details does: the standard fields as
+     * they are and every other key as a custom property
+     */
+    #sendInitialUserProperties = () => {
+        if (!this.#initialUserProperties) {
+            return;
+        }
+        var standard = ["name", "username", "email", "organization", "phone", "picture", "gender", "byear"];
+        var properties = this.#initialUserProperties;
+        var details = {};
+        var custom = {};
+        this.#initialUserProperties = null;
+        for (var key in properties) {
+            if (Object.prototype.hasOwnProperty.call(properties, key)) {
+                if (standard.indexOf(key) !== -1) {
+                    details[key] = properties[key];
+                }
+                else {
+                    custom[key] = properties[key];
+                }
+            }
+        }
+        if (Object.keys(custom).length) {
+            details.custom = custom;
+        }
+        this.user_details(details);
+        this.userData.save();
+    };
+
+    /**
+     * Records the UTM tags of the page address as user properties at the end of init, after the consent of the init
+     * options: the tags in the address get their values, and the other allowed tags are unset. Without the "users"
+     * consent the calls are ignored, as for the app's own calls
+     */
+    #saveInitialUTMTags = () => {
+        var utms = this.#initialUTMTags;
+        if (!utms) {
+            return;
+        }
+        this.#initialUTMTags = null;
+        for (var tag in this.utm) { // this.utm is a filter for allowed tags
+            if (utms[tag]) {
+                this.userData.set("utm_" + tag, utms[tag]);
+            }
+            else {
+                this.userData.unset("utm_" + tag);
+            }
+        }
+        this.userData.save();
     };
 
     /**
@@ -531,7 +705,7 @@ class CountlyClass {
             return;
         }
         this.#lastViewUrl = page.url;
-        this.#HealthCheck.recordUsage("views", "start");
+        this.#HealthCheck.recordUsage("views", "start:a");
         this.#trackPageview(page.name, this.#autoViewExclusions, undefined, page.url);
     };
 
@@ -594,6 +768,194 @@ class CountlyClass {
             this.#autoViewTimer = null;
         }
         this.#autoViewTracking = false;
+    };
+
+    /**
+     * Turns automatic session tracking on or off: the server's behavior settings decide while they contain "ast", the
+     * app's choice otherwise, which is on unless the manual_session_control init option is set, and which track_sessions
+     * turns on. Turning it off ends the automatic session, after which the app's own session calls drive the sessions.
+     * Until init ends it only keeps the choice
+     */
+    #syncAutomaticSessions = () => {
+        if (!isBrowser || !this.#autoSessionReady || this.#halted) {
+            return;
+        }
+        var on = typeof this.#serverAutoSessions === "boolean" ? this.#serverAutoSessions : this.#developerAutoSessions;
+        if (on === this.#autoSessionTracking) {
+            return;
+        }
+        this.#log(logLevelEnums.INFO, "server_config, Automatic session tracking turns " + (on ? "on" : "off") + ", behavior settings ast:[" + this.#serverAutoSessions + "], the app's choice:[" + this.#developerAutoSessions + "]");
+        if (on) {
+            this.#startAutomaticSessions();
+        }
+        else {
+            this.#stopAutomaticSessions();
+        }
+    };
+
+    /**
+     * Tracks the sessions by itself: begins one now, ends it when the visitor leaves the page, and counts the session
+     * time only while the page is visible and the visitor is active. Does nothing while it already runs
+     */
+    #startAutomaticSessions = () => {
+        if (this.#autoSessionTracking) {
+            return;
+        }
+        this.#log(logLevelEnums.INFO, "track_session, Starting tracking user session");
+        this.#autoSessionTracking = true;
+        // start session
+        this.#beginSession(undefined, undefined, true);
+        this.#start_time();
+        // end session on unload
+        var leavePage = () => {
+            // process async queue before sending events
+            this.#processAsyncQueue();
+            // empty the event queue
+            this.#sendEventsForced();
+            if (this.#endSession()) {
+                this.#HealthCheck.recordUsage("sessions", "end:a");
+            }
+            this.#HealthCheck.saveState(true);
+        };
+        this.#listenForAutomaticSessions(window, "beforeunload", leavePage);
+        // phones often leave a page without beforeunload; a page kept for the back and forward buttons only stops the clock
+        this.#listenForAutomaticSessions(window, "pagehide", (event) => {
+            if (!(event && event.persisted)) {
+                leavePage();
+            }
+        });
+
+        // manage sessions on window visibility events
+        var hidden = "hidden";
+
+        /**
+         *  Handle visibility change events
+         */
+        var onchange = () => {
+            if (document[hidden] || !document.hasFocus()) {
+                this.#stop_time();
+            }
+            else {
+                this.#start_time();
+            }
+        }
+
+        // add focus handling eventListeners
+        this.#listenForAutomaticSessions(window, "focus", onchange);
+        this.#listenForAutomaticSessions(window, "blur", onchange);
+
+        // newer mobile compatible way
+        this.#listenForAutomaticSessions(window, "pageshow", onchange);
+        this.#listenForAutomaticSessions(window, "pagehide", onchange);
+
+        // IE 9 and lower:
+        if ("onfocusin" in document) {
+            this.#listenForAutomaticSessions(window, "focusin", onchange);
+            this.#listenForAutomaticSessions(window, "focusout", onchange);
+        }
+
+        // Page Visibility API for changing tabs and minimizing browser
+        if (hidden in document) {
+            this.#listenForAutomaticSessions(document, "visibilitychange", onchange);
+        }
+        else if ("mozHidden" in document) {
+            hidden = "mozHidden";
+            this.#listenForAutomaticSessions(document, "mozvisibilitychange", onchange);
+        }
+        else if ("webkitHidden" in document) {
+            hidden = "webkitHidden";
+            this.#listenForAutomaticSessions(document, "webkitvisibilitychange", onchange);
+        }
+        else if ("msHidden" in document) {
+            hidden = "msHidden";
+            this.#listenForAutomaticSessions(document, "msvisibilitychange", onchange);
+        }
+
+        /**
+         *  Reset inactivity counter and time
+         */
+        var resetInactivity = () => {
+            if (this.#inactivityCounter >= this.#inactivityTime) {
+                this.#start_time();
+            }
+            this.#inactivityCounter = 0;
+        }
+
+        this.#listenForAutomaticSessions(window, "mousemove", resetInactivity);
+        this.#listenForAutomaticSessions(window, "click", resetInactivity);
+        this.#listenForAutomaticSessions(window, "keydown", resetInactivity);
+        this.#listenForAutomaticSessions(window, "scroll", resetInactivity);
+
+        // track user inactivity
+        this.#inactivityTimer = sdkSetInterval(() => {
+            this.#inactivityCounter++;
+            if (this.#inactivityCounter >= this.#inactivityTime) {
+                this.#stop_time();
+            }
+        }, 60000);
+    };
+
+    /**
+     * Adds a listener of automatic session tracking and keeps it, so that turning automatic session tracking off removes it
+     * @param {Object} target - the window or the document
+     * @param {String} type - the event type
+     * @param {Function} listener - the listener
+     */
+    #listenForAutomaticSessions = (target, type, listener) => {
+        add_event_listener(target, type, listener);
+        this.#autoSessionListeners.push([target, type, listener]);
+    };
+
+    /**
+     * Removes the listeners and the inactivity timer of automatic session tracking
+     */
+    #detachAutomaticSessions = () => {
+        for (var i = 0; i < this.#autoSessionListeners.length; i++) {
+            remove_event_listener(this.#autoSessionListeners[i][0], this.#autoSessionListeners[i][1], this.#autoSessionListeners[i][2]);
+        }
+        this.#autoSessionListeners = [];
+        if (this.#inactivityTimer !== null) {
+            sdkClearInterval(this.#inactivityTimer);
+            this.#inactivityTimer = null;
+        }
+    };
+
+    /**
+     * Stops automatic session tracking: ends the running session with an end_session request and clears the session
+     * cookie, as the visit no longer continues it, drops an automatic session start that waits for consent, and leaves
+     * the sessions to the app's begin_session and end_session calls
+     */
+    #stopAutomaticSessions = () => {
+        this.#detachAutomaticSessions();
+        this.#autoSessionTracking = false;
+        if (this.#lastParams.begin_session && this.#lastParams.begin_session[2]) {
+            this.#lastParams.begin_session = null;
+        }
+        if (this.#endSession(undefined, true)) {
+            this.#HealthCheck.recordUsage("sessions", "end:a");
+        }
+        this.#removeValueFromStorage("cly_session");
+    };
+
+    /**
+     * Turns the automatic reporting of uncaught errors on or off: the server's behavior settings decide while they
+     * contain "acr", the app's track_errors call otherwise
+     */
+    #syncAutomaticCrashes = () => {
+        if (!isBrowser || this.#halted) {
+            return;
+        }
+        var on = typeof this.#serverAutoCrashes === "boolean" ? this.#serverAutoCrashes : this.#developerAutoCrashes;
+        if (on === !!this.tracking_crashes) {
+            return;
+        }
+        this.#log(logLevelEnums.INFO, "server_config, Automatic crash reporting turns " + (on ? "on" : "off") + ", behavior settings acr:[" + this.#serverAutoCrashes + "], track_errors called:[" + this.#developerAutoCrashes + "]");
+        if (on) {
+            this.#startAutomaticCrashes(this.#developerCrashSegments);
+        }
+        else {
+            this.tracking_crashes = false;
+        }
     };
 
     /**
@@ -673,7 +1035,7 @@ class CountlyClass {
         for (var i = 0; i < buffer.length; i++) {
             var request = buffer[i];
             // Re-compute metrics for begin_session requests with now-resolved hints
-            if (request.begin_session) {
+            if (request.begin_session && this.check_consent(featureEnums.METRICS)) {
                 var recordedAgent = JSON.parse(request.metrics)._agent;
                 var metrics = this.#getMetrics();
                 // the agent evidence stays what it was when the session began
@@ -682,9 +1044,7 @@ class CountlyClass {
                 }
                 request.metrics = JSON.stringify(metrics);
             }
-            if (this.#requestQueue.length > this.#SCSizeReqQueue) {
-                this.#requestQueue.shift();
-            }
+            this.#makeRoomForRequest();
             this.#requestQueue.push(request);
         }
         this.#saveRequestQueue();
@@ -822,6 +1182,78 @@ class CountlyClass {
     }
 
     /**
+     *  Reads a whole-number SDK behavior setting: a valid value is used, an invalid one is ignored with a warning and the
+     *  developer's value or the default comes back, and a missing one leaves the value in use
+     *  @param {Object} cache - the settings of the answer
+     *  @param {String} key - the setting
+     *  @param {Number} min - the lowest valid value
+     *  @param {Number} inUse - the value in use
+     *  @returns {Number} the value to use
+     */
+    #wholeNumberSetting = (cache, key, min, inUse) => {
+        if (!Object.prototype.hasOwnProperty.call(cache, key)) {
+            return inUse;
+        }
+        if (isWholeNumberFrom(cache[key], min)) {
+            return cache[key];
+        }
+        return this.#ignoredSetting(key, cache[key]);
+    };
+
+    /**
+     *  Logs an invalid SDK behavior setting and gives back the developer's value or the default
+     *  @param {String} key - the setting
+     *  @param {Varies} value - the invalid value
+     *  @returns {Number} the developer's value or the default
+     */
+    #ignoredSetting = (key, value) => {
+        this.#log(logLevelEnums.WARNING, "populateServerConfig, The behavior setting [" + key + "] has an invalid value and is ignored: [" + value + "]");
+        this.#HealthCheck.recordLogCode("w121");
+        return this.#developerSC[key];
+    };
+
+    /**
+     *  Tells whether the settings of an answer give a true/false setting. A value other than true or false is ignored with
+     *  a warning, as if the setting were missing
+     *  @param {Object} cache - the settings of the answer
+     *  @param {String} key - the setting
+     *  @returns {Boolean} true when the setting is given as true or false
+     */
+    #hasBooleanSetting = (cache, key) => {
+        if (!Object.prototype.hasOwnProperty.call(cache, key)) {
+            return false;
+        }
+        if (typeof cache[key] === "boolean") {
+            return true;
+        }
+        this.#log(logLevelEnums.WARNING, "populateServerConfig, The behavior setting [" + key + "] must be true or false and is ignored: [" + cache[key] + "]");
+        this.#HealthCheck.recordLogCode("w121");
+        return false;
+    };
+
+    /**
+     *  Reads a list or a map SDK behavior setting: a value of the right shape is used, another one is ignored with a
+     *  warning, and a missing one leaves the value in use
+     *  @param {Object} cache - the settings of the answer
+     *  @param {String} key - the setting
+     *  @param {Boolean} isMap - true for a setting that maps event keys to lists, false for a list
+     *  @param {Varies} inUse - the value in use
+     *  @returns {Varies} the value to use
+     */
+    #shapedSetting = (cache, key, isMap, inUse) => {
+        if (!Object.prototype.hasOwnProperty.call(cache, key)) {
+            return inUse;
+        }
+        var value = cache[key];
+        if (isMap ? (value && typeof value === "object" && !Array.isArray(value)) : Array.isArray(value)) {
+            return value;
+        }
+        this.#log(logLevelEnums.WARNING, "populateServerConfig, The behavior setting [" + key + "] must be " + (isMap ? "an object" : "a list") + " and is ignored: [" + JSON.stringify(value) + "]");
+        this.#HealthCheck.recordLogCode("w121");
+        return inUse;
+    };
+
+    /**
      * Populate server configuration with received settings
      * Updates internal server configuration settings based on server response
      * @private
@@ -838,134 +1270,90 @@ class CountlyClass {
         }
         var cache = mainCache.c;
 
-        if (cache.hasOwnProperty("networking")) {
+        if (this.#hasBooleanSetting(cache, "networking")) {
             this.#SCNetwork = cache.networking;
         }
-        if (cache.hasOwnProperty("tracking")) {
+        if (this.#hasBooleanSetting(cache, "tracking")) {
             this.#SCTrackingAll = cache.tracking;
         }
-        if (cache.hasOwnProperty("rqs")) {
-            this.#SCSizeReqQueue = cache.rqs;
-        }
-        if (cache.hasOwnProperty("eqs")) {
-            this.#SCSizeEventBatch = cache.eqs;
-        }
-        if (cache.hasOwnProperty("sui")) {
-            this.#SCIntervalSessionUpdate = cache.sui;
-        }
-        if (cache.hasOwnProperty("czi") && cache.czi > 14) {
-            this.#SCIntervalContent = cache.czi * 1000;
-        }
+        this.#SCSizeReqQueue = this.#wholeNumberSetting(cache, "rqs", 1, this.#SCSizeReqQueue);
+        this.#SCSizeEventBatch = this.#wholeNumberSetting(cache, "eqs", 1, this.#SCSizeEventBatch);
+        this.#SCIntervalSessionUpdate = this.#wholeNumberSetting(cache, "sui", 1, this.#SCIntervalSessionUpdate);
+        this.#SCIntervalContent = this.#wholeNumberSetting(cache, "czi", 15, this.#SCIntervalContent / 1000) * 1000;
         // "ecz" decides only the content zone entry at init, on the first answer of a first start, or when offline mode ends
-        if (cache.hasOwnProperty("ecz")) {
+        if (this.#hasBooleanSetting(cache, "ecz")) {
             this.#SCEnableContent = cache.ecz;
         }
-        if (cache.hasOwnProperty("cr")) {
+        if (this.#hasBooleanSetting(cache, "cr")) {
             this.#SCEnableConsentRequired = cache.cr;
             this.#releaseHeldLogLines();
             this.#giveInitialConsents();
             this.#syncBehaviorWatch();
         }
-        if (cache.hasOwnProperty("st")) {
+        if (this.#hasBooleanSetting(cache, "st")) {
             this.#SCTrackingSession = cache.st;
         }
-        if (cache.hasOwnProperty("crt")) {
+        if (this.#hasBooleanSetting(cache, "crt")) {
             this.#SCTrackingCrashes = cache.crt;
         }
-        if (cache.hasOwnProperty("vt")) {
+        if (this.#hasBooleanSetting(cache, "vt")) {
             this.#SCTrackingViews = cache.vt;
         }
-        if (Object.prototype.hasOwnProperty.call(cache, "avt")) {
-            this.#setAutomaticViewTracking(cache.avt === true);
+        if (this.#hasBooleanSetting(cache, "avt")) {
+            this.#setAutomaticViewTracking(cache.avt);
         }
-        if (cache.hasOwnProperty("cet")) {
+        this.#serverAutoSessions = this.#hasBooleanSetting(cache, "ast") ? cache.ast : undefined;
+        this.#syncAutomaticSessions();
+        this.#serverAutoCrashes = this.#hasBooleanSetting(cache, "acr") ? cache.acr : undefined;
+        this.#syncAutomaticCrashes();
+        if (this.#hasBooleanSetting(cache, "cet")) {
             this.#SCTrackingEvents = cache.cet;
         }
-        if (cache.hasOwnProperty("lkl")) {
-            this.#SCLimitKeyLength = cache.lkl;
-        }
-        if (cache.hasOwnProperty("lvs")) {
-            this.#SCLimitValueSize = cache.lvs;
-        }
-        if (cache.hasOwnProperty("lsv")) {
-            this.#SCLimitSegmentationValues = cache.lsv;
-        }
-        if (cache.hasOwnProperty("lbc")) {
-            this.#SCLimitBreadcrumbCount = cache.lbc;
-        }
-        if (cache.hasOwnProperty("ltlpt")) {
-            this.#SCLimitStackTraceLinesPerThread = cache.ltlpt;
-        }
-        if (cache.hasOwnProperty("ltl")) {
-            this.#SCLimitStackTraceLineLength = cache.ltl;
-        }
-        if (cache.hasOwnProperty("scui")) {
-            this.#SCInterval = Math.max(cache.scui,4);
-        }
-        if (cache.hasOwnProperty("lt")) {
+        this.#SCLimitKeyLength = this.#wholeNumberSetting(cache, "lkl", 1, this.#SCLimitKeyLength);
+        this.#SCLimitValueSize = this.#wholeNumberSetting(cache, "lvs", 1, this.#SCLimitValueSize);
+        this.#SCLimitSegmentationValues = this.#wholeNumberSetting(cache, "lsv", 1, this.#SCLimitSegmentationValues);
+        this.#SCLimitBreadcrumbCount = this.#wholeNumberSetting(cache, "lbc", 1, this.#SCLimitBreadcrumbCount);
+        this.#SCLimitStackTraceLinesPerThread = this.#wholeNumberSetting(cache, "ltlpt", 1, this.#SCLimitStackTraceLinesPerThread);
+        this.#SCLimitStackTraceLineLength = this.#wholeNumberSetting(cache, "ltl", 1, this.#SCLimitStackTraceLineLength);
+        this.#SCInterval = this.#wholeNumberSetting(cache, "scui", 1, this.#SCInterval);
+        this.#ltGiven = this.#hasBooleanSetting(cache, "lt");
+        if (this.#ltGiven) {
             this.#SCTrackingLocation = cache.lt;
         }
-        if (cache.hasOwnProperty("dort")) {
-            this.#SCDropOldRequestTime = cache.dort;
-        }
-        if (cache.hasOwnProperty("rcz")) {
+        this.#SCDropOldRequestTime = this.#wholeNumberSetting(cache, "dort", 0, this.#SCDropOldRequestTime);
+        this.#SCUserPropertyCacheLimit = this.#wholeNumberSetting(cache, "upcl", 1, this.#SCUserPropertyCacheLimit);
+        if (this.#hasBooleanSetting(cache, "rcz")) {
             this.#SCEnableRefreshContentZone = cache.rcz;
         }
-        if (Object.prototype.hasOwnProperty.call(cache, "ags")) {
+        if (this.#hasBooleanSetting(cache, "ags")) {
             this.#SCAgentSignals = cache.ags;
         }
-        if (Object.prototype.hasOwnProperty.call(cache, "iga")) {
+        if (this.#hasBooleanSetting(cache, "iga")) {
             this.#SCIgnoreAgents = cache.iga;
         }
-        if (Object.prototype.hasOwnProperty.call(cache, "agb")) {
+        if (this.#hasBooleanSetting(cache, "agb")) {
             this.#agentBehaviorEnabled = cache.agb;
             this.#syncBehaviorWatch();
         }
-        if (cache.hasOwnProperty("bom")) {
+        if (this.#hasBooleanSetting(cache, "bom")) {
             this.#SCBackoffMechanismEnabled = cache.bom;
         }
-        if (cache.hasOwnProperty("bom_at")) {
-            this.#SCBackoffAcceptedTimeout = cache.bom_at;
-        }
+        this.#SCBackoffAcceptedTimeout = this.#wholeNumberSetting(cache, "bom_at", 1, this.#SCBackoffAcceptedTimeout);
         if (cache.hasOwnProperty("bom_rqp")) {
-            this.#SCBackoffRQPercentage = cache.bom_rqp;
+            this.#SCBackoffRQPercentage = typeof cache.bom_rqp === "number" && cache.bom_rqp > 0 && cache.bom_rqp <= 1 ? cache.bom_rqp : this.#ignoredSetting("bom_rqp", cache.bom_rqp);
         }
-        if (cache.hasOwnProperty("bom_ra")) {
-            this.#SCBackoffRequestAge = cache.bom_ra;
-        }
-        if (cache.hasOwnProperty("bom_d")) {
-            this.#SCBackoffDuration = cache.bom_d;
-        }
-        if (cache.hasOwnProperty("eb") && Array.isArray(cache.eb)) {
-            this.#SCEventBlacklist = cache.eb;
-        }
-        if (cache.hasOwnProperty("ew") && Array.isArray(cache.ew)) {
-            this.#SCEventWhitelist = cache.ew;
-        }
-        if (cache.hasOwnProperty("upb") && Array.isArray(cache.upb)) {
-            this.#SCUserPropertyBlacklist = cache.upb;
-        }
-        if (cache.hasOwnProperty("upw") && Array.isArray(cache.upw)) {
-            this.#SCUserPropertyWhitelist = cache.upw;
-        }
-        if (cache.hasOwnProperty("sb") && Array.isArray(cache.sb)) {
-            this.#SCSegmentationBlacklist = cache.sb;
-        }
-        if (cache.hasOwnProperty("sw") && Array.isArray(cache.sw)) {
-            this.#SCSegmentationWhitelist = cache.sw;
-        }
-        if (cache.hasOwnProperty("esb") && cache.esb && typeof cache.esb === "object" && !Array.isArray(cache.esb)) {
-            this.#SCEventSegmentationBlacklist = cache.esb;
-        }
-        if (cache.hasOwnProperty("esw") && cache.esw && typeof cache.esw === "object" && !Array.isArray(cache.esw)) {
-            this.#SCEventSegmentationWhitelist = cache.esw;
-        }
-        if (cache.hasOwnProperty("jte") && Array.isArray(cache.jte)) {
-            this.#SCJourneyTriggerEvents = cache.jte;
-        }
-        if (Array.isArray(cache.jtv)) {
-            this.#SCJourneyTriggerViews = cache.jtv;
-        }
+        this.#SCBackoffRequestAge = this.#wholeNumberSetting(cache, "bom_ra", 1, this.#SCBackoffRequestAge);
+        this.#SCBackoffDuration = this.#wholeNumberSetting(cache, "bom_d", 1, this.#SCBackoffDuration);
+        this.#SCEventBlacklist = this.#shapedSetting(cache, "eb", false, this.#SCEventBlacklist);
+        this.#SCEventWhitelist = this.#shapedSetting(cache, "ew", false, this.#SCEventWhitelist);
+        this.#SCUserPropertyBlacklist = this.#shapedSetting(cache, "upb", false, this.#SCUserPropertyBlacklist);
+        this.#SCUserPropertyWhitelist = this.#shapedSetting(cache, "upw", false, this.#SCUserPropertyWhitelist);
+        this.#SCSegmentationBlacklist = this.#shapedSetting(cache, "sb", false, this.#SCSegmentationBlacklist);
+        this.#SCSegmentationWhitelist = this.#shapedSetting(cache, "sw", false, this.#SCSegmentationWhitelist);
+        this.#SCEventSegmentationBlacklist = this.#shapedSetting(cache, "esb", true, this.#SCEventSegmentationBlacklist);
+        this.#SCEventSegmentationWhitelist = this.#shapedSetting(cache, "esw", true, this.#SCEventSegmentationWhitelist);
+        this.#SCJourneyTriggerEvents = this.#shapedSetting(cache, "jte", false, this.#SCJourneyTriggerEvents);
+        this.#SCJourneyTriggerViews = this.#shapedSetting(cache, "jtv", false, this.#SCJourneyTriggerViews);
     };
 
     /**
@@ -983,6 +1371,7 @@ class CountlyClass {
         }
         if (!value || typeof value !== "object" || Array.isArray(value)) {
             this.#log(logLevelEnums.WARNING, "server_config, Content triggers (jt) must be an object, ignoring them: [" + JSON.stringify(value) + "]");
+            this.#HealthCheck.recordLogCode("w121");
             return null;
         }
         var lists = ["e", "v", "p"];
@@ -993,6 +1382,7 @@ class CountlyClass {
             }
             if (!Array.isArray(list)) {
                 this.#log(logLevelEnums.WARNING, "server_config, Content triggers (jt) list [" + lists[i] + "] must be an array, ignoring it");
+                this.#HealthCheck.recordLogCode("w121");
                 continue;
             }
             triggers[lists[i]] = list.filter((item) => typeof item === "string" && item !== "");
@@ -1007,9 +1397,10 @@ class CountlyClass {
     #initialize = (ob) => {
         this.#ignoreReferrers = getConfig("ignore_referrers", ob, []);
         this.#trackFormValues = getConfig("track_form_values", ob, true);
-        this.#failTimeoutAmount = getConfig("fail_timeout", ob, configurationDefaultValues.FAIL_TIMEOUT_AMOUNT);
+        this.#failTimeoutAmount = this.#limitOrDefault(getConfig("fail_timeout", ob, configurationDefaultValues.FAIL_TIMEOUT_AMOUNT), configurationDefaultValues.FAIL_TIMEOUT_AMOUNT);
         this.#inactivityTime = getConfig("inactivity_time", ob, configurationDefaultValues.INACTIVITY_TIME);
         this.#useSessionCookie = getConfig("use_session_cookie", ob, true);
+        this.#developerAutoSessions = getConfig("manual_session_control", ob, false) !== true;
         this.#sessionCookieTimeout = getConfig("session_cookie_timeout", ob, configurationDefaultValues.SESSION_COOKIE_TIMEOUT);
         this.#offlineMode = getConfig("offline_mode", ob, false);
         this.#sdkName = getConfig("sdk_name", ob, SDK_NAME);
@@ -1025,7 +1416,9 @@ class CountlyClass {
         this.onload = getConfig("onload", ob, []);
         this.utm = getConfig("utm", ob, { source: true, medium: true, campaign: true, term: true, content: true });
         this.ignore_prefetch = getConfig("ignore_prefetch", ob, true);
-        this.rcAutoOptinAb = getConfig("rc_automatic_optin_for_ab", ob, true);
+        var rcAutoOptinGiven = getConfig("rc_automatic_optin_for_ab", ob, undefined);
+        this.rcAutoOptinAb = !!rcAutoOptinGiven;
+        this.#rcAutoOptinTurnedOff = typeof rcAutoOptinGiven !== "undefined" && !rcAutoOptinGiven;
         this.useExplicitRcApi = getConfig("use_explicit_rc_api", ob, true);
         this.debug = getConfig("debug", ob, false);
         var logListener = getConfig("log_listener", ob, null);
@@ -1041,6 +1434,27 @@ class CountlyClass {
         this.country_code = getConfig("country_code", ob, null);
         this.city = getConfig("city", ob, null);
         this.ip_address = getConfig("ip_address", ob, null);
+        var gps = getConfig("location", ob, null);
+        this.#gpsCoordinates = null;
+        if (gps !== null && typeof gps !== "undefined") {
+            this.#gpsCoordinates = this.#coordinates(gps);
+            if (this.#gpsCoordinates === null) {
+                this.#log(logLevelEnums.WARNING, "initialize, location must be the latitude and longitude in decimal degrees, separated by a comma, ignoring it:[" + gps + "]");
+                this.#HealthCheck.recordLogCode("w121");
+            }
+        }
+        this.#locationOffByApp = getConfig("disable_location", ob, false) === true;
+        var userProperties = getConfig("user_properties", ob, null);
+        this.#initialUserProperties = null;
+        if (userProperties !== null && typeof userProperties !== "undefined") {
+            if (typeof userProperties === "object" && !Array.isArray(userProperties) && Object.keys(userProperties).length) {
+                this.#initialUserProperties = userProperties;
+            }
+            else {
+                this.#log(logLevelEnums.WARNING, "initialize, user_properties must be an object with at least one property, ignoring it");
+                this.#HealthCheck.recordLogCode("w121");
+            }
+        }
         this.ignore_bots = getConfig("ignore_bots", ob, true);
         this.force_post = getConfig("force_post", ob, true);
         this.remote_config = getConfig("remote_config", ob, false);
@@ -1091,7 +1505,8 @@ class CountlyClass {
         // the settings in use at init decide the entry, also when an answer arrives before init ends
         this.#contentZoneEnabledAtInit = this.#SCEnableContent;
 
-        if (!this.rcAutoOptinAb && !this.useExplicitRcApi) {
+        // only an app that turned the opt-in off leaves the legacy API, on which the server always enrolls the user
+        if (this.#rcAutoOptinTurnedOff && !this.useExplicitRcApi) {
             this.#log(logLevelEnums.WARNING, "initialize, Auto opting is disabled, switching to explicit RC API");
             this.useExplicitRcApi = true;
         }
@@ -1103,6 +1518,51 @@ class CountlyClass {
         if (this.url === "") {
             this.#log(logLevelEnums.ERROR, "initialize, Please provide server URL");
             this.ignore_visitor = true;
+        }
+        else if (typeof getConfig("url", ob, "") === "string" && getConfig("url", ob, "") !== this.url) {
+            this.#log(logLevelEnums.WARNING, "initialize, Removed the trailing '/' characters of the server URL, using:[" + this.url + "]");
+        }
+        if (typeof this.app_key !== "string" || !this.app_key || this.app_key === "YOUR_APP_KEY") {
+            this.#log(logLevelEnums.ERROR, "initialize, The app key must be a non-empty string other than YOUR_APP_KEY, the SDK does not start:[" + this.app_key + "]");
+            this.ignore_visitor = true;
+        }
+        var configuredContentInterval = getConfig("content_zone_timer_interval", ob, 30);
+        if (!isWholeNumberFrom(configuredContentInterval, 15)) {
+            this.#log(logLevelEnums.WARNING, "initialize, content_zone_timer_interval must be a whole number of at least 15 seconds, using 30 instead of:[" + configuredContentInterval + "]");
+            this.#HealthCheck.recordLogCode("w121");
+        }
+        var configuredDropAge = getConfig("request_drop_age_hours", ob, 0);
+        if (!isWholeNumberFrom(configuredDropAge, 0)) {
+            this.#log(logLevelEnums.WARNING, "initialize, request_drop_age_hours must be a whole number of 0 or more, keeping every request instead of:[" + configuredDropAge + "]");
+            this.#HealthCheck.recordLogCode("w121");
+        }
+        [
+            ["queue_size", configurationDefaultValues.QUEUE_SIZE],
+            ["max_events", configurationDefaultValues.MAX_EVENT_BATCH],
+            ["session_update", configurationDefaultValues.SESSION_UPDATE],
+            ["fail_timeout", configurationDefaultValues.FAIL_TIMEOUT_AMOUNT],
+            ["max_key_length", configurationDefaultValues.MAX_KEY_LENGTH],
+            ["max_value_size", configurationDefaultValues.MAX_VALUE_SIZE],
+            ["max_segmentation_values", configurationDefaultValues.MAX_SEGMENTATION_VALUES],
+            ["max_breadcrumb_count", configurationDefaultValues.MAX_BREADCRUMB_COUNT],
+            ["max_stack_trace_lines_per_thread", configurationDefaultValues.MAX_STACKTRACE_LINES_PER_THREAD],
+            ["max_stack_trace_line_length", configurationDefaultValues.MAX_STACKTRACE_LINE_LENGTH]
+        ].forEach(([option, fallback]) => {
+            var givenLimit = getConfig(option, ob, fallback);
+            if (!isWholeNumberFrom(givenLimit, 1)) {
+                this.#log(logLevelEnums.WARNING, "initialize, " + option + " must be a whole number of at least 1, using [" + fallback + "] instead of:[" + givenLimit + "]");
+                this.#HealthCheck.recordLogCode("w121");
+            }
+        });
+        var configuredRequestTimeout = getConfig("request_timeout_duration", ob, 30);
+        if (!isWholeNumberFrom(configuredRequestTimeout, 1)) {
+            this.#log(logLevelEnums.WARNING, "initialize, request_timeout_duration must be a whole number of at least 1 second, using 30 instead of:[" + configuredRequestTimeout + "]");
+            this.#HealthCheck.recordLogCode("w121");
+        }
+        var configuredPictureSize = getConfig("max_value_size_picture", ob, 4096);
+        if (!isWholeNumberFrom(configuredPictureSize, 1)) {
+            this.#log(logLevelEnums.WARNING, "initialize, max_value_size_picture must be a whole number of at least 1, using 4096 instead of:[" + configuredPictureSize + "]");
+            this.#HealthCheck.recordLogCode("w121");
         }
         if (this.#getValueFromStorage("cly_ignore")) {
             // opted out user
@@ -1120,9 +1580,14 @@ class CountlyClass {
                     this.#log(logLevelEnums.ERROR, "initialize, Could not parse name: " + window.name + ", error: " + ex);
                 }
             }
-            else if (location.hash && location.hash.indexOf("this.#cly:") === 0) {
+            else if (location.hash && location.hash.indexOf("#cly:") === 0) {
                 try {
-                    this.passed_data = JSON.parse(location.hash.replace("this.#cly:", ""));
+                    var hashData = location.hash.slice(5);
+                    // browsers percent-encode the quotes of the JSON in the hash; a hash without escapes is parsed as it is
+                    if (/%[0-9A-Fa-f]{2}/.test(hashData)) {
+                        hashData = decodeURIComponent(hashData);
+                    }
+                    this.passed_data = JSON.parse(hashData);
                 }
                 catch (ex) {
                     this.#log(logLevelEnums.ERROR, "initialize, Could not parse hash: " + location.hash + ", error: " + ex);
@@ -1188,8 +1653,14 @@ class CountlyClass {
             }
             // each tab sends what it recorded; a reload, or a return after the tab was discarded, finds what it had not sent
             var ownRequests = this.#getTabValue("cly_queue");
+            if (this.#unreadableQueue(ownRequests, "cly_queue")) {
+                this.#setTabValue("cly_queue", []);
+            }
             this.#requestQueue = Array.isArray(ownRequests) ? ownRequests : [];
             var ownEvents = this.#getTabValue("cly_event");
+            if (this.#unreadableQueue(ownEvents, "cly_event")) {
+                this.#setTabValue("cly_event", []);
+            }
             this.#eventQueue = Array.isArray(ownEvents) ? ownEvents : [];
             if (!document.hidden) {
                 this.#takeHandedOver(false);
@@ -1199,8 +1670,14 @@ class CountlyClass {
         else {
             // the request queue is always written to localStorage, so it is read back from there
             var storedRequests = this.#getValueFromStorage("cly_queue", true);
+            if (this.#unreadableQueue(storedRequests, "cly_queue")) {
+                this.#removeValueFromStorage("cly_queue", true);
+            }
             this.#requestQueue = Array.isArray(storedRequests) ? storedRequests : [];
             var storedEvents = this.#getValueFromStorage("cly_event");
+            if (this.#unreadableQueue(storedEvents, "cly_event")) {
+                this.#removeValueFromStorage("cly_event");
+            }
             this.#eventQueue = Array.isArray(storedEvents) ? storedEvents : [];
         }
         this.#remoteConfigs = this.#getValueFromStorage("cly_remote_configs") || {};
@@ -1230,6 +1707,7 @@ class CountlyClass {
             this.#log(logLevelEnums.INFO, "initialize, Clearing the device ID storage");
             this.#removeValueFromStorage("cly_id");
             this.#removeValueFromStorage("cly_id_type");
+            this.#removeValueFromStorage("cly_id_before_offline");
             this.#removeValueFromStorage("cly_session");
             tempIdModeWasEnabled = false;
         }
@@ -1247,7 +1725,8 @@ class CountlyClass {
         this.#log(logLevelEnums.DEBUG, "initialize, require_consent is enabled:[" + this.#SCEnableConsentRequired + "]");
         try {
             this.#log(logLevelEnums.DEBUG, "initialize, metric override:[" + JSON.stringify(this.metrics) + "]");
-            this.#log(logLevelEnums.DEBUG, "initialize, header override:[" + JSON.stringify(this.headers) + "]");
+            var headerNames = this.headers && typeof this.headers === "object" ? Object.keys(this.headers) : [];
+            this.#log(logLevelEnums.DEBUG, "initialize, header override:[" + headerNames.join(", ") + "]");
             // empty array is truthy and so would be printed if provided
             this.#log(logLevelEnums.DEBUG, "initialize, number of onload callbacks provided:[" + this.onload.length + "]");
             // if the utm object is different to default utm object print it here
@@ -1476,10 +1955,14 @@ class CountlyClass {
         }
 
         // Store the device ID and device ID type
-        this.#setValueInStorage("cly_id", this.device_id);
+        this.#setDeviceIdInStorage(this.device_id);
         this.#setValueInStorage("cly_id_type", this.#deviceIdType);
         if (this.device_id !== "[CLY]_temp_id") {
             this.#giveTemporaryIdRequestsToCurrentId();
+            this.#removeValueFromStorage("cly_id_before_offline");
+        }
+        else {
+            this.#idBeforeOfflineMode = this.#readIdBeforeOfflineMode();
         }
 
         if (idBeforeClear && idBeforeClear.id !== this.device_id) {
@@ -1492,19 +1975,15 @@ class CountlyClass {
             }
         }
 
-        // as we have assigned the device ID now we can save the tags
+        // the views use the tags from now on; #saveInitialUTMTags records them as user properties at the end of init
         if (hasUTM) {
             this.#freshUTMTags = {};
             for (var tag in this.utm) { // this.utm is a filter for allowed tags
                 if (utms[tag]) { // utms is the tags that were passed in the URL
-                    this.userData.set("utm_" + tag, utms[tag]);
                     this.#freshUTMTags[tag] = utms[tag];
                 }
-                else {
-                    this.userData.unset("utm_" + tag);
-                }
             }
-            this.userData.save();
+            this.#initialUTMTags = utms;
         }
 
         this.#initPushMessageListener();
@@ -1569,8 +2048,29 @@ class CountlyClass {
         }
 
         sdkSetTimeout(() => {
+            this.#releasePushTokenWithoutPermission();
             this.#autoRegisterPush();
         }, 1);
+    };
+
+    /**
+     *  Take the push token away once when the notification permission was taken back since the token was registered:
+     *  the browser shows no notification of the subscription, so the server should stop sending to it. The record of the
+     *  registered token goes, so a later page does not take it away again
+     *  @memberof Countly._internals
+     */
+    #releasePushTokenWithoutPermission = () => {
+        if (!this.#getPushRecord(pushStorageKeys.endpoint) || !this.#isPushSupported(true) || Notification.permission === "granted") {
+            return;
+        }
+        this.#log(logLevelEnums.DEBUG, "releasePushTokenWithoutPermission, The notification permission is [" + Notification.permission + "] since the token was registered, so the token is taken away once");
+        var wasInUse = this.#isPushConfigured();
+        if (this.device_id !== "[CLY]_temp_id") {
+            this.#sendPushToken(null);
+        }
+        this.#removePushRecord(pushStorageKeys.endpoint);
+        this.#forgetPushMerges();
+        this.#syncPushWorkerConfig(wasInUse);
     };
 
     /**
@@ -1838,13 +2338,14 @@ class CountlyClass {
      *  @returns {*} what fn returns
      */
     #asDeviceId = (identity, fn) => {
-        var current = { id: this.device_id, type: this.#deviceIdType, country_code: this.country_code, city: this.city, ip_address: this.ip_address };
+        var current = { id: this.device_id, type: this.#deviceIdType, country_code: this.country_code, city: this.city, ip_address: this.ip_address, gps: this.#gpsCoordinates };
         this.#standingInForAnotherUser = true;
         this.device_id = identity.id;
         this.#deviceIdType = identity.type;
         this.country_code = null;
         this.city = null;
         this.ip_address = null;
+        this.#gpsCoordinates = null;
         try {
             return fn();
         }
@@ -1854,6 +2355,7 @@ class CountlyClass {
             this.country_code = current.country_code;
             this.city = current.city;
             this.ip_address = current.ip_address;
+            this.#gpsCoordinates = current.gps;
             this.#standingInForAnotherUser = false;
         }
     };
@@ -2130,6 +2632,10 @@ class CountlyClass {
             this.#consentTimer = null;
         }
         this.#consentTimer = sdkSetTimeout(() => {
+            if (!this.#SCEnableConsentRequired) {
+                this.#log(logLevelEnums.DEBUG, "Consent is not required, so no consent update request is sent");
+                return;
+            }
             var consentMessage = {};
             for (var i = 0; i < Countly.features.length; i++) {
                 if (this.#consents[Countly.features[i]].optin === true) {
@@ -2157,6 +2663,15 @@ class CountlyClass {
         this.#halted = true;
         this.#stopAutomaticViewTracking();
         this.#stopAgentSignals();
+        this.#detachAutomaticSessions();
+        this.#autoSessionTracking = false;
+        this.#autoSessionReady = false;
+        this.#developerAutoSessions = false;
+        this.#serverAutoSessions = undefined;
+        this.#developerAutoCrashes = false;
+        this.#developerCrashSegments = undefined;
+        this.#serverAutoCrashes = undefined;
+        this.#SCUserPropertyCacheLimit = 100;
         Countly.i = undefined;
         if (Array.isArray(Countly.q)) {
             Countly.q.length = 0;
@@ -2205,13 +2720,19 @@ class CountlyClass {
         this.#startTime = getTimestamp();
         this.#lsSupport = true;
         this.#firstView = null;
+        this.#viewStartClaimedBeforeSession = false;
         this.#deviceIdType = DeviceIdTypeInternalEnums.SDK_GENERATED;
         this.#isScrollRegistryOpen = false;
         this.#scrollRegistryTopPosition = 0;
+        this.#scrollRegistryView = null;
+        this.#scrollRegistryWidth = 0;
+        this.#scrollRegistryHeight = 0;
         this.#trackingScrolls = false;
+        this.#previousCustomEventId = "";
         this.#currentViewId = null;
         this.#previousViewId = null;
         this.#freshUTMTags = null;
+        this.#initialUTMTags = null;
         this.#generatedRequests = [];
         this.#HealthCheck.resetCounters();
         this.#hcSent = false;
@@ -2278,12 +2799,20 @@ class CountlyClass {
         this.country_code = undefined;
         this.city = undefined;
         this.ip_address = undefined;
+        this.#gpsCoordinates = null;
+        this.#locationOffByApp = false;
+        this.#ltGiven = false;
+        this.#initialUserProperties = null;
+        this.#rcDownloadCallbacks = [];
+        this.#abVariants = {};
+        this.#abExperiments = {};
         this.ignore_bots = undefined;
         this.force_post = undefined;
         this.#requestCompressionEnabled = false;
         this.#gzipAcceptingUrl = null;
         this.#requestCompressionBlocked = false;
         this.rcAutoOptinAb = undefined;
+        this.#rcAutoOptinTurnedOff = false;
         this.useExplicitRcApi = undefined;
         this.remote_config = undefined;
         this.ignore_visitor = undefined;
@@ -2331,6 +2860,7 @@ class CountlyClass {
         }
         this.#serverConfigAfterMerge = false;
         this.#remoteConfigAfterMerge = false;
+        this.#remoteConfigWaitsForConsent = false;
         this.#pendingRequestBuffer = null;
         this.#clientHintsPromise = null;
         this.#uaClientHints = null;
@@ -2523,6 +3053,11 @@ class CountlyClass {
                             }
                             this.#autoRegisterPush();
                         }
+                        else if (feature === featureEnums.REMOTE_CONFIG && this.remote_config && this.#remoteConfigWaitsForConsent) {
+                            // the automatic download that the missing consent refused runs now
+                            this.#remoteConfigWaitsForConsent = false;
+                            this.fetch_remote_config(this.remote_config);
+                        }
                     }, 1);
                 }
             }
@@ -2543,7 +3078,148 @@ class CountlyClass {
     };
 
     /**
+    * Gives consent for the given features with true and removes it with false, as add_consent and remove_consent do
+    * @param {string|array} feature - name of the feature or feature group, or an array of them
+    * @param {boolean} given - true to give the consent, false to remove it
+    */
+    set_consent = (feature, given) => {
+        this.#log(logLevelEnums.INFO, "set_consent, Setting the consent of [" + feature + "] to [" + given + "]");
+        if (typeof given !== "boolean") {
+            this.#log(logLevelEnums.WARNING, "set_consent, The consent value must be true or false, ignoring the call:[" + given + "]");
+            this.#HealthCheck.recordLogCode("w700");
+            return;
+        }
+        if (given) {
+            this.add_consent(feature);
+        }
+        else {
+            this.remove_consent(feature);
+        }
+    };
+
+    /**
+    * Gives consent for every feature, as add_consent does
+    */
+    add_all_consents = () => {
+        this.#log(logLevelEnums.INFO, "add_all_consents, Adding consent for every feature");
+        this.add_consent(featureList.slice());
+    };
+
+    /**
+    * Removes consent for every feature, as remove_consent does
+    */
+    remove_all_consents = () => {
+        this.#log(logLevelEnums.INFO, "remove_all_consents, Removing consent for every feature");
+        this.remove_consent(featureList.slice());
+    };
+
+    /**
+    * Logs whether consent is required and whether each feature may collect data. It changes nothing
+    */
+    check_all_consents = () => {
+        var states = featureList.map((feature) => {
+            var allowed = !this.#SCEnableConsentRequired || (!!this.#consents[feature] && this.#consents[feature].optin === true);
+            return feature + ":[" + allowed + "]";
+        });
+        this.#log(logLevelEnums.INFO, "check_all_consents, Consent required:[" + this.#SCEnableConsentRequired + "], " + states.join(", "));
+    };
+
+    /**
+    * Replaces the location values: a value that is not given clears the stored one, and a call with at least one value
+    * turns location back on after disable_location_tracking. While a session runs, or no session can begin, the values go
+    * in a request of their own right away; otherwise they go with the next begin_session. Ignored while the server's
+    * behavior settings turn location tracking off. Called before init, it runs after the automatic session began, so the
+    * first begin_session does not carry the values; the country_code, city, location and ip_address init options do
+    * @param {string=} country_code - country of the user, a two-letter ISO 3166-1 code in upper case, for example "DE"
+    * @param {string=} city - city of the user, given together with its country
+    * @param {string=} gps_coordinates - latitude and longitude in decimal degrees, separated by a comma, for example "52.52,13.40"
+    * @param {string=} ip_address - IPv4 or IPv6 address of the user
+    */
+    set_location = (country_code, city, gps_coordinates, ip_address) => {
+        this.#log(logLevelEnums.INFO, "set_location, Setting the location, country_code:[" + country_code + "], city:[" + city + "], gps_coordinates:[" + gps_coordinates + "], ip_address:[" + ip_address + "]");
+        if (this.#ltGiven && !this.#SCTrackingLocation) {
+            this.#log(logLevelEnums.INFO, "set_location, Location tracking is turned off by the server, ignoring the call");
+            return;
+        }
+        var given = (value) => value !== null && typeof value !== "undefined" && value !== "";
+        var notUsed = (message) => {
+            this.#log(logLevelEnums.WARNING, "set_location, " + message);
+            this.#HealthCheck.recordLogCode("w700");
+        };
+        var values = { country_code: null, city: null, gps: null, ip_address: null };
+        if (given(country_code)) {
+            if (typeof country_code === "string" && /^[A-Z]{2}$/.test(country_code)) {
+                values.country_code = country_code;
+            }
+            else {
+                notUsed("country_code must be a two-letter code in upper case, not using it:[" + country_code + "]");
+            }
+        }
+        if (given(city)) {
+            if (typeof city === "string") {
+                values.city = city;
+            }
+            else {
+                notUsed("city must be text, not using it:[" + city + "]");
+            }
+        }
+        if (given(gps_coordinates)) {
+            values.gps = this.#coordinates(gps_coordinates);
+            if (values.gps === null) {
+                notUsed("gps_coordinates must be the latitude and longitude in decimal degrees, separated by a comma, not using them:[" + gps_coordinates + "]");
+            }
+        }
+        if (given(ip_address)) {
+            if (typeof ip_address === "string" && (/^(25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)(\.(25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)){3}$/.test(ip_address) || (ip_address.indexOf(":") !== -1 && /^[0-9a-fA-F:.]+$/.test(ip_address)))) {
+                values.ip_address = ip_address;
+            }
+            else {
+                notUsed("ip_address must be an IPv4 or IPv6 address, not using it:[" + ip_address + "]");
+            }
+        }
+        if ((values.city === null) !== (values.country_code === null)) {
+            this.#log(logLevelEnums.WARNING, "set_location, city and country_code should be given together, as the server places a city only together with its country");
+            this.#HealthCheck.recordLogCode("w770");
+        }
+        this.country_code = values.country_code;
+        this.city = values.city;
+        this.ip_address = values.ip_address;
+        this.#gpsCoordinates = values.gps;
+        if (values.country_code === null && values.city === null && values.gps === null && values.ip_address === null) {
+            this.#log(logLevelEnums.DEBUG, "set_location, No value to use, so the stored location values are only cleared");
+            return;
+        }
+        this.#locationOffByApp = false;
+        if (this.check_consent(featureEnums.LOCATION) && (this.#sessionStarted || !this.check_consent(featureEnums.SESSIONS) || !this.#SCTrackingSession)) {
+            this.#toRequestQueue({});
+        }
+    };
+
+    /**
+    * Turns location off until set_location is called with a value: clears the location values and sends a location erase
+    * request, unless the server's behavior settings keep location tracking on. Applies whether or not the location consent
+    * is given, so that a later consent does not turn location back on. The off state is kept for this page only. Called
+    * before init, it runs after the automatic session began, and the server ignores a separate erase request for that
+    * session; the disable_location init option keeps the location out of the first begin_session
+    */
+    disable_location_tracking = () => {
+        this.#log(logLevelEnums.INFO, "disable_location_tracking, Turning location off");
+        this.#locationOffByApp = true;
+        this.country_code = null;
+        this.city = null;
+        this.ip_address = null;
+        this.#gpsCoordinates = null;
+        if (this.#ltGiven && this.#SCTrackingLocation) {
+            this.#log(logLevelEnums.DEBUG, "disable_location_tracking, The server keeps location tracking on, so no location erase request is sent");
+            return;
+        }
+        this.#toRequestQueue({ location: "" });
+    };
+
+    /**
     * Remove consent for specific feature, meaning, user opted out to track that data (either core feature of from custom feature group)
+    * While consent is required, the features react to the removal: the running session and view end first, while the
+    * consent still lets their end go out, and then what the feature kept is cleared (see #reactToRemovedConsent)
     * @param {string|array} feature - name of the feature, possible values, "sessions","events","views","scrolls","clicks","forms","crashes","attribution","users", etc or custom provided through {@link Countly.group_features}
     * @param {Boolean} enforceConsentUpdate - regulates if a request will be sent to the server or not. If true, removing consents will send a request to the server and if false, consents will be removed without a request 
     */
@@ -2562,7 +3238,24 @@ class CountlyClass {
             }
             else {
                 var wasOptedIn = this.#consents[feature].optin === true;
+                if (wasOptedIn && this.#SCEnableConsentRequired && feature === featureEnums.SESSIONS && this.#endSession(null, true)) {
+                    this.#HealthCheck.recordUsage("sessions", "end:a");
+                    this.#removeValueFromStorage("cly_session");
+                }
+                if (wasOptedIn && this.#SCEnableConsentRequired && feature === featureEnums.VIEWS) {
+                    this.#reportViewDuration();
+                }
                 this.#consents[feature].optin = false;
+                if (wasOptedIn && this.#SCEnableConsentRequired) {
+                    this.#reactToRemovedConsent(feature, enforceConsentUpdate);
+                }
+                if (wasOptedIn && feature === featureEnums.USERS && this.#SCEnableConsentRequired) {
+                    this.#dropPendingUserChanges("remove_consent, The users consent was removed");
+                }
+                if (wasOptedIn && feature === featureEnums.EVENTS && this.#SCEnableConsentRequired && Object.keys(this.#timedEvents).length) {
+                    this.#log(logLevelEnums.INFO, "remove_consent, The events consent was removed, so the running timed events are cleared");
+                    this.#timedEvents = {};
+                }
                 // this is core feature
                 if (enforceConsentUpdate && wasOptedIn) {
                     this.#updateConsent();
@@ -2591,6 +3284,34 @@ class CountlyClass {
     };
 
     /**
+     *  Clear what a feature kept for the visitor once its consent is removed: the crash breadcrumbs, the location values,
+     *  with a location erase request unless the removal is silent, as at a device ID change without merge, and the
+     *  feedback widgets on the page, which are closed without a "closed" result
+     *  @param {String} feature - the feature whose consent was removed
+     *  @param {Boolean} sendRequests - false for a silent removal, which sends nothing
+     */
+    #reactToRemovedConsent = (feature, sendRequests) => {
+        if (feature === featureEnums.CRASHES) {
+            this.#crashLogs = [];
+        }
+        else if (feature === featureEnums.LOCATION) {
+            this.country_code = null;
+            this.city = null;
+            this.ip_address = null;
+            this.#gpsCoordinates = null;
+            if (sendRequests) {
+                this.#toRequestQueue({ location: "" });
+            }
+        }
+        else if (feature === featureEnums.FEEDBACK && isBrowser) {
+            var shown = document.querySelectorAll("[id^='countly-surveys-wrapper-'], [id^='countly-ratings-wrapper-'], #csbg");
+            for (var i = 0; i < shown.length; i++) {
+                shown[i].style.display = "none";
+            }
+        }
+    };
+
+    /**
      *  Moves the requests queued under the temporary device ID to the current device ID
      */
     #giveTemporaryIdRequestsToCurrentId = () => {
@@ -2607,23 +3328,39 @@ class CountlyClass {
         }
     };
 
+    /**
+     *  Enter offline mode after init, as a device ID change without merge to the placeholder ID: what the current user
+     *  recorded goes out under their device ID once offline mode ends, their session ends and their push token is taken
+     *  back. The placeholder is stored, so the next page load stays in offline mode, and the current device ID and type
+     *  are stored for disable_offline_mode
+     */
     enable_offline_mode = () => {
         if (this.#offlineMode) {
             this.#log(logLevelEnums.WARNING, "enable_offline_mode, Countly is already in offline mode.");
             return;
         }
         this.#log(logLevelEnums.INFO, "enable_offline_mode, Enabling offline mode");
-        // clear consents
-        this.remove_consent_internal(Countly.features, false);
+        this.#announceChange("[CLY]_temp_id", DeviceIdTypeInternalEnums.TEMPORARY_ID);
+        this.#leaveCurrentUser();
+        var pushWasInUse = this.#isPushConfigured();
         this.#offlineMode = true;
-        this.#exitContentZoneInternal();
-        this.#contentZoneWanted = false;
         this.#idBeforeOfflineMode = { id: this.device_id, type: this.#deviceIdType };
+        this.#setValueInStorage("cly_id_before_offline", this.#idBeforeOfflineMode);
         this.device_id = "[CLY]_temp_id";
         this.#deviceIdType = DeviceIdTypeInternalEnums.TEMPORARY_ID;
-        this.#syncPushWorkerConfig();
+        this.#setDeviceIdInStorage(this.device_id);
+        this.#setValueInStorage("cly_id_type", this.#deviceIdType);
+        this.#removePushRecord(pushStorageKeys.endpoint);
+        this.#forgetPushMerges();
+        this.#syncPushWorkerConfig(pushWasInUse);
     };
 
+    /**
+     *  Leave offline mode with the given device ID, or without one with the device ID and type from before offline mode,
+     *  or with a generated one when offline mode started at init. The requests recorded in offline mode get that ID. When
+     *  offline mode started after init, the user now in use gets the push registration a new user gets
+     *  @param {String} [device_id] - the device ID to use from now on
+     */
     disable_offline_mode = (device_id) => {
         if (!this.#offlineMode) {
             this.#log(logLevelEnums.WARNING, "disable_offline_mode, Countly was not in offline mode.");
@@ -2631,32 +3368,28 @@ class CountlyClass {
         }
         this.#log(logLevelEnums.INFO, "disable_offline_mode, Disabling offline mode");
         this.#offlineMode = false;
-        var leavingUser = (device_id && this.#idBeforeOfflineMode && this.#idBeforeOfflineMode.id !== device_id) ? this.#idBeforeOfflineMode : null;
+        var idBefore = this.#idBeforeOfflineMode;
         this.#idBeforeOfflineMode = null;
-        if (leavingUser) {
-            this.#releasePushTokenOfLeavingUser(leavingUser);
-        }
-        if (device_id && this.device_id !== device_id) {
+        this.#removeValueFromStorage("cly_id_before_offline");
+        if (device_id && device_id !== "[CLY]_temp_id") {
             this.device_id = device_id;
             this.#deviceIdType = DeviceIdTypeInternalEnums.DEVELOPER_SUPPLIED;
-            this.#setValueInStorage("cly_id", this.device_id);
-            this.#setValueInStorage("cly_id_type", DeviceIdTypeInternalEnums.DEVELOPER_SUPPLIED);
-            this.#log(logLevelEnums.INFO, "disable_offline_mode, Changing id to: " + this.device_id);
+        }
+        else if (idBefore) {
+            this.device_id = idBefore.id;
+            this.#deviceIdType = idBefore.type;
         }
         else {
-            this.device_id = this.#getStoredIdOrGenerateId();
-            if (this.device_id === "[CLY]_temp_id") {
-                this.device_id = generateUUID();
-            }
-            if (this.device_id !== this.#getValueFromStorage("cly_id")) {
-                this.#setValueInStorage("cly_id", this.device_id);
-                this.#setValueInStorage("cly_id_type", DeviceIdTypeInternalEnums.SDK_GENERATED);
-            }
+            this.device_id = generateUUID();
+            this.#deviceIdType = DeviceIdTypeInternalEnums.SDK_GENERATED;
         }
+        this.#setDeviceIdInStorage(this.device_id);
+        this.#setValueInStorage("cly_id_type", this.#deviceIdType);
+        this.#log(logLevelEnums.INFO, "disable_offline_mode, Changing id to: " + this.device_id);
         this.#announceChange(this.device_id, this.#deviceIdType);
         this.#takeBackWhenSendable(false);
         this.#giveTemporaryIdRequestsToCurrentId();
-        if (leavingUser) {
+        if (idBefore) {
             this.#handlePushOnDeviceIdChange(false);
         }
         else {
@@ -2667,6 +3400,9 @@ class CountlyClass {
             this.#shouldSendHC = false;
         }
         this.#getAndSetServerConfig();
+        if (this.remote_config) {
+            this.fetch_remote_config(this.remote_config);
+        }
         if (this.#SCEnableContent) {
             this.#enterContentZoneInternal();
             this.#initContentSent = true;
@@ -2674,12 +3410,18 @@ class CountlyClass {
     };
 
     /**
-    * Start session
+    * Start session. Ignored with a warning while the sessions are tracked automatically, which is the default; the
+    * manual_session_control init option leaves the sessions to this call, session_duration and end_session
     * @param {boolean} noHeartBeat - true if you don't want to use internal heartbeat to manage session
     * @param {bool} force - force begin session request even if session cookie is enabled
     */
     begin_session = (noHeartBeat, force) => {
         this.#HealthCheck.recordUsage("sessions", "begin");
+        if (this.#autoSessionTracking) {
+            this.#log(logLevelEnums.WARNING, "begin_session, Automatic session tracking is on, so this call is ignored; manual_session_control leaves the sessions to the app");
+            this.#HealthCheck.recordLogCode("w740", "sessions");
+            return;
+        }
         if (this.#sessionStarted && this.#SCTrackingSession && this.check_consent(featureEnums.SESSIONS)) {
             this.#log(logLevelEnums.WARNING, "begin_session, A session is already running, this call will be ignored");
             this.#HealthCheck.recordLogCode("w760", "sessions");
@@ -2735,12 +3477,13 @@ class CountlyClass {
                 this.#log(logLevelEnums.VERBOSE, "begin_session, Session state, forced: [" + force + "], useSessionCookie: [" + this.#useSessionCookie + "], seconds to expire: [" + (expire - this.#lastBeat) + "], expired: [" + (parseInt(expire) <= getTimestamp()) + "] ");
                 if (force || !this.#useSessionCookie || !expire || parseInt(expire) <= getTimestamp()) {
                     this.#log(logLevelEnums.INFO, "begin_session, Session started");
-                    if (this.#firstView === null) {
-                        this.#firstView = true;
-                    }
+                    this.#firstView = !this.#viewStartClaimedBeforeSession;
+                    this.#viewStartClaimedBeforeSession = false;
                     var req = {};
                     req.begin_session = 1;
-                    req.metrics = JSON.stringify(this.#getMetrics());
+                    if (this.check_consent(featureEnums.METRICS)) {
+                        req.metrics = JSON.stringify(this.#getMetrics());
+                    }
                     this.userData.save(true); // ensure user data is saved before session start
                     this.#toRequestQueue(req);
                     this.#renewPushTokenForSession();
@@ -2752,20 +3495,31 @@ class CountlyClass {
             }
         }
         else {
-            this.#lastParams.begin_session = [noHeartBeat, force];
+            this.#lastParams.begin_session = [noHeartBeat, force, bySdk];
         }
         return false;
     };
 
     /**
-    * Report session duration
+    * Report session duration. Ignored with a warning while the sessions are tracked automatically, which is the
+    * default; see manual_session_control
     * @param {int} sec - amount of seconds to report for current session
     */
     session_duration = (sec) => {
         this.#HealthCheck.recordUsage("sessions", "update");
+        if (this.#autoSessionTracking) {
+            this.#log(logLevelEnums.WARNING, "session_duration, Automatic session tracking is on, so this call is ignored; manual_session_control leaves the sessions to the app");
+            this.#HealthCheck.recordLogCode("w740", "sessions");
+            return;
+        }
         if (!this.#sessionStarted && this.#SCTrackingSession && this.check_consent(featureEnums.SESSIONS)) {
             this.#log(logLevelEnums.WARNING, "session_duration, No session was started, this call will be ignored");
             this.#HealthCheck.recordLogCode("w760", "sessions");
+            return;
+        }
+        if (this.#autoExtend) {
+            this.#log(logLevelEnums.WARNING, "session_duration, The SDK sends the session updates itself for a session begun without noHeartBeat, so this call is ignored");
+            this.#HealthCheck.recordLogCode("w740", "sessions");
             return;
         }
         this.#sessionDuration(sec);
@@ -2799,18 +3553,27 @@ class CountlyClass {
     };
 
     /**
-    * End current session
+    * End current session with an end_session request and clear the stored session, so the next begin_session begins a
+    * new session. Ignored with a warning while the sessions are tracked automatically, which is the default; see
+    * manual_session_control. A device ID change without merge ends the automatic session, for example on logout
     * @param {int} sec - amount of seconds to report for current session, before ending it
-    * @param {bool} force - force end session request even if session cookie is enabled
+    * @param {bool} force - no longer needed, as the call always ends the session
     */
-    end_session = (sec, force) => {
+    end_session = (sec, force) => { // eslint-disable-line no-unused-vars
         this.#HealthCheck.recordUsage("sessions", "end");
+        if (this.#autoSessionTracking) {
+            this.#log(logLevelEnums.WARNING, "end_session, Automatic session tracking is on, so this call is ignored; manual_session_control leaves the sessions to the app");
+            this.#HealthCheck.recordLogCode("w740", "sessions");
+            return;
+        }
         if (!this.#sessionStarted && this.#SCTrackingSession && this.check_consent(featureEnums.SESSIONS)) {
             this.#log(logLevelEnums.WARNING, "end_session, No session was started, this call will be ignored");
             this.#HealthCheck.recordLogCode("w760", "sessions");
             return;
         }
-        this.#endSession(sec, force);
+        if (this.#endSession(sec, true)) {
+            this.#removeValueFromStorage("cly_session");
+        }
     };
 
     /**
@@ -2890,40 +3653,18 @@ class CountlyClass {
             return;
         }
         this.#announceChange(newId, DeviceIdTypeInternalEnums.DEVELOPER_SUPPLIED);
+        if (merge) {
+            // the pending profile changes go out under the ID they were made for, before the merge request
+            this.userData.save();
+        }
         if (!merge) {
-            // process async queue before sending events
-            this.#processAsyncQueue();
-            // the last view's duration belongs to the previous user, so it goes out with their events, session or not
-            this.#reportViewDuration();
-            // empty event queue
-            this.#sendEventsForced();
-            // save the previous user's pending profile changes while the ID and consents are still theirs, and never give them to the next user
-            this.userData.save(true);
-            this.#customData = {};
-            // end current session
-            if (this.#endSession(null, true)) {
-                this.#HealthCheck.recordUsage("sessions", "end:a");
-            }
-            // the previous user's session cookie must not let the next user continue that session
-            this.#removeValueFromStorage("cly_session");
-            // clear timed events
-            this.#timedEvents = {};
-            // clear all consents
-            this.remove_consent_internal(Countly.features, false);
-            // a content zone entered for the previous user is not entered again for the next one, and their content is closed
-            if (this.#contentZoneWanted) {
-                this.#contentZoneExited = true;
-            }
-            this.#contentZoneWanted = false;
-            this.#exitContentZoneInternal();
-            this.#closeContentFrame();
-            this.#releasePushTokenOfLeavingUser();
+            this.#leaveCurrentUser();
         }
         var oldId = this.device_id;
         this.device_id = newId;
         this.device_id = this.device_id;
         this.#deviceIdType = DeviceIdTypeInternalEnums.DEVELOPER_SUPPLIED;
-        this.#setValueInStorage("cly_id", this.device_id);
+        this.#setDeviceIdInStorage(this.device_id);
         this.#setValueInStorage("cly_id_type", DeviceIdTypeInternalEnums.DEVELOPER_SUPPLIED);
         this.#log(logLevelEnums.INFO, "change_id, Changing ID from:[" + oldId + "] to [" + newId + "]");
         var mergeQueued = false;
@@ -2949,10 +3690,11 @@ class CountlyClass {
         else {
             this.#getAndSetServerConfig();
         }
-        // if init time remote config was enabled with a callback function, remove currently stored remote configs and fetch remote config again
+        // the stored remote config values belong to the previous user, with or without merge
+        this.#remoteConfigs = {};
+        this.#setValueInStorage("cly_remote_configs", this.#remoteConfigs);
+        // with remote config downloaded automatically (remote_config at init), the values of the new ID are fetched
         if (this.remote_config) {
-            this.#remoteConfigs = {};
-            this.#setValueInStorage("cly_remote_configs", this.#remoteConfigs);
             if (mergeQueued) {
                 this.#remoteConfigAfterMerge = true;
             }
@@ -2960,6 +3702,42 @@ class CountlyClass {
                 this.fetch_remote_config(this.remote_config);
             }
         }
+    };
+
+    /**
+     *  Close what belongs to the user who leaves with a device ID change without merge, or with offline mode that starts
+     *  after init: their view, events and pending profile changes go out under their device ID, their session ends,
+     *  their timed events, consents and content zone state are cleared, and their push token is taken back
+     */
+    #leaveCurrentUser = () => {
+        // process async queue before sending events
+        this.#processAsyncQueue();
+        // the last view's duration belongs to the previous user, so it goes out with their events, session or not
+        this.#reportViewDuration();
+        // empty event queue
+        this.#sendEventsForced();
+        // save the previous user's pending profile changes while the ID and consents are still theirs, and never give them to the next user
+        this.userData.save(true);
+        this.#customData = {};
+        this.#pendingStandard = {};
+        // end current session
+        if (this.#endSession(null, true)) {
+            this.#HealthCheck.recordUsage("sessions", "end:a");
+        }
+        // the previous user's session cookie must not let the next user continue that session
+        this.#removeValueFromStorage("cly_session");
+        // clear timed events
+        this.#timedEvents = {};
+        // clear all consents
+        this.remove_consent_internal(Countly.features, false);
+        // a content zone entered for the previous user is not entered again for the next one, and their content is closed
+        if (this.#contentZoneWanted) {
+            this.#contentZoneExited = true;
+        }
+        this.#contentZoneWanted = false;
+        this.#exitContentZoneInternal();
+        this.#closeContentFrame();
+        this.#releasePushTokenOfLeavingUser();
     };
 
     /**
@@ -2974,6 +3752,11 @@ class CountlyClass {
     add_event = (event) => {
         if (!(event && typeof event.key === "string" && event.key.indexOf("[CLY]_") === 0)) {
             this.#HealthCheck.recordUsage("events", "record");
+        }
+        if (!event || typeof event !== "object") {
+            this.#log(logLevelEnums.WARNING, "add_event, The event must be an object with a key, ignoring the call:[" + event + "]");
+            this.#HealthCheck.recordLogCode("w701", "events");
+            return;
         }
         this.#addEvent(event);
     };
@@ -2995,7 +3778,7 @@ class CountlyClass {
                 respectiveConsent = this.check_consent(featureEnums.FEEDBACK);
                 break;
             case internalEventKeyEnums.STAR_RATING:
-                respectiveConsent = this.check_consent(featureEnums.STAR_RATING);
+                respectiveConsent = this.#hasRatingConsent();
                 break;
             case internalEventKeyEnums.VIEW:
                 respectiveConsent = this.check_consent(featureEnums.VIEWS);
@@ -3507,6 +4290,41 @@ class CountlyClass {
     };
 
     /**
+     * Adds HTTP headers to every request sent from now on, also to the requests that already wait in the queue, for example
+     * to rotate a token. A header with the name of an earlier one, also one of the headers init option, replaces its
+     * value. A header with an invalid name, or a value that a browser does not send (not text on one line, or with a
+     * character above U+00FF), is left out. Header values are never logged. Kept in memory only: on each page, call it
+     * again after init
+     * @param {Object} headers - header names and their text values
+     */
+    add_custom_network_request_headers = (headers) => {
+        var names = headers && typeof headers === "object" && !Array.isArray(headers) ? Object.keys(headers) : [];
+        this.#log(logLevelEnums.INFO, "add_custom_network_request_headers, Adding the headers:[" + names.join(", ") + "]");
+        if (!names.length) {
+            this.#log(logLevelEnums.WARNING, "add_custom_network_request_headers, The headers must be an object with at least one header, ignoring the call");
+            this.#HealthCheck.recordLogCode("w700");
+            return;
+        }
+        var merged = this.headers && typeof this.headers === "object" ? Object.assign({}, this.headers) : {};
+        for (var i = 0; i < names.length; i++) {
+            var name = names[i];
+            if (!/^[!#$%&'*+.^_`|~0-9A-Za-z-]+$/.test(name)) {
+                this.#log(logLevelEnums.WARNING, "add_custom_network_request_headers, The header name:[" + name + "] is not a valid header name, leaving it out");
+                this.#HealthCheck.recordLogCode("w700");
+            }
+            // a browser refuses a value with a line break, a NUL or a character above U+00FF, and then sends no request at all
+            else if (typeof headers[name] !== "string" || /[\0\r\n\u0100-\uffff]/.test(headers[name])) {
+                this.#log(logLevelEnums.WARNING, "add_custom_network_request_headers, The value of header:[" + name + "] must be text on one line without characters above U+00FF, leaving it out");
+                this.#HealthCheck.recordLogCode("w700");
+            }
+            else {
+                merged[name] = headers[name];
+            }
+        }
+        this.headers = merged;
+    };
+
+    /**
      * Change the server URL. Queued and later requests go to the new URL, a request already on its way finishes at the
      * previous one; the app key, salt and headers stay. The new server gets the push token and, while consent is required,
      * the consent state, and the behavior settings and, with automatic remote config, remote config are fetched from it.
@@ -3711,10 +4529,20 @@ class CountlyClass {
             this.userData.save(true); // ensure cached user data is saved before adding event
         }
 
-        if (!event.count) {
+        if (typeof event.count === "number" && event.count < 1) {
+            this.#log(logLevelEnums.WARNING, "add_cly_event, The count must be at least 1, using 1 instead of: [" + event.count + "]");
+            this.#HealthCheck.recordLogCode("w750");
             event.count = 1;
         }
-        
+        else if (!event.count) {
+            event.count = 1;
+        }
+        if (typeof event.dur === "number" && event.dur < 0) {
+            this.#log(logLevelEnums.WARNING, "add_cly_event, The duration can not be negative, ignoring: [" + event.dur + "]");
+            this.#HealthCheck.recordLogCode("w750");
+            delete event.dur;
+        }
+
         // the dashboard's event and segmentation filters are for the app's own events, as on Android and iOS; every "[CLY]_" event, also the ones content sends, is Countly's
         var isInternalEvent = typeof event.key === "string" && event.key.indexOf("[CLY]_") === 0;
         if (!isInternalEvent && !this.#isEventAllowedByBehaviorSettings(event.key)) {
@@ -3747,12 +4575,18 @@ class CountlyClass {
         else {
             e.cvid = outsideViews ? "" : (this.#currentViewId || "");
         }
+        if (!isInternalEvent) {
+            e.peid = this.#previousCustomEventId || "";
+        }
         try {
             JSON.stringify(e);
         }
         catch (ex) {
             this.#log(logLevelEnums.ERROR, "add_cly_event, The event [" + e.key + "] cannot be turned into JSON and was not recorded: " + ex);
             return;
+        }
+        if (!isInternalEvent) {
+            this.#previousCustomEventId = e.id;
         }
         if (owner) {
             this.#asDeviceId(owner, () => this.#toRequestQueue({ events: JSON.stringify([e]) }));
@@ -3761,6 +4595,14 @@ class CountlyClass {
         }
         this.#eventQueue.push(e);
         this.#saveEventQueue();
+        if (this.#eventQueue.length >= 1000) {
+            this.#log(logLevelEnums.INFO, "add_cly_event, The event queue holds 1000 events, moving them into a request");
+            this.#sendEventsForced();
+        }
+        else if (this.#immediateFlushEvents.indexOf(e.key) !== -1 && !this.test_mode_eq) {
+            this.#log(logLevelEnums.INFO, "add_cly_event, [" + e.key + "] goes out right away, moving the event queue into a request");
+            this.#sendEventsForced();
+        }
         this.#log(logLevelEnums.INFO, "With event ID: [" + e.id + "], successfully adding the last event:", e);
         if (e.key !== internalEventKeyEnums.VIEW) {
             this.#handleJourneyTrigger(initialKey, e.id);
@@ -4307,6 +5149,10 @@ class CountlyClass {
             this.#HealthCheck.recordLogCode("w700", "events");
             return;
         }
+        if (!this.check_consent(featureEnums.EVENTS)) {
+            this.#log(logLevelEnums.DEBUG, "start_event, The events consent is not given, so the timed event does not start");
+            return;
+        }
         this.#log(logLevelEnums.INFO, "start_event, Starting timed event with key: [" + key + "]");
         // truncate event name to internal limits
         key = truncateSingleValue(key, this.#SCLimitKeyLength, "start_event", this.#log, "w201");
@@ -4424,7 +5270,9 @@ class CountlyClass {
     };
 
     /**
-    * Provide information about user
+    * Provide information about user. The details wait with the other pending user property changes and go out with
+    * userData.save or the next automatic save: the heartbeat, an event, a session request, a device ID change, the
+    * user property cache limit or leaving the page
     * @param {Object} user - Countly {@link UserDetails} object
     * @param {string=} user.name - user's full name
     * @param {string=} user.username - user's username or nickname
@@ -4438,12 +5286,12 @@ class CountlyClass {
     * */
     user_details = (user) => {
         this.#log(logLevelEnums.INFO, "user_details, Trying to add user details: ", user);
+        if (!user || typeof user !== "object") {
+            this.#log(logLevelEnums.WARNING, "user_details, The user details must be an object, ignoring the call:[" + user + "]");
+            this.#HealthCheck.recordLogCode("w700");
+            return;
+        }
         if (this.check_consent(featureEnums.USERS)) {
-            // process async queue before sending events
-            this.#processAsyncQueue();
-            // flush events to event queue to prevent a drill issue
-            this.#sendEventsForced();
-            this.#log(logLevelEnums.INFO, "user_details, flushed the event queue");
             for (var prop in user) {
                 if (prop !=="custom") {
                     if (!this.#isUserPropertyAllowed(prop)) {
@@ -4458,16 +5306,24 @@ class CountlyClass {
             user.email = truncateSingleValue(user.email, this.#SCLimitValueSize , "user_details", this.#log, "w202");
             user.organization = truncateSingleValue(user.organization, this.#SCLimitValueSize , "user_details", this.#log, "w202");
             user.phone = truncateSingleValue(user.phone, this.#SCLimitValueSize , "user_details", this.#log, "w202");
-            user.picture = truncateSingleValue(user.picture, 4096, "user_details", this.#log, "w202");
+            user.picture = truncateSingleValue(user.picture, this.#limitPictureSize, "user_details", this.#log, "w202");
             user.gender = truncateSingleValue(user.gender, this.#SCLimitValueSize , "user_details", this.#log, "w202");
             user.byear = truncateSingleValue(user.byear, this.#SCLimitValueSize , "user_details", this.#log, "w202");
             user.custom = this.#filterUserCustomProperties(user.custom);
             user.custom = truncateObject(user.custom, this.#SCLimitKeyLength, this.#SCLimitValueSize , this.#SCLimitSegmentationValues, "user_details", this.#log);
-            var props = ["name", "username", "email", "organization", "phone", "picture", "gender", "byear", "custom"];
-            this.userData.save(); // ensure user data (and events) is saved before sending user details
-            var details = createNewObjectFromProperties(user, props);
-            this.#toRequestQueue({ user_details: JSON.stringify(details) });
-            this.#handleJourneyTrigger(contentTriggerKeys.USER_PROPERTIES, null, null, this.#sentUserProperties(details));
+            var props = ["name", "username", "email", "organization", "phone", "picture", "gender", "byear"];
+            for (var i = 0; i < props.length; i++) {
+                if (typeof user[props[i]] !== "undefined") {
+                    this.#pendingStandard[props[i]] = user[props[i]];
+                }
+            }
+            for (var customKey in user.custom) {
+                if (Object.prototype.hasOwnProperty.call(user.custom, customKey)) {
+                    this.#queueCustomValue(customKey, user.custom[customKey]);
+                }
+            }
+            this.#log(logLevelEnums.INFO, "user_details, The user details wait for userData.save or the next automatic save");
+            this.#saveFullUserPropertyCache();
         }
     };
 
@@ -4484,6 +5340,7 @@ class CountlyClass {
     *  - addToSet, creates an array property, if property does not exist, and adds unique value to array, only if it does not yet exist in array
     ************************* */
     #customData = {};
+    #pendingStandard = {};
     #change_custom_property = (key, value, mod) => {
         if (this.check_consent(featureEnums.USERS)) {
             if (!this.#isUserPropertyAllowed(key)) {
@@ -4495,18 +5352,120 @@ class CountlyClass {
                 return;
             }
             value = safeValue;
-            if (!this.#customData[key]) {
-                this.#customData[key] = {};
-            }
-            if (mod === "$push" || mod === "$pull" || mod === "$addToSet") {
-                if (!this.#customData[key][mod]) {
-                    this.#customData[key][mod] = [];
+            var pending = this.#customData[key];
+            if (typeof pending !== "undefined") {
+                if (this.#pendingModifier(pending) === mod && this.#combineModifier(pending, mod, value)) {
+                    return;
                 }
-                this.#customData[key][mod].push(value);
+                this.#log(logLevelEnums.DEBUG, "[userData] change_custom_property, [" + key + "] has a different pending change, saving the pending changes first");
+                this.userData.save();
             }
-            else {
-                this.#customData[key][mod] = value;
+            this.#customData[key] = {};
+            this.#customData[key][mod] = mod === "$push" || mod === "$pull" || mod === "$addToSet" ? [value] : value;
+            this.#saveFullUserPropertyCache();
+        }
+    };
+
+    /**
+     * The modifier of a pending custom property change, such as "$inc", or null for a plain value
+     * @param {Varies} pending - the pending change of a key
+     * @returns {String|null} the modifier
+     */
+    #pendingModifier = (pending) => {
+        if (pending && typeof pending === "object" && !Array.isArray(pending)) {
+            var keys = Object.keys(pending);
+            if (keys.length === 1 && keys[0].charAt(0) === "$") {
+                return keys[0];
             }
+        }
+        return null;
+    };
+
+    /**
+     * Combines a modifier with the pending change of the same modifier: increments add up, multiplications multiply,
+     * $max keeps the highest value and $min the lowest, $setOnce keeps the first value, and $push, $addToSet and $pull
+     * collect the values in call order
+     * @param {Object} pending - the pending change, changed in place
+     * @param {String} mod - the modifier
+     * @param {Varies} value - the new value
+     * @returns {Boolean} false when the values can not be combined, so the pending change is saved first
+     */
+    #combineModifier = (pending, mod, value) => {
+        var current = pending[mod];
+        if (mod === "$push" || mod === "$pull" || mod === "$addToSet") {
+            if (!Array.isArray(current)) {
+                return false;
+            }
+            current.push(value);
+            return true;
+        }
+        if (mod === "$setOnce") {
+            return true;
+        }
+        if (typeof current !== "number" || typeof value !== "number") {
+            return false;
+        }
+        if (mod === "$inc") {
+            pending[mod] = current + value;
+        }
+        else if (mod === "$mul") {
+            pending[mod] = current * value;
+        }
+        else if (mod === "$max") {
+            pending[mod] = Math.max(current, value);
+        }
+        else if (mod === "$min") {
+            pending[mod] = Math.min(current, value);
+        }
+        else {
+            return false;
+        }
+        return true;
+    };
+
+    /**
+     * Queues a value for a custom property, as userData.set does: it replaces a pending value of the key, and a pending
+     * modifier of the key is saved first, as the server takes one change per property in a request
+     * @param {String} key - the custom property
+     * @param {Varies} value - the value
+     */
+    #queueCustomValue = (key, value) => {
+        var pending = this.#customData[key];
+        if (typeof pending !== "undefined" && this.#pendingModifier(pending) !== null) {
+            this.userData.save();
+        }
+        this.#customData[key] = value;
+    };
+
+    /**
+     * Whether user details or custom property changes wait to be saved
+     * @returns {Boolean} true when there are pending changes
+     */
+    #hasPendingUserChanges = () => {
+        return Object.keys(this.#customData).length > 0 || Object.keys(this.#pendingStandard).length > 0;
+    };
+
+    /**
+     * Drops the pending user details and custom property changes without a request, as the "users" consent is missing
+     * @param {String} reason - the start of the log line
+     */
+    #dropPendingUserChanges = (reason) => {
+        if (!this.#hasPendingUserChanges()) {
+            return;
+        }
+        this.#log(logLevelEnums.INFO, reason + ", so the pending user property changes are dropped");
+        this.#customData = {};
+        this.#pendingStandard = {};
+    };
+
+    /**
+     * Saves the pending user details and custom property changes once there are as many as the user property cache
+     * limit ("upcl") allows, without waiting for userData.save
+     */
+    #saveFullUserPropertyCache = () => {
+        if (Object.keys(this.#customData).length + Object.keys(this.#pendingStandard).length >= this.#SCUserPropertyCacheLimit) {
+            this.#log(logLevelEnums.DEBUG, "[userData] The pending user property changes reached the cache limit (upcl) of [" + this.#SCUserPropertyCacheLimit + "], saving them");
+            this.userData.save();
         }
     };
 
@@ -4533,6 +5492,9 @@ class CountlyClass {
         * */
         set: (key, value) => {
             this.#log(logLevelEnums.INFO, "[userData] set, Setting user's custom property value: [" + value + "] under the key: [" + key + "]");
+            if (!this.check_consent(featureEnums.USERS)) {
+                return;
+            }
             var safeValue = makeJsonSafe(value, "userData set", this.#log);
             if (typeof safeValue === "undefined" && typeof value !== "undefined") {
                 return;
@@ -4544,7 +5506,8 @@ class CountlyClass {
                 this.#log(logLevelEnums.DEBUG, "[userData] set, User property filtered by behavior settings: [" + key + "]");
                 return;
             }
-            this.#customData[key] = value;
+            this.#queueCustomValue(key, value);
+            this.#saveFullUserPropertyCache();
         },
         /**
         * Unset/deletes user's custom property
@@ -4553,11 +5516,15 @@ class CountlyClass {
         * */
         unset: (key) => {
             this.#log(logLevelEnums.INFO, "[userData] unset, Resetting user's custom property with key: [" + key + "] ");
+            if (!this.check_consent(featureEnums.USERS)) {
+                return;
+            }
             if (!this.#isUserPropertyAllowed(key)) {
                 this.#log(logLevelEnums.DEBUG, "[userData] unset, User property filtered by behavior settings: [" + key + "]");
                 return;
             }
-            this.#customData[key] = "";
+            this.#queueCustomValue(key, "");
+            this.#saveFullUserPropertyCache();
         },
         /**
         * Sets user's custom property value only if it was not set before
@@ -4677,7 +5644,11 @@ class CountlyClass {
         * */
         save: (forEvents) => {
             this.#log(logLevelEnums.INFO, "[userData] save, Saving changes to user's custom property. forEvents:[" + forEvents + "]");
-            if (!this.check_consent(featureEnums.USERS) || Object.keys(this.#customData).length === 0) { 
+            if (!this.check_consent(featureEnums.USERS)) {
+                this.#dropPendingUserChanges("[userData] save, The users consent is not given");
+                return;
+            }
+            if (!this.#hasPendingUserChanges()) {
                 return;
             }
 
@@ -4691,19 +5662,23 @@ class CountlyClass {
                 finally {
                     this.#isProcessingAsyncFromUserDataSave = false;
                 }
-
-                // flush events to request queue
-                this.#sendEventsForced();
             }
+            // the events recorded before the profile changes go out before them
+            this.#sendEventsForced();
 
-            this.#customData = this.#filterUserCustomProperties(this.#customData);
-            if (Object.keys(this.#customData).length === 0) {
+            var custom = this.#filterUserCustomProperties(this.#customData);
+            var details = this.#pendingStandard;
+            this.#customData = {};
+            this.#pendingStandard = {};
+            if (Object.keys(custom).length) {
+                details.custom = custom;
+            }
+            if (Object.keys(details).length === 0) {
                 return;
             }
-            this.#log(logLevelEnums.INFO, "[userData] save, will send the following custom data to server: [" + JSON.stringify(this.#customData) + "]");
-            var sentProperties = this.#sentUserProperties({ custom: this.#customData });
-            this.#toRequestQueue({ user_details: JSON.stringify({ custom: this.#customData }) });
-            this.#customData = {};
+            this.#log(logLevelEnums.INFO, "[userData] save, will send the following user details to server: [" + JSON.stringify(details) + "]");
+            var sentProperties = this.#sentUserProperties(details);
+            this.#toRequestQueue({ user_details: JSON.stringify(details) });
             this.#handleJourneyTrigger(contentTriggerKeys.USER_PROPERTIES, null, null, sentProperties);
         }
     };
@@ -4715,11 +5690,16 @@ class CountlyClass {
     * @param {string} trace.name - url or view of the trace
     * @param {number} trace.stz - start timestamp
     * @param {number} trace.etz - end timestamp
-    * @param {Object} trace.app_metrics - key/value metrics like duration, to report with trace where value is number
+    * @param {Object} trace.apm_metrics - key/value metrics like duration, to report with trace where value is number
     * @param {Object=} trace.apm_attr - object profiling attributes (not yet supported)
     */
     report_trace = (trace) => {
         this.#log(logLevelEnums.INFO, "report_trace, Reporting performance trace");
+        if (!trace || typeof trace !== "object") {
+            this.#log(logLevelEnums.WARNING, "report_trace, The trace must be an object, ignoring the call:[" + trace + "]");
+            this.#HealthCheck.recordLogCode("w700");
+            return;
+        }
         if (this.check_consent(featureEnums.APM)) {
             var props = ["type", "name", "stz", "etz", "apm_metrics", "apm_attr"];
             for (var i = 0; i < props.length; i++) {
@@ -4730,7 +5710,7 @@ class CountlyClass {
             }
             // truncate trace name and metrics wrt internal limits
             trace.name = truncateSingleValue(trace.name, this.#SCLimitKeyLength, "report_trace", this.#log, "w201");
-            trace.app_metrics = truncateObject(trace.app_metrics, this.#SCLimitKeyLength, this.#SCLimitValueSize , this.#SCLimitSegmentationValues, "report_trace", this.#log);
+            trace.apm_metrics = truncateObject(trace.apm_metrics, this.#SCLimitKeyLength, this.#SCLimitValueSize, this.#SCLimitSegmentationValues, "report_trace", this.#log);
             var e = createNewObjectFromProperties(trace, props);
             e.timestamp = trace.stz;
             var date = new Date();
@@ -4754,6 +5734,21 @@ class CountlyClass {
             this.#log(logLevelEnums.WARNING, "track_errors, Crash tracking is disabled by the server config. Not tracking errors.");
             return
         }
+        this.#developerAutoCrashes = true;
+        this.#developerCrashSegments = segments;
+        if (this.#serverAutoCrashes === false) {
+            this.#log(logLevelEnums.WARNING, "track_errors, The behavior settings turned automatic crash reporting off (acr), so this call is ignored");
+            return;
+        }
+        this.#startAutomaticCrashes(segments);
+    };
+
+    /**
+     * Reports the uncaught errors and the unhandled promise rejections of the page as crashes. The handlers are added to
+     * the window once and serve every instance whose crash tracking is on
+     * @param {Object} segments - additional key value pairs reported with each crash
+     */
+    #startAutomaticCrashes = (segments) => {
         this.#log(logLevelEnums.INFO, "track_errors, Started tracking errors");
         // Indicated that for this instance of the countly error tracking is enabled
         this.tracking_crashes = true;
@@ -4830,6 +5825,17 @@ class CountlyClass {
             this.#crashLogs.push(record);
         }
     };
+
+    /**
+    * Removes the breadcrumbs recorded so far, so that the next error report starts with an empty trail, for example after a
+    * logout. Does nothing when there are no breadcrumbs
+    * */
+    clear_crash_breadcrumbs = () => {
+        this.#log(logLevelEnums.INFO, "clear_crash_breadcrumbs, Clearing the crash breadcrumbs");
+        this.#HealthCheck.recordUsage("crashes", "clear");
+        this.#crashLogs = [];
+    };
+
     /**
     * Fetch remote config from the server, with the method=rc API, or with the legacy method=fetch_remote_config API when use_explicit_rc_api is false
     * @param {array=} keys - Array of keys to fetch, if not provided will fetch all keys
@@ -4919,38 +5925,41 @@ class CountlyClass {
         if (typeof callback === "function") {
             providedCall = callback;
         }
-        if (this.check_consent(featureEnums.SESSIONS)) {
+        if (this.check_consent(featureEnums.METRICS)) {
             request.metrics = JSON.stringify(this.#getMetrics());
         }
+        var fullValueUpdate = !request.keys && !request.omit_keys;
         if (this.check_consent(featureEnums.REMOTE_CONFIG)) {
             if (this.#agentBlocked()) {
                 this.#log(logLevelEnums.DEBUG, "fetch_remote_config_explicit, Visits with agent evidence are ignored, not fetching");
-                if (providedCall) {
-                    providedCall(new Error("Visits with agent evidence are ignored"), this.#remoteConfigs);
-                }
+                this.#remoteConfigDone(providedCall, new Error("Visits with agent evidence are ignored"), "Error", fullValueUpdate, {});
+                return;
+            }
+            if (this.#serverCallsOmitted()) {
+                this.#log(logLevelEnums.WARNING, "fetch_remote_config_explicit, The device ID is temporary or the SDK is in offline mode, the call is omitted");
+                this.#remoteConfigDone(providedCall, new Error("The device ID is temporary or the SDK is in offline mode"), "Error", fullValueUpdate, {});
                 return;
             }
             if (!this.#SCNetwork) {
                 this.#log(logLevelEnums.WARNING, "fetch_remote_config_explicit, Networking is disabled by the SDK behavior settings");
-                if (providedCall) {
-                    providedCall(new Error("Networking is disabled by the SDK behavior settings"), this.#remoteConfigs);
-                }
+                this.#remoteConfigDone(providedCall, new Error("Networking is disabled by the SDK behavior settings"), "Error", fullValueUpdate, {});
                 return;
             }
             this.#prepareRequest(request);
             this.#makeNetworkRequest("fetch_remote_config_explicit", this.url + this.#readPath, request, (err, params, responseText) => {
                 if (err) {
-                    // error has been logged by the request function
-                    if (providedCall) {
-                        providedCall(new Error("Remote config could not be fetched"), this.#remoteConfigs);
-                    }
+                    // error has been logged by the request function; after a failure the third argument is the status code of an answer
+                    this.#remoteConfigDone(providedCall, new Error("Remote config could not be fetched"), this.#failureResult(responseText), fullValueUpdate, {});
                     return;
                 }
                 if (request.app_key !== this.app_key) {
                     this.#log(logLevelEnums.DEBUG, "fetch_remote_config_explicit, Ignoring the answer for a previous app key");
-                    if (providedCall) {
-                        providedCall(new Error("Remote config was fetched for a previous app key"), this.#remoteConfigs);
-                    }
+                    this.#remoteConfigDone(providedCall, new Error("Remote config was fetched for a previous app key"), "Error", fullValueUpdate, {});
+                    return;
+                }
+                if (request.device_id !== this.device_id) {
+                    this.#log(logLevelEnums.DEBUG, "fetch_remote_config_explicit, Ignoring the answer for a previous device ID");
+                    this.#remoteConfigDone(providedCall, new Error("Remote config was fetched for a previous device ID"), "Error", fullValueUpdate, {});
                     return;
                 }
                 var parseError = false;
@@ -4972,20 +5981,150 @@ class CountlyClass {
                     this.#log(logLevelEnums.DEBUG, "fetch_remote_config_explicit, Had an issue while parsing the response: " + ex);
                     parseError = new Error("Remote config answer could not be read");
                 }
-                if (providedCall) {
-                    this.#log(logLevelEnums.INFO, "fetch_remote_config_explicit, Callback function is provided");
-                    providedCall(parseError || err, this.#remoteConfigs);
-                }
-                // JSON array can pass    
+                this.#remoteConfigDone(providedCall, parseError || err, parseError ? "Error" : "Success", fullValueUpdate, parseError ? {} : configs);
+                // JSON array can pass
             }, true);
         }
         else {
             this.#log(logLevelEnums.ERROR, "fetch_remote_config_explicit, Remote config requires explicit consent");
-            if (providedCall) {
-                providedCall(new Error("Remote config requires explicit consent"), this.#remoteConfigs);
-            }
+            this.#remoteConfigWaitsForConsent = true;
+            this.#remoteConfigDone(providedCall, new Error("Remote config requires explicit consent"), "Error", fullValueUpdate, {});
         }
     }
+
+    /**
+     * The result that a failed direct request gives to the remote config and A/B testing callbacks: "Error" when the
+     * server answered with an error status, "NetworkIssue" when it could not be reached or did not answer in time
+     * @param {Varies} status - what the request function gives after the failure: the status code of an answer, "timeout" or nothing
+     * @returns {String} "Error" or "NetworkIssue"
+     */
+    #failureResult = (status) => {
+        return typeof status === "number" && status > 0 ? "Error" : "NetworkIssue";
+    };
+
+    /**
+     * Ends a remote config download. The callback of the call gets the error, if any, and all stored values. Then every
+     * callback registered with remoteConfig.registerDownloadCallback gets the result ("Success", "NetworkIssue" or
+     * "Error"), the error message or null, whether the download replaced all values, and the values the download
+     * returned, each as { value, isCurrentUsersData }
+     * @param {Function|undefined} providedCall - the callback of the call
+     * @param {Error|Boolean|null} error - the error, or a falsy value when the download worked
+     * @param {String} result - "Success", "NetworkIssue" or "Error"
+     * @param {Boolean} fullValueUpdate - true when the download replaced all values, false when it changed only some keys
+     * @param {Object} values - the values the download returned
+     */
+    #remoteConfigDone = (providedCall, error, result, fullValueUpdate, values) => {
+        if (providedCall) {
+            this.#log(logLevelEnums.INFO, "fetch_remote_config_explicit, Callback function is provided");
+            providedCall(error, this.#remoteConfigs);
+        }
+        var downloaded = {};
+        if (values && typeof values === "object" && !Array.isArray(values)) {
+            for (var key in values) {
+                if (Object.prototype.hasOwnProperty.call(values, key)) {
+                    downloaded[key] = { value: values[key], isCurrentUsersData: true };
+                }
+            }
+        }
+        var message = error ? error.message || String(error) : null;
+        var registered = this.#rcDownloadCallbacks.slice();
+        for (var i = 0; i < registered.length; i++) {
+            try {
+                registered[i](result, message, fullValueUpdate, downloaded);
+            }
+            catch (ex) {
+                this.#log(logLevelEnums.ERROR, "remoteConfig, A registered download callback threw: " + ex);
+            }
+        }
+    };
+
+    /**
+     * Whether the calls that need the server's answer, such as remote config, A/B testing, content and feedback widgets,
+     * are omitted now: in offline mode, while the device ID is temporary or unknown, or while the request queue still
+     * holds requests with the temporary ID, as the server would create a user for the placeholder ID
+     * @returns {Boolean} true when the calls are omitted
+     */
+    #serverCallsOmitted = () => {
+        return this.#offlineMode || !this.device_id || this.device_id === "[CLY]_temp_id" || this.#requestQueue.some((request) => request && request.device_id === "[CLY]_temp_id");
+    };
+
+    /**
+     * Sends a direct A/B testing request and tells the callback the result: "Success", "NetworkIssue" when the server
+     * could not be reached, or "Error" with a message, also when the server answers with an error or the server's
+     * behavior settings turn networking off
+     * @param {String} method - the method of the request
+     * @param {Object|null} extra - more parameters of the request
+     * @param {Function} callback - gets the result and an error message, or null
+     * @param {Function} apply - takes the parsed answer and gives false when it can not be used
+     * @param {Boolean} toApi - true to send it to /i instead of /o/sdk
+     */
+    #abTestingRequest = (method, extra, callback, apply, toApi) => {
+        var done = (result, error) => {
+            if (typeof callback === "function") {
+                callback(result, error);
+            }
+        };
+        if (!this.check_consent(featureEnums.REMOTE_CONFIG)) {
+            this.#log(logLevelEnums.WARNING, "remoteConfig." + method + ", The remote-config consent is not given");
+            done("Error", "The remote-config consent is not given");
+            return;
+        }
+        if (this.#agentBlocked()) {
+            this.#log(logLevelEnums.DEBUG, "remoteConfig." + method + ", Visits with agent evidence are ignored, the call is omitted");
+            done("Error", "Visits with agent evidence are ignored");
+            return;
+        }
+        if (this.#serverCallsOmitted()) {
+            this.#log(logLevelEnums.WARNING, "remoteConfig." + method + ", The device ID is temporary or the SDK is in offline mode, the call is omitted");
+            done("Error", "The device ID is temporary or the SDK is in offline mode");
+            return;
+        }
+        if (!this.#SCNetwork) {
+            this.#log(logLevelEnums.WARNING, "remoteConfig." + method + ", Networking is disabled by the SDK behavior settings");
+            done("Error", "Networking is disabled by the SDK behavior settings");
+            return;
+        }
+        var request = { method: method };
+        for (var key in extra) {
+            request[key] = extra[key];
+        }
+        this.#prepareRequest(request);
+        this.#makeNetworkRequest(method, this.url + (toApi ? this.#apiPath : this.#readPath), request, (err, params, responseText, errorText) => {
+            if (err) {
+                // after a failure the third argument is the status code of an answer, and the fourth its text
+                if (this.#failureResult(responseText) === "NetworkIssue") {
+                    done("NetworkIssue", "The server could not be reached");
+                    return;
+                }
+                var reason = "The server answered with status " + responseText;
+                try {
+                    var failure = JSON.parse(errorText);
+                    if (failure && typeof failure.result === "string") {
+                        reason = failure.result;
+                    }
+                }
+                catch (ex) {
+                    this.#log(logLevelEnums.DEBUG, "remoteConfig." + method + ", The error answer is not JSON: " + ex);
+                }
+                this.#log(logLevelEnums.WARNING, "remoteConfig." + method + ", The server answered with status [" + responseText + "]: [" + errorText + "]");
+                done("Error", reason);
+                return;
+            }
+            var answer = null;
+            try {
+                answer = JSON.parse(responseText);
+            }
+            catch (ex) {
+                this.#log(logLevelEnums.DEBUG, "remoteConfig." + method + ", The answer is not JSON: " + ex);
+            }
+            if (!apply(answer)) {
+                this.#log(logLevelEnums.WARNING, "remoteConfig." + method + ", The server's answer could not be used: [" + responseText + "]");
+                done("Error", "The server's answer could not be used");
+                return;
+            }
+            done("Success", null);
+        }, true);
+    };
 
     /**
     * AB testing key provider, opts the user in for the selected keys
@@ -5000,6 +6139,10 @@ class CountlyClass {
         }
         if (this.#agentBlocked()) {
             this.#log(logLevelEnums.DEBUG, "enrollUserToAb, Visits with agent evidence are ignored, not enrolling");
+            return;
+        }
+        if (this.#serverCallsOmitted()) {
+            this.#log(logLevelEnums.WARNING, "enrollUserToAb, The device ID is temporary or the SDK is in offline mode, the call is omitted");
             return;
         }
         var request = {
@@ -5071,91 +6214,12 @@ class CountlyClass {
             this.#log(logLevelEnums.WARNING, "track_sessions, window object is not available. Not tracking sessions.");
             return;
         }
-        this.#log(logLevelEnums.INFO, "track_session, Starting tracking user session");
-        this.#autoSessionTracking = true;
-        // start session
-        this.#beginSession(undefined, undefined, true);
-        this.#start_time();
-        // end session on unload
-        add_event_listener(window, "beforeunload", () => {
-            // process async queue before sending events
-            this.#processAsyncQueue();
-            // empty the event queue
-            this.#sendEventsForced();
-            if (this.#endSession()) {
-                this.#HealthCheck.recordUsage("sessions", "end:a");
-            }
-            this.#HealthCheck.saveState(true);
-        });
-
-        // manage sessions on window visibility events
-        var hidden = "hidden";
-
-        /**
-         *  Handle visibility change events
-         */
-        var onchange = () => {
-            if (document[hidden] || !document.hasFocus()) {
-                this.#stop_time();
-            }
-            else {
-                this.#start_time();
-            }
+        this.#developerAutoSessions = true;
+        if (this.#serverAutoSessions === false) {
+            this.#log(logLevelEnums.WARNING, "track_sessions, The behavior settings turned automatic session tracking off (ast), so sessions follow begin_session and end_session and this call is ignored");
+            return;
         }
-
-        // add focus handling eventListeners
-        add_event_listener(window, "focus", onchange);
-        add_event_listener(window, "blur", onchange);
-
-        // newer mobile compatible way
-        add_event_listener(window, "pageshow", onchange);
-        add_event_listener(window, "pagehide", onchange);
-
-        // IE 9 and lower:
-        if ("onfocusin" in document) {
-            add_event_listener(window, "focusin", onchange);
-            add_event_listener(window, "focusout", onchange);
-        }
-
-        // Page Visibility API for changing tabs and minimizing browser
-        if (hidden in document) {
-            add_event_listener(document, "visibilitychange", onchange);
-        }
-        else if ("mozHidden" in document) {
-            hidden = "mozHidden";
-            add_event_listener(document, "mozvisibilitychange", onchange);
-        }
-        else if ("webkitHidden" in document) {
-            hidden = "webkitHidden";
-            add_event_listener(document, "webkitvisibilitychange", onchange);
-        }
-        else if ("msHidden" in document) {
-            hidden = "msHidden";
-            add_event_listener(document, "msvisibilitychange", onchange);
-        }
-
-        /**
-         *  Reset inactivity counter and time
-         */
-        var resetInactivity = () => {
-            if (this.#inactivityCounter >= this.#inactivityTime) {
-                this.#start_time();
-            }
-            this.#inactivityCounter = 0;
-        }
-
-        add_event_listener(window, "mousemove", resetInactivity);
-        add_event_listener(window, "click", resetInactivity);
-        add_event_listener(window, "keydown", resetInactivity);
-        add_event_listener(window, "scroll", resetInactivity);
-
-        // track user inactivity
-        sdkSetInterval(() => {
-            this.#inactivityCounter++;
-            if (this.#inactivityCounter >= this.#inactivityTime) {
-                this.#stop_time();
-            }
-        }, 60000);
+        this.#startAutomaticSessions();
     };
 
     /**
@@ -5167,6 +6231,7 @@ class CountlyClass {
     track_pageview = (page, ignoreList, viewSegments) => {
         if (this.#autoViewTracking) {
             this.#log(logLevelEnums.WARNING, "track_pageview, Automatic view tracking is on, so the SDK records the pages itself and this call is ignored");
+            this.#HealthCheck.recordLogCode("w740", "views");
             return;
         }
         this.#HealthCheck.recordUsage("views", "start");
@@ -5194,8 +6259,7 @@ class CountlyClass {
         if (this.#lastView && this.#trackingScrolls) {
             this.#log(logLevelEnums.DEBUG, "track_pageview, Scroll registry triggered");
             this.#processScrollView(); // for single page site's view change
-            this.#isScrollRegistryOpen = true;
-            this.#scrollRegistryTopPosition = 0;
+            this.#openScrollRegistry();
         }
         this.#reportViewDuration();
         this.#previousViewId = this.#currentViewId;
@@ -5250,18 +6314,21 @@ class CountlyClass {
         }
 
         if (this.#useSessionCookie) {
-            if (!this.#sessionStarted) {
-                // tracking view was called before tracking session, so we check expiration ourselves
-                var expire = this.#getValueFromStorage("cly_session");
-                if (!expire || parseInt(expire) <= getTimestamp()) {
+            if (this.#sessionStarted) {
+                // tracking views called after tracking session, so we can rely on tracking session decision
+                if (this.#firstView) {
                     this.#firstView = false;
                     segments.start = 1;
                 }
             }
-            // tracking views called after tracking session, so we can rely on tracking session decision
-            else if (this.#firstView) {
-                this.#firstView = false;
-                segments.start = 1;
+            else if (this.#firstView === null && this.#autoSessionTracking && this.#SCTrackingSession && this.check_consent(featureEnums.SESSIONS)) {
+                // tracking view was called before tracking session, so we check expiration ourselves
+                var expire = this.#getValueFromStorage("cly_session");
+                if (!expire || parseInt(expire) <= getTimestamp()) {
+                    this.#firstView = false;
+                    this.#viewStartClaimedBeforeSession = true;
+                    segments.start = 1;
+                }
             }
         }
         // if we are not using session cookie, there is no session state between refreshes
@@ -5328,6 +6395,7 @@ class CountlyClass {
         this.#log(logLevelEnums.INFO, "track_view, Initiating tracking page views");
         if (this.#autoViewTracking) {
             this.#log(logLevelEnums.WARNING, "track_view, Automatic view tracking is on, so the SDK records the pages itself and this call is ignored");
+            this.#HealthCheck.recordLogCode("w740", "views");
             return;
         }
         this.#HealthCheck.recordUsage("views", "start");
@@ -5344,6 +6412,9 @@ class CountlyClass {
             return;
         }
         this.#log(logLevelEnums.INFO, "track_clicks, Starting to track clicks");
+        if (parent && !this.#isEventTarget(parent, "track_clicks")) {
+            return;
+        }
         if (parent) {
             this.#log(logLevelEnums.INFO, "track_clicks, Tracking the specified children:[" + parent + "]");
         }
@@ -5403,15 +6474,21 @@ class CountlyClass {
             return;
         }
         this.#log(logLevelEnums.INFO, "track_scrolls, Starting to track scrolls");
+        if (parent && !this.#isEventTarget(parent, "track_scrolls")) {
+            return;
+        }
         if (parent) {
             this.#log(logLevelEnums.INFO, "track_scrolls, Tracking the specified children");
         }
         parent = parent || window;
-        this.#isScrollRegistryOpen = true;
+        if (!this.#isScrollRegistryOpen) {
+            this.#openScrollRegistry();
+        }
         this.#trackingScrolls = true;
 
         add_event_listener(parent, "scroll", this.#processScroll);
-        add_event_listener(parent, "beforeunload", this.#processScrollView);
+        add_event_listener(window, "beforeunload", this.#processScrollView);
+        add_event_listener(window, "pagehide", this.#processScrollView);
     };
 
     /**
@@ -5424,6 +6501,9 @@ class CountlyClass {
             return;
         }
         this.#log(logLevelEnums.INFO, "track_links, Starting to track clicks to links");
+        if (parent && !this.#isEventTarget(parent, "track_links")) {
+            return;
+        }
         if (parent) {
             this.#log(logLevelEnums.INFO, "track_links, Tracking the specified children");
         }
@@ -5509,6 +6589,21 @@ class CountlyClass {
             this.#log(logLevelEnums.INFO, "uploadUserProfilePicture: Image upload request queued.");
         };
         reader.readAsDataURL(imageFile);
+    };
+
+    /**
+     * Tells whether the parent given to a tracking call can listen to page events, and logs a warning when it can not
+     * @param {*} parent - the parent the app gave
+     * @param {string} caller - the name of the call, for the log
+     * @returns {boolean} true when the call can use the parent
+     */
+    #isEventTarget = (parent, caller) => {
+        if (typeof parent.addEventListener === "function" || typeof parent.attachEvent === "function") {
+            return true;
+        }
+        this.#log(logLevelEnums.WARNING, caller + ", The parent must be a DOM element, ignoring the call:[" + parent + "]");
+        this.#HealthCheck.recordLogCode("w700");
+        return false;
     };
 
     /**
@@ -5602,6 +6697,9 @@ class CountlyClass {
             return;
         }
         this.#log(logLevelEnums.INFO, "track_forms, Starting to track form submissions. DOM object provided:[" + (!!parent) + "] Tracking hidden inputs :[" + (!!trackHidden) + "] Recording field values:[" + this.#trackFormValues + "]");
+        if (parent && !this.#isEventTarget(parent, "track_forms")) {
+            return;
+        }
         parent = parent || document;
         this.#watchPasswordFields(parent);
         /**
@@ -5705,6 +6803,9 @@ class CountlyClass {
             return;
         }
         this.#log(logLevelEnums.INFO, "collect_from_forms, Starting to collect possible user data. DOM object provided:[" + (!!parent) + "] Submitting custom user property:[" + (!!useCustom) + "]");
+        if (parent && !this.#isEventTarget(parent, "collect_from_forms")) {
+            return;
+        }
         parent = parent || document;
         this.#watchPasswordFields(parent);
         /**
@@ -6011,6 +7112,11 @@ class CountlyClass {
     * @param {string=} ratingWidget.comment - user's comment
     * */
     recordRatingWidgetWithID = (ratingWidget) => {
+        if (!ratingWidget || typeof ratingWidget !== "object") {
+            this.#log(logLevelEnums.WARNING, "recordRatingWidgetWithID, The rating widget must be an object with a widget_id, ignoring the call:[" + ratingWidget + "]");
+            this.#HealthCheck.recordLogCode("w700");
+            return;
+        }
         this.#log(logLevelEnums.INFO, "recordRatingWidgetWithID, Providing information about user with ID: [ " + ratingWidget.widget_id + " ]");
         if (!this.check_consent(featureEnums.STAR_RATING)) {
             return;
@@ -6020,8 +7126,9 @@ class CountlyClass {
             this.#HealthCheck.recordLogCode("w700");
             return;
         }
-        if (!ratingWidget.rating) {
-            this.#log(logLevelEnums.WARNING, "recordRatingWidgetWithID, Rating Widget must contain rating property");
+        var rating = this.#wholeRatingInRange(ratingWidget.rating, 1, 5);
+        if (rating === null) {
+            this.#log(logLevelEnums.WARNING, "recordRatingWidgetWithID, The rating must be a whole number from 1 to 5, ignoring the call: [" + ratingWidget.rating + "]");
             this.#HealthCheck.recordLogCode("w700");
             return;
         }
@@ -6035,19 +7142,24 @@ class CountlyClass {
         if (!event.segmentation.app_version) {
             event.segmentation.app_version = this.metrics._app_version || this.app_version;
         }
-        if (event.segmentation.rating > 5) {
-            this.#log(logLevelEnums.WARNING, "recordRatingWidgetWithID, You have entered a rating higher than 5. Changing it back to 5 now.");
-            this.#HealthCheck.recordLogCode("w700");
-            event.segmentation.rating = 5;
-        }
-        else if (event.segmentation.rating < 1) {
-            this.#log(logLevelEnums.WARNING, "recordRatingWidgetWithID, You have entered a rating lower than 1. Changing it back to 1 now.");
-            this.#HealthCheck.recordLogCode("w700");
-            event.segmentation.rating = 1;
-        }
+        event.segmentation.rating = rating;
         event.segmentation = this.#withGlobalContentSegmentation(event.segmentation);
         this.#log(logLevelEnums.INFO, "recordRatingWidgetWithID, Reporting Rating Widget: ", event);
         this.#add_cly_events(event);
+    };
+    /**
+     *  Reads a rating that must be a whole number in a range, given as a number or as numeric text
+     *  @param {*} value - the rating the app passed
+     *  @param {Number} min - the lowest valid rating
+     *  @param {Number} max - the highest valid rating
+     *  @returns {Number|null} the rating, or null when it is missing, not a whole number or out of range
+     */
+    #wholeRatingInRange = (value, min, max) => {
+        var rating = typeof value === "string" && value.trim() !== "" ? Number(value) : value;
+        if (typeof rating !== "number" || !isFinite(rating) || Math.floor(rating) !== rating || rating < min || rating > max) {
+            return null;
+        }
+        return rating;
     };
     /**
     * Report information about survey, nps or rating widget answers/results
@@ -6103,23 +7215,13 @@ class CountlyClass {
         var eventKey;
         if (type === "nps") {
             if (widgetResult) {
-                var npsScore = parseFloat(widgetResult.rating);
-                if (isNaN(npsScore)) {
-                    this.#log(logLevelEnums.WARNING, "reportFeedbackWidgetManually, Widget must contain rating property");
+                var npsScore = this.#wholeRatingInRange(widgetResult.rating, 0, 10);
+                if (npsScore === null) {
+                    this.#log(logLevelEnums.WARNING, "reportFeedbackWidgetManually, The NPS rating must be a whole number from 0 to 10, ignoring the result: [" + widgetResult.rating + "]");
                     this.#HealthCheck.recordLogCode("w700");
                     return;
                 }
-                widgetResult.rating = Math.round(npsScore);
-                if (widgetResult.rating > 10) {
-                    this.#log(logLevelEnums.WARNING, "reportFeedbackWidgetManually, You have entered a rating higher than 10. Changing it back to 10 now.");
-                    this.#HealthCheck.recordLogCode("w700");
-                    widgetResult.rating = 10;
-                }
-                else if (widgetResult.rating < 0) {
-                    this.#log(logLevelEnums.WARNING, "reportFeedbackWidgetManually, You have entered a rating lower than 0. Changing it back to 0 now.");
-                    this.#HealthCheck.recordLogCode("w700");
-                    widgetResult.rating = 0;
-                }
+                widgetResult.rating = npsScore;
                 props = ["rating", "comment"];
             }
             eventKey = internalEventKeyEnums.NPS;
@@ -6137,22 +7239,13 @@ class CountlyClass {
         }
         else if (type === "rating") {
             if (widgetResult) {
-                if (!widgetResult.rating) {
-                    this.#log(logLevelEnums.WARNING, "reportFeedbackWidgetManually, Widget must contain rating property");
+                var widgetRating = this.#wholeRatingInRange(widgetResult.rating, 1, 5);
+                if (widgetRating === null) {
+                    this.#log(logLevelEnums.WARNING, "reportFeedbackWidgetManually, The rating must be a whole number from 1 to 5, ignoring the result: [" + widgetResult.rating + "]");
                     this.#HealthCheck.recordLogCode("w700");
                     return;
                 }
-                widgetResult.rating = Math.round(widgetResult.rating);
-                if (widgetResult.rating > 5) {
-                    this.#log(logLevelEnums.WARNING, "reportFeedbackWidgetManually, You have entered a rating higher than 5. Changing it back to 5 now.");
-                    this.#HealthCheck.recordLogCode("w700");
-                    widgetResult.rating = 5;
-                }
-                else if (widgetResult.rating < 1) {
-                    this.#log(logLevelEnums.WARNING, "reportFeedbackWidgetManually, You have entered a rating lower than 1. Changing it back to 1 now.");
-                    this.#HealthCheck.recordLogCode("w700");
-                    widgetResult.rating = 1;
-                }
+                widgetResult.rating = widgetRating;
                 props = ["rating", "comment", "email", "contactMe"];
             }
             eventKey = internalEventKeyEnums.STAR_RATING;
@@ -6350,6 +7443,11 @@ class CountlyClass {
             return;
         }
         this.#log(logLevelEnums.INFO, "enableRatingWidgets, Enabling rating widget with params:", params);
+        if (!params || typeof params !== "object") {
+            this.#log(logLevelEnums.WARNING, "enableRatingWidgets, The parameters must be an object with a popups list, ignoring the call:[" + params + "]");
+            this.#HealthCheck.recordLogCode("w700");
+            return;
+        }
         if (!this.check_consent(featureEnums.STAR_RATING)) {
             return;
         }
@@ -6364,7 +7462,7 @@ class CountlyClass {
             // define xhr object
             var enableWidgets = params.popups || params.widgets;
 
-            if (enableWidgets.length > 0) {
+            if (enableWidgets && enableWidgets.length > 0) {
                 document.body.insertAdjacentHTML("beforeend", "<div id=\"cfbg\"></div>");
                 this.initializeRatingWidgets(enableWidgets);
             }
@@ -6388,17 +7486,17 @@ class CountlyClass {
                 return;
             }
 
-            // Find the first widget of the specified type, or match by name, id, or tag if provided
-            let widget = feedbackWidgetArray.find(w => w.type === widgetType);
+            const ofType = feedbackWidgetArray.filter(w => w && w.type === widgetType);
+            let widget = ofType[0];
             if (nameIDorTag && typeof nameIDorTag === 'string') {
-                const matchedWidget = feedbackWidgetArray.find(w =>
-                    w.type === widgetType &&
-                    (w.name === nameIDorTag || w._id === nameIDorTag || w.tg.includes(nameIDorTag))
-                );
-                if (matchedWidget) {
-                    widget = matchedWidget;
-                    this.#log(logLevelEnums.VERBOSE, `showWidget, Found ${widgetType} widget by name, id, or tag: [${JSON.stringify(matchedWidget)}]`);
+                widget = ofType.find(w => w._id === nameIDorTag) ||
+                    ofType.find(w => w.name === nameIDorTag) ||
+                    ofType.find(w => Array.isArray(w.tg) && w.tg.includes(nameIDorTag));
+                if (!widget) {
+                    this.#log(logLevelEnums.WARNING, `showWidget, No ${widgetType} widget matches the name, ID or tag: [${nameIDorTag}]`);
+                    return;
                 }
+                this.#log(logLevelEnums.VERBOSE, `showWidget, Found ${widgetType} widget by name, id, or tag: [${JSON.stringify(widget)}]`);
             }
 
             if (!widget) {
@@ -6410,9 +7508,9 @@ class CountlyClass {
     };
     /**
   * Feedback interface with convenience methods for feedback widgets:
-  * - showNPS([String nameIDorTag]) - shows an NPS widget by name, id or tag, or a random one if not provided
-  * - showSurvey([String nameIDorTag]) - shows a Survey widget by name, id or tag, or a random one if not provided
-  * - showRating([String nameIDorTag]) - shows a Rating widget by name, id or tag, or a random one if not provided
+  * - showNPS([String nameIDorTag]) - shows the NPS widget with that id, else that name, else that tag, and none when nothing matches; the first one when nothing is given
+  * - showSurvey([String nameIDorTag]) - shows the Survey widget with that id, else that name, else that tag, and none when nothing matches; the first one when nothing is given
+  * - showRating([String nameIDorTag]) - shows the Rating widget with that id, else that name, else that tag, and none when nothing matches; the first one when nothing is given
   */
     feedback = {
         /**
@@ -6441,6 +7539,11 @@ class CountlyClass {
     * */
     get_available_feedback_widgets = (callback) => {
         this.#log(logLevelEnums.INFO, "get_available_feedback_widgets, Getting the feedback list, callback function is provided:[" + (!!callback) + "]");
+        if (callback && typeof callback !== "function") {
+            this.#log(logLevelEnums.WARNING, "get_available_feedback_widgets, The callback must be a function, getting the list without it:[" + callback + "]");
+            this.#HealthCheck.recordLogCode("w700");
+            callback = null;
+        }
         if (!this.check_consent(featureEnums.FEEDBACK)) {
             if (callback) {
                 callback(null, new Error("Consent for feedback not provided."));
@@ -6450,6 +7553,16 @@ class CountlyClass {
 
         if (this.#offlineMode) {
             this.#log(logLevelEnums.ERROR, "get_available_feedback_widgets, Cannot enable feedback widgets in offline mode.");
+            if (callback) {
+                callback(null, new Error("Feedback widgets are not available in offline mode"));
+            }
+            return;
+        }
+        if (!this.#SCNetwork) {
+            this.#log(logLevelEnums.WARNING, "get_available_feedback_widgets, Networking is disabled by the SDK behavior settings");
+            if (callback) {
+                callback(null, new Error("Networking is disabled by the SDK behavior settings"));
+            }
             return;
         }
 
@@ -6465,7 +7578,7 @@ class CountlyClass {
             if (err) {
                 // error has been logged by the request function
                 if (callback) {
-                    callback(null, err);
+                    callback(null, new Error("The feedback widget list request failed"));
                 }
                 return;
             }
@@ -6493,9 +7606,17 @@ class CountlyClass {
     * @param {Function} callback - Callback function with two parameters, 1st for returned widget data, 2nd for error
     * */
     getFeedbackWidgetData = (CountlyFeedbackWidget, callback) => {
-        if (!CountlyFeedbackWidget.type) {
+        if (callback && typeof callback !== "function") {
+            this.#log(logLevelEnums.WARNING, "getFeedbackWidgetData, The callback must be a function, getting the data without it:[" + callback + "]");
+            this.#HealthCheck.recordLogCode("w700");
+            callback = null;
+        }
+        if (!CountlyFeedbackWidget || !CountlyFeedbackWidget.type) {
             this.#log(logLevelEnums.WARNING, "getFeedbackWidgetData, Expected the provided widget object to have a type but got: [" + JSON.stringify(CountlyFeedbackWidget) + "], aborting.");
             this.#HealthCheck.recordLogCode("w700");
+            if (callback) {
+                callback(null, new Error("The widget object has no type"));
+            }
             return;
         }
         this.#log(logLevelEnums.INFO, "getFeedbackWidgetData, Retrieving data for: [" + JSON.stringify(CountlyFeedbackWidget) + "], callback function is provided:[" + (!!callback) + "]");
@@ -6508,6 +7629,16 @@ class CountlyClass {
 
         if (this.#offlineMode) {
             this.#log(logLevelEnums.ERROR, "getFeedbackWidgetData, Cannot enable feedback widgets in offline mode.");
+            if (callback) {
+                callback(null, new Error("Feedback widgets are not available in offline mode"));
+            }
+            return;
+        }
+        if (!this.#SCNetwork) {
+            this.#log(logLevelEnums.WARNING, "getFeedbackWidgetData, Networking is disabled by the SDK behavior settings");
+            if (callback) {
+                callback(null, new Error("Networking is disabled by the SDK behavior settings"));
+            }
             return;
         }
 
@@ -6533,6 +7664,9 @@ class CountlyClass {
         else {
             this.#log(logLevelEnums.WARNING, "getFeedbackWidgetData, Unknown type info: [" + CountlyFeedbackWidget.type + "]");
             this.#HealthCheck.recordLogCode("w700");
+            if (callback) {
+                callback(null, new Error("Unknown widget type: " + CountlyFeedbackWidget.type));
+            }
             return;
         }
 
@@ -6547,7 +7681,7 @@ class CountlyClass {
             if (err) {
                 // error has been logged by the request function
                 if (callback) {
-                    callback(null, err);
+                    callback(null, new Error("The feedback widget data request failed"));
                 }
                 return;
             }
@@ -6585,6 +7719,10 @@ class CountlyClass {
         this.#log(logLevelEnums.INFO, "present_feedback_widget, Presenting the feedback widget by appending to the element with ID: [ " + id + " ] and className: [ " + className + " ]");
 
         if (!this.check_consent(featureEnums.FEEDBACK)) {
+            return;
+        }
+        if (this.#serverCallsOmitted()) {
+            this.#log(logLevelEnums.WARNING, "present_feedback_widget, The device ID is temporary or the SDK is in offline mode, the widget is not presented");
             return;
         }
 
@@ -6653,6 +7791,7 @@ class CountlyClass {
             url += "&sdk_version=" + encodeURIComponent(this.#sdkVersion);
             var customObjectToSendWithTheWidget = {};
             customObjectToSendWithTheWidget.tc = 1; // indicates SDK supports opening links from the widget in a new tab
+            customObjectToSendWithTheWidget.cm = 1; // indicates SDK supports the compact widget layout for small windows
             var widgetSegmentation = this.#withGlobalContentSegmentation(feedbackWidgetSegmentation);
             if (Object.keys(widgetSegmentation).length) {
                 customObjectToSendWithTheWidget.sg = widgetSegmentation;
@@ -7075,23 +8214,22 @@ class CountlyClass {
             else {
                 error = err + "";
             }
-            // character limit check
-            if (error.length > (this.#SCLimitStackTraceLineLength * this.#SCLimitStackTraceLinesPerThread)) {
-                this.#log(logLevelEnums.DEBUG, "record_error, Error stack is too long will be truncated");
-                // convert error into an array split from each newline 
-                var splittedError = error.split("\n");
-                // trim the array if it is too long
-                if (splittedError.length > this.#SCLimitStackTraceLinesPerThread) {
-                    splittedError = splittedError.splice(0, this.#SCLimitStackTraceLinesPerThread);
+            // the line count and the line length limits each apply on their own, also to a short error text
+            var errorLines = error.split("\n");
+            var cut = errorLines.length > this.#SCLimitStackTraceLinesPerThread;
+            if (cut) {
+                errorLines = errorLines.slice(0, this.#SCLimitStackTraceLinesPerThread);
+            }
+            for (var i = 0, len = errorLines.length; i < len; i++) {
+                if (errorLines[i].length > this.#SCLimitStackTraceLineLength) {
+                    errorLines[i] = errorLines[i].substring(0, this.#SCLimitStackTraceLineLength);
+                    cut = true;
                 }
-                // trim each line to a given limit
-                for (var i = 0, len = splittedError.length; i < len; i++) {
-                    if (splittedError[i].length > this.#SCLimitStackTraceLineLength) {
-                        splittedError[i] = splittedError[i].substring(0, this.#SCLimitStackTraceLineLength);
-                    }
-                }
-                // turn modified array back into error string
-                error = splittedError.join("\n");
+            }
+            if (cut) {
+                this.#log(logLevelEnums.WARNING, "record_error, The error text is longer than the stack trace limits allow, so it is cut");
+                this.#HealthCheck.recordLogCode("w205", "crashes");
+                error = errorLines.join("\n");
             }
 
             nonfatal = !!(nonfatal);
@@ -7100,6 +8238,25 @@ class CountlyClass {
 
             obj._not_os_specific = true;
             obj._javascript = true;
+            if (typeof err === "object") {
+                if (typeof err.message === "string" && err.message) {
+                    obj._name = err.message;
+                    if (obj._name.length > this.#SCLimitStackTraceLineLength) {
+                        obj._name = obj._name.substring(0, this.#SCLimitStackTraceLineLength);
+                        // one crash counts one cut, and the error text usually holds the message and was cut already
+                        if (!cut) {
+                            this.#log(logLevelEnums.WARNING, "record_error, The error message is longer than the stack trace line length limit allows, so it is cut");
+                            this.#HealthCheck.recordLogCode("w205", "crashes");
+                        }
+                    }
+                }
+                if (typeof err.name === "string" && err.name) {
+                    obj._type = err.name;
+                }
+            }
+            if (this.#currentViewId) {
+                obj._cvid = this.#currentViewId;
+            }
 
             var battery = navigator.battery || navigator.webkitBattery || navigator.mozBattery || navigator.msBattery;
             if (battery) {
@@ -7144,7 +8301,15 @@ class CountlyClass {
             
             if (this.#crashFilterCallback && typeof this.#crashFilterCallback === "function") {
                 this.#log(logLevelEnums.VERBOSE, "recordError, Applying crash filter to:[" + JSON.stringify(obj)+ "]");
-                obj = this.#crashFilterCallback(obj);
+                try {
+                    obj = this.#crashFilterCallback(obj);
+                }
+                catch (filterError) {
+                    // the filter may exist to remove personal data, so a crash it could not handle is not sent
+                    this.#log(logLevelEnums.ERROR, "recordError, The crash filter threw an error, so the crash is dropped:[" + filterError + "]");
+                    return;
+                }
+                obj = makeJsonSafe(obj, "recordError", this.#log);
                 this.#log(logLevelEnums.VERBOSE, "recordError, Filtered crash object:[" + JSON.stringify(obj)+ "]");
             }
             
@@ -7378,6 +8543,177 @@ class CountlyClass {
         setTheme: (theme) => {
             this.#setContentTheme(theme, "content.setTheme");
         },
+    };
+
+    remoteConfig = {
+        /**
+         * Removes the user from the A/B tests of the given keys, or from every A/B test without keys or with an empty
+         * list. Keys that are not non-empty strings are left out with a warning; when keys are given but none is valid,
+         * for example a string instead of a list, the call is ignored with a warning, so that the user does not leave
+         * every test by mistake. The request goes through the request queue. Needs the remote-config consent; omitted
+         * while the device ID is temporary
+         * @param {Array<string>=} keys - the remote config keys of the tests to leave
+         */
+        exitABTestsForKeys: (keys) => {
+            this.#log(logLevelEnums.INFO, "remoteConfig.exitABTestsForKeys, Leaving the A/B tests of the keys:[" + keys + "]");
+            if (!this.check_consent(featureEnums.REMOTE_CONFIG)) {
+                this.#log(logLevelEnums.WARNING, "remoteConfig.exitABTestsForKeys, The remote-config consent is not given");
+                return;
+            }
+            if (this.#serverCallsOmitted()) {
+                this.#log(logLevelEnums.WARNING, "remoteConfig.exitABTestsForKeys, The device ID is temporary or the SDK is in offline mode, the call is omitted");
+                return;
+            }
+            var validKeys = [];
+            if (keys !== null && typeof keys !== "undefined") {
+                var givenKeys = Array.isArray(keys) ? keys : [keys];
+                validKeys = Array.isArray(keys) ? keys.filter((key) => typeof key === "string" && key.length > 0) : [];
+                if (validKeys.length < givenKeys.length) {
+                    this.#log(logLevelEnums.WARNING, "remoteConfig.exitABTestsForKeys, The keys must be a list of non-empty strings, leaving out the others");
+                    this.#HealthCheck.recordLogCode("w700");
+                }
+                if (givenKeys.length && !validKeys.length) {
+                    this.#log(logLevelEnums.WARNING, "remoteConfig.exitABTestsForKeys, No valid key is given, the call is ignored");
+                    return;
+                }
+            }
+            var request = { method: "ab_opt_out" };
+            if (validKeys.length) {
+                request.keys = JSON.stringify(validKeys);
+            }
+            this.#toRequestQueue(request);
+        },
+        /**
+         * Adds a callback that runs after every remote config download, with the result ("Success", "NetworkIssue" or
+         * "Error"), the error message or null, whether the download replaced all values, and the values the download
+         * returned, each as { value, isCurrentUsersData }
+         * @param {Function} callback - called with (requestResult, error, fullValueUpdate, downloadedValues)
+         */
+        registerDownloadCallback: (callback) => {
+            if (typeof callback !== "function") {
+                this.#log(logLevelEnums.WARNING, "remoteConfig.registerDownloadCallback, The callback must be a function");
+                this.#HealthCheck.recordLogCode("w700");
+                return;
+            }
+            if (this.#rcDownloadCallbacks.indexOf(callback) === -1) {
+                this.#rcDownloadCallbacks.push(callback);
+            }
+        },
+        /**
+         * Removes a callback added with registerDownloadCallback
+         * @param {Function} callback - the callback to remove
+         */
+        removeDownloadCallback: (callback) => {
+            var index = this.#rcDownloadCallbacks.indexOf(callback);
+            if (index !== -1) {
+                this.#rcDownloadCallbacks.splice(index, 1);
+            }
+        },
+        /**
+         * Deletes all stored remote config values
+         */
+        clearAll: () => {
+            this.#log(logLevelEnums.INFO, "remoteConfig.clearAll, Deleting the stored remote config values");
+            this.#remoteConfigs = {};
+            this.#storeIfInitApp("cly_remote_configs", this.#remoteConfigs);
+        },
+        /**
+         * Downloads the variants of all running A/B tests, which replace the stored ones. Sent right away, not through the
+         * request queue
+         * @param {Function=} callback - called with ("Success" | "NetworkIssue" | "Error", error message or null)
+         */
+        testingDownloadVariantInformation: (callback) => {
+            this.#abTestingRequest("ab_fetch_variants", null, callback, (answer) => {
+                if (!answer || typeof answer !== "object" || Array.isArray(answer)) {
+                    return false;
+                }
+                var variants = {};
+                for (var key in answer) {
+                    if (Array.isArray(answer[key])) {
+                        variants[key] = answer[key].map((variant) => variant && variant.name).filter((name) => typeof name === "string");
+                    }
+                }
+                this.#abVariants = variants;
+                return true;
+            });
+        },
+        /**
+         * Downloads information about all running A/B tests, including the user's variant in each, which replaces the
+         * stored information. Sent right away, not through the request queue
+         * @param {Function=} callback - called with ("Success" | "NetworkIssue" | "Error", error message or null)
+         */
+        testingDownloadExperimentInformation: (callback) => {
+            this.#abTestingRequest("ab_fetch_experiments", null, callback, (answer) => {
+                if (!Array.isArray(answer)) {
+                    return false;
+                }
+                var experiments = {};
+                answer.forEach((experiment) => {
+                    if (experiment && typeof experiment.id === "string") {
+                        experiments[experiment.id] = {
+                            experimentID: experiment.id,
+                            experimentName: experiment.name,
+                            experimentDescription: experiment.description,
+                            currentVariant: typeof experiment.currentVariant === "string" ? experiment.currentVariant : null,
+                            variants: experiment.variants && typeof experiment.variants === "object" ? experiment.variants : {}
+                        };
+                    }
+                });
+                this.#abExperiments = experiments;
+                return true;
+            });
+        },
+        /**
+         * Puts the user into a variant of the A/B test of a key, for testing. Sent right away to /i. On success the stored
+         * remote config values no longer match the variant, so they are deleted, and downloaded again when the
+         * remote_config init option downloads them by itself
+         * @param {string} key - the remote config key of the test
+         * @param {string} variant - the variant name
+         * @param {Function=} callback - called with ("Success" | "NetworkIssue" | "Error", error message or null)
+         */
+        testingEnrollIntoVariant: (key, variant, callback) => {
+            if (typeof key !== "string" || !key || typeof variant !== "string" || !variant) {
+                this.#log(logLevelEnums.WARNING, "remoteConfig.testingEnrollIntoVariant, The key and the variant must be non-empty strings");
+                this.#HealthCheck.recordLogCode("w700");
+                if (typeof callback === "function") {
+                    callback("Error", "The key and the variant must be non-empty strings");
+                }
+                return;
+            }
+            this.#abTestingRequest("ab_enroll_variant", { key: key, variant: variant }, callback, (answer) => {
+                if (!answer || answer.result !== "Success") {
+                    return false;
+                }
+                this.#remoteConfigs = {};
+                this.#storeIfInitApp("cly_remote_configs", this.#remoteConfigs);
+                if (this.remote_config) {
+                    this.fetch_remote_config(this.remote_config);
+                }
+                return true;
+            }, true);
+        },
+        /**
+         * The downloaded variants
+         * @returns {Object} the variant names by remote config key
+         */
+        testingGetAllVariants: () => {
+            return JSON.parse(JSON.stringify(this.#abVariants));
+        },
+        /**
+         * The downloaded variants of one remote config key
+         * @param {string} key - the remote config key
+         * @returns {Array<string>|null} the variant names, or null when none were downloaded for the key
+         */
+        testingGetVariantsForKey: (key) => {
+            return Object.prototype.hasOwnProperty.call(this.#abVariants, key) ? this.#abVariants[key].slice() : null;
+        },
+        /**
+         * The downloaded experiment information
+         * @returns {Object} the experiments by experiment ID
+         */
+        testingGetAllExperimentInfo: () => {
+            return JSON.parse(JSON.stringify(this.#abExperiments));
+        }
     };
 
     /**
@@ -7669,6 +9005,11 @@ class CountlyClass {
             finalizeContentRequest(false);
             return;
         }
+        if (this.#serverCallsOmitted()) {
+            this.#log(logLevelEnums.DEBUG, "sendContentRequest, The device ID is temporary or the SDK is in offline mode, no content until it ends");
+            finalizeContentRequest(false);
+            return;
+        }
         var params = this.#prepareContentRequest();
         this.#makeNetworkRequest("sendContentRequest,", this.url + this.#contentEndPoint, params, (e, param, resp) => {
             if (e) {
@@ -7776,10 +9117,8 @@ class CountlyClass {
             // always https in the future
             // response.html = response.html.replace(/http:\/\//g, "https://");
             iframe.src = contentUrl;
-            iframe.style.position = "absolute";
-            if (contentUrl.indexOf("feedback/survey") != -1) { // for surveys to scroll with the page (nps is not in journeys yet)
-                iframe.style.position = "fixed";
-            }
+            // the server places the content on the screen, so it stays there when the page is scrolled
+            iframe.style.position = "fixed";
             var dimensionToUse = response.geo.p;
             const resInfo = this.#getResolution(true);
             if (resInfo.width >= resInfo.height) {
@@ -7791,10 +9130,37 @@ class CountlyClass {
             iframe.style.height = dimensionToUse.h + "px";
             iframe.style.border = "none";
             iframe.style.zIndex = "999999";
+            iframe.style.visibility = "hidden";
+            this.#watchContentLoad(iframe);
             document.body.appendChild(iframe);
         } catch (error) {
             this.#log(logLevelEnums.ERROR, "displayContent, Error while creating iframe for the content: " + error);
         }
+    };
+
+    /**
+     *  Keep the content hidden until its page has loaded, and close it when the page has not loaded within 60 seconds,
+     *  so that a page that never arrives does not hold the content zone; closing it lets content fetching go on
+     *  @param {HTMLIFrameElement} iframe - the content iframe, before it is added to the page
+     */
+    #watchContentLoad = (iframe) => {
+        sdkClearTimeout(this.#contentLoadTimer);
+        this.#contentLoadTimer = sdkSetTimeout(() => {
+            this.#contentLoadTimer = null;
+            if (document.getElementById(this.#contentIframeID) !== iframe) {
+                return;
+            }
+            this.#log(logLevelEnums.WARNING, "displayContent, The content page did not load within 60 seconds, closing the content");
+            this.#closeContentFrame();
+        }, 60000);
+        add_event_listener(iframe, "load", () => {
+            if (document.getElementById(this.#contentIframeID) !== iframe) {
+                return;
+            }
+            sdkClearTimeout(this.#contentLoadTimer);
+            this.#contentLoadTimer = null;
+            iframe.style.visibility = "";
+        });
     };
 
     #interpretContentMessage = (messageEvent) => {
@@ -7903,6 +9269,8 @@ class CountlyClass {
     };
 
     #closeContentFrame = () => {
+        sdkClearTimeout(this.#contentLoadTimer);
+        this.#contentLoadTimer = null;
         this.#removeContentListeners();
         if (!isBrowser) {
             return;
@@ -8111,7 +9479,9 @@ class CountlyClass {
         }
         request.metrics = JSON.stringify(currentMetrics);
 
-        if (this.check_consent(featureEnums.LOCATION) && this.#SCTrackingLocation) {
+        // the server's "lt" decides while the settings contain it, otherwise disable_location can turn location off
+        var locationOn = this.#ltGiven ? this.#SCTrackingLocation : this.#SCTrackingLocation && !this.#locationOffByApp;
+        if (this.check_consent(featureEnums.LOCATION) && locationOn) {
             if (this.country_code) {
                 request.country_code = this.country_code;
             }
@@ -8122,6 +9492,10 @@ class CountlyClass {
 
             if (this.ip_address !== null) {
                 request.ip_address = this.ip_address;
+            }
+
+            if (this.#gpsCoordinates) {
+                request.location = this.#gpsCoordinates;
             }
         }
         else {
@@ -8514,10 +9888,7 @@ class CountlyClass {
             return true;
         }
 
-        if (this.#requestQueue.length > this.#SCSizeReqQueue) {
-            this.#requestQueue.shift();
-        }
-
+        this.#makeRoomForRequest();
         this.#requestQueue.push(request);
         this.#saveRequestQueue();
         if (this.#isOrderSensitive(request) && !request.old_device_id) {
@@ -8564,6 +9935,11 @@ class CountlyClass {
         }
 
         this.#HealthCheck.saveState(false);
+
+        // the heartbeat saves the pending profile changes, after the events recorded before them
+        if (this.#hasPendingUserChanges()) {
+            this.userData.save();
+        }
 
         // process event queue
         if (this.#eventQueue.length > 0 && !this.test_mode_eq) {
@@ -8625,8 +10001,9 @@ class CountlyClass {
     }
 
     /**
-     * Check if back-off conditions are met and activate back-off if necessary. The request's timestamp is in
-     * milliseconds, its age is compared in seconds.
+     * Check if back-off conditions are met and activate back-off if necessary: an answer that took at least bom_at
+     * seconds, measured in milliseconds, with at most the accepted share of the request queue left. The request's
+     * timestamp is in milliseconds, its age is compared in seconds.
      * @param {Object} parameters - Request parameters to check timestamp
      */
     #checkBackoffConditions = (parameters) => {
@@ -8637,13 +10014,13 @@ class CountlyClass {
             return;
         }
 
-        var responseTimeExceeded = this.#lastRequestDuration > this.#SCBackoffAcceptedTimeout;
+        var responseTimeExceeded = this.#lastRequestDuration >= this.#SCBackoffAcceptedTimeout * 1000;
         if (!responseTimeExceeded) {
             this.#HealthCheck.endBackoffRun();
             return; // No need to check further if response time is acceptable
         }
         
-        var queueNotHalfFull = this.#requestQueue.length < (this.#SCSizeReqQueue * this.#SCBackoffRQPercentage);
+        var queueNotHalfFull = this.#requestQueue.length <= (this.#SCSizeReqQueue * this.#SCBackoffRQPercentage);
         
         var currentTime = getTimestamp();
         var requestTimestamp = parameters && parameters.timestamp ? parameters.timestamp : getMsTimestamp();
@@ -8651,7 +10028,7 @@ class CountlyClass {
         var requestIsYoung = requestAge < (this.#SCBackoffRequestAge * 60 * 60); // 24 hours in seconds
         
         if (responseTimeExceeded && queueNotHalfFull && requestIsYoung) {
-            this.#log(logLevelEnums.INFO, "Activating request back-off: response time [" + this.#lastRequestDuration + "s], queue size [" + this.#requestQueue.length + "/" + this.#SCSizeReqQueue + "], request age [" + requestAge + "s]");
+            this.#log(logLevelEnums.INFO, "Activating request back-off: response time [" + this.#lastRequestDuration + " ms], queue size [" + this.#requestQueue.length + "/" + this.#SCSizeReqQueue + "], request age [" + requestAge + "s]");
             
             this.#isInBackoff = true;
             this.#backoffEndTime = currentTime + this.#SCBackoffDuration; // 60 seconds from now
@@ -8661,7 +10038,7 @@ class CountlyClass {
             
             this.#log(logLevelEnums.INFO, "Request back-off activated until: " + this.#backoffEndTime);
         } else {
-            this.#log(logLevelEnums.DEBUG, "No back-off conditions met: response time [" + this.#lastRequestDuration + "s], queue size [" + this.#requestQueue.length + "/" + this.#SCSizeReqQueue + "], request age [" + requestAge + "s]");
+            this.#log(logLevelEnums.DEBUG, "No back-off conditions met: response time [" + this.#lastRequestDuration + " ms], queue size [" + this.#requestQueue.length + "/" + this.#SCSizeReqQueue + "], request age [" + requestAge + "s]");
             this.#HealthCheck.endBackoffRun();
         }
     };
@@ -8785,9 +10162,29 @@ class CountlyClass {
             dropped++;
         }
         if (dropped > 0) {
-            this.#log(logLevelEnums.INFO, "dropOldRequests, Dropped [" + dropped + "] request(s) older than [" + this.#SCDropOldRequestTime + "] hours");
+            this.#log(logLevelEnums.WARNING, "dropOldRequests, Dropped [" + dropped + "] request(s) older than [" + this.#SCDropOldRequestTime + "] hours");
+            this.#HealthCheck.recordLogCode("w330", undefined, dropped);
             this.#saveRequestQueue();
         }
+    };
+
+    /**
+     *  Makes room for one new request in a full request queue: requests older than the drop age go first, then the
+     *  oldest ones, at most 100 of the overflow plus one, so that a queue far over its limit shrinks step by step
+     */
+    #makeRoomForRequest = () => {
+        if (this.#requestQueue.length < this.#SCSizeReqQueue) {
+            return;
+        }
+        this.#dropOldRequests();
+        var overflow = this.#requestQueue.length - this.#SCSizeReqQueue;
+        if (overflow < 0) {
+            return;
+        }
+        var removals = Math.min(overflow, 100) + 1;
+        this.#requestQueue.splice(0, removals);
+        this.#log(logLevelEnums.WARNING, "makeRoomForRequest, The request queue is full, dropped the oldest [" + removals + "] request(s)");
+        this.#HealthCheck.recordLogCode("w310");
     };
 
     #sendRequestFromQueue = (requestName, onSuccess) => {
@@ -8832,7 +10229,7 @@ class CountlyClass {
 
             this.#readyToProcess = false;
             var params = this.#requestQueue[0];
-            params.rr = this.#requestQueue.length;
+            params.rr = this.#requestQueue.length - 1;
             this.#requestOnItsWay = params;
             this.#saveRequestQueue();
             var queueEpoch = this.#queueEpoch;
@@ -8941,6 +10338,12 @@ class CountlyClass {
                             inst.content[contentMethod].apply(inst, req.slice(arg + 1));
                         }
                     }
+                    else if (req[arg].indexOf("remoteConfig.") === 0) {
+                        var remoteConfigMethod = req[arg].replace("remoteConfig.", "");
+                        if (typeof inst.remoteConfig[remoteConfigMethod] === "function") {
+                            inst.remoteConfig[remoteConfigMethod].apply(inst, req.slice(arg + 1));
+                        }
+                    }
                     else if (req[arg].indexOf("feedback.") === 0) {
                         var feedbackMethod = req[arg].replace("feedback.", "");
                         if (typeof inst.feedback[feedbackMethod] === "function") {
@@ -8983,6 +10386,18 @@ class CountlyClass {
             return storedDeviceId;
         }
         return generateUUID();
+    }
+
+    /**
+     *  The device ID and type stored when offline mode started after init, which disable_offline_mode returns to
+     *  @returns {?Object} { id, type }, or null when none is stored
+     */
+    #readIdBeforeOfflineMode = () => {
+        var stored = this.#getValueFromStorage("cly_id_before_offline");
+        if (!stored || typeof stored.id !== "string" || !stored.id || stored.id === "[CLY]_temp_id") {
+            return null;
+        }
+        return { id: stored.id, type: typeof stored.type === "number" ? stored.type : DeviceIdTypeInternalEnums.DEVELOPER_SUPPLIED };
     }
 
     /**
@@ -9561,7 +10976,9 @@ class CountlyClass {
     }
 
     /**
-     * Drop the oldest buffered lines beyond the buffer cap, counting the loss, and move full batches into the request queue.
+     * Keep the buffered lines within the line and character caps and move full batches into the request queue. Over the
+     * character cap, a gather that can send moves what it holds into the request queue as smaller batches; otherwise the
+     * oldest lines go. Dropped lines are counted.
      */
     #settleLogBuffer = () => {
         var buffer = this.#logBuffer;
@@ -9572,7 +10989,19 @@ class CountlyClass {
             this.#logBufferDropped += overflow;
         }
         // provisional lines have no gather id to be attributed to yet, so they wait, and so do lines while the SDK stands in for another user
-        while (!this.#standingInForAnotherUser && this.#SCLogGathering.decided && this.#logBuffer.length >= this.#SCLogGathering.batchSize) {
+        var canSend = !this.#standingInForAnotherUser && this.#SCLogGathering.decided;
+        while (canSend && this.#logBuffer.length && this.#logBufferChars() > logGatheringDefaultValues.MAX_BUFFERED_CHARS) {
+            var held = this.#logBuffer.length;
+            this.#flushLogBuffer();
+            if (this.#logBuffer.length >= held) {
+                break;
+            }
+        }
+        while (this.#logBuffer.length && this.#logBufferChars() > logGatheringDefaultValues.MAX_BUFFERED_CHARS) {
+            this.#logBuffer.shift();
+            this.#logBufferDropped++;
+        }
+        while (canSend && this.#logBuffer.length >= this.#SCLogGathering.batchSize) {
             var before = this.#logBuffer.length;
             this.#flushLogBuffer();
             if (this.#logBuffer.length >= before) {
@@ -9582,7 +11011,20 @@ class CountlyClass {
     }
 
     /**
-     * Move one batch of gathered log lines into the request queue. A batch the queue refuses goes back to the front of the buffer.
+     * The number of characters the buffered log lines hold
+     * @returns {Number} the characters of all buffered messages
+     */
+    #logBufferChars = () => {
+        var chars = 0;
+        for (var i = 0; i < this.#logBuffer.length; i++) {
+            chars += this.#logBuffer[i].m.length;
+        }
+        return chars;
+    };
+
+    /**
+     * Move one batch of gathered log lines into the request queue: at most the batch size, and at most the character cap
+     * of the buffer. A batch the queue refuses goes back to the front of the buffer.
      */
     #flushLogBuffer = () => {
         var state = this.#SCLogGathering;
@@ -9592,7 +11034,13 @@ class CountlyClass {
         }
         this.#logCaptureInProgress = true;
         try {
-            var batch = buffer.splice(0, state.batchSize);
+            var count = 0;
+            var chars = 0;
+            while (count < buffer.length && count < state.batchSize && (count === 0 || chars + buffer[count].m.length <= logGatheringDefaultValues.MAX_BUFFERED_CHARS)) {
+                chars += buffer[count].m.length;
+                count++;
+            }
+            var batch = buffer.splice(0, count);
             var dropped = this.#logBufferDropped;
             this.#logBufferDropped = 0;
             this.#lastLogFlushTime = Date.now();
@@ -9608,7 +11056,9 @@ class CountlyClass {
     }
 
     /**
-     *  Decides to use which type of request method
+     *  Decides to use which type of request method. A request outside the queue that carries the temporary device ID of
+     *  offline mode is not sent, as the server would create a user for that placeholder; the queue holds such requests
+     *  until offline mode ends and they get the real device ID
      *  @memberof Countly._internals
      *  @param {String} functionName - Name of the function making the request for more detailed logging
      *  @param {String} url - URL where to make request
@@ -9621,6 +11071,13 @@ class CountlyClass {
         // a visitor ignored at init has no device ID, and the server would store "undefined" as a user
         if (params && Object.prototype.hasOwnProperty.call(params, "device_id") && (typeof params.device_id === "undefined" || params.device_id === null || params.device_id === "")) {
             this.#log(logLevelEnums.WARNING, functionName + " Not sending a request without a device ID");
+            if (typeof callback === "function") {
+                callback(true, params);
+            }
+            return;
+        }
+        if (params && params.device_id === "[CLY]_temp_id" && functionName !== "send_request_queue" && functionName !== "journey_trigger_send_request") {
+            this.#log(logLevelEnums.WARNING, functionName + " Not sending a request with the temporary device ID of offline mode");
             if (typeof callback === "function") {
                 callback(true, params);
             }
@@ -9792,13 +11249,13 @@ class CountlyClass {
                 }
                 
                 // Track request start time for back-off mechanism
-                var requestStartTime = getTimestamp();
+                var requestStartTime = Date.now();
                 
                 // fallback on error
                 xhr.onreadystatechange = () => this.#forRequest(params, () => {
                     if (xhr.readyState === 4) {
                         // Calculate request duration for back-off mechanism
-                        var requestEndTime = getTimestamp();
+                        var requestEndTime = Date.now();
                         var requestDuration = requestEndTime - requestStartTime;
                         this.#lastRequestDuration = requestDuration;
 
@@ -9950,7 +11407,7 @@ class CountlyClass {
                 }
 
                 // Track request start time for back-off mechanism
-                var requestStartTime = getTimestamp();
+                var requestStartTime = Date.now();
 
                 const controller = new AbortController();
                 const signal = controller.signal;
@@ -9983,7 +11440,7 @@ class CountlyClass {
                     response = res;
                     return response.text();
                 }).then((data) => this.#forRequest(params, () => {
-                    var requestEndTime = getTimestamp();
+                    var requestEndTime = Date.now();
                     var requestDuration = requestEndTime - requestStartTime;
                     this.#lastRequestDuration = requestDuration;
                     
@@ -10067,7 +11524,7 @@ class CountlyClass {
                 return false;
             }
 
-            return !!(parsedResponse.result);
+            return Object.prototype.hasOwnProperty.call(parsedResponse, "result");
         }
         catch (e) {
             this.#log(logLevelEnums.DEBUG, "Http response is not JSON: " + e);
@@ -10120,10 +11577,25 @@ class CountlyClass {
             return;
         }
         this.#scrollRegistryTopPosition = Math.max(this.#scrollRegistryTopPosition, window.scrollY, document.body.scrollTop, document.documentElement.scrollTop);
+        this.#scrollRegistryWidth = Math.max(this.#scrollRegistryWidth, getDocWidth());
+        this.#scrollRegistryHeight = Math.max(this.#scrollRegistryHeight, getDocHeight());
     }
 
     /**
-     *  Process scroll data
+     *  Start recording the scroll depth of the page shown now, with its address and size, so that the depth is recorded
+     *  for this page also when a single-page app has already moved to the next page by the time it is recorded
+     */
+    #openScrollRegistry = () => {
+        this.#isScrollRegistryOpen = true;
+        this.#scrollRegistryTopPosition = 0;
+        this.#scrollRegistryView = this.getViewUrl();
+        this.#scrollRegistryWidth = getDocWidth();
+        this.#scrollRegistryHeight = getDocHeight();
+    }
+
+    /**
+     *  Process scroll data: the deepest scroll position of the page the scroll registry was opened for, with that page's
+     *  address and size. While the same page is still shown, its current size counts too, as content can load later
      *  @memberof Countly._internals
      */
     #processScrollView = () => {
@@ -10133,8 +11605,13 @@ class CountlyClass {
         }
         if (this.#isScrollRegistryOpen) {
             this.#isScrollRegistryOpen = false;
-            var height = getDocHeight();
-            var width = getDocWidth();
+            var view = this.#scrollRegistryView || this.getViewUrl();
+            var height = this.#scrollRegistryHeight;
+            var width = this.#scrollRegistryWidth;
+            if (view === this.getViewUrl()) {
+                height = Math.max(height, getDocHeight());
+                width = Math.max(width, getDocWidth());
+            }
 
             var viewportHeight = getViewportHeight();
 
@@ -10144,7 +11621,7 @@ class CountlyClass {
                     y: this.#scrollRegistryTopPosition + viewportHeight,
                     width: width,
                     height: height,
-                    view: this.getViewUrl()
+                    view: view
                 };
                 // truncate new segment
                 segments = truncateObject(segments, this.#SCLimitKeyLength, this.#SCLimitValueSize , this.#SCLimitSegmentationValues, "processScrollView", this.#log);
@@ -10324,44 +11801,86 @@ class CountlyClass {
      *  @param {Boolean} useRawKey - if true, raw key will be used without any prefix
     */
     #setValueInStorage = (key, value, useLocalStorage, useRawKey) => {
-        // check if we should use storage options at all
-        if (this.storage === "none" || (typeof this.storage !== "object" && !isBrowser)) {
-            this.#log(logLevelEnums.DEBUG, "Storage is disabled. Value with key: " + key + " won't be stored");
+        if (this.#storageDisabled(key) || typeof value === "undefined" || value === null) {
             return;
         }
-
-        // apply namespace
-        if (!useRawKey) {
-            key = this.#storageAppKey + "/" + key;
-            if (this.namespace) {
-                key = stripTrailingSlash(this.namespace) + "/" + key;
-            }
-        }
-
+        var storageKey = useRawKey ? key : this.#storageKey(key);
+        var text;
         try {
-            if (typeof value !== "undefined" && value !== null) {
-                // use dev provided storage if available
-                if (typeof this.storage === "object" && typeof this.storage.setItem === "function") {
-                    this.storage.setItem(key, value);
-                    return;
-                }
-                
+            text = this.serialize(value);
+        }
+        catch (error) {
+            this.#storageWriteFailed(storageKey, error);
+            return;
+        }
+        this.#writeToStorage(storageKey, text, useLocalStorage);
+    }
+
+    /**
+     *  Stores the device ID as it is, without serialize, as the SDK reads it back without deserialize
+     *  @param {String} deviceId - the device ID
+     */
+    #setDeviceIdInStorage = (deviceId) => {
+        if (this.#storageDisabled("cly_id") || typeof deviceId === "undefined" || deviceId === null) {
+            return;
+        }
+        this.#writeToStorage(this.#storageKey("cly_id"), deviceId);
+    }
+
+    /**
+     *  Whether storage is turned off: with storage "none", or outside a page without a storage object of the developer's
+     *  @param {String} key - storage key, for the log
+     *  @returns {Boolean} true when nothing is stored
+     */
+    #storageDisabled = (key) => {
+        if (this.storage === "none" || (typeof this.storage !== "object" && !isBrowser)) {
+            this.#log(logLevelEnums.DEBUG, "Storage is disabled. Value with key: " + key + " won't be stored");
+            return true;
+        }
+        return false;
+    }
+
+    /**
+     *  Writes text to the storage object of the developer, to localStorage or to a cookie
+     *  @param {String} key - the full storage key
+     *  @param {String} text - what to store
+     *  @param {Boolean} [useLocalStorage] - if false, will fallback to storing as cookies
+     */
+    #writeToStorage = (key, text, useLocalStorage) => {
+        try {
+            if (typeof this.storage === "object" && typeof this.storage.setItem === "function") {
+                this.storage.setItem(key, text);
+            }
+            else {
                 // developer set values takes priority
                 if (useLocalStorage === undefined) {
                     useLocalStorage = this.#lsSupport;
                 }
-                
-                value = this.serialize(value);
-                // Set the store
                 if (useLocalStorage) { // Native support
-                    localStorage.setItem(key, value);
+                    localStorage.setItem(key, text);
                 }
                 else if (this.storage !== "localstorage") { // Use Cookie
-                    this.#createCookie(key, value, 30);
+                    this.#createCookie(key, text, 30);
                 }
             }
-        } catch (error) {
-            // silent fail   
+            this.#storageWriteFailing = false;
+        }
+        catch (error) {
+            this.#storageWriteFailed(key, error);
+        }
+    }
+
+    /**
+     *  Logs and counts a failed storage write
+     *  @param {String} key - the full storage key
+     *  @param {*} error - why the write failed
+     */
+    #storageWriteFailed = (key, error) => {
+        // counted once for a run of failed writes: each heartbeat writes again and would count the same failure
+        if (!this.#storageWriteFailing) {
+            this.#storageWriteFailing = true;
+            this.#log(logLevelEnums.ERROR, "storage, Storing [" + key + "] failed, the SDK keeps working in memory: " + error);
+            this.#HealthCheck.recordLogCode("e501");
         }
     }
 
@@ -10416,7 +11935,7 @@ class CountlyClass {
     #migrate = () => {
         if (this.#getValueFromStorage(this.namespace + "cly_id", false, true)) {
             // old data exists, we should migrate it
-            this.#setValueInStorage("cly_id", this.#getValueFromStorage(this.namespace + "cly_id", false, true));
+            this.#setDeviceIdInStorage(this.#getValueFromStorage(this.namespace + "cly_id", false, true));
             this.#setValueInStorage("cly_id_type", this.#getValueFromStorage(this.namespace + "cly_id_type", false, true));
             this.#setValueInStorage("cly_event", this.#getValueFromStorage(this.namespace + "cly_event", false, true));
             this.#setValueInStorage("cly_session", this.#getValueFromStorage(this.namespace + "cly_session", false, true));
@@ -10676,11 +12195,35 @@ class CountlyClass {
         }
         this.#leaveForChangingTab();
         if (signal && typeof signal.id === "string" && signal.id !== this.device_id) {
-            this.device_id = signal.id;
-            if (typeof signal.t === "number") {
-                this.#deviceIdType = signal.t;
-            }
+            this.#followDeviceIdOfOtherTab(signal.id, signal.t);
             this.#pauseForOtherTab();
+        }
+    };
+
+    /**
+     *  Take the device ID another tab changed to. The placeholder of offline mode puts this tab in offline mode too, so it
+     *  sends nothing under the placeholder, and a real ID ends offline mode and gets what this tab recorded meanwhile
+     *  @param {String} newId - the device ID of the other tab
+     *  @param {Number} [newType] - the type of that device ID
+     */
+    #followDeviceIdOfOtherTab = (newId, newType) => {
+        if (newId === "[CLY]_temp_id") {
+            if (!this.#offlineMode) {
+                this.#offlineMode = true;
+                this.#idBeforeOfflineMode = this.#readIdBeforeOfflineMode();
+            }
+            this.#deviceIdType = DeviceIdTypeInternalEnums.TEMPORARY_ID;
+        }
+        else if (newId && this.#offlineMode) {
+            this.#offlineMode = false;
+            this.#idBeforeOfflineMode = null;
+        }
+        this.device_id = newId;
+        if (typeof newType === "number") {
+            this.#deviceIdType = newType;
+        }
+        if (newId && !this.#offlineMode) {
+            this.#giveTemporaryIdRequestsToCurrentId();
         }
     };
 
@@ -10775,6 +12318,9 @@ class CountlyClass {
         }
         this.#waitingToRetry = false;
         var requests = this.#getValueFromStorage("cly_queue", true);
+        if (this.#unreadableQueue(requests, "cly_queue")) {
+            this.#removeValueFromStorage("cly_queue", true);
+        }
         if (Array.isArray(requests) && requests.length) {
             this.#removeValueFromStorage("cly_queue", true);
             this.#log(logLevelEnums.DEBUG, "takeHandedOver, Taking over [" + requests.length + "] request(s) other tabs left");
@@ -10791,6 +12337,9 @@ class CountlyClass {
         }
         // events are only left there by SDK versions that shared the event queue between tabs
         var events = this.#getValueFromStorage("cly_event");
+        if (this.#unreadableQueue(events, "cly_event")) {
+            this.#removeValueFromStorage("cly_event");
+        }
         if (Array.isArray(events) && events.length) {
             this.#removeValueFromStorage("cly_event");
             this.#eventQueue = events.concat(this.#eventQueue);
@@ -10804,6 +12353,8 @@ class CountlyClass {
      */
     #listenForTabChanges = () => {
         add_event_listener(window, "onpagehide" in window ? "pagehide" : "unload", () => {
+            this.#processScrollView();
+            this.userData.save();
             this.#handOver();
         });
         add_event_listener(window, "pageshow", (event) => {
@@ -10894,7 +12445,7 @@ class CountlyClass {
                     this.#leaveForChangingTab();
                     this.#pauseForOtherTab();
                 }
-                this.device_id = newValue;
+                this.#followDeviceIdOfOtherTab(newValue);
                 break;
             case "cly_handover":
                 this.#onOtherTabChange(newValue);
@@ -11053,10 +12604,10 @@ class CountlyClass {
                 return;
             }
             var snapshot = this.#HealthCheck.snapshot();
-            var request = {
-                hc: JSON.stringify(snapshot),
-                metrics: JSON.stringify({ _app_version: this.metrics._app_version || this.app_version })
-            };
+            var request = { hc: JSON.stringify(snapshot) };
+            if (this.check_consent(featureEnums.METRICS)) {
+                request.metrics = JSON.stringify({ _app_version: this.metrics._app_version || this.app_version });
+            }
             this.#prepareRequest(request);
             this.#makeNetworkRequest("[healthCheck]", this.url + this.#apiPath, request, (err) => {
                 if (err) {

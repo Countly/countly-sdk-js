@@ -173,6 +173,16 @@ function prepareFormFields(params, salt) {
 }
 
 /**
+ *  Checks that a value is a whole number of at least the given minimum
+ *  @param {Varies} value - the value to check
+ *  @param {Number} min - the lowest valid value
+ *  @returns {Boolean} true for a whole number of at least min
+ */
+function isWholeNumberFrom(value, min) {
+    return typeof value === "number" && isFinite(value) && Math.floor(value) === value && value >= min;
+}
+
+/**
  *  Removing trailing slashes
  *  @memberof Countly._internals
  *  @param {String} str - string from which to remove trailing slash
@@ -1417,6 +1427,7 @@ export {
     prepareParams,
     prepareFormFields,
     stripTrailingSlash,
+    isWholeNumberFrom,
     createNewObjectFromProperties,
     addNewProperties,
     makeJsonSafe,

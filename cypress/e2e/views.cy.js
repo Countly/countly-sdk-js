@@ -5,7 +5,8 @@ var hp = require("../support/helper");
 
 function initMain() {
     Countly.init({
-        app_key: "YOUR_APP_KEY",
+        manual_session_control: true,
+        app_key: "TEST_APP_KEY",
         url: "https://your.domain.count.ly",
         test_mode_eq: true,
         test_mode: true
@@ -249,7 +250,7 @@ describe("View ID tests ", () => {
     it("Checks a sequence of events and page views, with end_session, with session started", () => {
         hp.haltAndClearStorage(() => {
             initMain();
-            Countly.track_sessions();
+            Countly.begin_session();
             hp.events(["[CLY]_view"]); // first events
             Countly.end_session(); // no view started so must be ignored
             Countly.track_view("A");
@@ -273,10 +274,10 @@ describe("View ID tests ", () => {
     it("Checks a sequence of events and page views, with end_session, with session started and called after view", () => {
         hp.haltAndClearStorage(() => {
             initMain();
-            Countly.track_sessions();
+            Countly.begin_session();
             hp.events(["[CLY]_view"]); // first events
             Countly.track_view("A");
-            Countly.end_session(); // no view started so must be ignored
+            Countly.end_session(); // ends view A
             Countly.add_event({ key: "A" });
 
             Countly.track_view("B");
@@ -342,6 +343,41 @@ describe("Views on the ignore list", () => {
             Countly.track_pageview("/shop", ["(", "/admin"]);
             cy.fetch_local_event_queue().then((eq) => {
                 expect(startedViews(eq)).to.deep.equal(["/shop"]);
+            });
+        });
+    });
+});
+
+describe("The first view flag of a session (start)", () => {
+    // the view starts in the queues, as "name" or "name start" when the view carries the flag
+    function viewStarts() {
+        var queues = hp.waitingQueues();
+        var events = queues.requestQ.filter((r) => r.events).flatMap((r) => JSON.parse(r.events)).concat(queues.eventQ);
+        return events.filter((e) => e.key === "[CLY]_view" && e.segmentation && e.segmentation.visit).map((e) => e.segmentation.name + (e.segmentation.start ? " start" : ""));
+    }
+
+    it("gives no view the flag while no session runs", () => {
+        hp.haltAndClearStorage(() => {
+            initMain();
+            Countly.track_view("first page");
+            Countly.track_view("second page");
+            cy.wait(1500).then(() => {
+                expect(viewStarts()).to.deep.equal(["first page", "second page"]);
+            });
+        });
+    });
+
+    it("gives the first view of each session the flag, also of a session that begins in the same page", () => {
+        hp.haltAndClearStorage(() => {
+            Countly.init({ app_key: "TEST_APP_KEY", url: "https://your.domain.count.ly", test_mode: true, test_mode_eq: true });
+            cy.wait(500).then(() => {
+                Countly.track_view("first page");
+                Countly.track_view("second page");
+                Countly.change_id("next user", false);
+                Countly.track_view("third page");
+            });
+            cy.wait(1500).then(() => {
+                expect(viewStarts()).to.deep.equal(["first page start", "second page", "third page start"]);
             });
         });
     });

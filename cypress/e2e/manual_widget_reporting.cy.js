@@ -57,7 +57,8 @@ function common_rating_check(param, num) {
 
 function initMain() {
     Countly.init({
-        app_key: "YOUR_APP_KEY",
+        manual_session_control: true,
+        app_key: "TEST_APP_KEY",
         url: "https://your.domain.count.ly",
         test_mode_eq: true,
         test_mode: true,
@@ -114,16 +115,12 @@ describe("Manual Rating Widget recording tests, old call ", () => {
             });
         });
     });
-    it("Check improper rating number in fixed", () => {
+    it("Ignores a rating above 5 instead of changing it", () => {
         hp.haltAndClearStorage(() => {
             initMain();
             Countly.recordRatingWidgetWithID({ widget_id: "123", rating: 11 });
             cy.fetch_local_event_queue().then((eq) => {
-                cy.log(eq);
-                expect(eq.length).to.equal(1);
-                cy.check_commons(eq[0], 1);
-                cy.expect(eq[0].segmentation.rating).to.equal(5);
-                cy.expect(eq[0].segmentation.widget_id).to.equal("123");
+                expect(eq.length).to.equal(0);
             });
         });
     });
@@ -172,16 +169,12 @@ describe("Manual nps recording tests ", () => {
             });
         });
     });
-    it("Checks if rating would be curbed", () => {
+    it("Ignores an NPS rating above 10 instead of changing it", () => {
         hp.haltAndClearStorage(() => {
             initMain();
             Countly.reportFeedbackWidgetManually(CountlyFeedbackWidgetMaker("123", "nps"), CountlyWidgetData, widgetResponseMakerNpsRating(11));
             cy.fetch_local_event_queue().then((eq) => {
-                cy.log(eq);
-                expect(eq.length).to.equal(1);
-                cy.check_commons(eq[0], 2);
-                cy.expect(eq[0].segmentation.rating).to.equal(10);
-                cy.expect(eq[0].segmentation.widget_id).to.equal("123");
+                expect(eq.length).to.equal(0);
             });
         });
     });
@@ -261,16 +254,12 @@ describe("Manual Rating widget recording tests, new call ", () => {
             });
         });
     });
-    it("Checks if rating would be curbed", () => {
+    it("Ignores a rating widget result above 5 instead of changing it", () => {
         hp.haltAndClearStorage(() => {
             initMain();
             Countly.reportFeedbackWidgetManually(CountlyFeedbackWidgetMaker("123", "rating"), CountlyWidgetData, widgetResponseMakerNpsRating(6));
             cy.fetch_local_event_queue().then((eq) => {
-                cy.log(eq);
-                expect(eq.length).to.equal(1);
-                cy.check_commons(eq[0], 1);
-                cy.expect(eq[0].segmentation.rating).to.equal(5);
-                cy.expect(eq[0].segmentation.widget_id).to.equal("123");
+                expect(eq.length).to.equal(0);
             });
         });
     });
@@ -288,7 +277,8 @@ describe("Manual widget reporting that records nothing", () => {
     it("Records nothing without the feedback consent", () => {
         hp.haltAndClearStorage(() => {
             Countly.init({
-                app_key: "YOUR_APP_KEY",
+                manual_session_control: true,
+                app_key: "TEST_APP_KEY",
                 url: "https://your.domain.count.ly",
                 test_mode_eq: true,
                 test_mode: true,
@@ -313,7 +303,8 @@ describe("Feedback widget data", () => {
      */
     function initAnswering(sent, answer, options) {
         Countly.init(Object.assign({
-            app_key: "YOUR_APP_KEY",
+            manual_session_control: true,
+            app_key: "TEST_APP_KEY",
             url: "https://your.domain.count.ly",
             app_version: "2.1.0",
             fake_request_handler: (req) => {
@@ -381,6 +372,82 @@ describe("Feedback widget data", () => {
             initAnswering(sent, { status: 200, responseText: JSON.stringify(widgetData) });
             Countly.getFeedbackWidgetData({ _id: "widget-1", type: "poll" }, () => {});
             expect(widgetRequests(sent).length).to.equal(0);
+        });
+    });
+});
+describe("Rating validation", () => {
+    it("Ignores ratings that are not whole numbers instead of rounding them", () => {
+        hp.haltAndClearStorage(() => {
+            initMain();
+            Countly.recordRatingWidgetWithID({ widget_id: "123", rating: 2.5 });
+            Countly.reportFeedbackWidgetManually(CountlyFeedbackWidgetMaker("123", "nps"), CountlyWidgetData, widgetResponseMakerNpsRating(7.6));
+            Countly.reportFeedbackWidgetManually(CountlyFeedbackWidgetMaker("123", "rating"), CountlyWidgetData, widgetResponseMakerNpsRating(4.5));
+            cy.fetch_local_event_queue().then((eq) => {
+                expect(eq.length).to.equal(0);
+            });
+        });
+    });
+    it("Ignores ratings below the range instead of changing them", () => {
+        hp.haltAndClearStorage(() => {
+            initMain();
+            Countly.reportFeedbackWidgetManually(CountlyFeedbackWidgetMaker("123", "nps"), CountlyWidgetData, widgetResponseMakerNpsRating(-1));
+            Countly.reportFeedbackWidgetManually(CountlyFeedbackWidgetMaker("123", "rating"), CountlyWidgetData, widgetResponseMakerNpsRating(-2));
+            cy.fetch_local_event_queue().then((eq) => {
+                expect(eq.length).to.equal(0);
+            });
+        });
+    });
+    it("Accepts a whole rating given as numeric text", () => {
+        hp.haltAndClearStorage(() => {
+            initMain();
+            Countly.reportFeedbackWidgetManually(CountlyFeedbackWidgetMaker("123", "nps"), CountlyWidgetData, widgetResponseMakerNpsRating("7"));
+            cy.fetch_local_event_queue().then((eq) => {
+                expect(eq.length).to.equal(1);
+                cy.expect(eq[0].segmentation.rating).to.equal(7);
+            });
+        });
+    });
+});
+
+describe("Feedback results go out right away", () => {
+    /**
+     * Starts the SDK without a heartbeat, so that only an immediate flush moves events into a request
+     */
+    function initWithoutHeartbeat() {
+        Countly.noHeartBeat = true;
+        Countly.init({ manual_session_control: true, app_key: "TEST_APP_KEY", url: "https://your.domain.count.ly", test_mode: true });
+    }
+
+    function eventKeysInRequests() {
+        return hp.waitingQueues().requestQ.filter((r) => r.events).reduce((all, r) => all.concat(JSON.parse(r.events).map((e) => e.key)), []);
+    }
+
+    [
+        ["a rating", () => Countly.recordRatingWidgetWithID(ratingMaker("123", 4)), "[CLY]_star_rating"],
+        ["an NPS answer", () => Countly.reportFeedbackWidgetManually(CountlyFeedbackWidgetMaker("123", "nps"), CountlyWidgetData, widgetResponseMakerNpsRating(9)), "[CLY]_nps"],
+        ["a survey answer", () => Countly.reportFeedbackWidgetManually(CountlyFeedbackWidgetMaker("123", "survey"), CountlyWidgetData, widgetResponseMakerSurvey("a", "b", "c", "d")), "[CLY]_survey"]
+    ].forEach(([what, record, key]) => {
+        it("moves the event queue into a request right after " + what, () => {
+            hp.haltAndClearStorage(() => {
+                initWithoutHeartbeat();
+                Countly.add_event({ key: "recorded_before" });
+                record();
+                cy.wait(1500).then(() => {
+                    expect(eventKeysInRequests()).to.deep.equal(["recorded_before", key]);
+                    expect(hp.waitingQueues().eventQ).to.have.length(0);
+                });
+            });
+        });
+    });
+
+    it("keeps other events in the queue", () => {
+        hp.haltAndClearStorage(() => {
+            initWithoutHeartbeat();
+            Countly.add_event({ key: "ordinary" });
+            cy.wait(1500).then(() => {
+                expect(eventKeysInRequests()).to.deep.equal([]);
+                expect(hp.waitingQueues().eventQ.map((e) => e.key)).to.deep.equal(["ordinary"]);
+            });
         });
     });
 });
