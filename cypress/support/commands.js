@@ -48,7 +48,8 @@ Cypress.Commands.add("check_crash", (testObject, appKey) => {
     cy.check_request_commons(testObject, appKey);
     cy.check_commons(testObject);
     expect(metrics._ua).to.be.exist;
-    expect(metricKeys.length).to.equal(1);
+    expect(metricKeys).to.have.members(["_ua", "_agent"]);
+    expect(metrics._agent).to.equal(hp.agentEvidence());
     expect(crash._app_version).to.be.exist;
     expect(crash._background).to.be.exist;
     expect(crash._error).to.be.exist;

@@ -33,7 +33,8 @@ describe("The metrics consent", () => {
             cy.wait(1500).then(() => {
                 var begins = hp.waitingQueues().requestQ.filter((r) => r.begin_session);
                 expect(begins).to.have.length(1);
-                expect(metricKeys(begins[0])).to.deep.equal(["_ua"]);
+                // the evidence that automation drives the test browser needs only the sessions consent
+                expect(metricKeys(begins[0])).to.deep.equal(["_agent", "_ua"]);
             });
         });
     });
@@ -60,7 +61,7 @@ describe("The metrics consent", () => {
                 Countly.fetch_remote_config();
                 var fetches = direct.filter((r) => r.functionName === "fetch_remote_config_explicit");
                 expect(fetches).to.have.length(2);
-                expect(metricKeys(fetches[0].params)).to.deep.equal(["_ua"]);
+                expect(metricKeys(fetches[0].params)).to.deep.equal(["_agent", "_ua"]);
                 expect(metricKeys(fetches[1].params)).to.include.members(["_app_version", "_resolution", "_ua"]);
             });
         });

@@ -1,5 +1,5 @@
 import { isBrowser, Countly } from "./Platform.js";
-import { logLevelEnums, requestCompressionValues, urlParseRE } from "./Constants.js";
+import { agentBehaviorRule, agentEvidenceEnums, automationGlobals, logLevelEnums, requestCompressionValues, urlParseRE } from "./Constants.js";
 
 /**
  *  Get selected values from multi select input
@@ -488,8 +488,9 @@ function sdkClearInterval(id) {
  *  @param {HTMLElement} element - HTML element that should listen to event
  *  @param {String} type - event name or action
  *  @param {Function} listener - callback when event is fired
+ *  @param {Object=} options - addEventListener options, such as capture and passive; bubbling phase when left out
  */
-function add_event_listener(element, type, listener) {
+function add_event_listener(element, type, listener, options) {
     if (!isBrowser) {
         return;
     }
@@ -501,7 +502,7 @@ function add_event_listener(element, type, listener) {
         return;
     }
     if (typeof element.addEventListener !== "undefined") {
-        getZoneJsOriginal(element, "addEventListener").call(element, type, listener, false);
+        getZoneJsOriginal(element, "addEventListener").call(element, type, listener, options || false);
     }
     // for old browser use attachEvent instead
     else {
@@ -553,13 +554,14 @@ function watchHistory() {
  *  @param {HTMLElement} element - HTML element the listener was added to
  *  @param {String} type - event name or action
  *  @param {Function} listener - the listener that was added
+ *  @param {Object=} options - the options it was added with, of which capture must match
  */
-function remove_event_listener(element, type, listener) {
+function remove_event_listener(element, type, listener, options) {
     if (!isBrowser || element === null || typeof element === "undefined") {
         return;
     }
     if (typeof element.removeEventListener !== "undefined") {
-        getZoneJsOriginal(element, "removeEventListener").call(element, type, listener, false);
+        getZoneJsOriginal(element, "removeEventListener").call(element, type, listener, options || false);
     }
     else if (typeof element.detachEvent !== "undefined") {
         element.detachEvent("on" + type, listener);
@@ -813,6 +815,197 @@ function userAgentSearchBotDetection(uaOverride) {
     const uaData_bot = searchBotRE.test(currentUserAgentDataString());
 
     return ua_bot || uaData_bot;
+}
+
+/**
+ *  Reads what the page alone can tell about software driving it: the WebDriver flag, a headless browser's user agent
+ *  or brands, and globals that automation tools add to the page
+ *  @memberof Countly._internals
+ *  @param {Navigator} nav - the navigator to read
+ *  @param {Window} win - the window to read
+ *  @returns {Array<string>} evidence tokens from agentEvidenceEnums, empty when nothing shows
+ */
+function detectAutomationEvidence(nav, win) {
+    var tokens = [];
+    if (!nav || !win) {
+        return tokens;
+    }
+    try {
+        if (nav.webdriver === true) {
+            tokens.push(agentEvidenceEnums.WEBDRIVER);
+        }
+        var brands = nav.userAgentData && Array.isArray(nav.userAgentData.brands) ? nav.userAgentData.brands : [];
+        var headlessBrand = false;
+        for (var i = 0; i < brands.length; i++) {
+            if (brands[i] && brands[i].brand === "HeadlessChrome") {
+                headlessBrand = true;
+            }
+        }
+        if (headlessBrand || /HeadlessChrome/.test(nav.userAgent || "")) {
+            tokens.push(agentEvidenceEnums.HEADLESS);
+        }
+        for (var j = 0; j < automationGlobals.length; j++) {
+            // an element's id or name is readable on window too, but not as the window's own property
+            if (Object.prototype.hasOwnProperty.call(win, automationGlobals[j]) && typeof win[automationGlobals[j]] !== "undefined") {
+                tokens.push(agentEvidenceEnums.AUTOMATION);
+                break;
+            }
+        }
+    }
+    catch {
+        // a page can redefine these properties with getters that throw; what was read so far still counts
+    }
+    return tokens;
+}
+
+/**
+ *  Watches the page's input for what only software makes, as an AI agent that drives the browser through its debugging
+ *  interface does: mouse clicks at several places while the pointer never moved, and text that arrived in one piece
+ *  without a key (agentBehaviorRule). Only events the browser itself made count. Pointer movement, a key, a touch, a
+ *  pen and text composition end the watch for good, and pages in a frame or on a touch device are not watched.
+ *  @memberof Countly._internals
+ *  @param {Window} win - the page's window
+ *  @param {Function} found - called once, when the input matches the rule
+ *  @param {Function=} ended - called once, when the page's input showed a person and the watch ended for good
+ *  @returns {Function|null} stops the watch; null when this page is not watched
+ */
+function watchAgentBehavior(win, found, ended) {
+    var doc;
+    try {
+        doc = win && win.document;
+        var nav = win && win.navigator;
+        // window.parent is the window itself only at the top level
+        if (!doc || win.parent !== win || typeof win.PointerEvent !== "function" || !nav || nav.maxTouchPoints > 0
+            || (typeof win.matchMedia === "function" && win.matchMedia("(any-pointer: coarse)").matches)) {
+            return null;
+        }
+    }
+    catch {
+        return null;
+    }
+    var options = { capture: true, passive: true };
+    var personEvents = ["mousemove", "pointermove", "keydown", "touchstart", "compositionstart"];
+    var clicks = 0;
+    var lastX = 0;
+    var lastY = 0;
+    var typed = false;
+    var stopped = false;
+
+    /**
+     *  Removes the watch's listeners, once
+     */
+    function stop() {
+        if (stopped) {
+            return;
+        }
+        stopped = true;
+        for (var i = 0; i < personEvents.length; i++) {
+            remove_event_listener(doc, personEvents[i], onPerson, options);
+        }
+        remove_event_listener(doc, "pointerdown", onPointerDown, options);
+        remove_event_listener(doc, "click", onClick, options);
+        remove_event_listener(doc, "input", onInput, options);
+    }
+
+    /**
+     *  Ends the watch for good, because the page's input showed a person or could not be read
+     */
+    function end() {
+        if (stopped) {
+            return;
+        }
+        stop();
+        if (typeof ended === "function") {
+            ended();
+        }
+    }
+
+    /**
+     *  Whether an event can count toward the rule: the browser made it while the page was shown
+     *  @param {Event} event - the event
+     *  @returns {boolean} true when it counts
+     */
+    function counts(event) {
+        return !!event && event.isTrusted === true && doc.visibilityState !== "hidden";
+    }
+
+    /**
+     *  Reports the match once both the clicks and the text are there
+     */
+    function check() {
+        if (clicks >= agentBehaviorRule.MOUSE_CLICKS && typed) {
+            stop();
+            found();
+        }
+    }
+
+    /**
+     *  Ends the watch on input only a person's devices make
+     *  @param {Event} event - pointer movement, a key, a touch or a composition
+     */
+    function onPerson(event) {
+        if (event && event.isTrusted === true) {
+            end();
+        }
+    }
+
+    /**
+     *  Ends the watch when a touch screen or a pen is used
+     *  @param {PointerEvent} event - the pointerdown event
+     */
+    function onPointerDown(event) {
+        if (event && event.isTrusted === true && event.pointerType !== "mouse") {
+            end();
+        }
+    }
+
+    /**
+     *  Counts a mouse click away from the one before; keyboard and assistive technology clicks have no pointer type
+     *  @param {PointerEvent} event - the click event
+     */
+    function onClick(event) {
+        try {
+            if (!counts(event) || event.pointerType !== "mouse" || !(event.detail >= 1)) {
+                return;
+            }
+            var x = Number(event.clientX) || 0;
+            var y = Number(event.clientY) || 0;
+            if (clicks > 0 && Math.sqrt((x - lastX) * (x - lastX) + (y - lastY) * (y - lastY)) < agentBehaviorRule.CLICK_DISTANCE_PX) {
+                return;
+            }
+            clicks++;
+            lastX = x;
+            lastY = y;
+            check();
+        }
+        catch {
+            end();
+        }
+    }
+
+    /**
+     *  Notes text typed in one insertion; paste, drop, autofill and composition come with other input types
+     *  @param {InputEvent} event - the input event
+     */
+    function onInput(event) {
+        try {
+            if (counts(event) && event.inputType === "insertText" && !event.isComposing && typeof event.data === "string" && event.data.length >= agentBehaviorRule.TEXT_LENGTH) {
+                typed = true;
+                check();
+            }
+        }
+        catch {
+            end();
+        }
+    }
+
+    for (var i = 0; i < personEvents.length; i++) {
+        add_event_listener(doc, personEvents[i], onPerson, options);
+    }
+    add_event_listener(doc, "pointerdown", onPointerDown, options);
+    add_event_listener(doc, "click", onClick, options);
+    add_event_listener(doc, "input", onInput, options);
+    return stop;
 }
 
 /**
@@ -1254,6 +1447,8 @@ export {
     currentUserAgentString,
     userAgentDeviceDetection,
     userAgentSearchBotDetection,
+    detectAutomationEvidence,
+    watchAgentBehavior,
     get_page_coord,
     getDocHeight,
     getDocWidth,
