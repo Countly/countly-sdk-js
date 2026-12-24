@@ -15,6 +15,11 @@ import { isBrowser } from "./Platform.js";
  */
 
 /**
+ * How many events recorded before the guide list arrives are kept for it
+ */
+const EARLY_EVENTS_MAX = 50;
+
+/**
  * The page of a URL or of a saved page value, as the server and the guide builder see it: the URL path, or the hash
  * route when the hash starts with "#/". The query string is ignored, and so is any other "#" part. A full URL is cut
  * to its page, a path without its leading slash gets one, and one trailing slash is dropped (not on "/" or "#/").
@@ -135,6 +140,7 @@ class Guides {
     #active = null;
     #handed = {};
     #manualWanted = [];
+    #earlyEvents = [];
     // new guides whose trigger matched while the visitor was not on the page of their first Step, by guide ID
     #waitingForPage = {};
     #waiting = null;
@@ -162,6 +168,11 @@ class Guides {
     /** @returns {Boolean} true while the guides run: the switch is on and everything else allows them */
     isRunning() {
         return this.#running;
+    }
+
+    /** @returns {Boolean} true while a due guide waits until it can show (see retry) */
+    isWaiting() {
+        return this.#waiting !== null;
     }
 
     /** @returns {Array<Object>} the last guide list, for tests and diagnostics */
@@ -220,6 +231,7 @@ class Guides {
         this.#listLoaded = false;
         this.#active = null;
         this.#manualWanted = [];
+        this.#earlyEvents = [];
         this.#waitingForPage = {};
         this.#waiting = null;
     }
@@ -286,13 +298,13 @@ class Guides {
     }
 
     /**
-     * Forgets the guides of the previous user, after a device ID change without merge. The new user's list comes
-     * with the behavior settings answer the SDK asks for next, or from refresh when that is not asked for
+     * Forgets the guides of a user who leaves, with a device ID change without merge or with offline mode, and what was
+     * asked for while they were the user. The next user's list comes with the behavior settings answer the SDK asks for
+     * next, or from refresh when that is not asked for
      */
     userChanged() {
-        if (!this.#running) {
-            return;
-        }
+        this.#manualWanted = [];
+        this.#earlyEvents = [];
         this.#generation++;
         this.#fetching = false;
         this.#fetchAgain = false;
@@ -360,14 +372,17 @@ class Guides {
     }
 
     /**
-     * A custom event was recorded: starts a new guide whose event trigger has that key
+     * A custom event was recorded: starts a new guide whose event trigger has that key. While the list is not loaded, the
+     * event waits for it, also before the guides start, as long as they may (see forgetWaitingCalls)
      * @param {String} key - the event key as the site gave it
      */
     eventRecorded(key) {
-        if (!this.#running || !this.#listLoaded) {
-            return;
+        if (this.#listLoaded) {
+            this.#startFirst((guide) => guide.trigger.type === "event" && guide.trigger.eventKey === key);
         }
-        this.#startFirst((guide) => guide.trigger.type === "event" && guide.trigger.eventKey === key);
+        else if ((this.#running || this.#host.mayStartSoon()) && this.#earlyEvents.length < EARLY_EVENTS_MAX && this.#earlyEvents.indexOf(key) === -1) {
+            this.#earlyEvents.push(key);
+        }
     }
 
     /**
@@ -386,18 +401,23 @@ class Guides {
             this.#manualWanted.push(guideId);
             return true;
         }
-        if (!this.#startFirst((guide) => guide.id === guideId && guide.trigger.type === "manual") && !this.#waitingForPage[guideId]) {
+        var started = this.#startFirst((guide) => guide.id === guideId && guide.trigger.type === "manual");
+        var waits = this.#waitingForPage[guideId] || (this.#waiting !== null && this.#waiting.guide.id === guideId);
+        if (!started && !waits) {
             this.#host.log(logLevelEnums.WARNING, "guides, No guide with a manual trigger this user may start now has the ID:[" + guideId + "]");
         }
         return true;
     }
 
     /**
-     * The guides do not start after all: forgets the manual starts that waited for it
+     * The guides do not start after all: forgets the manual starts, with a warning for each, and the events that waited
+     * for it
      */
     forgetWaitingCalls() {
         if (!this.#running) {
+            this.#manualWanted.forEach((guideId) => this.#host.log(logLevelEnums.WARNING, "guides, Guides are off, not starting the guide:[" + guideId + "]"));
             this.#manualWanted = [];
+            this.#earlyEvents = [];
         }
     }
 
@@ -424,8 +444,8 @@ class Guides {
 
     /**
      * Starts what is due with the list on hand: a run in progress on its Step's page first, then a new guide that
-     * waited for the page of its first Step, then the app start trigger once per page load, then the manual starts that
-     * waited for the list, then a screen trigger
+     * waited for the page of its first Step, then the app start trigger once per page load, then the manual starts and
+     * the events that waited for the list, then a screen trigger
      */
     #evaluate() {
         this.#pageCheckDue = false;
@@ -445,6 +465,9 @@ class Guides {
         for (var i = 0; i < wanted.length; i++) {
             this.startManual(wanted[i]);
         }
+        var early = this.#earlyEvents;
+        this.#earlyEvents = [];
+        early.forEach((key) => this.eventRecorded(key));
         this.#startFirst((guide) => guide.trigger.type === "screen" && pageMatchesScreen(url, guide.trigger.screen, guide.trigger.match));
     }
 
@@ -512,18 +535,21 @@ class Guides {
     #offer(guide, how) {
         var key = this.#handedKey(guide, how.resume);
         this.#handed[key] = true;
+        // set before the call, as the guide may end within it
+        this.#active = guide.id;
         var taken = this.#host.showGuide(guide, how);
         if (taken === "wait") {
             // the guide is not handed yet: it is offered again when retry is called
             delete this.#handed[key];
+            this.#active = null;
             this.#waiting = { guide: guide, how: how, page: this.#page };
             this.#host.log(logLevelEnums.DEBUG, "guides, The guide [" + guide.id + "] waits until it can show");
             return false;
         }
         if (taken === false) {
+            this.#active = null;
             return false;
         }
-        this.#active = guide.id;
         return true;
     }
 }
