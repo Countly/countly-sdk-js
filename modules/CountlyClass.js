@@ -3070,6 +3070,10 @@ class CountlyClass {
         this.#consentDecided = true;
         this.#removeValueFromStorage("cly_session");
         this.#updateConsent();
+        // an earlier visit can have subscribed this browser
+        if (this.#getPushRecord(pushStorageKeys.endpoint) && this.#isPushSupported(false)) {
+            this.#withdrawPush();
+        }
         this.#askWhatWaited();
     };
 
@@ -3454,9 +3458,7 @@ class CountlyClass {
                 // leaving the browser subscribed after push consent is withdrawn would keep the
                 // server able to reach this user, so drop the subscription and blacklist the token
                 if (enforceConsentUpdate && wasOptedIn && feature === featureEnums.PUSH && this.#isPushSupported(false)) {
-                    this.#pushConsentWithdrawals++;
-                    this.#syncPushWorkerConfig();
-                    this.#unsubscribePush({});
+                    this.#withdrawPush();
                 }
             }
         }
@@ -4303,6 +4305,15 @@ class CountlyClass {
         }
         this.#setPushRecord(pushStorageKeys.optOut, 1);
         return this.#unsubscribePush(opts || {});
+    };
+
+    /**
+     *  End web push for a visitor who withdrew or refused the push consent, also for a subscription still being made
+     */
+    #withdrawPush = () => {
+        this.#pushConsentWithdrawals++;
+        this.#syncPushWorkerConfig();
+        this.#unsubscribePush({});
     };
 
     /**
