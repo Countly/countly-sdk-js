@@ -189,14 +189,14 @@ function takesInput(el) {
 /**
  * The segments every interaction event carries.
  * @param {Element} el - described element
- * @param {Object} options - {maskAllText, shownText, nodeId}
+ * @param {Object} options - {maskAllText, shownText, shownLabel, nodeId}
  * @returns {Object} sel, tag, txt and, while recording, nid
  */
 function describeElement(el, options) {
     var shownText = options && options.shownText;
     var sel = selectorOf(el);
     var segments = { sel: shownText ? shownText(sel) : sel, tag: el && el.tagName ? el.tagName.toLowerCase() : "" };
-    var txt = labelOf(el, options && options.maskAllText, shownText);
+    var txt = labelOf(el, options && options.maskAllText, options && options.shownLabel || shownText);
     if (txt) {
         segments.txt = txt;
     }

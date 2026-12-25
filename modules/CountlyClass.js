@@ -5414,6 +5414,7 @@ class CountlyClass {
             var described = describeElement(target, {
                 maskAllText: !!(bridge && bridge.maskAllText && bridge.maskAllText(target)),
                 shownText: bridge && bridge.shownText,
+                shownLabel: bridge && bridge.shownLabel && ((text) => bridge.shownLabel(text, target)),
                 nodeId: bridge && bridge.nodeId
             });
             for (var key in described) {

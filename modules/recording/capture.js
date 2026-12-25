@@ -37,7 +37,7 @@ function addressOf(location, hides) {
         hash = hash.slice(0, Math.max(hash.lastIndexOf("/", value), hash.lastIndexOf("&", value), 0));
     }
     hash = hash === "#" ? "" : hash;
-    var shown = hides >= HIDES.TEXT ? maskedPath : hides === HIDES.SENSITIVE ? hideInPath : String;
+    var shown = hides >= HIDES.PART ? maskedPath : hides === HIDES.SENSITIVE ? hideInPath : String;
     return shown(location.pathname) + shown(hash);
 }
 

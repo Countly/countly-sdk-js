@@ -42,6 +42,8 @@
 //            128 a video (another node of kind 5 is a canvas or a sound),
 //            256 a picture fills the box, under its contents; as with every picture, only that it is there,
 //            2048 the box stands for a whole screen the project does not record,
+//            4096 what was sensitive in the text is there as its kind, as "[email]",
+//            8192 only the start or the end of the text shows, "*" stands for each other character,
 //            512 a drawing (an svg, or a picture the pointer goes through): what is behind it shows where
 //            nothing is drawn,
 //            1024 a picture in its own size is somewhere in a large box, once or repeated: how much of it, the page
@@ -53,7 +55,8 @@
 //     have fixed nodes anywhere, and a player draws those over the page.
 // The format's renderer is in the Countly dashboard (session-replays plugin).
 
-import { CHANGE_MS, HIDES } from "./screens.js";
+import { CHANGE_MS, HIDES, hiddenOfText } from "./screens.js";
+import { partOf, partTexts } from "./partial.js";
 import { BLOCK, hasLabel, labelFound, markAlone, markTexts } from "./sensitive.js";
 import * as zoneFree from "./zone-free.js";
 import { isTypedEditor, isEditorGutter } from "../CodeEditors.js";
@@ -67,7 +70,9 @@ var MAX_TEXT = 2000;
 var BAND = 1.5;
 
 var KIND = { SURFACE: 0, TEXT: 1, BUTTON: 2, FIELD: 3, IMAGE: 4, MEDIA: 5, BLOCKED: 6, FRAME: 7 };
-var FLAG = { FIXED: 1, MASKED: 2, FIELD: 4, CHECKED: 8, CLIP: 16, ELLIPSIS: 64, VIDEO: 128, PICTURE: 256, DRAWING: 512, TEXTURE: 1024, HIDDEN_SCREEN: 2048, SENSITIVE: 4096 };
+var FLAG = { FIXED: 1, MASKED: 2, FIELD: 4, CHECKED: 8, CLIP: 16, ELLIPSIS: 64, VIDEO: 128, PICTURE: 256, DRAWING: 512, TEXTURE: 1024, HIDDEN_SCREEN: 2048, SENSITIVE: 4096, PART: 8192 };
+// the flags that say how much of a text is hidden
+var HIDDEN_TEXT = FLAG.MASKED | FLAG.PART;
 // the flags that say how a node looks
 var LOOKS = FLAG.CHECKED | FLAG.PICTURE | FLAG.DRAWING | FLAG.TEXTURE;
 
@@ -137,9 +142,19 @@ var IN_TEXT = /^(A|ABBR|B|BDI|BDO|BIG|CITE|CODE|DATA|DEL|EM|FONT|I|INS|KBD|LABEL
 var NO_TEXT = /^(SCRIPT|STYLE|NOSCRIPT|TEMPLATE|HEAD|SELECT|TEXTAREA|IFRAME)$/;
 
 /**
+ * @param {Element} el - an element
+ * @returns {boolean|null} whether a text goes on through it as the page draws it, null when it is not drawn
+ */
+function goesOnAsDrawn(el) {
+    var display = window.getComputedStyle(el).display;
+    return display === "none" ? null : /^(inline|contents|ruby)/.test(display);
+}
+
+/**
+ * @param {Function} [goesOnThrough] - whether a text goes on through an element, null for one to leave out; else its tag says so
  * @returns {Array} the page's text nodes in order, and BLOCK where an element starts or ends that a text does not go on through
  */
-function pageTexts() {
+function pageTexts(goesOnThrough) {
     var pieces = [];
     var read = function(node) {
         if (node.nodeType === 3) {
@@ -148,7 +163,10 @@ function pageTexts() {
         if (node.nodeType !== 1 || NO_TEXT.test(node.tagName)) {
             return;
         }
-        var goesOn = IN_TEXT.test(node.tagName);
+        var goesOn = goesOnThrough ? goesOnThrough(node) : IN_TEXT.test(node.tagName);
+        if (goesOn === null) {
+            return;
+        }
         if (!goesOn) {
             pieces.push(BLOCK);
         }
@@ -1463,7 +1481,7 @@ function kindOf(el) {
 
 /**
  * Creates a cly-wire recorder for one document.
- * @param {Object} options - {privacy: {maskAllText, maskSensitiveText, maskAllInputs}, clock, screens (from followScreens)}
+ * @param {Object} options - {privacy: {maskAllText, maskTextPart, showsEnd, maskSensitiveText, maskAllInputs}, clock, screens (from followScreens)}
  * @returns {Object} recorder adapter: start, stop, keyframe, nodeId, packChunk
  */
 function createWireRecorder(options) {
@@ -1472,7 +1490,9 @@ function createWireRecorder(options) {
     var screens = options && options.screens;
     // what the project hid on the screen when it was read last, one of HIDES
     var hides = HIDES.NOTHING;
-    // the texts with something sensitive in them, when that is hidden (markTexts), and what was found in each
+    // what is hidden of the texts where the element being read is, one of HIDES, and the texts as they may be recorded
+    // there: those with something sensitive in them (markTexts), or a part of each (partTexts)
+    var level = HIDES.NOTHING;
     var marked = null;
     var foundIn = new WeakMap();
     var ids = new WeakMap();
@@ -1860,7 +1880,7 @@ function createWireRecorder(options) {
      * @returns {string} the same, marked where something sensitive is in it, when that is hidden
      */
     function shownAlone(text) {
-        return marked ? markAlone(text) : text;
+        return !marked ? text : level === HIDES.PART ? partOf(markAlone(text), privacy.showsEnd) : markAlone(text);
     }
 
     /**
@@ -1890,10 +1910,20 @@ function createWireRecorder(options) {
         var vh = window.innerHeight;
         var top = -vh * BAND;
         var bottom = vh * (1 + BAND);
-        // whether all text is masked where the element being read is: cly-show lifts that, but not what a screen's rule masks
-        var maskAll = !!privacy.maskAllText || hides >= HIDES.TEXT;
-        var canShow = maskAll && hides < HIDES.TEXT;
-        marked = !maskAll && (privacy.maskSensitiveText || hides === HIDES.SENSITIVE) ? markTexts(pageTexts(), foundIn, areBeside) : null;
+        var shownLevel = hiddenOfText(privacy, hides, true);
+        var sensitive = null;
+        var parts = null;
+        var hideFrom = function(now) {
+            level = now;
+            if (now === HIDES.SENSITIVE || now === HIDES.PART) {
+                sensitive = sensitive || markTexts(pageTexts(), foundIn, areBeside);
+            }
+            if (now === HIDES.PART) {
+                parts = parts || partTexts(pageTexts(goesOnAsDrawn), sensitive, privacy.showsEnd);
+            }
+            marked = now === HIDES.PART ? parts : now === HIDES.SENSITIVE ? sensitive : null;
+        };
+        hideFrom(hiddenOfText(privacy, hides));
         var count = 0;
         var range = document.createRange();
         var mirrored = [];
@@ -1944,12 +1974,10 @@ function createWireRecorder(options) {
             var shapeAround = shape;
             var hazeAround = haze;
             var hidingAround = hiding;
-            var maskAllAround = maskAll;
+            var levelAround = level;
             var start = out.length;
-            if (maskAll && canShow && el.classList && el.classList.contains("cly-show")) {
-                maskAll = false;
-                // what is sensitive is hidden there all the same
-                marked = marked || markTexts(pageTexts(), foundIn, areBeside);
+            if (level !== shownLevel && el.classList && el.classList.contains("cly-show")) {
+                hideFrom(shownLevel);
             }
             hiding = hiding || !!el.classList && (el.classList.contains("cly-mask") || el.classList.contains("cly-block"));
             var layer = el === document.body ? null : layerOf(style, inFlex, near);
@@ -1972,7 +2000,7 @@ function createWireRecorder(options) {
                     hide(out, start);
                 }
                 hiding = hidingAround;
-                maskAll = maskAllAround;
+                hideFrom(levelAround);
                 ratio = around;
                 spun = spunAround;
                 faded = fadedAround;
@@ -1985,7 +2013,7 @@ function createWireRecorder(options) {
             context.layers.push(place);
             var own = layer.context ? { id: context.id, layers: [], start: 0 } : context;
             draw(el, style, rect, context.id, masked, fixedAncestor, clip, outer, own, layer.context);
-            maskAll = maskAllAround;
+            hideFrom(levelAround);
             ratio = around;
             spun = spunAround;
             faded = fadedAround;
@@ -2006,7 +2034,7 @@ function createWireRecorder(options) {
                 words[1] = box[0];
                 words[7] = blank;
                 box[8] = null;
-                box[9] = box[9] & ~FLAG.MASKED;
+                box[9] = box[9] & ~HIDDEN_TEXT;
                 out.splice(own.start, 0, words);
             }
             place.nodes = layer.context ? settle(out, own.start, own.layers) : out;
@@ -2066,7 +2094,8 @@ function createWireRecorder(options) {
             if (!ownMask) {
                 ownMask = (masked === IN_EDITOR || isTypedEditor(el)) && !isEditorGutter(el) ? IN_EDITOR : false;
             }
-            var nowMasked = maskAll || ownMask;
+            var nowMasked = level >= HIDES.TEXT || ownMask;
+            var hiddenFlag = nowMasked ? FLAG.MASKED : level === HIDES.PART ? FLAG.PART : 0;
             if (style.position === "fixed") {
                 clip = outer = shape;
             }
@@ -2110,7 +2139,7 @@ function createWireRecorder(options) {
             var closedDetails = tag === "DETAILS" && !el.open;
             // (what is not near the screen is not recorded: its text and its look are not read either)
             var text = !inBand || icon || kind === KIND.FIELD || kind === KIND.MEDIA || blocked || closedDetails || style.fontSize === "0px" ? "" : ownText(el, marked);
-            if (text && kind === KIND.SURFACE && !el.firstElementChild && isIconName(text, style.fontFamily)) {
+            if (text && kind === KIND.SURFACE && !el.firstElementChild && isIconName(level === HIDES.PART ? ownText(el) : text, style.fontFamily)) {
                 text = "";
                 icon = true;
                 kind = KIND.IMAGE;
@@ -2137,9 +2166,7 @@ function createWireRecorder(options) {
                 if (text) {
                     text = transformText(text, style.textTransform, el);
                     shown = nowMasked ? maskText(text) : text;
-                    if (nowMasked) {
-                        flags |= FLAG.MASKED;
-                    }
+                    flags |= hiddenFlag;
                 }
                 if (kind === KIND.FIELD) {
                     flags |= FLAG.FIELD;
@@ -2277,7 +2304,7 @@ function createWireRecorder(options) {
                     Math.round(seen.left + offsetX),
                     Math.round(seen.top + offsetY),
                     Math.round(seen.right - seen.left), Math.round(seen.bottom - seen.top),
-                    styleKey, textAt || pieces ? null : shown, textAt || pieces ? flags & ~FLAG.MASKED : flags | cutFlags
+                    styleKey, textAt || pieces ? null : shown, textAt || pieces ? flags & ~HIDDEN_TEXT : flags | cutFlags
                 ]);
                 boxAt = out.length;
                 for (var s = 0; strips && s < strips.length && count < MAX_NODES; s++) {
@@ -2339,7 +2366,7 @@ function createWireRecorder(options) {
                                 Math.round(line.top - (lineHeightPx - (line.bottom - line.top)) / 2 + offsetY),
                                 Math.ceil(lineRight - lineLeft) + 1,
                                 Math.ceil(lineHeightPx),
-                                lineStyleOf(cut || tilt ? "" : textCutOf(line, { left: from, right: to, top: clip ? clip.top : -Infinity, bottom: clip ? clip.bottom : Infinity }), larger), nowMasked ? maskText(drawn) : drawn, flags & (FLAG.FIXED | FLAG.MASKED) | (cut ? cutLine : 0)
+                                lineStyleOf(cut || tilt ? "" : textCutOf(line, { left: from, right: to, top: clip ? clip.top : -Infinity, bottom: clip ? clip.bottom : Infinity }), larger), nowMasked ? maskText(drawn) : drawn, flags & (FLAG.FIXED | HIDDEN_TEXT) | (cut ? cutLine : 0)
                             ]);
                             count++;
                         }
@@ -2355,7 +2382,7 @@ function createWireRecorder(options) {
                         Math.ceil(textAt.right - textAt.left) + (cutFlags ? 0 : 1),
                         Math.ceil(textAt.bottom - textAt.top),
                         styleOf(["rgba(0, 0, 0, 0)", ink, "", "0px", fontSize, style.fontWeight, font, style.textAlign, shownOf(style.opacity), "", lineHeight, decoration], [direction, "", "", "", "", cutFlags ? "" : textCutOf(textAt, clip), blurHere]),
-                        shown, flags & (FLAG.FIXED | FLAG.MASKED) | cutFlags
+                        shown, flags & (FLAG.FIXED | HIDDEN_TEXT) | cutFlags
                     ]);
                     count++;
                 }
@@ -2457,7 +2484,7 @@ function createWireRecorder(options) {
                         shownOf(m < 2 ? String(parseFloat(madeStyle.opacity) * parseFloat(style.opacity)) : madeStyle.opacity), m >= 2 || madeStyle.boxShadow === "none" ? "" : madeStyle.boxShadow, made.line || drawnSize(madeStyle.lineHeight, ratio), decorationOf(madeStyle)
                     ], [madeRtl, m >= 2 ? "" : sidesOf(madeStyle), "", made.turn || "", "", textCut || (m < 2 ? shadowCutOf(madeStyle.boxShadow, { left: made.left, top: made.top, right: made.left + made.width, bottom: made.top + made.height }, within) : ""), blurred(madeStyle), leaned && !made.fixed ? String(leaned) : ""]),
                     made.text && nowMasked ? maskText(made.text) : made.text && shownAlone(made.text),
-                    (stays ? FLAG.FIXED : 0) | (made.text && nowMasked ? FLAG.MASKED : 0)
+                    (stays ? FLAG.FIXED : 0) | (made.text ? hiddenFlag : 0)
                 ];
                 if (placed) {
                     context.layers.push({ z: made.z, nodes: [node] });
@@ -2552,21 +2579,21 @@ function createWireRecorder(options) {
                 var fixed = node[9] & FLAG.FIXED;
                 var x = node[3] + node[5] / 2 - (fixed ? 0 : scrollX);
                 var y = node[4] + node[6] / 2 - (fixed ? 0 : scrollY);
-                if (node[8] && node[2] <= KIND.TEXT && !(node[9] & FLAG.MASKED) && y > field.top && y < field.bottom && x > field.left && x < field.right && (copied.value === null || isCopyOf(node[8], copied.value))) {
+                if (node[8] && node[2] <= KIND.TEXT && !(node[9] & FLAG.MASKED) && y > field.top && y < field.bottom && x > field.left && x < field.right && (copied.value === null || node[9] & FLAG.PART || isCopyOf(node[8], copied.value))) {
                     node[8] = maskText(node[8]);
-                    node[9] |= FLAG.MASKED;
+                    node[9] = node[9] & ~FLAG.PART | FLAG.MASKED;
                 }
             });
         });
-        if (marked) {
+        if (sensitive) {
             scene.forEach(function(node) {
                 if (node[8]) {
                     node[9] |= hasLabel(node[8]) ? FLAG.SENSITIVE : 0;
                     node[8] = labelFound(node[8]) || null;
                 }
             });
-            marked = null;
         }
+        marked = null;
         holdLooks(scene, hidden, previous);
         return scene;
     }

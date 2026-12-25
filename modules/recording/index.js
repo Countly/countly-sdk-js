@@ -15,7 +15,8 @@ import { createWireRecorder } from "./wire.js";
 import { createCapture } from "./capture.js";
 import { createOutbox } from "./outbox.js";
 import { createBufferMirror } from "./buffer-mirror.js";
-import { HIDES, followScreens, hidesAsMuchAs, matchesScope, readRules } from "./screens.js";
+import { HIDES, followScreens, hiddenOfText, hidesAsMuchAs, matchesScope, readRules } from "./screens.js";
+import { partOfText } from "./partial.js";
 import { hideSensitive } from "./sensitive.js";
 import { isShown } from "../HiddenPlaces.js";
 import * as zoneFree from "./zone-free.js";
@@ -100,15 +101,33 @@ function matchesRule(value, rule) {
 // chunks a closing page could not compress, as `<prefix><rid>:<seq>` (see keepForNextPage)
 var CLOSING_PREFIX = "cly_rec_closing:";
 
+// what hides as much as each of these does, besides itself
+var MASKED_BY = { maskAllText: [], maskTextPart: ["maskAllText"], maskSensitiveText: ["maskTextPart", "maskAllText"], maskAllInputs: [] };
+
+/**
+ * @param {Object} privacy - {maskTextPart, screens}
+ * @returns {boolean} true when a part of the texts shows, on some screen at least
+ */
+function showsParts(privacy) {
+    return !!privacy.maskTextPart || (privacy.screens || []).some(function(rule) {
+        return rule.m === "partial";
+    });
+}
+
 /**
  * Does a privacy setting hide everything another one hides?
- * @param {Object|undefined} privacy - {maskAllText, maskSensitiveText, maskAllInputs, screens}
- * @param {Object} wanted - {maskAllText, maskSensitiveText, maskAllInputs, screens}
+ * @param {Object|undefined} privacy - {maskAllText, maskTextPart, showsEnd, maskSensitiveText, maskAllInputs, screens}
+ * @param {Object} wanted - the same
  * @returns {boolean} true when it does
  */
 function masksAsMuchAs(privacy, wanted) {
-    return ["maskAllText", "maskSensitiveText", "maskAllInputs"].every(function(key) {
-        return !wanted[key] || !!(privacy && (privacy[key] || (key === "maskSensitiveText" && privacy.maskAllText)));
+    if (privacy && !privacy.maskAllText && showsParts(wanted) && !!privacy.showsEnd !== !!wanted.showsEnd) {
+        return false;
+    }
+    return Object.keys(MASKED_BY).every(function(key) {
+        return !wanted[key] || !!privacy && [key].concat(MASKED_BY[key]).some(function(other) {
+            return privacy[other];
+        });
     }) && hidesAsMuchAs(privacy && privacy.screens, wanted.screens);
 }
 
@@ -204,23 +223,29 @@ function createRecordingModule(Countly) {
         if (server.rec_mask === "sensitive") {
             s.privacy.maskSensitiveText = true;
         }
+        else if (server.rec_mask === "partial") {
+            s.privacy.maskTextPart = true;
+        }
         // a masking level this version does not know may ask to mask all text, as "strict" does
         else if (typeof server.rec_mask === "string" && server.rec_mask !== "inputs" && server.rec_mask !== "none") {
             s.privacy.maskAllText = true;
         }
+        s.privacy.showsEnd = server.rec_part === "end";
         s.privacy.screens = readRules(server.rec_scr);
-        // only cly-wire knows how to hide a screen, or what is sensitive in a text
-        if (s.privacy.screens.length || (s.privacy.maskSensitiveText && !s.privacy.maskAllText)) {
+        // only cly-wire knows how to hide a screen, a part of a text or what is sensitive in it
+        if (s.privacy.screens.length || ((s.privacy.maskSensitiveText || s.privacy.maskTextPart) && !s.privacy.maskAllText)) {
             s.recorder = "wire";
         }
         s.study = server.rec_st && server.rec_st.until > Date.now() ? server.rec_st : null;
         return s;
     }
 
-    /** @returns {number} what is hidden of the texts of the screen the page is on, one of HIDES */
-    function textHides() {
-        var privacy = settings().privacy;
-        return Math.max(privacy.maskAllText ? HIDES.TEXT : privacy.maskSensitiveText ? HIDES.SENSITIVE : HIDES.NOTHING, screens.now());
+    /**
+     * @param {Element} [el] - an element of the page, for what is hidden of its text
+     * @returns {number} what is hidden of the texts of the screen the page is on, one of HIDES
+     */
+    function textHides(el) {
+        return hiddenOfText(settings().privacy, screens.now(), !!el && isShown(el));
     }
 
     /**
@@ -243,7 +268,7 @@ function createRecordingModule(Countly) {
         var used = {
             values: {
                 rec: !!s.enabled,
-                rec_mask: privacy.maskAllText ? "strict" : privacy.maskSensitiveText ? "sensitive" : privacy.maskAllInputs ? "inputs" : "none",
+                rec_mask: privacy.maskAllText ? "strict" : privacy.maskTextPart ? "partial" : privacy.maskSensitiveText ? "sensitive" : privacy.maskAllInputs ? "inputs" : "none",
                 rec_sr: Math.round(s.sampleRate * 10000) / 100,
                 rec_w: s.window,
                 rec_a: s.after,
@@ -256,6 +281,9 @@ function createRecordingModule(Countly) {
                 rec_tv: names(s.triggers.views)
             }
         };
+        if (showsParts(privacy)) {
+            used.values.rec_part = privacy.showsEnd ? "end" : "start";
+        }
         if (privacy.screens && privacy.screens.length) {
             used.values.rec_scr = privacy.screens.map(function(rule) {
                 return { v: rule.v.slice(0, 256), m: rule.m };
@@ -754,11 +782,18 @@ function createRecordingModule(Countly) {
         },
         /** @returns {boolean} whether an element's text is masked as all text is */
         maskAllText: function(el) {
-            return textHides() >= HIDES.TEXT && !(screens.now() < HIDES.TEXT && isShown(el));
+            return textHides(el) >= HIDES.TEXT;
         },
         /** @returns {string} a text of the page, or a name in it, as an event may carry it */
         shownText: function(text) {
             return textHides() === HIDES.NOTHING ? text : hideSensitive(text);
+        },
+        /** @returns {string} the text of an element as an event may carry it */
+        shownLabel: function(text, el) {
+            var hides = textHides(el);
+            return hides === HIDES.NOTHING ? text : hides === HIDES.SENSITIVE ? hideSensitive(text) : text.split("\n").map(function(line) {
+                return partOfText(line, settings().privacy.showsEnd);
+            }).join("\n");
         },
         hidesScreen: function() {
             return screens.now() === HIDES.ALL;

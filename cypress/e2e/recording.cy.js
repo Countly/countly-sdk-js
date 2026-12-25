@@ -1264,6 +1264,42 @@ describe("Session Replay recording", () => {
             });
         });
 
+        ["start", "end"].forEach((side) => {
+            it("shows only the " + side + " of a text, and nothing of what is private, typed, sensitive or a number", () => {
+                var uploads = acceptUploads();
+                openPage(uploads, { recording: { keyframeInterval: 2 }, behavior_settings: { c: { rec_mask: "partial", rec_part: side } } }, true);
+                cy.window().its("Countly.recording").invoke("status").its("buffering").should("equal", true);
+                cy.window().then((win) => {
+                    win.document.body.innerHTML = "<style>.after::after { content: 'Added by the style' }</style><p>Your order is on its way</p><p>Welcome back <b>Jane Smith</b></p>" +
+                        "<nav style='display:flex'><a>Our products</a><a>Shipping rates</a></nav><p style='text-transform:uppercase'>Free delivery</p><p>Balance 98765</p>" +
+                        "<p>Write to jane@example.com</p><p style='width:80px'>A long text over several lines of the page</p><p class='cly-mask'>Private words here</p><p class='cly-block'>Blocked words here</p>" +
+                        "<p class='cly-show'>Shown in whole</p><p class='after'></p><input placeholder='Search the shop'><input value='Typed value'><p contenteditable='true'>Typed words here</p>" +
+                        "<button id='pay'>Continue to payment</button>";
+                });
+                cy.wait(2500);
+                cy.window().then((win) => {
+                    win.Countly.track_clicks();
+                    win.document.getElementById("pay").click();
+                });
+                cy.wait(500);
+                cy.fetch_local_request_queue().then((requests) => cy.fetch_local_event_queue().then((events) => {
+                    expect(JSON.stringify([requests, events])).to.include(side === "start" ? "Conti*** ** *******" : "******** ** **yment");
+                }));
+                cy.wait(2500);
+                sealedRows().then((rows) => {
+                    var nodes = rows.flatMap((row) => row.chunk.data.frames).flatMap((frame) => frame[4]);
+                    var shown = nodes.map((node) => node[8]).filter(Boolean);
+                    var expected = side === "start"
+                        ? ["Your or*** ** ** *** ***", "Our ********", "Ship**** *****", "FREE ********", "Bala*** *****", "Write to [email]", "Added ** *** *****", "Sear** *** ****", "Shown in whole"]
+                        : ["**** ***** ** ** its way", "*** *****cts", "******** *ates", "**** ****VERY", "******* *****", "***** ** [email]", "***** ** *** style", "****** *** shop", "Shown in whole"];
+                    expected.forEach((text) => expect(shown, text).to.include(text));
+                    var kept = shown.join("|");
+                    ["98765", "jane", "Jane", "Private", "Blocked", "words", "here", "Typed"].concat(side === "start" ? ["Smith", "Jan"] : ["order", "Balance"]).forEach((text) => expect(kept, text).not.to.include(text));
+                    nodes.filter((node) => node[8] && node[8].includes("*") && node[2] < 2).forEach((node) => expect(node[9] & (2 | 8192), node[8]).not.to.equal(0));
+                });
+            });
+        });
+
         it("keeps the look of a hidden key as it is pressed, and changes that of others", () => {
             var uploads = acceptUploads();
             openPage(uploads, { recording: { keyframeInterval: 2 } }, true);
