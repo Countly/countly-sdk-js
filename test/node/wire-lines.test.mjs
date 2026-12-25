@@ -463,3 +463,9 @@ test("a box that comes up in a hidden button is not recorded, other new content 
     assert.equal(held([key()], [key(), key({ 0: 8, 1: 7, 2: KIND.TEXT })], [7, 8]).has(8), true, "a text");
     assert.equal(held([key()], [key(), ripple], []).has(8), true, "a button that is not hidden");
 });
+
+test("a copy of a field's text is one also with something sensitive found in it", () => {
+    assert.equal(isCopyOf("mail \uFDD0\uFDDF\uFDDF about it", "mail a@b.co about it"), true);
+    assert.equal(isCopyOf("\uFDD0\uFDDF\uFDDF", "a@b.co"), true);
+    assert.equal(isCopyOf("call \uFDD0\uFDDF\uFDDF", "mail a@b.co about it"), false);
+});

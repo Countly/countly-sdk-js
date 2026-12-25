@@ -1283,6 +1283,24 @@ describe("Session Replay recording", () => {
             });
         });
 
+        it("hides the copies of a card number, an email and a coloured query while they are typed", () => {
+            var uploads = acceptUploads();
+            openPage(uploads, { recording: { keyframeInterval: 2 }, behavior_settings: { c: { rec_mask: "sensitive" } } }, true);
+            cy.window().its("Countly.recording").invoke("status").its("buffering").should("equal", true);
+            cy.window().then((win) => {
+                win.document.body.innerHTML = "<input id='card' value='41111111111'><p>4111 1111 111\u2022 \u2022\u2022\u2022\u2022</p><p>Card 4111-1111-111</p>" +
+                    "<input type='email' value='jane@ex'><p>We will write to jane@ex soon</p><p>Order 12345</p>" +
+                    "<div style='position:relative'><input value='find jane@example.com now' style='position:absolute;left:0;top:0;width:400px;height:30px;color:transparent'>" +
+                    "<div style='position:absolute;left:0;top:0;width:400px;height:30px'>find <b>jane@example.com</b> now</div></div>";
+            });
+            cy.wait(3000);
+            sealedRows().then((rows) => {
+                var kept = JSON.stringify(rows.map((row) => row.chunk.data));
+                ["1111", "jane", "find"].forEach((text) => expect(kept, text).not.to.include(text));
+                ["Card [card]", "We will write to [email] soon", "Order 12345"].forEach((text) => expect(kept, text).to.include(text));
+            });
+        });
+
         it("shows what the page asks to show where all text is masked, and nothing a mask, a rule or the person typing hides", () => {
             var uploads = acceptUploads();
             openPage(uploads, { recording: { keyframeInterval: 2 }, behavior_settings: { c: { rec_mask: "strict", rec_scr: [{ v: "/quiet", m: "text" }] } } }, true);

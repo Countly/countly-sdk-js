@@ -57,7 +57,7 @@
 
 import { CHANGE_MS, HIDES, hiddenOfText } from "./screens.js";
 import { partOf, partTexts } from "./partial.js";
-import { BLOCK, hasLabel, labelFound, markAlone, markTexts } from "./sensitive.js";
+import { BLOCK, besideFound, hasLabel, labelFound, markAlone, markTexts, markTyped, readTyped } from "./sensitive.js";
 import * as zoneFree from "./zone-free.js";
 import { isTypedEditor, isEditorGutter } from "../CodeEditors.js";
 
@@ -466,9 +466,24 @@ function isCopyOf(text, value) {
     var plain = function(t) {
         return t.replace(/[\s!-\/:-@[-`{-~]/g, "").toLowerCase();
     };
-    var a = plain(text);
     var b = plain(value);
+    // (what was found to be sensitive in it is marked: the rest says whether it is one)
+    var parts = besideFound(text);
+    if (parts.length > 1) {
+        return parts.every(function(part) {
+            return b.indexOf(plain(part)) !== -1;
+        });
+    }
+    var a = plain(text);
     return a && b ? b.indexOf(a) !== -1 || a.indexOf(b) !== -1 : value.indexOf(text) !== -1;
+}
+
+/**
+ * @param {Element} el - element
+ * @returns {boolean} true when it is a field for text
+ */
+function isTypedField(el) {
+    return el.tagName === "TEXTAREA" || (el.tagName === "INPUT" && !/^(checkbox|radio|button|submit|reset|file|range|color|image|hidden)$/i.test(el.type));
 }
 
 /**
@@ -479,7 +494,7 @@ function isCopyOf(text, value) {
  * @returns {boolean} true when it does
  */
 function isMirrored(el, style) {
-    if (!(el.tagName === "TEXTAREA" || (el.tagName === "INPUT" && !/^(checkbox|radio|button|submit|reset|file|range|color|image|hidden)$/i.test(el.type))) || !el.value || el.readOnly || el.getAttribute("aria-readonly") === "true") {
+    if (!isTypedField(el) || !el.value || el.readOnly || el.getAttribute("aria-readonly") === "true") {
         return false;
     }
     var clear = /^(transparent|rgba\(.*, 0\))$/;
@@ -1948,6 +1963,8 @@ function createWireRecorder(options) {
         var count = 0;
         var range = document.createRange();
         var mirrored = [];
+        // what fields hold that is sensitive
+        var typed = [];
         // the nodes in what the page masks or blocks, and whether the element being read is in it
         var hidden = new Set();
         var hiding = false;
@@ -1981,6 +1998,10 @@ function createWireRecorder(options) {
             var style = window.getComputedStyle(el);
             if (isMirrored(el, style)) {
                 mirrored.push({ box: el.getBoundingClientRect(), value: isSecretField(el) ? null : String(el.value) });
+            }
+            if (sensitive && el.value && isTypedField(el) && !isSecretField(el)) {
+                var its = readTyped(String(el.value), el.type + " " + (el.autocomplete || ""));
+                typed = its ? typed.concat(its) : typed;
             }
             if (style.display === "none" || style.opacity === "0" || isClippedAway(style)) {
                 return;
@@ -2613,6 +2634,9 @@ function createWireRecorder(options) {
         if (sensitive) {
             scene.forEach(function(node) {
                 if (node[8]) {
+                    if (typed.length && node[2] !== KIND.FIELD && !(node[9] & FLAG.MASKED)) {
+                        node[8] = markTyped(node[8], typed);
+                    }
                     node[9] |= hasLabel(node[8]) ? FLAG.SENSITIVE : 0;
                     node[8] = labelFound(node[8]) || null;
                 }

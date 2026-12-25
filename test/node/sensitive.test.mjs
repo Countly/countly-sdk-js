@@ -2,7 +2,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { BLOCK, hideInPath, hideSensitive, labelFound, markTexts } from "../../modules/recording/sensitive.js";
+import { BLOCK, hideInPath, hideSensitive, labelFound, markTexts, markTyped, readTyped } from "../../modules/recording/sensitive.js";
 
 const { texts } = JSON.parse(readFileSync(new URL("../fixtures/sensitive-texts.json", import.meta.url), "utf8"));
 
@@ -73,4 +73,19 @@ test("a page of many texts does not take long", () => {
         assert.equal(markTexts(pieces, new WeakMap(), () => false).size > 0, /@|\d{3} /.test(text));
         assert.ok(Date.now() - started < 2000, `${text}: ${Date.now() - started} ms`);
     }
+});
+
+test("a copy of what is typed is hidden, whole or in parts, and no other text", () => {
+    const copies = (value, hint, ...texts) => {
+        const typed = [readTyped(value, hint)].filter(Boolean);
+        return texts.map(text => labelFound(markTyped(text, typed)));
+    };
+    assert.deepEqual(copies("41111111111", "text", "Card 4111-1111-111", "1111", "Total 1111", "2026", "411111111112"), ["Card [card]", "[card]", "Total 1111", "2026", "411111111112"]);
+    assert.deepEqual(copies("jane@ex", "text", "We write to jane@ex.", "Jane"), ["We write to [email].", "Jane"]);
+    assert.deepEqual(copies("jan", "email", "Hello Jan!", "January"), ["Hello [email]!", "January"]);
+    assert.deepEqual(copies("+90 532 123 4", "tel", "Call +90 (532) 123 4 later"), ["Call [phone] later"]);
+    assert.deepEqual(copies("TR330006100519", "text", "TR33 0006 1005 19"), ["[iban]"]);
+    // an amount, a date, a name
+    assert.deepEqual(copies("12500", "text", "Pay 12500 TL"), ["Pay 12500 TL"]);
+    assert.deepEqual(copies("Jane Doe", "text", "Hello Jane Doe"), ["Hello Jane Doe"]);
 });
