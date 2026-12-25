@@ -4,6 +4,7 @@
 // the next page load of the site.
 
 import { openDb, STORES } from "./db.js";
+import { sha256 } from "./sha256.js";
 import * as zoneFree from "./zone-free.js";
 
 var STORE = STORES.OUTBOX;
@@ -114,9 +115,14 @@ function createOutbox(options) {
             ct1: job.ct1,
             t: options.clock()
         };
-        return target.url + "/v2/session-replays/chunk?" + Object.keys(query).map(function(k) {
-            return encodeURIComponent(k) + "=" + encodeURIComponent(query[k]);
+        var data = Object.keys(query).map(function(k) {
+            // the browser sends a "'" in an address as "%27", and the checksum is of what is sent
+            return k + "=" + encodeURIComponent(query[k]).replace(/'/g, "%27");
         }).join("&");
+        if (target.salt) {
+            data += "&checksum256=" + sha256(data + target.salt).toUpperCase();
+        }
+        return target.url + "/v2/session-replays/chunk?" + data;
     }
 
     /** @param {number} seconds - wait before the next attempt */

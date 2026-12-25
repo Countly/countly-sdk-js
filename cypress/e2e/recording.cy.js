@@ -1,5 +1,6 @@
 /* eslint-disable require-jsdoc */
 var hp = require("../support/helper.js");
+var Utils = require("../../modules/Utils.js");
 
 // The Session Replay recording module (modules/recording) on a page with the SDK
 // (fixtures/recording.html). Uploads go to the server's chunk endpoint, which the tests
@@ -291,6 +292,39 @@ describe("Session Replay recording", () => {
             expect(start.event.segmentation).to.include({ rid: rid, kind: "triggered", trigger: "api", trigger_key: "tests", fmt: "cly-wire/1" });
             expect(start.rsid).to.equal(stream);
         });
+    });
+
+    it("signs its uploads with the salt, also those a closing page sends, and adds no checksum without one", () => {
+        var sent = [];
+        // not taken yet: the chunk waits, and goes again as the page closes
+        cy.intercept("POST", CHUNKS, (req) => {
+            sent.push(req.url.split("?")[1]);
+            req.reply({ statusCode: 409, body: { retry_after: 3600 } });
+        });
+        var sendWithConf = (conf) => {
+            openPage(sent, Object.assign({ recording: { keyframeInterval: 2, after: 1 } }, conf), true);
+            cy.window().its("Countly.recording").invoke("status").its("buffering").should("equal", true);
+            cy.wait(2500);
+            cy.window().then((win) => {
+                win.Countly.recording.send({ after: 1 });
+            });
+            cy.wrap(sent, { timeout: 15000 }).should("have.length", 1);
+            cy.window().then((win) => {
+                win.dispatchEvent(new win.Event("pagehide"));
+            });
+            cy.wrap(sent).should("have.length.above", 1);
+        };
+
+        sendWithConf({ salt: "secret", device_id: "o'neil & s\u00f6n" });
+        cy.then(() => sent.slice().forEach((query) => {
+            var parts = query.split("&checksum256=");
+            expect(parts.length).to.equal(2);
+            expect(parts[0]).to.contain("device_id=o%27neil%20%26%20s%C3%B6n");
+            cy.wrap(null).then(() => Utils.calculateChecksum(parts[0], "secret")).should("equal", parts[1]);
+        }));
+
+        sendWithConf({});
+        cy.then(() => expect(sent.join()).to.not.contain("checksum256"));
     });
 
     it("an uncaught error starts a crash recording with the seconds before it", () => {

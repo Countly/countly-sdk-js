@@ -10975,7 +10975,7 @@ class CountlyClass {
                 }
             },
             enableStudyInteractions: this.#enableStudyInteractions,
-            info: () => ({ url: this.url, app_key: this.app_key, device_id: this.device_id, sdk_name: this.#sdkName, sdk_version: this.#sdkVersion, app_version: this.app_version, isTemporaryId: this.#deviceIdType === DeviceIdTypeInternalEnums.TEMPORARY_ID })
+            info: () => ({ url: this.url, app_key: this.app_key, salt: this.salt, device_id: this.device_id, sdk_name: this.#sdkName, sdk_version: this.#sdkVersion, app_version: this.app_version, isTemporaryId: this.#deviceIdType === DeviceIdTypeInternalEnums.TEMPORARY_ID })
         }
     };
 
