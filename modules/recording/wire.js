@@ -608,40 +608,55 @@ function linesOf(rects) {
  * @param {Object} range - a range to measure with
  * @param {Function} [flat] - lays a rect of the page flat, when the lines are (laidFlat)
  * @param {Map|null} [marked] - as valueOf's
- * @returns {Array} one string per line, as written (not collapsed)
+ * @param {Array} [wanted] - [first, last]: the lines to read, of a text of which only some are near the screen
+ * @returns {Array} one string per line, as written (not collapsed); none for a line that is not wanted
  */
-function splitLines(node, lines, range, flat, marked) {
+function splitLines(node, lines, range, flat, marked, wanted) {
     var value = valueOf(node, marked);
     var pieces = [];
-    var start = 0;
-    for (var i = 0; i < lines.length; i++) {
+    var last = wanted ? wanted[1] : lines.length - 1;
+    var hasLargeLetter = lines.length > 1 && isLargeLetter(lines[0], lines[1]);
+    var isBefore = function(from, to, line) {
+        range.setStart(node, from);
+        range.setEnd(node, to);
+        var reach = flat ? Math.max.apply(null, Array.prototype.map.call(range.getClientRects(), function(rect) {
+            return flat(rect).bottom;
+        })) : range.getBoundingClientRect().bottom;
+        return reach <= (lines[line].bottom + lines[line + 1].bottom) / 2;
+    };
+    // where the text from a place on reaches the line after this one
+    var endOf = function(from, line, guess) {
+        var lo = from;
+        var hi = from + guess;
+        // (looked for near where it should be: measuring the rest of a long text for each line takes long)
+        while (hi < value.length && isBefore(from, hi, line)) {
+            lo = hi;
+            hi = from + (hi - from) * 2;
+        }
+        hi = Math.min(hi, value.length);
+        while (lo < hi) {
+            var mid = Math.ceil((lo + hi) / 2);
+            if (isBefore(from, mid, line)) {
+                lo = mid;
+            }
+            else {
+                hi = mid - 1;
+            }
+        }
+        return lo;
+    };
+    var first = wanted && !hasLargeLetter ? wanted[0] : 0;
+    var start = first ? endOf(0, first - 1, value.length) : 0;
+    for (var i = first; i <= last; i++) {
         var end = value.length;
-        if (!i && lines.length > 1 && isLargeLetter(lines[0], lines[1])) {
+        if (!i && hasLargeLetter) {
             // with the quote or bracket before it
             end = /^\s*[^\p{L}\p{N}]*[\p{L}\p{N}]?/u.exec(value)[0].length;
         }
         else if (i < lines.length - 1 && start < end) {
-            // the longest run from the line's start that does not reach the next line
-            var limit = (lines[i].bottom + lines[i + 1].bottom) / 2;
-            var lo = start;
-            var hi = end;
-            while (lo < hi) {
-                var mid = Math.ceil((lo + hi) / 2);
-                range.setStart(node, start);
-                range.setEnd(node, mid);
-                var reach = flat ? Math.max.apply(null, Array.prototype.map.call(range.getClientRects(), function(rect) {
-                    return flat(rect).bottom;
-                })) : range.getBoundingClientRect().bottom;
-                if (reach <= limit) {
-                    lo = mid;
-                }
-                else {
-                    hi = mid - 1;
-                }
-            }
-            end = lo;
+            end = endOf(start, i, Math.max(Math.ceil(value.length / lines.length), 16));
         }
-        pieces.push(value.slice(start, end));
+        pieces[i] = value.slice(start, end);
         start = end;
     }
     return pieces;
@@ -1620,25 +1635,31 @@ function createWireRecorder(options) {
      * @param {Object} range - a range to measure with
      * @param {number} tab - how many spaces a tab is worth where the page keeps white space as written, 0 where it does not
      * @param {Function} [flat] - as splitLines'
-     * @returns {Array} the text of each line: collapsed, or as written but for what is before its first line
+     * @param {Function} isNear - whether a line is near enough to the screen to be recorded
+     * @returns {Array} the text of each line that is: collapsed, or as written but for what is before its first line
      */
-    function lineTextsOf(node, lines, range, tab, flat) {
+    function lineTextsOf(node, lines, range, tab, flat, isNear) {
         var value = valueOf(node, marked);
         var key = value + "\n" + tab + "\n" + lines.map(function(l) {
             return Math.round(l.right - l.left);
         }).join(",");
         var known = lineTexts.get(node);
-        if (known && known.key === key) {
-            return known.texts;
+        if (!known || known.key !== key) {
+            known = { key: key, texts: [] };
+            lineTexts.set(node, known);
         }
-        var texts = (lines.length > 1 ? splitLines(node, lines, range, flat, marked) : [value]).map(function(piece, at) {
-            if (tab && at) {
-                return piece.replace(/^[\r\n]+|\s+$/g, "").replace(/\t/g, new Array(tab + 1).join(" ")).slice(0, MAX_TEXT);
+        var wanted = null;
+        lines.forEach(function(line, at) {
+            if (known.texts[at] === undefined && isNear(line)) {
+                wanted = [wanted ? wanted[0] : at, at];
             }
-            return collapsed(piece).slice(0, MAX_TEXT);
         });
-        lineTexts.set(node, { key: key, texts: texts });
-        return texts;
+        if (wanted) {
+            (lines.length > 1 ? splitLines(node, lines, range, flat, marked, wanted) : [value]).forEach(function(piece, at) {
+                known.texts[at] = (tab && at ? piece.replace(/^[\r\n]+|\s+$/g, "").replace(/\t/g, new Array(tab + 1).join(" ")) : collapsed(piece)).slice(0, MAX_TEXT);
+            });
+        }
+        return known.texts;
     }
 
     /**
@@ -2331,8 +2352,12 @@ function createWireRecorder(options) {
                     var from = Math.max(clips ? rect.left : -Infinity, clip ? clip.left : -Infinity);
                     var to = Math.min(clips ? rect.right : Infinity, clip ? clip.right : Infinity);
                     var cutLine = FLAG.CLIP | (clips && style.textOverflow === "ellipsis" || clip && clip.ellipsis ? FLAG.ELLIPSIS : 0);
+                    var isNear = function(at) {
+                        var its = tilt ? laidBack(at, tilt) : at;
+                        return its.bottom >= top && its.top <= bottom;
+                    };
                     for (var p = 0; p < pieces.length; p++) {
-                        var texts = lineTextsOf(pieces[p].node, pieces[p].lines, range, tab, flat);
+                        var texts = lineTextsOf(pieces[p].node, pieces[p].lines, range, tab, flat, isNear);
                         for (var l = 0; l < pieces[p].lines.length && count < MAX_NODES; l++) {
                             var line = tilt ? laidBack(pieces[p].lines[l], tilt) : pieces[p].lines[l];
                             if (!texts[l] || line.bottom < top || line.top > bottom) {
@@ -2614,6 +2639,9 @@ function createWireRecorder(options) {
             sink.hide(started - CHANGE_MS);
             previous = new Map();
             full = true;
+        }
+        if (screens) {
+            screens.look();
         }
         if (screens && screens.isSettling()) {
             zoneFree.clearTimer(unhiding);

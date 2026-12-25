@@ -8,19 +8,71 @@ var HIDES = { NOTHING: 0, SENSITIVE: 1, PART: 2, TEXT: 3, ALL: 4 };
 var LEVELS = { sensitive: HIDES.SENSITIVE, partial: HIDES.PART, text: HIDES.TEXT, all: HIDES.ALL };
 // a page can draw the next screen a little before or after its address changes
 var CHANGE_MS = 1000;
+// a screen is gone once no more than this share of it is left, or after this long when some of it is
+var MOST_LEFT = 0.2;
+var LONGEST_HOLD_MS = 30000;
 var MOST_RULES = 50;
 
 /**
- * Does a pattern name this path?
+ * Does a pattern name this text? "*" stands for anything. Read part by part: many "*" make a regular expression slow.
  * @param {string} pattern - "/checkout/*" style URL pattern
- * @param {string} path - location path
- * @returns {boolean} true when the path matches
+ * @param {string} text - location path
+ * @returns {boolean} true when it does
  */
-function matchesScope(pattern, path) {
-    var re = new RegExp("^" + pattern.split("*").map(function(part) {
-        return part.replace(/[.+?^${}()|[\]\\]/g, "\\$&");
-    }).join(".*") + "$");
-    return re.test(path);
+function matchesScope(pattern, text) {
+    var parts = pattern.split("*");
+    if (parts.length === 1) {
+        return text === pattern;
+    }
+    var last = parts.pop();
+    var at = 0;
+    for (var i = 0; i < parts.length; i++) {
+        var found = text.indexOf(parts[i], at);
+        if (found === -1 || (i === 0 && found > 0)) {
+            return false;
+        }
+        at = found + parts[i].length;
+    }
+    return text.length - last.length >= at && text.slice(text.length - last.length) === last;
+}
+
+/**
+ * @param {string} path - a path or a pattern
+ * @returns {string} the same without what says nothing of the page: how it is encoded, and a "/" at its end
+ */
+function plainPath(path) {
+    var plain = path;
+    try {
+        plain = decodeURI(path);
+    }
+    catch (e) {
+        // not encoded as an address should be: read as it is
+    }
+    return plain.length > 1 && plain[plain.length - 1] === "/" ? plain.slice(0, -1) : plain;
+}
+
+/**
+ * What an address can be called in a rule: its path, and what follows its "#", also as the path it often is
+ * ("/app#/pin"). The server and the player read rules the same way.
+ * @param {Object} location - {pathname, hash}
+ * @returns {Array} names
+ */
+function namesOf(location) {
+    var path = plainPath(location.pathname);
+    var route = plainPath((location.hash || "").replace(/^#!?/, "").split(/[?&]/)[0]);
+    return [path].concat(route ? ["#" + route, path + "#" + route] : [], route[0] === "/" ? [route] : []);
+}
+
+/**
+ * @param {string} pattern - a rule's pattern: "/checkout/*" is also "/checkout"
+ * @param {Array} names - from namesOf
+ * @returns {boolean} true when it names the page
+ */
+function isNamed(pattern, names) {
+    var plain = plainPath(pattern.replace(/^https?:\/\/[^/]+(?=\/)/i, ""));
+    return names.some(function(name) {
+        return matchesScope(plain, name) || (plain.slice(-2) === "/*" && name === plain.slice(0, -2));
+    });
 }
 
 /**
@@ -37,27 +89,14 @@ function readRules(value) {
 }
 
 /**
- * The paths an address stands for: its own, and that of a route after the "#" ("/#/checkout/pay").
- * @param {Object} location - {pathname, hash}
- * @returns {Array} paths
- */
-function pathsOf(location) {
-    var route = /^#!?(\/[^?&]*)/.exec(location.hash || "");
-    return route ? [location.pathname, route[1]] : [location.pathname];
-}
-
-/**
  * @param {Array} rules - from readRules
  * @param {Object} location - {pathname, hash}
  * @returns {number} one of HIDES: the most a rule for this address hides
  */
 function hiddenOn(rules, location) {
-    var paths = pathsOf(location);
+    var names = rules.length ? namesOf(location) : [];
     return rules.reduce(function(most, rule) {
-        var holds = paths.some(function(path) {
-            return matchesScope(rule.v, path);
-        });
-        return holds ? Math.max(most, LEVELS[rule.m]) : most;
+        return LEVELS[rule.m] > most && isNamed(rule.v, names) ? LEVELS[rule.m] : most;
     }, HIDES.NOTHING);
 }
 
@@ -98,24 +137,30 @@ function hiddenOfText(privacy, onScreen, isShown) {
 }
 
 /**
- * Follows what is hidden as the address changes. More is hidden at once, less only a moment later: the
- * screen left behind can still be there.
- * @param {Object} options - {rules(): from readRules, location, clock}
- * @returns {Object} {now(): one of HIDES, isSettling(): less will be hidden in a moment}
+ * Follows what is hidden as the address changes. More is hidden at once, less only once the screen left behind is gone:
+ * a page can take long to draw the next one.
+ * @param {Object} options - {rules(): from readRules, location, clock, page: from createLeftovers}
+ * @returns {Object} {now(): one of HIDES, look(): the page was drawn, isSettling(): less will be hidden once the screen is gone}
  */
 function followScreens(options) {
     var held = null;
+    var heldSince = -Infinity;
     var lessSince = null;
+    var isGone = function(time) {
+        var left = time >= CHANGE_MS ? options.page.left() : 1;
+        return left <= MOST_LEFT || (time >= LONGEST_HOLD_MS && left < 1);
+    };
     var hides = function() {
         var now = hiddenOn(options.rules(), options.location);
         if (held === null || now >= held) {
+            heldSince = now > held ? options.clock() : heldSince;
             held = now;
             lessSince = null;
         }
         else if (lessSince === null) {
             lessSince = options.clock();
         }
-        else if (options.clock() - lessSince >= CHANGE_MS) {
+        else if (isGone(options.clock() - lessSince)) {
             held = now;
             lessSince = null;
         }
@@ -123,6 +168,12 @@ function followScreens(options) {
     };
     return {
         now: hides,
+        look: function() {
+            var level = hides();
+            if (lessSince === null && options.rules().length) {
+                options.page.note(level, options.clock(), heldSince - CHANGE_MS);
+            }
+        },
         isSettling: function() {
             return lessSince !== null;
         }

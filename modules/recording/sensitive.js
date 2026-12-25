@@ -72,11 +72,12 @@ function checksAsIban(text) {
 }
 
 /**
- * The card number in a run of digits: on its own, or in groups of which the first has four.
+ * The card numbers in a run of digits: each on its own, or in groups of which the first has four.
  * @param {string} run - digits and what is between them
- * @returns {Array|null} [from, to] in the run
+ * @returns {Array} [from, to] of each in the run
  */
-function cardIn(run) {
+function cardsIn(run) {
+    var cards = [];
     var groups = [];
     run.replace(/\d+/g, function(digits, at) {
         groups.push({ digits: digits, at: at, end: at + digits.length });
@@ -86,7 +87,7 @@ function cardIn(run) {
         if (!CARD_START.test(groups[i].digits) || (groups[i].digits.length < 4)) {
             continue;
         }
-        var found = null;
+        var last = -1;
         var all = "";
         for (var j = i; j < groups.length && all.length < 19; j++) {
             // (in groups: only the last can be short)
@@ -95,32 +96,42 @@ function cardIn(run) {
             }
             all += groups[j].digits;
             if (all.length >= 13 && all.length <= 19 && checksAsCard(all)) {
-                found = [groups[i].at, groups[j].end];
+                last = j;
             }
         }
-        if (found) {
-            return found;
+        if (last !== -1) {
+            cards.push([groups[i].at, groups[last].end]);
+            i = last;
         }
     }
-    return null;
+    return cards;
 }
 
 /**
  * What of a text to hide.
  * @param {string} text - text
- * @returns {Array} [{kind, from, to}], none over another
+ * @returns {Array} [{kind, from, to}] in order, none over another
  */
 function findSensitive(text) {
     var found = [];
     if (!/@|\d/.test(text)) {
         return found;
     }
+    // (kept in order: a long page can hold thousands)
     var add = function(kind, from, to) {
-        var free = found.every(function(other) {
-            return to <= other.from || from >= other.to;
-        });
-        if (free) {
-            found.push({ kind: kind, from: from, to: to });
+        var lo = 0;
+        var hi = found.length;
+        while (lo < hi) {
+            var mid = (lo + hi) >> 1;
+            if (found[mid].to <= from) {
+                lo = mid + 1;
+            }
+            else {
+                hi = mid;
+            }
+        }
+        if (lo === found.length || found[lo].from >= to) {
+            found.splice(lo, 0, { kind: kind, from: from, to: to });
         }
     };
     var each = function(pattern, after, use) {
@@ -151,10 +162,9 @@ function findSensitive(text) {
         }
     });
     each(DIGITS, null, function(match, at) {
-        for (var from = 0, card = cardIn(match); card; card = cardIn(match.slice(from))) {
-            add("card", at + from + card[0], at + from + card[1]);
-            from += card[1];
-        }
+        cardsIn(match).forEach(function(card) {
+            add("card", at + card[0], at + card[1]);
+        });
     });
     PHONES.forEach(function(pattern) {
         each(pattern, IN_NUMBER, function(match, at) {
@@ -165,22 +175,22 @@ function findSensitive(text) {
             }
         });
     });
-    return found.sort(function(a, b) {
-        return a.from - b.from;
-    });
+    return found;
 }
 
 /**
  * @param {string} text - text
- * @param {Array} found - from findSensitive, or parts of it: {kind, from, to, goesOn: it began before}
+ * @param {Array} found - from findSensitive, in order, or parts of it: {kind, from, to, goesOn: it began before}
  * @returns {string} as long as the text, with characters no page can hold where something was found
  */
 function markFound(text, found) {
-    found.forEach(function(part) {
+    var at = 0;
+    return found.map(function(part) {
         var first = part.goesOn ? REST : String.fromCharCode(FIRST + KINDS.indexOf(part.kind));
-        text = text.slice(0, part.from) + first + new Array(part.to - part.from).join(REST) + text.slice(part.to);
-    });
-    return text;
+        var before = text.slice(at, part.from);
+        at = part.to;
+        return before + first + new Array(part.to - part.from).join(REST);
+    }).join("") + text.slice(at);
 }
 
 /**
@@ -234,6 +244,8 @@ function hideInPath(path) {
     }).join("/");
 }
 
+var LETTER = /[\p{L}\p{N}]/gu;
+
 /**
  * Whether a number in several blocks is one: they stand together, with nothing else beside them.
  * @param {Array} nodes - the text nodes it is in
@@ -245,12 +257,19 @@ function standAlone(nodes) {
     while (around && !around.contains(last)) {
         around = around.parentNode;
     }
-    var bare = function(text) {
-        return text.replace(/[^\p{L}\p{N}]/gu, "");
+    // (counted no further than needed: what is around them can be the whole page)
+    var countIn = function(text, most) {
+        var count = 0;
+        LETTER.lastIndex = 0;
+        while (count <= most && LETTER.exec(text)) {
+            count++;
+        }
+        return count;
     };
-    return !!around && bare(around.textContent || "") === bare(nodes.map(function(node) {
+    var own = countIn(nodes.map(function(node) {
         return node.nodeValue;
-    }).join(""));
+    }).join(""), Infinity);
+    return !!around && countIn(around.textContent || "", own) === own;
 }
 
 /**
@@ -263,11 +282,15 @@ function standAlone(nodes) {
  */
 function markTexts(pieces, known, areBeside) {
     var marked = new Map();
-    var all = "";
+    var texts = [];
+    var length = 0;
     var places = [];
     pieces.forEach(function(piece) {
         if (piece === BLOCK) {
-            all += all && all[all.length - 1] !== BLOCK ? BLOCK : "";
+            if (length && texts[texts.length - 1] !== BLOCK) {
+                texts.push(BLOCK);
+                length++;
+            }
             return;
         }
         var value = piece.nodeValue;
@@ -280,9 +303,13 @@ function markTexts(pieces, known, areBeside) {
         if (was.marked !== value) {
             marked.set(piece, was.marked);
         }
-        places.push({ node: piece, at: all.length });
-        all += was.marked.replace(/[\n\r\t\f]/g, " ");
+        if (value) {
+            places.push({ node: piece, at: length });
+            texts.push(was.marked.replace(/[\n\r\t\f]/g, " "));
+            length += value.length;
+        }
     });
+    var all = texts.join("");
     var next = 0;
     findSensitive(all).forEach(function(part) {
         while (next < places.length - 1 && places[next + 1].at <= part.from) {

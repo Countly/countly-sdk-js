@@ -25,6 +25,25 @@ test("a text is split where the page broke its lines", () => {
     };
     const lines = [rect(0, 0, 80), rect(0, 18, 80), rect(0, 36, 80)];
     assert.deepEqual(splitLines(node, lines, range), ["The quick ", "brown fox ", "jumps over"]);
+    const [first, ...others] = splitLines(node, lines, range, null, null, [1, 2]);
+    assert.deepEqual([first, ...others], [undefined, "brown fox ", "jumps over"]);
+});
+
+test("of a long text only the lines that are wanted are measured, and little of it for each", () => {
+    let measured = 0;
+    const node = { nodeValue: "ten chars ".repeat(10000) };
+    const range = {
+        setStart(_n, at) { this.start = at; },
+        setEnd(_n, at) { this.end = at; },
+        getBoundingClientRect() {
+            measured += this.end - this.start;
+            return { bottom: (Math.floor((this.end - 1) / 10) + 1) * 18 };
+        },
+    };
+    const lines = Array.from({ length: 10000 }, (_, i) => rect(0, i * 18, 80));
+    const texts = splitLines(node, lines, range, null, null, [5000, 5099]);
+    assert.deepEqual([texts[4999], texts[5000], texts[5099], texts.length], [undefined, "ten chars ", "ten chars ", 5100]);
+    assert.ok(measured < node.nodeValue.length * 20, `${measured} characters`);
 });
 
 test("a slanted, underlined or struck through text says so, and a plain one says nothing", () => {

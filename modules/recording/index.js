@@ -16,6 +16,7 @@ import { createCapture } from "./capture.js";
 import { createOutbox } from "./outbox.js";
 import { createBufferMirror } from "./buffer-mirror.js";
 import { HIDES, followScreens, hiddenOfText, hidesAsMuchAs, matchesScope, readRules } from "./screens.js";
+import { createLeftovers } from "./leftovers.js";
 import { partOfText } from "./partial.js";
 import { hideSensitive } from "./sensitive.js";
 import { isShown } from "../HiddenPlaces.js";
@@ -163,7 +164,8 @@ function createRecordingModule(Countly) {
             return settings().privacy.screens;
         },
         location: window.location,
-        clock: clock
+        clock: clock,
+        page: createLeftovers(document.documentElement)
     });
     // sealed chunks of the last `window` seconds (plus the one that reaches past it)
     var buffer = [];

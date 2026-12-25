@@ -1216,6 +1216,32 @@ describe("Session Replay recording", () => {
             });
         });
 
+        it("keeps a hidden screen hidden after its address is left, until the page draws the next one", () => {
+            var uploads = acceptUploads();
+            openPage(uploads, { recording: { keyframeInterval: 2 }, behavior_settings: { c: { rec_scr: [{ v: "/pin", m: "all" }] } } }, true);
+            cy.window().its("Countly.recording").invoke("status").its("buffering").should("equal", true);
+            cy.window().then((win) => {
+                win.history.pushState({}, "", "/pin");
+                win.document.body.innerHTML = "<h1>Card 4242</h1><p>Loading</p>";
+            });
+            cy.wait(1500);
+            cy.window().then((win) => win.history.pushState({}, "", "/home"));
+            cy.wait(1500);
+            cy.window().then((win) => {
+                win.document.querySelector("p").textContent = "Loading home";
+            });
+            cy.wait(1500);
+            cy.window().then((win) => {
+                win.document.body.innerHTML = "<h1>Welcome home</h1>";
+            });
+            cy.wait(3500);
+            sealedRows().then((rows) => {
+                var kept = JSON.stringify(rows.map((row) => row.chunk));
+                expect(kept).not.to.include("4242");
+                expect(kept).to.include("Welcome home");
+            });
+        });
+
         it("records what reads as an email, a card, an IBAN or a phone number only as what it is", () => {
             var uploads = acceptUploads();
             openPage(uploads, { recording: { keyframeInterval: 2 }, behavior_settings: { c: { rec_mask: "sensitive" } } }, true);

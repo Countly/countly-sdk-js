@@ -60,8 +60,17 @@ test("an address keeps the parts that name nobody", () => {
 
 test("a long text does not take long", () => {
     const started = Date.now();
-    for (const part of ["a", "1", "1 ", "a.", "0 ", "+1", "4111 ", "a@", "@a.", "AB12 "]) {
+    for (const part of ["a", "1", "1 ", "a.", "0 ", "+1", "4111 ", "a@", "@a.", "AB12 ", "4111 1111 1111 1111 ", "jane@example.com "]) {
         hideSensitive(part.repeat(200000 / part.length) + " @");
     }
     assert.ok(Date.now() - started < 3000, `${Date.now() - started} ms`);
+});
+
+test("a page of many texts does not take long", () => {
+    for (const text of ["Customer name", "4111", "0532 123 45 67", "jane@example.com"]) {
+        const pieces = page(Array.from({ length: 30000 }, () => text).join("\n"));
+        const started = Date.now();
+        assert.equal(markTexts(pieces, new WeakMap(), () => false).size > 0, /@|\d{3} /.test(text));
+        assert.ok(Date.now() - started < 2000, `${text}: ${Date.now() - started} ms`);
+    }
 });
