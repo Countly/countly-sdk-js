@@ -2936,6 +2936,9 @@ class CountlyClass {
         if (merge) {
             // no consent check here since 21.11.0
             mergeQueued = this.#toRequestQueue({ old_device_id: oldId });
+            if (this.#recordingBridge && typeof this.#recordingBridge.onMerge === "function") {
+                this.#recordingBridge.onMerge(oldId, newId);
+            }
         }
         else if (this.#autoSessionTracking) {
             // only automatic session tracking starts a session for the new ID, manual sessions are left to the developer

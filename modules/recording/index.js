@@ -376,7 +376,12 @@ function createRecordingModule(Countly) {
             v: 1, rid: rec.rid, stream: rec.stream, seq: seq, format: chunk.format, recorder: chunk.recorder,
             t0: chunk.t0, t1: chunk.t1, keyframe: true, screen: chunk.screen, overlay: chunk.overlay, data: chunk.data
         };
-        var job = { rid: rec.rid, stream: rec.stream, seq: seq, final: final, ct0: chunk.t0, ct1: chunk.t1, meta: meta(rec) };
+        // whose it is, as it is now: by the time it goes out another user may be here
+        var info = bridge.info();
+        var job = {
+            app_key: info.app_key, device_id: info.isTemporaryId ? undefined : info.device_id,
+            rid: rec.rid, stream: rec.stream, seq: seq, final: final, ct0: chunk.t0, ct1: chunk.t1, meta: meta(rec)
+        };
         if (leaving) {
             keepForNextPage(job, envelope);
             return;
@@ -847,6 +852,14 @@ function createRecordingModule(Countly) {
                 studyRecording = null;
                 stopCapture();
             }
+        },
+        /**
+         * The device ID was changed with merge: the server moves the first one's data to the second.
+         * @param {string} oldId - the ID before
+         * @param {string} newId - the ID now
+         */
+        onMerge: function(oldId, newId) {
+            outbox.merged(oldId, newId);
         },
         onServerConfig: function() {
             ensureCapture();

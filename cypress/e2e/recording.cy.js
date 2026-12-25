@@ -294,6 +294,39 @@ describe("Session Replay recording", () => {
         });
     });
 
+    [
+        { merge: true, name: "goes under the new ID once the server merges the visitor into it" },
+        { merge: false, name: "stays the visitor's when another user signs in without a merge" }
+    ].forEach(({ merge, name }) => {
+        it("a recording that waits to be sent " + name, () => {
+            var up = false;
+            var devices = [];
+            cy.intercept("POST", CHUNKS, (req) => {
+                var id = new URL(req.url).searchParams.get("device_id");
+                if (up) {
+                    devices.push(id);
+                }
+                req.reply(up ? { statusCode: 200, body: { ok: true } } : { statusCode: 409, body: { ok: false, retry_after: 4 } });
+            });
+            openPage([], { recording: { keyframeInterval: 2, after: 1 }, device_id: "visitor" }, true);
+            cy.wait(2500);
+            cy.window().then((win) => {
+                win.Countly.recording.send({ after: 1 });
+            });
+            cy.wait(2000);
+            cy.window().then((win) => {
+                expect(win.Countly.recording.status().pendingUploads, "chunks waiting").to.be.above(0);
+                win.Countly.change_id("signed-in", merge);
+                up = true;
+            });
+            cy.wrap(null, { timeout: 15000 }).should(() => {
+                expect(devices.length, "chunks sent").to.be.above(0);
+            }).then(() => {
+                expect([...new Set(devices)]).to.deep.equal([merge ? "signed-in" : "visitor"]);
+            });
+        });
+    });
+
     it("signs its uploads with the salt, also those a closing page sends, and adds no checksum without one", () => {
         var sent = [];
         // not taken yet: the chunk waits, and goes again as the page closes
