@@ -89,6 +89,8 @@ var PRESSED_SHIFT = 4;
 // a code that is typed has this many characters
 var LEAST_CODE = 4;
 var LONGEST_CODE = 12;
+// a shorter value is in many texts
+var LEAST_COPY = 3;
 
 // an animation longer than this is part of the page (a slideshow), not something opening
 var LONGEST_ANIMATION = 3000;
@@ -490,6 +492,26 @@ function isCopyOf(text, value) {
  */
 function isTypedField(el) {
     return el.tagName === "TEXTAREA" || (el.tagName === "INPUT" && !/^(checkbox|radio|button|submit|reset|file|range|color|image|hidden)$/i.test(el.type));
+}
+
+// where the script of a page writes what was chosen in a list it draws itself
+var CHOSEN = /(^|[\s_-])(single|multi)-?value/i;
+// a text blurred this far is one the page keeps from view
+var UNREADABLE_BLUR = 3;
+
+/**
+ * Whether what an element says was chosen or typed by the visitor, or the page keeps it from view.
+ * @param {Element} el - element
+ * @param {Object} style - its computed style
+ * @returns {boolean} true when its text is as private as a field's
+ */
+function isPrivateText(el, style) {
+    var role = el.getAttribute("role");
+    return ((role === "combobox" || el.getAttribute("aria-haspopup") === "listbox") && !el.querySelector("input,textarea,[contenteditable]"))
+        || role === "textbox" || role === "searchbox"
+        || CHOSEN.test(el.getAttribute("class") || "")
+        || /^(disc|circle|square)$/.test(String(style.webkitTextSecurity || ""))
+        || blurOf(style) >= UNREADABLE_BLUR;
 }
 
 /**
@@ -1577,6 +1599,10 @@ function fontStack(fontFamily) {
 
 function kindOf(el) {
     var tag = el.tagName;
+    // (whatever role it has: what is in it is typed)
+    if (isTypedField(el)) {
+        return KIND.FIELD;
+    }
     if (tag === "BUTTON" || (tag === "INPUT" && /^(button|submit|reset)$/i.test(el.type)) || el.getAttribute("role") === "button") {
         return KIND.BUTTON;
     }
@@ -2050,6 +2076,15 @@ function createWireRecorder(options) {
         var count = 0;
         var range = document.createRange();
         var mirrored = [];
+        // the nodes the page asked to show where all text is hidden, and what is typed anywhere, which is not shown there
+        var openedIds = new Set();
+        var opened = false;
+        var values = [];
+        var noteOpened = function(nodes, from) {
+            for (var n = from; n < nodes.length; n++) {
+                openedIds.add(nodes[n][0]);
+            }
+        };
         // what is typed in a field and can be shown in cells
         var codes = [];
         // what fields hold that is sensitive
@@ -2108,6 +2143,7 @@ function createWireRecorder(options) {
                 typed = its ? typed.concat(its) : typed;
             }
             if (el.value && isTypedField(el)) {
+                values.push(String(el.value));
                 noteCode(el, style, el.getBoundingClientRect());
             }
             if (style.display === "none" || style.opacity === "0" || isClippedAway(style)) {
@@ -2131,9 +2167,11 @@ function createWireRecorder(options) {
             var hazeAround = haze;
             var hidingAround = hiding;
             var levelAround = level;
+            var openedAround = opened;
             var start = out.length;
             if (level !== shownLevel && el.classList && el.classList.contains("cly-show")) {
                 hideFrom(shownLevel);
+                opened = true;
             }
             hiding = hiding || isHiding(el);
             var layer = el === document.body ? null : layerOf(style, inFlex, near);
@@ -2156,6 +2194,10 @@ function createWireRecorder(options) {
                     hide(out, start);
                 }
                 hiding = hidingAround;
+                if (opened && !openedAround) {
+                    noteOpened(out, start);
+                }
+                opened = openedAround;
                 hideFrom(levelAround);
                 ratio = around;
                 spun = spunAround;
@@ -2198,6 +2240,10 @@ function createWireRecorder(options) {
                 hide(place.nodes, 0);
             }
             hiding = hidingAround;
+            if (opened && !openedAround) {
+                noteOpened(place.nodes, 0);
+            }
+            opened = openedAround;
             out = before;
         }
 
@@ -2245,7 +2291,7 @@ function createWireRecorder(options) {
             var classList = el.classList;
             var blocked = classList && classList.contains("cly-block");
             // an editor's text is typed, as a field's is: drawn masked, where it is
-            var ownMask = masked === true || isMaskedByPage(el) || el.isContentEditable === true;
+            var ownMask = masked === true || isMaskedByPage(el) || el.isContentEditable === true || isPrivateText(el, style);
             // a code editor draws what is typed as page text: masked, but for its line numbers
             if (!ownMask) {
                 ownMask = (masked === IN_EDITOR || isTypedEditor(el)) && !isEditorGutter(el) ? IN_EDITOR : false;
@@ -2747,6 +2793,15 @@ function createWireRecorder(options) {
                     node[9] = node[9] & ~FLAG.PART | FLAG.MASKED;
                 }
             });
+        });
+        openedIds.forEach(function(id) {
+            var node = scene.get(id);
+            if (node && node[8] && node[2] !== KIND.FIELD && !(node[9] & FLAG.MASKED) && values.some(function(value) {
+                return value.trim().length >= LEAST_COPY && isCopyOf(node[8], value);
+            })) {
+                node[8] = maskText(node[8]);
+                node[9] = node[9] & ~FLAG.PART | FLAG.MASKED;
+            }
         });
         // (every single character, not only the code's own: which of them is hidden would tell)
         scene.forEach(codes.length ? function(node) {

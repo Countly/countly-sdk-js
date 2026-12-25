@@ -1,5 +1,5 @@
 import { actionTarget, createClickOutcomeWatcher, createRageDetector, describeElement, describeField, isIgnored } from "./Interactions.js";
-import { isOverHidden } from "./HiddenPlaces.js";
+import { HIDING, isOverHidden } from "./HiddenPlaces.js";
 import { DeviceIdTypeInternalEnums, SDK_NAME, SDK_VERSION, configurationDefaultValues, contentReservedSegmentationKeys, contentReservedSegmentationPrefix, contentTriggerGaps, contentTriggerKeys, featureEnums, featureList, healthCheckCounterEnum, internalEventKeyEnums, internalEventKeyEnumsArray, logGatheringDefaultValues, logLevelEnums, logLevelToListenerName, logLevelToWireChar, logLineConsent, pushConstants, pushMessageTypes, pushStorageKeys, pushWorkerParams, requestCompressionValues, tabHandoverTimes, urlParseRE } from "./Constants.js";
 import { runConnectionTest, probeViaFetch, capReport } from "./ConnectionTest.js";
 import {
@@ -5394,6 +5394,16 @@ class CountlyClass {
     };
 
     /**
+     * Does the page mask or block an element in recordings, or is the screen one the project does not record?
+     * @param {Element} [el] - element
+     * @returns {boolean} true when nothing done there may be told
+     */
+    #isHiddenFromRecordings = (el) => {
+        var bridge = this.#recordingBridge;
+        return !!(bridge && bridge.hidesScreen && bridge.hidesScreen()) || !!(el && el.closest && el.closest(HIDING));
+    };
+
+    /**
      * Record one [CLY]_action interaction: where it happened on the page and in the viewport,
      * and which element it was (with its node id in the screen recording, while recording).
      * @param {string} type - click, rage_click, dead_click, error_click, input or submit
@@ -5402,6 +5412,10 @@ class CountlyClass {
      * @param {Object} [extra] - more segments: a field's form and type (input, submit)
      */
     #recordInteraction = (type, target, event, extra) => {
+        // (one reported a moment after its click can find another screen)
+        if (this.#isHiddenFromRecordings(target)) {
+            return;
+        }
         var segments = {
             type: type,
             width: getDocWidth(),
@@ -5546,7 +5560,7 @@ class CountlyClass {
                     return;
                 }
                 lastStop = y;
-                if ((gate && !gate()) || !this.check_consent(featureEnums.SCROLLS)) {
+                if ((gate && !gate()) || !this.check_consent(featureEnums.SCROLLS) || this.#isHiddenFromRecordings()) {
                     return;
                 }
                 var segments = {
@@ -5595,12 +5609,13 @@ class CountlyClass {
                 get_page_coord(event);
 
                 // record click event
-                if (this.check_consent(featureEnums.CLICKS)) {
+                if (this.check_consent(featureEnums.CLICKS) && !this.#isHiddenFromRecordings(elem) && !elem.querySelector(HIDING)) {
+                    var bridge = this.#recordingBridge;
                     this.#add_cly_events({
                         key: "linkClick",
                         segmentation: {
-                            href: elem.href,
-                            text: elem.innerText,
+                            href: bridge && bridge.shownText ? bridge.shownText(elem.href) : elem.href,
+                            text: !bridge ? elem.innerText : bridge.maskAllText && bridge.maskAllText(elem) ? "" : bridge.shownLabel ? bridge.shownLabel(elem.innerText, elem) : elem.innerText,
                             id: elem.id,
                             view: this.getViewUrl()
                         }

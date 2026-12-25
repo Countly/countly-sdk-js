@@ -1509,6 +1509,62 @@ describe("Session Replay recording", () => {
             cy.window().then(() => expect(failed).to.equal(0));
         });
 
+        it("masks what was chosen or typed wherever the page draws it, and what it keeps from view", () => {
+            var uploads = acceptUploads();
+            openPage(uploads, { recording: { keyframeInterval: 2 } }, true);
+            cy.window().its("Countly.recording").invoke("status").its("buffering").should("equal", true);
+            cy.window().then((win) => {
+                win.document.body.innerHTML = "<div role='combobox'>Chosen one</div><button aria-haspopup='listbox'>Chosen two</button><div class='css-1a select__single-value'>Chosen three</div>" +
+                    "<input role='button' value='Typed four'><p style='-webkit-text-security:disc'>Secret five</p><p style='filter:blur(6px)'>Secret six</p>" +
+                    "<button aria-haspopup='menu'>Menu</button><p style='filter:blur(1px)'>Soft</p>";
+            });
+            cy.wait(3000);
+            sealedRows().then((rows) => {
+                var kept = JSON.stringify(rows.map((row) => row.chunk.data));
+                ["Chosen", "Typed", "Secret"].forEach((text) => expect(kept, text).not.to.include(text));
+                ["Menu", "Soft"].forEach((text) => expect(kept, text).to.include(text));
+            });
+        });
+
+        it("shows no copy of what is typed where the page asks to show texts", () => {
+            var uploads = acceptUploads();
+            openPage(uploads, { recording: { keyframeInterval: 2 }, behavior_settings: { c: { rec_mask: "strict" } } }, true);
+            cy.window().its("Countly.recording").invoke("status").its("buffering").should("equal", true);
+            cy.window().then((win) => {
+                win.document.body.innerHTML = "<input value='Jane Doe'><div class='cly-show'><p>Jane Doe</p><p>Pricing</p></div>";
+            });
+            cy.wait(3000);
+            sealedRows().then((rows) => {
+                var kept = JSON.stringify(rows.map((row) => row.chunk.data));
+                expect(kept).not.to.include("Jane");
+                expect(kept).to.include("Pricing");
+            });
+        });
+
+        it("tells nothing of what is done in a masked part or on a hidden screen", () => {
+            var uploads = acceptUploads();
+            openPage(uploads, { recording: { keyframeInterval: 2 }, behavior_settings: { c: { rec_scr: [{ v: "/pin", m: "all" }] } } }, true);
+            cy.window().its("Countly.recording").invoke("status").its("buffering").should("equal", true);
+            cy.window().then((win) => {
+                win.Countly.track_inputs();
+                win.Countly.track_links();
+                win.Countly.track_clicks();
+                var change = (el) => el.dispatchEvent(new win.Event("change", { bubbles: true }));
+                win.document.body.innerHTML = "<div class='cly-mask'><input id='a'><a id='b' href='#jane'>Jane</a></div><input id='c'>";
+                var queued = () => JSON.stringify(win.Countly._internals.getEventQueue()) + JSON.stringify(win.Countly._internals.getRequestQueue());
+                change(win.document.getElementById("a"));
+                win.document.getElementById("b").click();
+                expect(queued()).not.to.include("jane");
+                expect(queued()).not.to.include("input#a");
+                change(win.document.getElementById("c"));
+                expect(decodeURIComponent(queued())).to.include("input#c");
+                win.history.pushState({}, "", "/pin");
+                win.document.body.innerHTML = "<input id='d'>";
+                change(win.document.getElementById("d"));
+                expect(decodeURIComponent(queued())).not.to.include("input#d");
+            });
+        });
+
         it("keeps the look of a hidden key as it is pressed, and changes that of others", () => {
             var uploads = acceptUploads();
             openPage(uploads, { recording: { keyframeInterval: 2 } }, true);
