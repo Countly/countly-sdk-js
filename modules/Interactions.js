@@ -109,6 +109,10 @@ function labelOf(el, maskAllText, shownText) {
         // only buttons show their value as a label; anything else is what the user typed
         return type === "submit" || type === "button" || type === "reset" ? trimLabel(el.value, shownText) : undefined;
     }
+    // its label would say what it hides
+    if (el.querySelector && el.querySelector(".cly-mask,.cly-block")) {
+        return undefined;
+    }
     var named = el.getAttribute("aria-label");
     // what is around an editable element shows what was typed in it as its own text
     if (!named && el.querySelector && el.querySelector(EDITABLE)) {

@@ -16,4 +16,21 @@ function isOverHidden(event) {
     });
 }
 
-export { isOverHidden };
+/**
+ * Does the page ask to show an element where all text is masked? Not one that is, or is in, something it hides.
+ * @param {Element} el - element
+ * @returns {boolean} true when it does
+ */
+function isShown(el) {
+    var shown = false;
+    for (var node = el; node; node = node.assignedSlot || node.parentNode || node.host) {
+        var classes = node.classList;
+        if (classes && (classes.contains("cly-mask") || classes.contains("cly-block"))) {
+            return false;
+        }
+        shown = shown || !!classes && classes.contains("cly-show");
+    }
+    return shown;
+}
+
+export { isOverHidden, isShown };

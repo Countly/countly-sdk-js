@@ -1890,7 +1890,9 @@ function createWireRecorder(options) {
         var vh = window.innerHeight;
         var top = -vh * BAND;
         var bottom = vh * (1 + BAND);
+        // whether all text is masked where the element being read is: cly-show lifts that, but not what a screen's rule masks
         var maskAll = !!privacy.maskAllText || hides >= HIDES.TEXT;
+        var canShow = maskAll && hides < HIDES.TEXT;
         marked = !maskAll && (privacy.maskSensitiveText || hides === HIDES.SENSITIVE) ? markTexts(pageTexts(), foundIn, areBeside) : null;
         var count = 0;
         var range = document.createRange();
@@ -1909,7 +1911,7 @@ function createWireRecorder(options) {
         /**
          * @param {Element} el - element to visit
          * @param {number} parentId - nearest recorded ancestor
-         * @param {boolean|string} masked - inside cly-mask (or all text masked), or IN_EDITOR
+         * @param {boolean|string} masked - inside cly-mask, or IN_EDITOR
          * @param {boolean} fixedAncestor - inside a fixed element
          * @param {Object|null} clip - the box an ancestor cuts its contents to ({left, top, right, bottom}), if any
          * @param {Object|null} outer - the same for an absolutely placed element in it, which only the
@@ -1942,7 +1944,13 @@ function createWireRecorder(options) {
             var shapeAround = shape;
             var hazeAround = haze;
             var hidingAround = hiding;
+            var maskAllAround = maskAll;
             var start = out.length;
+            if (maskAll && canShow && el.classList && el.classList.contains("cly-show")) {
+                maskAll = false;
+                // what is sensitive is hidden there all the same
+                marked = marked || markTexts(pageTexts(), foundIn, areBeside);
+            }
             hiding = hiding || !!el.classList && (el.classList.contains("cly-mask") || el.classList.contains("cly-block"));
             var layer = el === document.body ? null : layerOf(style, inFlex, near);
             if (isOnTop(el) || el === fullscreen) {
@@ -1964,6 +1972,7 @@ function createWireRecorder(options) {
                     hide(out, start);
                 }
                 hiding = hidingAround;
+                maskAll = maskAllAround;
                 ratio = around;
                 spun = spunAround;
                 faded = fadedAround;
@@ -1976,6 +1985,7 @@ function createWireRecorder(options) {
             context.layers.push(place);
             var own = layer.context ? { id: context.id, layers: [], start: 0 } : context;
             draw(el, style, rect, context.id, masked, fixedAncestor, clip, outer, own, layer.context);
+            maskAll = maskAllAround;
             ratio = around;
             spun = spunAround;
             faded = fadedAround;
@@ -2051,11 +2061,12 @@ function createWireRecorder(options) {
             var classList = el.classList;
             var blocked = classList && classList.contains("cly-block");
             // an editor's text is typed, as a field's is: drawn masked, where it is
-            var nowMasked = masked === true || (classList && classList.contains("cly-mask")) || el.isContentEditable === true;
+            var ownMask = masked === true || (classList && classList.contains("cly-mask")) || el.isContentEditable === true;
             // a code editor draws what is typed as page text: masked, but for its line numbers
-            if (!nowMasked) {
-                nowMasked = (masked === IN_EDITOR || isTypedEditor(el)) && !isEditorGutter(el) ? IN_EDITOR : false;
+            if (!ownMask) {
+                ownMask = (masked === IN_EDITOR || isTypedEditor(el)) && !isEditorGutter(el) ? IN_EDITOR : false;
             }
+            var nowMasked = maskAll || ownMask;
             if (style.position === "fixed") {
                 clip = outer = shape;
             }
@@ -2494,7 +2505,7 @@ function createWireRecorder(options) {
                 if (child.nodeType !== 1 || (closedDetails && child.tagName !== "SUMMARY")) {
                     continue;
                 }
-                visit(child, id, nowMasked || maskAll, isFixed, inner, innerOuter, context, flex);
+                visit(child, id, ownMask, isFixed, inner, innerOuter, context, flex);
             }
             spun = spunHere;
             shape = shapeAroundHere;
@@ -2522,11 +2533,11 @@ function createWireRecorder(options) {
                 ]);
             }
             var page = { id: 0, layers: [], start: out.length };
-            visit(document.body, 0, maskAll, false, null, null, page, false);
+            visit(document.body, 0, false, false, null, null, page, false);
             // some scripts put their windows and bars beside the body
             Array.prototype.forEach.call(document.documentElement.children, function(beside) {
                 if (beside !== document.body && beside.tagName !== "HEAD") {
-                    visit(beside, 0, maskAll, false, null, null, page, false);
+                    visit(beside, 0, false, false, null, null, page, false);
                 }
             });
             out = settle(out, page.start, page.layers);

@@ -17,6 +17,7 @@ import { createOutbox } from "./outbox.js";
 import { createBufferMirror } from "./buffer-mirror.js";
 import { HIDES, followScreens, hidesAsMuchAs, matchesScope, readRules } from "./screens.js";
 import { hideSensitive } from "./sensitive.js";
+import { isShown } from "../HiddenPlaces.js";
 import * as zoneFree from "./zone-free.js";
 
 var VERSION = "0.1.0";
@@ -751,12 +752,13 @@ function createRecordingModule(Countly) {
         isRecording: function() {
             return !!capture;
         },
-        maskAllText: function() {
-            return textHides() >= HIDES.TEXT;
+        /** @returns {boolean} whether an element's text is masked as all text is */
+        maskAllText: function(el) {
+            return textHides() >= HIDES.TEXT && !(screens.now() < HIDES.TEXT && isShown(el));
         },
         /** @returns {string} a text of the page, or a name in it, as an event may carry it */
         shownText: function(text) {
-            return textHides() === HIDES.SENSITIVE ? hideSensitive(text) : text;
+            return textHides() === HIDES.NOTHING ? text : hideSensitive(text);
         },
         hidesScreen: function() {
             return screens.now() === HIDES.ALL;
@@ -882,6 +884,22 @@ function createRecordingModule(Countly) {
         unmask: function(el) {
             if (el && el.classList) {
                 el.classList.remove("cly-mask");
+            }
+        },
+        /**
+         * Show this element's text in recordings where all text is masked. What is typed, and what cly-mask, cly-block
+         * or a screen's rule hides, stays hidden, and an email, a card number, an IBAN or a phone number is shown as what it is.
+         * @param {Element} el - the element
+         */
+        show: function(el) {
+            if (el && el.classList) {
+                el.classList.add("cly-show");
+            }
+        },
+        /** @param {Element} el - mask this element's text again where all text is */
+        unshow: function(el) {
+            if (el && el.classList) {
+                el.classList.remove("cly-show");
             }
         },
         /** @returns {Object} what is being recorded */

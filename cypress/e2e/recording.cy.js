@@ -1224,6 +1224,46 @@ describe("Session Replay recording", () => {
             });
         });
 
+        it("shows what the page asks to show where all text is masked, and nothing a mask, a rule or the person typing hides", () => {
+            var uploads = acceptUploads();
+            openPage(uploads, { recording: { keyframeInterval: 2 }, behavior_settings: { c: { rec_mask: "strict", rec_scr: [{ v: "/quiet", m: "text" }] } } }, true);
+            cy.window().its("Countly.recording").invoke("status").its("buffering").should("equal", true);
+            cy.window().then((win) => {
+                win.document.body.innerHTML = "<style>.after::after { content: 'Added' }</style><p id='before'>Balance 512</p>" +
+                    "<div class='cly-show'><h1>Our prices</h1><p style='position:relative;z-index:1'>Layered</p><p class='after'>Write to jane@example.com</p>" +
+                    "<p class='cly-mask'>Secret one</p><p class='cly-mask cly-show'>Secret two</p><p contenteditable='true'>Typed note</p>" +
+                    "<input placeholder='Your name'><input value='Typed value'><button id='buy'>Buy now</button><button id='mixed'>Pay <b class='cly-mask'>Kim</b></button><div id='host'></div></div>" +
+                    "<div class='cly-mask'><p class='cly-show'>Secret three</p></div><button id='other'>Hidden button</button><p id='later'>Later on</p>";
+                win.document.getElementById("host").attachShadow({ mode: "open" }).innerHTML = "<p>In a component</p>";
+            });
+            cy.wait(2500);
+            cy.window().then((win) => {
+                win.Countly.recording.show(win.document.getElementById("later"));
+                win.Countly.track_clicks();
+                win.document.getElementById("buy").click();
+            });
+            cy.wait(1200);
+            cy.window().then((win) => win.document.getElementById("mixed").click());
+            cy.wait(1200);
+            cy.window().then((win) => win.document.getElementById("other").click());
+            cy.wait(500);
+            cy.fetch_local_request_queue().then((requests) => cy.fetch_local_event_queue().then((events) => {
+                var sent = JSON.stringify([requests, events]);
+                expect(sent).to.include("Buy now");
+                ["Hidden button", "Kim"].forEach((text) => expect(sent, text).not.to.include(text));
+            }));
+            cy.window().then((win) => {
+                win.history.pushState({}, "", "/quiet");
+                win.document.body.innerHTML = "<p class='cly-show'>Ruled out</p>";
+            });
+            cy.wait(2500);
+            sealedRows().then((rows) => {
+                var kept = JSON.stringify(rows.map((row) => row.chunk));
+                ["Our prices", "Layered", "Write to [email]", "Added", "Your name", "Buy now", "In a component", "Later on"].forEach((text) => expect(kept, text).to.include(text));
+                ["512", "Secret", "Typed", "Kim", "jane", "Hidden button", "Ruled"].forEach((text) => expect(kept, text).not.to.include(text));
+            });
+        });
+
         it("keeps the look of a hidden key as it is pressed, and changes that of others", () => {
             var uploads = acceptUploads();
             openPage(uploads, { recording: { keyframeInterval: 2 } }, true);
