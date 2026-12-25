@@ -15,7 +15,7 @@ var MAX_AGE_MS = 7 * 24 * 60 * 60 * 1000;
 
 /**
  * @param {Object} options - {endpoint(), log(level, message), clock}
- * @returns {Object} outbox: add, merged, flushOnHide, restore, size
+ * @returns {Object} outbox: add, merged, keepOnly, flushOnHide, restore, size
  */
 function createOutbox(options) {
     var jobs = [];
@@ -28,6 +28,9 @@ function createOutbox(options) {
     var restored = false;
     // until when each recording the server put off waits, by rid: the others go on
     var putOff = {};
+    // what the jobs still to come from storage have to meet
+    var wanted = [];
+    var isLoaded = false;
     // the device IDs merged into another one on this page
     var mergedInto = {};
 
@@ -62,11 +65,19 @@ function createOutbox(options) {
                     return j.id;
                 }));
                 (req.result || []).forEach(function(job) {
-                    if (!known.has(job.id)) {
+                    var isWanted = wanted.every(function(meets) {
+                        return meets(job);
+                    });
+                    if (!isWanted) {
+                        forget(job);
+                    }
+                    else if (!known.has(job.id)) {
                         job.device_id = mergedInto[job.device_id] || job.device_id;
                         jobs.push(job);
                     }
                 });
+                wanted = [];
+                isLoaded = true;
                 jobs.sort(function(a, b) {
                     return a.created - b.created;
                 });
@@ -152,7 +163,7 @@ function createOutbox(options) {
      * @returns {boolean} true when it can be sent
      */
     function sendable(job, target) {
-        return !!target && !!target.url && (!job.app_key || job.app_key === target.app_key) && (!!job.device_id || !target.isTemporaryId);
+        return !!target && !!target.url && target.networking !== false && (!job.app_key || job.app_key === target.app_key) && (!!job.device_id || !target.isTemporaryId);
     }
 
     /** Send the oldest job of a recording that does not wait; on success, the next. */
@@ -256,6 +267,17 @@ function createOutbox(options) {
                     });
                 }
             });
+        },
+
+        /**
+         * Drops what may not be sent any more.
+         * @param {Function} isWanted - (job): false for one to drop, also of the ones an earlier page left, which can still be on their way here
+         */
+        keepOnly: function(isWanted) {
+            wanted = isLoaded ? [] : wanted.concat(isWanted);
+            jobs.filter(function(job) {
+                return !isWanted(job);
+            }).forEach(forget);
         },
 
         /** The page is going away: send what fits a keepalive request now; IndexedDB keeps the rest. */

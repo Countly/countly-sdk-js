@@ -4,6 +4,8 @@
 // keeps each function it patches under the name Zone.__symbol__ gives; without zone.js these are the browser's own.
 // The module is a file of its own, loaded next to the SDK, so it keeps its own copy of that rule.
 
+import { guard } from "./guard.js";
+
 /**
  * The value a property had before zone.js patched it.
  * @param {Object} target - the object holding it (window, an element)
@@ -26,7 +28,7 @@ function original(target, name) {
  * @returns {*} timer id
  */
 function setTimer(fn, ms) {
-    return original(globalThis, "setTimeout").call(globalThis, fn, ms);
+    return original(globalThis, "setTimeout").call(globalThis, guard(fn), ms);
 }
 
 /** @param {*} id - a timer from setTimer */
@@ -41,7 +43,7 @@ function clearTimer(id) {
  * @returns {*} timer id
  */
 function setRepeat(fn, ms) {
-    return original(globalThis, "setInterval").call(globalThis, fn, ms);
+    return original(globalThis, "setInterval").call(globalThis, guard(fn), ms);
 }
 
 /** @param {*} id - a timer from setRepeat */
@@ -57,7 +59,7 @@ function clearRepeat(id) {
  * @param {boolean|Object} [options] - capture, or listener options
  */
 function listen(target, type, fn, options) {
-    original(target, "addEventListener").call(target, type, fn, options);
+    original(target, "addEventListener").call(target, type, guard(fn), options);
 }
 
 /**
@@ -68,7 +70,7 @@ function listen(target, type, fn, options) {
  * @param {boolean|Object} [options] - capture, as when it was added
  */
 function unlisten(target, type, fn, options) {
-    original(target, "removeEventListener").call(target, type, fn, options);
+    original(target, "removeEventListener").call(target, type, guard(fn), options);
 }
 
 /**

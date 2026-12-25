@@ -1377,6 +1377,138 @@ describe("Session Replay recording", () => {
             });
         });
 
+        it("tells no hidden key by a box that comes up on it, nor by one made again", () => {
+            var uploads = acceptUploads();
+            openPage(uploads, { recording: { keyframeInterval: 2 } }, true);
+            cy.window().its("Countly.recording").invoke("status").its("buffering").should("equal", true);
+            var keys = "display:grid;grid-template-columns:repeat(3,80px);gap:8px";
+            cy.window().then((win) => {
+                win.document.body.innerHTML = "<div id='pad' class='cly-mask' style='" + keys + "'>" + [1, 2, 3, 4, 5, 6].map((n) => "<div class='key' style='height:50px;position:relative'>" + n + "</div>").join("") + "</div><p>Pin</p>";
+            });
+            cy.wait(2500);
+            cy.window().then((win) => {
+                var pad = win.document.getElementById("pad");
+                pad.children[1].style.background = "rgb(1, 2, 3)";
+                pad.children[2].insertAdjacentHTML("beforeend", "<span style='position:absolute;inset:0;background:rgb(1,2,3)'><b style='display:block;width:20px;height:20px;background:rgb(1,2,4)'></b></span>");
+                pad.children[3].outerHTML = "<div class='key' style='height:50px;position:relative;color:rgb(1, 2, 5)'>4</div>";
+                pad.insertAdjacentHTML("beforeend", "<div style='position:absolute;left:100px;top:40px;width:40px;height:60px'>5</div>");
+                win.document.querySelector("p").textContent = "Pin now";
+            });
+            cy.wait(2500);
+            sealedRows().then((rows) => {
+                var kept = JSON.stringify(rows.map((row) => row.chunk.data));
+                expect(kept).to.include("Pin now");
+                expect(kept).not.to.match(/rgb\(1, 2, [345]\)/);
+                var last = rows[rows.length - 1].chunk.data.frames[0][4].filter((node) => node[8] === "*");
+                expect(last.length).to.equal(6);
+            });
+        });
+
+        it("hides the cells a page shows a code in, whatever field it is typed in", () => {
+            var uploads = acceptUploads();
+            openPage(uploads, { recording: { keyframeInterval: 2 } }, true);
+            cy.window().its("Countly.recording").invoke("status").its("buffering").should("equal", true);
+            cy.window().then((win) => {
+                win.document.body.innerHTML = "<div style='opacity:0;height:1px'><input value='4829'></div><div id='cells'>" +
+                    ["4", "8", "2", "9"].map((n) => "<span style='display:inline-block;width:40px'>" + n + "</span>").join("") + "</div><p>Code 4829</p><p>4829</p>";
+            });
+            cy.wait(3000);
+            sealedRows().then((rows) => {
+                var texts = rows.flatMap((row) => row.chunk.data.frames).flatMap((frame) => frame[4]).map((node) => node[8]).filter(Boolean);
+                expect(texts.filter((text) => /^\s*[\d]+\s*$/.test(text))).to.deep.equal([]);
+                expect(texts).to.include("Code 4829");
+            });
+        });
+
+        it("masks the whole page from its root, and what is masked from code when the page writes its class again", () => {
+            var uploads = acceptUploads();
+            openPage(uploads, { recording: { keyframeInterval: 2 } }, true);
+            cy.window().its("Countly.recording").invoke("status").its("buffering").should("equal", true);
+            cy.window().then((win) => {
+                win.document.body.innerHTML = "<p id='name'>Jane Doe</p><p>Orders</p>";
+            });
+            cy.wait(2500);
+            cy.window().then((win) => {
+                win.Countly.recording.mask(win.document.getElementById("name"));
+                win.document.getElementById("name").className = "title";
+            });
+            cy.wait(2500);
+            sealedRows().then((rows) => {
+                var kept = JSON.stringify(rows.map((row) => row.chunk.data));
+                expect(kept).not.to.include("Jane");
+                expect(kept).to.include("Orders");
+            });
+            cy.window().then((win) => {
+                win.document.documentElement.classList.add("cly-mask");
+                win.document.body.innerHTML = "<p>Secret plan</p>";
+            });
+            cy.wait(2500);
+            sealedRows().then((rows) => {
+                var kept = JSON.stringify(rows.map((row) => row.chunk.data));
+                expect(kept).not.to.include("Secret");
+                expect(kept).to.include("****** ****");
+            });
+        });
+
+        it("ends with an opt-out, and sends nothing of what waited", () => {
+            var uploads = acceptUploads();
+            openPage(uploads, { recording: { keyframeInterval: 2 } }, true);
+            cy.window().its("Countly.recording").invoke("status").its("buffering").should("equal", true);
+            cy.wait(2500);
+            cy.window().then((win) => {
+                win.Countly.recording.send({ after: 1 });
+                win.Countly.opt_out();
+                expect(win.Countly.recording.status().buffering).to.equal(false);
+            });
+            cy.wait(2500);
+            sealedRows().then((rows) => {
+                expect(rows.length).to.equal(0);
+                expect(uploads.length).to.equal(0);
+            });
+            cy.window().then((win) => {
+                win.Countly.opt_in();
+                expect(win.Countly.recording.status().buffering).to.equal(true);
+            });
+        });
+
+        it("sends what was recorded for an app to that app, and starts anew for the next one", () => {
+            var uploads = acceptUploads();
+            openPage(uploads, { recording: { keyframeInterval: 2 } }, true);
+            cy.window().its("Countly.recording").invoke("status").its("buffering").should("equal", true);
+            cy.wait(2500);
+            cy.window().then((win) => {
+                win.document.body.innerHTML = "<p>Second app</p>";
+                win.Countly.recording.send({ after: 60 });
+                win.Countly.change_app_key("ANOTHER_APP");
+                expect(win.Countly.recording.status().bufferedMs).to.be.below(1000);
+            });
+            cy.wait(2500);
+            sealedRows().then((rows) => {
+                expect(rows.length).to.be.above(0);
+                expect(new Set(rows.map((row) => row.tab)).size).to.equal(1);
+            });
+        });
+
+        it("keeps its own errors from the page's calls and crash reports", () => {
+            var uploads = acceptUploads();
+            var failed = 0;
+            cy.on("uncaught:exception", () => {
+                failed++;
+                return false;
+            });
+            openPage(uploads, { recording: { keyframeInterval: 2, triggers: { events: ["buy"] } } }, true);
+            cy.window().its("Countly.recording").invoke("status").its("buffering").should("equal", true);
+            cy.window().then((win) => {
+                win.document.body.innerHTML = "<p>Shop</p>";
+                win.getComputedStyle = () => {
+                    throw new Error("broken by the page");
+                };
+                expect(() => win.Countly.add_event({ key: "buy" })).not.to.throw();
+            });
+            cy.wait(3000);
+            cy.window().then(() => expect(failed).to.equal(0));
+        });
+
         it("keeps the look of a hidden key as it is pressed, and changes that of others", () => {
             var uploads = acceptUploads();
             openPage(uploads, { recording: { keyframeInterval: 2 } }, true);

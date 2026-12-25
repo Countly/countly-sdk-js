@@ -115,3 +115,25 @@ test("a chunk no server took for a week is dropped", async(t) => {
     await p.wait(61_000);
     assert.equal(p.outbox.size(), 0);
 });
+
+test("what may not be sent any more is dropped, and what belongs to others stays", async(t) => {
+    const p = page(t, () => 503);
+    await p.add("r1", 0);
+    await p.add("r2", 0, { device_id: "bob" });
+    p.outbox.keepOnly((job) => job.device_id === "bob");
+    p.answer = () => 200;
+    p.sent.length = 0;
+    await p.wait(61_000);
+    assert.deepEqual(p.log(), ["bob r2:0"]);
+});
+
+test("nothing is sent while the server turned networking off", async(t) => {
+    const p = page(t);
+    p.target = { ...p.target, networking: false };
+    await p.add("r1", 0);
+    await p.wait(30_000);
+    assert.deepEqual(p.log(), []);
+    p.target = { ...p.target, networking: true };
+    await p.wait(30_000);
+    assert.deepEqual(p.log(), ["ada r1:0"]);
+});

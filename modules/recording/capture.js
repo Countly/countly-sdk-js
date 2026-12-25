@@ -282,6 +282,14 @@ function createCapture(options) {
         },
 
         seal: seal,
+        /** @param {Function} change - (nodes): changes the nodes of each frame in progress */
+        eachFrame: function(change) {
+            (current ? current.frames : []).forEach(function(frame) {
+                if (frame.upserts) {
+                    change(frame.upserts);
+                }
+            });
+        },
         isRunning: function() {
             return running;
         },

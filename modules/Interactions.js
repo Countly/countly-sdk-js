@@ -4,6 +4,7 @@
 // listeners run outside any zone.js zone, like the SDK's own (Utils.getZoneJsOriginal).
 import { getZoneJsOriginal, sdkSetTimeout } from "./Utils.js";
 import { inTypedEditor } from "./CodeEditors.js";
+import { HIDING } from "./HiddenPlaces.js";
 
 var TEXT_LIMIT = 64;
 var SELECTOR_LIMIT = 128;
@@ -97,7 +98,7 @@ function isSuggestion(el) {
  * @returns {string|undefined} label
  */
 function labelOf(el, maskAllText, shownText) {
-    if (!el || maskAllText || hasAncestorClass(el, "cly-mask") || hasAncestorClass(el, "cly-block") || isSuggestion(el)) {
+    if (!el || maskAllText || (el.closest && el.closest(HIDING)) || isSuggestion(el)) {
         return undefined;
     }
     var tag = el.tagName && el.tagName.toLowerCase();
@@ -110,7 +111,7 @@ function labelOf(el, maskAllText, shownText) {
         return type === "submit" || type === "button" || type === "reset" ? trimLabel(el.value, shownText) : undefined;
     }
     // its label would say what it hides
-    if (el.querySelector && el.querySelector(".cly-mask,.cly-block")) {
+    if (el.querySelector && el.querySelector(HIDING)) {
         return undefined;
     }
     var named = el.getAttribute("aria-label");

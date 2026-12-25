@@ -59,7 +59,9 @@ import { CHANGE_MS, HIDES, hiddenOfText } from "./screens.js";
 import { partOf, partTexts } from "./partial.js";
 import { BLOCK, besideFound, hasLabel, labelFound, markAlone, markTexts, markTyped, readTyped } from "./sensitive.js";
 import * as zoneFree from "./zone-free.js";
+import { guard } from "./guard.js";
 import { isTypedEditor, isEditorGutter } from "../CodeEditors.js";
+import { isHiding, isMasked as isMaskedByPage } from "../HiddenPlaces.js";
 
 var VERSION = "0.1.0";
 // a page of text is a node per line: a long article in the band is over a thousand of them
@@ -83,6 +85,10 @@ var TEXT_CUT = 17;
 var PRESSED_SIZE = 200;
 var PRESSED_SCALE = 0.25;
 var PRESSED_SHIFT = 4;
+
+// a code that is typed has this many characters
+var LEAST_CODE = 4;
+var LONGEST_CODE = 12;
 
 // an animation longer than this is part of the page (a slideshow), not something opening
 var LONGEST_ANIMATION = 3000;
@@ -530,51 +536,131 @@ function isPressedBox(was, node) {
 }
 
 /**
+ * @param {Array} node - a node
+ * @returns {boolean} true when it is as small as a key, or as a row of a list, at least across or down
+ */
+function isSmall(node) {
+    return Math.min(node[5], node[6]) <= PRESSED_SIZE;
+}
+
+/**
+ * @param {Array} a - a node
+ * @param {Array} b - another one
+ * @returns {boolean} true when they lie over each other, by half of the smaller one or more
+ */
+function areOver(a, b) {
+    var across = Math.min(a[3] + a[5], b[3] + b[5]) - Math.max(a[3], b[3]);
+    var down = Math.min(a[4] + a[6], b[4] + b[6]) - Math.max(a[4], b[4]);
+    return across > 0 && down > 0 && across * down * 2 >= Math.min(a[5] * a[6], b[5] * b[6]);
+}
+
+/**
+ * A node with the look it had.
+ * @param {Array} node - as it is now
+ * @param {Array} was - as it was recorded last
+ * @returns {Array} the node to record
+ */
+function withLookOf(node, was) {
+    if ((node[2] === KIND.BLOCKED) !== (was[2] === KIND.BLOCKED) || (node[8] === null) !== (was[8] === null)) {
+        return node;
+    }
+    var held = node.slice();
+    var look = was[7].slice();
+    while (look.length <= TEXT_CUT) {
+        look.push("");
+    }
+    // (one first seen while it faded in is shown in full once it is)
+    look[OPACITY] = Number(node[7][OPACITY]) > Number(look[OPACITY]) ? node[7][OPACITY] : look[OPACITY];
+    look[TEXT_CUT] = node[7][TEXT_CUT] || "";
+    held[2] = was[2];
+    held[7] = styleOf(look.slice(0, 12), look.slice(12));
+    held[9] = node[9] & ~LOOKS | was[9] & LOOKS;
+    if (node[8] === was[8] && isPressedBox(was, node)) {
+        [3, 4, 5, 6].forEach(function(at) {
+            held[at] = was[at];
+        });
+    }
+    return held;
+}
+
+/**
  * Keeps the look of what the page hides as it was first recorded: a key that looks pressed tells what is
  * entered. Its texts, and where it is, still follow the page.
  * @param {Map} scene - id -> node, changed in place
- * @param {Set} hidden - the ids of the nodes that are masked or blocked
+ * @param {Set} hidden - the ids of the nodes that are masked or blocked; one drawn again gets the id it had
  * @param {Map} previous - the scene recorded last
+ * @param {Set} [hiddenBefore] - the ids of those that were hidden in it
  */
-function holdLooks(scene, hidden, previous) {
-    var parents = new Set();
-    scene.forEach(function(node) {
-        parents.add(node[1]);
-    });
+function holdLooks(scene, hidden, previous, hiddenBefore) {
+    var stayed = [];
+    var fresh = [];
     hidden.forEach(function(id) {
         var node = scene.get(id);
-        var was = previous.get(id);
-        if (!node) {
+        if (node && previous.has(id)) {
+            stayed.push(id);
+            scene.set(id, withLookOf(node, previous.get(id)));
+        }
+        else if (node) {
+            fresh.push(id);
+        }
+    });
+    if (!stayed.length || !fresh.length) {
+        return;
+    }
+    // an element made again for its other look, in the place of the one that is gone. (Many are another screen)
+    var gone = fresh.length > stayed.length ? [] : Array.from(hiddenBefore || []).filter(function(id) {
+        return previous.has(id) && !scene.has(id);
+    });
+    var renamed = new Map();
+    fresh.forEach(function(id) {
+        var node = scene.get(id);
+        var at = gone.findIndex(function(old) {
+            var was = previous.get(old);
+            return (node[8] === null) === (was[8] === null) && isPressedBox(was, node);
+        });
+        if (at !== -1) {
+            renamed.set(id, gone[at]);
+            hidden.add(gone[at]);
+            stayed.push(gone[at]);
+            gone.splice(at, 1);
+        }
+    });
+    // what comes up over something small that was there is how it shows a press: a box, or the key's letter drawn large
+    var small = stayed.map(function(id) {
+        return previous.get(id);
+    }).filter(isSmall);
+    var dropped = new Map();
+    fresh.forEach(function(id) {
+        var node = scene.get(id);
+        var isMark = node[8] === null ? node[2] === KIND.SURFACE : node[8].trim().length === 1;
+        if (!renamed.has(id) && isMark && isSmall(node) && small.some(function(was) {
+            return areOver(node, was);
+        })) {
+            dropped.set(id, node[1]);
+        }
+    });
+    if (!renamed.size && !dropped.size) {
+        return;
+    }
+    var nodes = Array.from(scene.values());
+    scene.clear();
+    nodes.forEach(function(node) {
+        if (dropped.has(node[0])) {
             return;
         }
-        if (!was) {
-            // a box that comes up in a button that was there is how it shows a press
-            var button = previous.get(node[1]);
-            if (button && button[2] === KIND.BUTTON && node[2] === KIND.SURFACE && node[8] === null && !parents.has(id)) {
-                scene.delete(id);
-            }
-            return;
+        var parent = node[1];
+        while (dropped.has(parent)) {
+            parent = dropped.get(parent);
         }
-        if ((node[2] === KIND.BLOCKED) !== (was[2] === KIND.BLOCKED) || (node[8] === null) !== (was[8] === null)) {
-            return;
+        var id = renamed.get(node[0]) || node[0];
+        parent = renamed.get(parent) || parent;
+        if (id !== node[0] || parent !== node[1]) {
+            node = node.slice();
+            node[1] = parent;
+            node[0] = id;
+            node = previous.has(id) && hidden.has(id) ? withLookOf(node, previous.get(id)) : node;
         }
-        var held = node.slice();
-        var look = was[7].slice();
-        while (look.length <= TEXT_CUT) {
-            look.push("");
-        }
-        // (one first seen while it faded in is shown in full once it is)
-        look[OPACITY] = Number(node[7][OPACITY]) > Number(look[OPACITY]) ? node[7][OPACITY] : look[OPACITY];
-        look[TEXT_CUT] = node[7][TEXT_CUT] || "";
-        held[2] = was[2];
-        held[7] = styleOf(look.slice(0, 12), look.slice(12));
-        held[9] = node[9] & ~LOOKS | was[9] & LOOKS;
-        if (node[8] === was[8] && isPressedBox(was, node)) {
-            [3, 4, 5, 6].forEach(function(at) {
-                held[at] = was[at];
-            });
-        }
-        scene.set(id, held);
+        scene.set(id, node);
     });
 }
 
@@ -1590,6 +1676,7 @@ function createWireRecorder(options) {
     };
     var nextId = 1;
     var previous = new Map();
+    var hiddenBefore = new Set();
     // reads the page again once the screen left behind is no longer hidden
     var unhiding = null;
     var sink = null;
@@ -1963,6 +2050,8 @@ function createWireRecorder(options) {
         var count = 0;
         var range = document.createRange();
         var mirrored = [];
+        // what is typed in a field and can be shown in cells
+        var codes = [];
         // what fields hold that is sensitive
         var typed = [];
         // the nodes in what the page masks or blocks, and whether the element being read is in it
@@ -1975,6 +2064,21 @@ function createWireRecorder(options) {
         };
         // the body's background fills the page (CSS moves it to the canvas), and its own box then has none
         var bodyIsCanvas = false;
+
+        /**
+         * Notes what a field holds that the page can show in cells of its own, a character in each: a code's, and that of a
+         * field nobody sees.
+         * @param {Element} el - a field with a value
+         * @param {CSSStyleDeclaration|null} its - its computed style, null when it is in something that is not shown
+         * @param {DOMRect} [box] - its box
+         */
+        function noteCode(el, its, box) {
+            var isUnseen = !its || isMirrored(el, its) || Math.min(box.width, box.height) <= 2 || box.right + scrollX <= 0 || box.bottom + scrollY <= 0;
+            var isCode = /one-time-code/.test(String(el.autocomplete || ""));
+            if ((isUnseen || isCode) && String(el.value).length <= LONGEST_CODE && !/\s/.test(el.value)) {
+                codes.push(String(el.value));
+            }
+        }
 
         /**
          * @param {Element} el - element to visit
@@ -2003,7 +2107,17 @@ function createWireRecorder(options) {
                 var its = readTyped(String(el.value), el.type + " " + (el.autocomplete || ""));
                 typed = its ? typed.concat(its) : typed;
             }
+            if (el.value && isTypedField(el)) {
+                noteCode(el, style, el.getBoundingClientRect());
+            }
             if (style.display === "none" || style.opacity === "0" || isClippedAway(style)) {
+                if (style.display !== "none" && el.firstElementChild) {
+                    Array.prototype.forEach.call(el.querySelectorAll("input"), function(field) {
+                        if (field.value && isTypedField(field)) {
+                            noteCode(field, null);
+                        }
+                    });
+                }
                 return;
             }
             var rect = el.getBoundingClientRect();
@@ -2021,7 +2135,7 @@ function createWireRecorder(options) {
             if (level !== shownLevel && el.classList && el.classList.contains("cly-show")) {
                 hideFrom(shownLevel);
             }
-            hiding = hiding || !!el.classList && (el.classList.contains("cly-mask") || el.classList.contains("cly-block"));
+            hiding = hiding || isHiding(el);
             var layer = el === document.body ? null : layerOf(style, inFlex, near);
             if (isOnTop(el) || el === fullscreen) {
                 layer = { z: TOP_LAYER, context: true };
@@ -2131,7 +2245,7 @@ function createWireRecorder(options) {
             var classList = el.classList;
             var blocked = classList && classList.contains("cly-block");
             // an editor's text is typed, as a field's is: drawn masked, where it is
-            var ownMask = masked === true || (classList && classList.contains("cly-mask")) || el.isContentEditable === true;
+            var ownMask = masked === true || isMaskedByPage(el) || el.isContentEditable === true;
             // a code editor draws what is typed as page text: masked, but for its line numbers
             if (!ownMask) {
                 ownMask = (masked === IN_EDITOR || isTypedEditor(el)) && !isEditorGutter(el) ? IN_EDITOR : false;
@@ -2606,11 +2720,14 @@ function createWireRecorder(options) {
                 ]);
             }
             var page = { id: 0, layers: [], start: out.length };
-            visit(document.body, 0, false, false, null, null, page, false);
+            // (the whole page can be masked at its root)
+            var allMasked = isMaskedByPage(document.documentElement);
+            hiding = allMasked;
+            visit(document.body, 0, allMasked, false, null, null, page, false);
             // some scripts put their windows and bars beside the body
             Array.prototype.forEach.call(document.documentElement.children, function(beside) {
                 if (beside !== document.body && beside.tagName !== "HEAD") {
-                    visit(beside, 0, false, false, null, null, page, false);
+                    visit(beside, 0, allMasked, false, null, null, page, false);
                 }
             });
             out = settle(out, page.start, page.layers);
@@ -2631,6 +2748,14 @@ function createWireRecorder(options) {
                 }
             });
         });
+        // (every single character, not only the code's own: which of them is hidden would tell)
+        scene.forEach(codes.length ? function(node) {
+            var text = node[8] && node[2] !== KIND.FIELD && !(node[9] & FLAG.MASKED) ? node[8].trim() : "";
+            if (/^[\p{L}\p{N}]$/u.test(text) || (text.length >= LEAST_CODE && codes.indexOf(text.replace(/[\s\-]/g, "")) !== -1)) {
+                node[8] = maskText(node[8]);
+                node[9] = node[9] & ~FLAG.PART | FLAG.MASKED;
+            }
+        } : function() {});
         if (sensitive) {
             scene.forEach(function(node) {
                 if (node[8]) {
@@ -2643,7 +2768,8 @@ function createWireRecorder(options) {
             });
         }
         marked = null;
-        holdLooks(scene, hidden, previous);
+        holdLooks(scene, hidden, previous, hiddenBefore);
+        hiddenBefore = hidden;
         return scene;
     }
 
@@ -2657,7 +2783,7 @@ function createWireRecorder(options) {
         }
         var started = clock();
         var hidBefore = hides;
-        hides = screens ? screens.now() : HIDES.NOTHING;
+        hides = document.documentElement.classList.contains("cly-block") ? HIDES.ALL : screens ? screens.now() : HIDES.NOTHING;
         if (hides > hidBefore && previous.size) {
             // the screen can have been drawn before the address named it
             sink.hide(started - CHANGE_MS);
@@ -2754,7 +2880,8 @@ function createWireRecorder(options) {
 
     /** Coalesce bursts of changes into one capture. */
     function schedule() {
-        if (pending || !running) {
+        // (nobody sees a tab in the background: it is read again once it is back)
+        if (pending || !running || document.visibilityState === "hidden") {
             return;
         }
         pending = zoneFree.setTimer(function() {
@@ -2789,11 +2916,12 @@ function createWireRecorder(options) {
             previous = new Map();
             var Observer = zoneFree.mutationObserver();
             if (Observer) {
-                observer = new Observer(changed);
+                observer = new Observer(guard(changed));
                 observer.observe(document.documentElement, WATCH);
             }
             listen(window, "scroll", changed);
             listen(window, "resize", changed);
+            listen(document, "visibilitychange", changed);
             listen(document, "input", changed);
             listen(document, "change", changed);
             // a finished transition or animation changes no markup, but what it moved or faded in
@@ -2848,6 +2976,29 @@ function createWireRecorder(options) {
         },
 
         /**
+         * @param {Element} root - element
+         * @returns {Set} the ids of what was recorded of it and of what is in it
+         */
+        recordedIds: function(root) {
+            var found = new Set();
+            var note = function(id) {
+                if (id) {
+                    found.add(id);
+                }
+            };
+            var read = function(node) {
+                note(ids.get(node));
+                note(textIds.get(node));
+                (lineIds.get(node) || []).concat(generatedIds.get(node) || []).forEach(note);
+                if (node.nodeType === 1) {
+                    Array.prototype.forEach.call(drawnChildren(node), read);
+                }
+            };
+            read(root);
+            return found;
+        },
+
+        /**
          * One chunk's data from its keyframe and deltas, with the styles deduplicated into a table.
          * @param {Array} frames - frames the sink collected for the chunk, keyframe first
          * @returns {Object} {styles, frames}
@@ -2880,4 +3031,20 @@ function createWireRecorder(options) {
     };
 }
 
-export { createWireRecorder, holdLooks, maskedValue, linesOf, splitLines, decorationOf, sidesOf, generatedText, isCut, markerOf, isMirrored, isCopyOf, angleOf, tiltOf, laidFlat, laidBack, backgroundOf, textCutOf, shadowOf, paddingOf, inkOf, transformText, turnOf, movedOf, cutOf, pictureOf, radiusOf, backdropOf, layerOf, settle, animationsLeft, isClippedAway, shiftOf, ratioOf, drawnSize, hasPictureGround, hasPicture, insetOf, shadowCutOf, matrixOf, productOf, facesAway, KIND, FLAG };
+/**
+ * Masks the texts of nodes that are recorded already.
+ * @param {Array} nodes - upserts of a frame, changed in place
+ * @param {Set} hidden - the ids of those to mask
+ */
+function maskRecorded(nodes, hidden) {
+    nodes.forEach(function(node, at) {
+        if (hidden.has(node[0]) && node[8]) {
+            node = node.slice();
+            node[8] = maskText(node[8]);
+            node[9] = node[9] & ~(FLAG.PART | FLAG.SENSITIVE) | FLAG.MASKED;
+            nodes[at] = node;
+        }
+    });
+}
+
+export { maskRecorded, createWireRecorder, holdLooks, maskedValue, linesOf, splitLines, decorationOf, sidesOf, generatedText, isCut, markerOf, isMirrored, isCopyOf, angleOf, tiltOf, laidFlat, laidBack, backgroundOf, textCutOf, shadowOf, paddingOf, inkOf, transformText, turnOf, movedOf, cutOf, pictureOf, radiusOf, backdropOf, layerOf, settle, animationsLeft, isClippedAway, shiftOf, ratioOf, drawnSize, hasPictureGround, hasPicture, insetOf, shadowCutOf, matrixOf, productOf, facesAway, KIND, FLAG };

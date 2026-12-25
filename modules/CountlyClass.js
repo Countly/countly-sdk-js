@@ -839,10 +839,6 @@ class CountlyClass {
         }
         this.#SCRecording = recording;
         this.#SCRecordingAt = typeof mainCache.at === "number" ? mainCache.at : undefined;
-        if (this.#recordingBridge && typeof this.#recordingBridge.onServerConfig === "function") {
-            this.#recordingBridge.onServerConfig(recording);
-        }
-
         if (cache.hasOwnProperty("networking")) {
             this.#SCNetwork = cache.networking;
         }
@@ -958,6 +954,10 @@ class CountlyClass {
         }
         if (cache.hasOwnProperty("jte") && Array.isArray(cache.jte)) {
             this.#SCJourneyTriggerEvents = cache.jte;
+        }
+        // (once all of them are read: it asks whether tracking and networking are on)
+        if (this.#recordingBridge && typeof this.#recordingBridge.onServerConfig === "function") {
+            this.#recordingBridge.onServerConfig(recording);
         }
     };
 
@@ -2142,6 +2142,9 @@ class CountlyClass {
      */
     halt = () => {
         this.#log(logLevelEnums.WARNING, "halt, Resetting Countly");
+        if (this.#recordingBridge && typeof this.#recordingBridge.onHalt === "function") {
+            this.#recordingBridge.onHalt();
+        }
         this.#halted = true;
         this.#stopAutomaticViewTracking();
         Countly.i = undefined;
@@ -2571,7 +2574,7 @@ class CountlyClass {
                 var wasOptedIn = this.#consents[feature].optin === true;
                 this.#consents[feature].optin = false;
                 if (feature === featureEnums.SESSION_REPLAY && wasOptedIn && this.#recordingBridge && typeof this.#recordingBridge.onConsent === "function") {
-                    this.#recordingBridge.onConsent(false);
+                    this.#recordingBridge.onConsent(false, enforceConsentUpdate);
                 }
                 // this is core feature
                 if (enforceConsentUpdate && wasOptedIn) {
@@ -3583,6 +3586,12 @@ class CountlyClass {
         this.#sendEventsForced();
         this.userData.save(true);
         var sessionEnded = this.#endSession(null, true);
+        if (this.#recordingBridge && typeof this.#recordingBridge.onAppChange === "function") {
+            // what is recorded so far belongs to the app before
+            this.#recordingBridge.onAppChange(() => {
+                this.app_key = appKey;
+            });
+        }
         this.app_key = appKey;
         if (sessionEnded) {
             this.#HealthCheck.recordUsage("sessions", "end:a");
@@ -6061,6 +6070,9 @@ class CountlyClass {
         this.ignore_visitor = true;
         this.#ignoredByChoice = true;
         this.#setValueInStorage("cly_ignore", true);
+        if (this.#recordingBridge && typeof this.#recordingBridge.onOptOut === "function") {
+            this.#recordingBridge.onOptOut();
+        }
         this.#forgetPushMerges();
         this.#syncPushWorkerConfig();
         this.#unsubscribePushOnOptOut();
@@ -6090,6 +6102,9 @@ class CountlyClass {
         this.ignore_visitor = false;
         this.#ignoredByChoice = false;
         this.#checkIgnore();
+        if (!this.ignore_visitor && this.#recordingBridge && typeof this.#recordingBridge.onOptIn === "function") {
+            this.#recordingBridge.onOptIn();
+        }
         this.#syncPushWorkerConfig();
         if (!this.ignore_visitor && !this.#hasPulse) {
             this.#heartBeat();
@@ -10979,7 +10994,7 @@ class CountlyClass {
                 }
             },
             enableStudyInteractions: this.#enableStudyInteractions,
-            info: () => ({ url: this.url, app_key: this.app_key, salt: this.salt, device_id: this.device_id, sdk_name: this.#sdkName, sdk_version: this.#sdkVersion, app_version: this.app_version, isTemporaryId: this.#deviceIdType === DeviceIdTypeInternalEnums.TEMPORARY_ID })
+            info: () => ({ url: this.url, app_key: this.app_key, salt: this.salt, device_id: this.device_id, networking: this.#SCNetwork !== false, sdk_name: this.#sdkName, sdk_version: this.#sdkVersion, app_version: this.app_version, isTemporaryId: this.#deviceIdType === DeviceIdTypeInternalEnums.TEMPORARY_ID })
         }
     };
 

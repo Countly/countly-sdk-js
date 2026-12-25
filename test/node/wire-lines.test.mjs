@@ -460,7 +460,8 @@ test("a box that comes up in a hidden button is not recorded, other new content 
     const ripple = key({ 0: 8, 1: 7, 2: KIND.SURFACE, 8: null, 9: 0 });
     assert.equal(held([key()], [key(), ripple], [7, 8]).has(8), false);
     assert.equal(held([], [key(), ripple], [7, 8]).has(8), true, "there from the start");
-    assert.equal(held([key()], [key(), key({ 0: 8, 1: 7, 2: KIND.TEXT })], [7, 8]).has(8), true, "a text");
+    assert.equal(held([key()], [key(), key({ 0: 8, 1: 7, 2: KIND.TEXT })], [7, 8]).has(8), false, "its letter drawn large");
+    assert.equal(held([key()], [key(), key({ 0: 8, 1: 7, 2: KIND.TEXT, 8: "****" })], [7, 8]).has(8), true, "a text");
     assert.equal(held([key()], [key(), ripple], []).has(8), true, "a button that is not hidden");
 });
 
@@ -468,4 +469,19 @@ test("a copy of a field's text is one also with something sensitive found in it"
     assert.equal(isCopyOf("mail \uFDD0\uFDDF\uFDDF about it", "mail a@b.co about it"), true);
     assert.equal(isCopyOf("\uFDD0\uFDDF\uFDDF", "a@b.co"), true);
     assert.equal(isCopyOf("call \uFDD0\uFDDF\uFDDF", "mail a@b.co about it"), false);
+});
+
+test("a key that has no box until it is pressed, or is made again, does not tell it", () => {
+    const label = key({ 0: 9, 1: 1, 2: KIND.TEXT, 3: 120, 4: 210, 5: 12, 6: 18 });
+    // its box comes up around the letter that was there
+    const box = key({ 2: KIND.SURFACE, 8: null, 9: 0 });
+    const scene = held([label], [box, key({ 0: 9, 1: 7, 2: KIND.TEXT, 3: 120, 4: 210, 5: 12, 6: 18 })], [7, 9]);
+    assert.deepEqual([...scene.values()], [label]);
+    // a row's highlight, but not a new screen
+    assert.equal(held([label], [label, key({ 2: KIND.SURFACE, 3: 0, 5: 390, 8: null })], [7, 9]).has(7), false);
+    assert.equal(held([label], [label, key({ 2: KIND.SURFACE, 3: 0, 4: 0, 5: 390, 6: 800, 8: null })], [7, 9]).has(7), true);
+
+    const again = new Map([[9, label], [20, key({ 0: 20, 3: 102 }, { 0: "rgb(0, 0, 255)" })]]);
+    holdLooks(again, new Set([9, 20]), new Map([[7, key()], [9, label]]), new Set([7, 9]));
+    assert.deepEqual([...again.values()], [label, key()]);
 });
