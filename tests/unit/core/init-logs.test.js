@@ -40,7 +40,7 @@ describe('client init-state logs (unified [Countly][ModuleConfiguration] format)
     const errSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
     createClient(baseCfg({ url: '', enableConsoleLogging: true, logLevel: 'error' }));
     const lines = errSpy.mock.calls.map(c => c[0]);
-    expect(lines.some(l => /^\[Error\] \[Countly\] \[ModuleConfiguration\] initialize, the server url must be an absolute http or https url; the SDK does not start/.test(l))).toBe(true);
+    expect(lines.some(l => /^\[Error\] \[Countly\] \[ModuleConfiguration\] initialize, the server url must be an http or https url, .*; the SDK does not start/.test(l))).toBe(true);
     errSpy.mockRestore();
   });
 

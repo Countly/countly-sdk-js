@@ -1,19 +1,28 @@
 import { isResponseValidStrict, isResponseValidBroad } from '../core/request-builder.js';
 import { BusEvent, DEVICE_ID_TYPE_TO_NUMERIC, CONSENT_FEATURES } from '../core/constants.js';
-import { PRE_INIT_VALUES as VALUES_BEFORE_INIT, PRE_INIT_CALL_LIMIT, preInitCalls, isPreInitStandIn, callsWaitForInit } from './pre-init.js';
+import {
+  PRE_INIT_VALUES as VALUES_BEFORE_INIT, PRE_INIT_CALL_LIMIT, NOT_KEPT, preInitCalls, isPreInitStandIn, callsWaitForInit, notRunResult, waitingResult,
+} from './pre-init.js';
 import { createLegacyStorage } from './storage.js';
 import { randomUUID, secureRandom21 } from '../core/runtime-uuid.js';
+import { readAsLink } from './server-url.js';
 import { isReferrerUsable } from './utm-referrer.js';
 import {
   createLegacyInstance,
+  logAtLevel,
   LEGACY_INSTANCE_METHOD_NAMES,
   USER_DATA_OPERATIONS,
 } from './instance.js';
+import { loadPerformanceScripts } from './performance-scripts.js';
+import { addGlobalFields } from './instance-fields.js';
 import { LEGACY_HOOK_NAMES, LEGACY_HOOK_DEFAULTS, readGlobalConfig, isCustomCodec } from './legacy-config.js';
 import { stripTrailingSlash } from '../adapters/shared/url-parts.js';
+import { earlierRelease } from './pre-init.js';
 import { coordinateTabs } from '../adapters/browser/tab-coordination.js';
 import { getGlobal } from '../core/global.js';
 import { formatLogLine } from '../core/logger.js';
+import { PRE_INIT_QUEUED_FUNCTIONS } from './pre-init.js';
+import { DeviceIdType } from '../core/constants.js';
 import { sdkSetInterval, sdkClearInterval } from '../core/zone-free.js';
 
 const instancesByAppKey = (instances) => {
@@ -23,11 +32,13 @@ const instancesByAppKey = (instances) => {
 };
 
 /** The consent calls that run ahead of the other calls made before init. */
-const CONSENT_CALL_NAMES = ['group_features', 'add_consent', 'remove_consent'];
+const CONSENT_CALL_NAMES = [
+  'group_features', 'add_consent', 'remove_consent', 'set_consent', 'add_all_consents', 'remove_all_consents', 'giveConsent', 'removeConsent',
+];
 
 // Maps legacy snake_case init keys → modern core config. `undefined` = strip
 // the key (handled elsewhere or not forwarded to core).
-const CONFIG_FIELD_MAP = {
+export const CONFIG_FIELD_MAP = {
   app_key: 'appKey', url: 'url', device_id: 'deviceId', app_version: 'appVersion',
   debug: undefined,                          // → enableConsoleLogging + logLevel (translate loop)
   require_consent: 'requireConsent', consents: 'consent', give_all_consents: 'giveAllConsents', enable_temp_consent_mode: 'enableTempConsentMode',
@@ -154,16 +165,60 @@ const toWireShape = (envelope, appKey) => {
  * @param {Object} [opts.userAgent] - browser UA helpers for Countly._internals (browser build only)
  * @param {boolean} [opts.keepsCalls] - whether a call made before init waits for init; by default it does in a
  *   page or a web worker, and is ignored elsewhere, for example where a server renders the pages
+ * @param {{ isPrerendering: () => boolean, onceOpened: (run: () => void) => (() => void) }} [opts.prerender]
+ *   for pages that the browser prepares in advance: whether the visitor has not opened this page yet, and a way to run
+ *   something once they do
  */
-export function wireLegacyShim({ buildClient, userAgent, keepsCalls }) {
+export function wireLegacyShim({ buildClient, userAgent, keepsCalls, prerender }) {
   const callsWait = typeof keepsCalls === 'boolean' ? keepsCalls : callsWaitForInit();
+  /** The app keys of the instances that wait for the visitor to open the page. */
+  const waiting = new Set();
+  /** An instance that starts now that its page is opened: { instance, deviceId }, or null. */
+  let starting = null;
+  let openedAt = 0;
   /** @type {Map<string, any>} */
   const instances = new Map();
   /** @type {Map<string, { fn: Function | null }>} the log_listener of each instance, emptied at halt */
   const logListenerBoxes = new Map();
   let defaultInstance = null;
 
-  const legacyStorage = createLegacyStorage();
+  /** The classic storage functions of the default instance, for `Countly._internals`. */
+  let defaultStorage = createLegacyStorage();
+
+  /**
+   * The class of the instances, as page plugins know it from the web SDK:
+   * what they add to its prototype is on every instance.
+   * @param {Record<string, any>} [config] - the init options
+   */
+  const CountlyClass = function CountlyClass(config) { return Countly.init(config); };
+
+  let performanceScriptsRequested = false;
+  /** The hooks an init option replaced on the global object, given back at halt. */
+  const replacedHooks = {};
+
+  /**
+   * Give the global object the calls that page plugins added to the class of
+   * the instances, as the web SDK copies them there at init.
+   */
+  const exposePluginCalls = () => {
+    for (const name in CountlyClass.prototype) {
+      if (!(name in Countly)) Countly[name] = CountlyClass.prototype[name];
+    }
+  };
+
+  /**
+   * Run callbacks that wait for the SDK.
+   * @param {any[]} callbacks
+   * @param {any} instance
+   */
+  const runOnload = (callbacks, instance) => {
+    for (const callback of callbacks) {
+      if (typeof callback !== 'function') continue;
+      try { callback(instance); } catch (error) {
+        instance._internals?.logger?.error?.(`init, a Countly.onload callback threw an error:[${error}]`);
+      }
+    }
+  };
 
   const translateConfig = (legacyCfg) => {
     const out = {};
@@ -195,6 +250,14 @@ export function wireLegacyShim({ buildClient, userAgent, keepsCalls }) {
     if (Object.keys(loc).length) {
       const base = (out.location && typeof out.location === 'object') ? out.location : {};
       out.location = { ...base, ...loc };
+    }
+    const url = readAsLink(out.url);
+    if (url !== out.url) {
+      if (out.url.trim().charAt(0) !== '/') {
+        const warning = `initialize, the server url does not start with "https://", "http://" or "/", so it is used as a path of this page:[${url}]`;
+        out.startupWarnings = (Array.isArray(out.startupWarnings) ? out.startupWarnings : []).concat([warning]);
+      }
+      out.url = url;
     }
     if (legacyCfg && legacyCfg.enable_orientation_tracking !== undefined) {
       out.disableOrientationTracking = !legacyCfg.enable_orientation_tracking;
@@ -230,6 +293,8 @@ export function wireLegacyShim({ buildClient, userAgent, keepsCalls }) {
   };
 
   const shimHeartbeatTick = () => {
+    // a page or a plugin can add a callback also after init
+    if (defaultInstance && Array.isArray(Countly.onload)) runOnload(Countly.onload.splice(0), defaultInstance);
     try {
       Countly._internals.processAsyncQueue();
     } catch { /* a periodic tick must never throw */ }
@@ -238,10 +303,21 @@ export function wireLegacyShim({ buildClient, userAgent, keepsCalls }) {
   const startShimHeartbeat = () => {
     if (shimHeartbeatTimer !== null) return;
     if (typeof setInterval !== 'function') return;
-    shimHeartbeatTimer = sdkSetInterval(shimHeartbeatTick, SHIM_HEARTBEAT_MS);
+    // the first one runs right after init, for the calls that the page pushes next to it; the calls that would need a
+    // consent stay for the next one, as a page often gives it a moment later
+    shimHeartbeatTimer = sdkSetInterval(() => {
+      sdkClearInterval(shimHeartbeatTimer);
+      shimHeartbeatTimer = sdkSetInterval(shimHeartbeatTick, SHIM_HEARTBEAT_MS);
+      if (defaultInstance?.check_any_consent() === false) runQueuedConsentCalls();
+      if (defaultInstance?.check_any_consent() !== false) shimHeartbeatTick();
+    }, 1);
   };
 
   const existing = getGlobal().Countly;
+  if (earlierRelease(existing) === 'loaded') {
+    // what the page gave it stays, its functions are replaced
+    for (const name of ['init', 'halt', '_internals', 'content', 'feedback', 'remoteConfig', 'userData', ...LEGACY_HOOK_NAMES, ...LEGACY_INSTANCE_METHOD_NAMES]) delete existing[name];
+  }
   const reuseExisting = !!existing && typeof existing === 'object'
     && (typeof existing.init !== 'function' || isPreInitStandIn(existing.init));
   // The page's own snippet object is kept and completed in place (legacy
@@ -258,6 +334,7 @@ export function wireLegacyShim({ buildClient, userAgent, keepsCalls }) {
     if (typeof Countly[hook] !== 'function' || isPreInitStandIn(Countly[hook])) Countly[hook] = LEGACY_HOOK_DEFAULTS[hook];
   }
   let snippetIgnoreVisitor = Countly.ignore_visitor === true;
+  const showInstanceFields = addGlobalFields(Countly, () => defaultInstance);
 
   /**
    * Run a global call on the default instance, or keep it in Countly.q until
@@ -269,8 +346,7 @@ export function wireLegacyShim({ buildClient, userAgent, keepsCalls }) {
    */
   const onDefault = (name, args, run) => {
     if (defaultInstance) return run(defaultInstance);
-    keepCall(name, args);
-    return undefined;
+    return keepCall(name, args);
   };
 
   /**
@@ -280,17 +356,80 @@ export function wireLegacyShim({ buildClient, userAgent, keepsCalls }) {
    * call is ignored.
    * @param {string} name - the Countly.q method name
    * @param {any[]} args
+   * @returns {Promise<any>|undefined} for a function that gives a promise, one that settles once the call ran
    */
   const keepCall = (name, args) => {
-    if (!callsWait) return;
+    if (!callsWait) return notRunResult(name, NOT_KEPT.noInit);
     if (preInit.kept >= PRE_INIT_CALL_LIMIT) {
       preInit.ignored++;
-      return;
+      return notRunResult(name, NOT_KEPT.tooMany);
     }
     preInit.kept++;
+    const { result, settle } = waitingResult(name);
     const call = [name, ...args];
     Object.defineProperty(call, 'clyCalledAt', { value: Date.now() });
+    Object.defineProperty(call, 'clySettle', { value: settle });
     Countly.q.push(call);
+    return result;
+  };
+
+  /**
+   * Let the calls made on an instance wait in Countly.q, as calls made before
+   * init do, while its page is only prepared. Its other members work.
+   * @param {Record<string, any>} instance
+   * @param {string} appKey
+   */
+  const holdCalls = (instance, appKey) => {
+    for (const name of PRE_INIT_QUEUED_FUNCTIONS) {
+      const [group, method] = name.split('.');
+      const owner = method ? instance[group] : instance;
+      if (typeof owner?.[method ?? group] !== 'function') continue;
+      owner[method ?? group] = (...args) => {
+        const started = waiting.has(appKey) ? null : instances.get(appKey);
+        // a page can keep the function: it runs on the instance once that has started
+        if (started) return method ? started[group][method](...args) : started[group](...args);
+        const kept = Countly.q.length;
+        const result = keepCall(name, args);
+        if (Countly.q.length > kept) Countly.q[kept].unshift(appKey);
+        return result;
+      };
+    }
+  };
+
+  /**
+   * Start an instance once the visitor opens a page that the browser only
+   * prepares in advance. Until then the page has the instance with everything
+   * it can read, and its calls wait; they count from the moment the page is
+   * opened. The page keeps the instance it got.
+   * @param {any} cfg - the options given to init
+   * @param {string} appKey
+   * @param {Record<string, any>} instance
+   * @param {any} client - the idle client of the instance
+   * @returns {Record<string, any>} the instance
+   */
+  const startOnceOpened = (cfg, appKey, instance, client) => {
+    holdCalls(instance, appKey);
+    instances.set(appKey, instance);
+    if (!defaultInstance) defaultInstance = instance;
+    Countly.i = instancesByAppKey(instances);
+    const stop = prerender.onceOpened(() => {
+      waiting.delete(appKey);
+      instances.delete(appKey);
+      if (defaultInstance === instance) defaultInstance = null;
+      openedAt = Date.now();
+      starting = { instance, deviceId: client.deviceIdType === DeviceIdType.SDK_GENERATED ? client.deviceId : undefined };
+      Promise.resolve(client.destroy()).catch(() => { /* it did nothing that has to end */ });
+      try { Countly.init(cfg); } finally { starting = null; }
+    });
+    waiting.add(appKey);
+    client.on?.(BusEvent.HALT, () => {
+      stop();
+      waiting.delete(appKey);
+      instances.delete(appKey);
+      if (defaultInstance === instance) defaultInstance = null;
+      Countly.i = instancesByAppKey(instances);
+    });
+    return instance;
   };
 
   /**
@@ -319,6 +458,7 @@ export function wireLegacyShim({ buildClient, userAgent, keepsCalls }) {
 
   Object.assign(Countly, {
     features: [...CONSENT_FEATURES].sort(),
+    CountlyClass,
     DeviceIdType: Object.freeze({
       DEVELOPER_SUPPLIED: 0,
       SDK_GENERATED:      1,
@@ -330,8 +470,19 @@ export function wireLegacyShim({ buildClient, userAgent, keepsCalls }) {
      * whole configuration; without one, every legacy setting is read from
      * `Countly.<key>`, the way the classic async snippet configures the SDK.
      * Pre-init callers push ['method_name', arg1, arg2, ...] into Countly.q.
+     * With `Countly.loadAPMScriptsAsync` set, the first call loads the
+     * performance scripts and starts the instance after them.
      */
     init(cfg) {
+      if (Countly.loadAPMScriptsAsync && !performanceScriptsRequested && typeof document !== 'undefined') {
+        performanceScriptsRequested = true;
+        loadPerformanceScripts(Countly, (loaded) => {
+          const started = Countly.init(cfg);
+          if (!loaded) started?._internals?.logger?.warn?.('init, the performance scripts did not load within 1.5 seconds; the SDK starts without them');
+        });
+        return undefined;
+      }
+      exposePluginCalls();
       const explicit = !!cfg && typeof cfg === 'object' && Object.keys(cfg).length > 0;
       const source = explicit ? { ...cfg } : readGlobalConfig(Countly);
       if (source.app_key === undefined && Countly.app_key != null) source.app_key = Countly.app_key;
@@ -348,6 +499,9 @@ export function wireLegacyShim({ buildClient, userAgent, keepsCalls }) {
         running._internals?.logger?.code?.('w110');
         return running;
       }
+      const idle = init.ignorePrefetch !== false && prerender?.isPrerendering() === true;
+      if (idle) init.waitsForVisitor = true;
+      if (starting?.deviceId) init.shownDeviceId = starting.deviceId;
       const logListener = source.log_listener;
       delete init.log_listener;
       if (typeof logListener === 'function') {
@@ -361,58 +515,75 @@ export function wireLegacyShim({ buildClient, userAgent, keepsCalls }) {
         init.startupWarnings = [...(Array.isArray(init.startupWarnings) ? init.startupWarnings : []), 'initialize, log_listener must be a function; it is ignored'];
       }
       if (Countly.noHeartBeat === true) init.disableHeartbeat = true;
+      if (source.manual_session_control === true) init.sessionsLeftToSite = true;
       if (init.isGlobal === undefined) init.isGlobal = () => instances.size <= 1;
       const remoteConfigSlot = { value: source.remote_config || false };
-      const hooks = {
-        remoteConfigEnabled: () => !!remoteConfigSlot.value,
-        remoteConfigCallback: () => (typeof remoteConfigSlot.value === 'function' ? remoteConfigSlot.value : null),
-      };
-      const client = buildClient(init, hooks);
-      const keyPrefix = `${typeof source.namespace === 'string' && source.namespace ? `${stripTrailingSlash(source.namespace)}/` : ''}${init.appKey}/`;
-      coordinateTabs(client, (name) => keyPrefix + name, isCustomCodec(hookFns.serialize, hookFns.deserialize) ? {
-        decode: (value) => {
-          try { return hookFns.deserialize(value); } catch { return value; }
-        },
-      } : {});
-      legacyStorage.configure({
+      const storage = createLegacyStorage();
+      storage.configure({
         appKey: init.appKey,
         namespace: source.namespace,
         mode: source.storage,
         serialize: hookFns.serialize,
         deserialize: hookFns.deserialize,
       });
+      const hooks = {
+        storage,
+        remoteConfigEnabled: () => !!remoteConfigSlot.value,
+        remoteConfigCallback: () => (typeof remoteConfigSlot.value === 'function' ? remoteConfigSlot.value : null),
+      };
+      const client = buildClient(init, hooks);
+      const keyPrefix = `${typeof source.namespace === 'string' && source.namespace ? `${stripTrailingSlash(source.namespace)}/` : ''}${init.appKey}/`;
+      if (!idle) coordinateTabs(client, (name) => keyPrefix + name, isCustomCodec(hookFns.serialize, hookFns.deserialize) ? {
+        decode: (value) => {
+          try { return hookFns.deserialize(value); } catch { return value; }
+        },
+      } : {});
       if (userAgent && typeof document !== 'undefined' && document.documentElement) {
         document.documentElement.setAttribute('data-countly-useragent', userAgent.currentUserAgentString());
       }
       const refreshesDefault = !defaultInstance || defaultInstance.appKey === init.appKey;
-      const instance = createLegacyInstance(client, {
+      let instance = createLegacyInstance(client, {
+        idle,
         drainQueue: () => Countly._internals.processAsyncQueue(),
         remoteConfig: {
           get: () => remoteConfigSlot.value,
           set: (v) => { remoteConfigSlot.value = v; },
         },
         hooks: hookFns,
+        settings: source,
+        classPrototype: CountlyClass.prototype,
+        storage,
       });
+      if (idle) return startOnceOpened(cfg, init.appKey, instance, client);
+      if (starting) instance = Object.setPrototypeOf(Object.defineProperties(starting.instance, Object.getOwnPropertyDescriptors(instance)), client);
       instances.set(init.appKey, instance);
+      client.on?.(BusEvent.HALT, () => {
+        if (instances.get(init.appKey) !== instance) return;
+        instances.delete(init.appKey);
+        const box = logListenerBoxes.get(init.appKey);
+        if (box) box.fn = null;
+        logListenerBoxes.delete(init.appKey);
+        if (defaultInstance === instance) defaultInstance = null;
+        if (!instances.size) stopShimHeartbeat();
+        Countly.i = instancesByAppKey(instances);
+      });
       if (refreshesDefault) {
         defaultInstance = instance;
+        defaultStorage = storage;
+        showInstanceFields();
+        for (const hook of Object.keys(hookFns)) {
+          if (Countly[hook] === hookFns[hook]) continue;
+          if (!(hook in replacedHooks)) replacedHooks[hook] = Countly[hook];
+          Countly[hook] = hookFns[hook];
+        }
         client.on?.(BusEvent.DESTROY, stopShimHeartbeat);
       }
+      if (Array.isArray(source.onload) && source.onload !== Countly.onload) runOnload(source.onload.slice(), instance);
+      if (Array.isArray(Countly.onload)) runOnload(Countly.onload.splice(0), instance);
+      // the callbacks can add calls too
+      exposePluginCalls();
       // as on the web SDK, the automatic session begins before the calls made before init run
       if (source.manual_session_control === false) instance.track_sessions();
-      const onloadCbs = Array.isArray(source.onload)
-        ? source.onload.slice()
-        : (Array.isArray(Countly.onload) ? Countly.onload.slice() : []);
-      Countly.onload = [];
-      if (onloadCbs.length && client.ready && typeof client.ready.then === 'function') {
-        client.ready.then(() => {
-          for (const fn of onloadCbs) {
-            if (typeof fn === 'function') {
-              try { fn(instance); } catch { /* a host onload callback must not break the SDK */ }
-            }
-          }
-        });
-      }
       if (replaying) {
         Countly.i = instancesByAppKey(instances);
         return instance;
@@ -449,21 +620,23 @@ export function wireLegacyShim({ buildClient, userAgent, keepsCalls }) {
       return instance;
     },
 
+    /** Stop the default instance. The instances of other app keys keep running and are stopped with their own halt. */
     halt(preventProcessing) {
       stopShimHeartbeat();
+      openedAt = 0;
       if (preventProcessing) defaultInstance?.config?.storage?.destroy?.();
-      for (const inst of instances.values()) {
-        try { inst?.halt?.(); } catch { /* teardown must never throw */ }
-      }
-      for (const box of logListenerBoxes.values()) box.fn = null;
-      logListenerBoxes.clear();
+      try { defaultInstance?.halt?.(); } catch { /* teardown must never throw */ }
       Countly.q = [];
       Countly.noHeartBeat = false;
-      Countly.i = {};
+      Countly.i = undefined;
+      for (const hook of Object.keys(replacedHooks)) {
+        Countly[hook] = replacedHooks[hook];
+        delete replacedHooks[hook];
+      }
       preInit.kept = 0;
       preInit.ignored = 0;
-      instances.clear();
       defaultInstance = null;
+      if (instances.size) startShimHeartbeat();
     },
 
     giveConsent(f)          { onDefault('giveConsent', [f], (inst) => inst.giveConsent(f)); },
@@ -514,8 +687,6 @@ export function wireLegacyShim({ buildClient, userAgent, keepsCalls }) {
         return defaultInstance ? defaultInstance.remoteConfig.testingGetAllExperimentInfo() : VALUES_BEFORE_INIT['remoteConfig.testingGetAllExperimentInfo'];
       },
     },
-
-    i: {},
   });
 
   // Every legacy instance method gets a global delegate to the default
@@ -525,9 +696,14 @@ export function wireLegacyShim({ buildClient, userAgent, keepsCalls }) {
     Countly[name] = (...args) => {
       if (defaultInstance) return defaultInstance[name]?.(...args);
       if (Object.prototype.hasOwnProperty.call(VALUES_BEFORE_INIT, name)) return VALUES_BEFORE_INIT[name];
-      keepCall(name, args);
-      return undefined;
+      return keepCall(name, args);
     };
+  }
+
+  // a page the visitor has not opened yet can already ask for these
+  for (const name of ['get_device_id', 'get_device_id_type', 'get_remote_config']) {
+    const ask = Countly[name];
+    Countly[name] = (...args) => (defaultInstance ? ask(...args) : VALUES_BEFORE_INIT[name]);
   }
 
   Countly._internals = {
@@ -601,15 +777,11 @@ export function wireLegacyShim({ buildClient, userAgent, keepsCalls }) {
     clearQueue() { defaultInstance?.flushQueues?.(); },
 
     /**
-     * Legacy `_internals.log(levelPrefix, message)`: write one SDK log line,
-     * the level given as "[ERROR] ", "[WARNING] ", "[INFO] ", "[DEBUG] " or "[VERBOSE] ".
-     * @param {string} prefix
+     * Legacy `_internals.log(level, message)`: write one SDK log line.
+     * @param {string} level - for example "[INFO] "
      * @param {string} message
      */
-    log(prefix, message) {
-      const level = { '[ERROR] ': 'error', '[WARNING] ': 'warn', '[INFO] ': 'info', '[DEBUG] ': 'debug', '[VERBOSE] ': 'verbose' }[prefix] || 'debug';
-      defaultInstance?._internals?.logger?.[level]?.(message);
-    },
+    log(level, message) { logAtLevel(defaultInstance?._internals?.logger, level, message); },
 
     /**
      * Legacy log gathering hooks of the test harness.
@@ -699,14 +871,15 @@ export function wireLegacyShim({ buildClient, userAgent, keepsCalls }) {
     isResponseValid: isResponseValidStrict,
     isResponseValidBroad,
 
-    getValueFromStorage: legacyStorage.getValueFromStorage,
-    setValueInStorage: legacyStorage.setValueInStorage,
-    removeValueFromStorage: legacyStorage.removeValueFromStorage,
+    store(...args) { return defaultStorage.setValueInStorage(...args); },
+    getValueFromStorage(...args) { return defaultStorage.getValueFromStorage(...args); },
+    setValueInStorage(...args) { return defaultStorage.setValueInStorage(...args); },
+    removeValueFromStorage(...args) { return defaultStorage.removeValueFromStorage(...args); },
 
-    setToken(token) { legacyStorage.setValueInStorage('cly_token', token); },
+    setToken(token) { defaultStorage.setValueInStorage('cly_token', token); },
     getToken() {
-      const t = legacyStorage.getValueFromStorage('cly_token');
-      legacyStorage.removeValueFromStorage('cly_token');
+      const t = defaultStorage.getValueFromStorage('cly_token');
+      defaultStorage.removeValueFromStorage('cly_token');
       return t;
     },
     loadJS(js, callback) {
@@ -770,7 +943,7 @@ export function wireLegacyShim({ buildClient, userAgent, keepsCalls }) {
    * @param {Function} run
    */
   const atCallTime = (item, inst, run) => {
-    const at = item && item.clyCalledAt;
+    const at = item && typeof item.clyCalledAt === 'number' ? Math.max(item.clyCalledAt, openedAt) : undefined;
     if (typeof at === 'number' && inst && typeof inst._withCallTime === 'function') inst._withCallTime(at, run);
     else run();
   };
@@ -781,6 +954,10 @@ export function wireLegacyShim({ buildClient, userAgent, keepsCalls }) {
       return;
     }
     if (!Array.isArray(item) || item.length === 0) return;
+    if (typeof item[0] === 'string' && waiting.has(item[0])) {
+      Countly.q.push(item);
+      return;
+    }
     let inst = defaultInstance;
     let arg = 0;
     if (typeof item[0] === 'string' && instances.has(item[0])) {
@@ -790,13 +967,15 @@ export function wireLegacyShim({ buildClient, userAgent, keepsCalls }) {
     const name = item[arg];
     if (typeof name !== 'string') return;
     const args = item.slice(arg + 1);
+    let value;
     try {
       atCallTime(item, inst, () => {
-        if (inst && typeof inst[name] === 'function') { inst[name](...args); return; }
+        if (inst && typeof inst[name] === 'function') { value = inst[name](...args); return; }
         if (name.indexOf('.') !== -1) { dispatchDotted(inst ?? Countly, name, args); return; }
-        if (typeof Countly[name] === 'function') Countly[name](...args);
+        if (typeof Countly[name] === 'function') value = Countly[name](...args);
       });
     } catch (e) { queuedCallFailed(`call:[${name}]`, e); }
+    if (typeof item.clySettle === 'function') item.clySettle(value);
   };
 
   Object.defineProperty(Countly, 'ignore_visitor', {
@@ -806,8 +985,8 @@ export function wireLegacyShim({ buildClient, userAgent, keepsCalls }) {
     set: (value) => {
       snippetIgnoreVisitor = value === true;
       if (!defaultInstance) return;
-      if (value === true) defaultInstance.opt_out();
-      else defaultInstance.opt_in();
+      if (value === true) defaultInstance.client.optOut();
+      else defaultInstance.client.optIn();
     },
   });
 

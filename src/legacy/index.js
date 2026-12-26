@@ -6,6 +6,7 @@ import {
   userAgentDeviceDetection,
   userAgentSearchBotDetection,
   isPrerendering,
+  onceOpened,
 } from '../adapters/browser/index.js';
 import { maybeLoadHeatmapPreview } from '../adapters/browser/heatmap-preview.js';
 import { metrics }      from '../plugins/metrics/index.js';
@@ -33,13 +34,14 @@ import { clicks }       from '../plugins/browser/clicks/index.js';
 import { scrolls }      from '../plugins/browser/scrolls/index.js';
 import { testUtils }    from '../plugins/test-utils/index.js';
 import { wireLegacyShim, toWireParams } from './shim.js';
+import { optOut }       from './opt-out.js';
 import { isCustomCodec, defaultGetViewName, defaultGetViewUrl } from './legacy-config.js';
 import { createJsStorageLayout } from './js-storage.js';
 import { enableTempConsentMode } from '../plugins/temp-consent/index.js';
 import { isOpenersCopy } from '../adapters/browser/tab-coordination.js';
 import { DeviceIdType } from '../core/constants.js';
 import { getGlobal } from '../core/global.js';
-import { callsWaitForInit } from './pre-init.js';
+import { addPreInitFunctions, callsWaitForInit, earlierRelease } from './pre-init.js';
 import { isUsableDeviceId } from '../core/device-id.js';
 import {
   readModernDeviceIdSync,
@@ -114,11 +116,30 @@ const fakeableTransport = (inner, box) => ({
   },
 });
 
+/** Sends nothing: a request never ends, so nothing of it is tried again. */
+const SILENT_TRANSPORT = /* @__PURE__ */ Object.freeze({ send: () => new Promise(() => {}), beacon: () => false });
+
+/**
+ * A storage that is read as it is, while what is written stays in memory.
+ * @param {{ getItem: Function, setItem: Function, removeItem: Function, keys?: Function }} kv
+ * @returns {{ getItem: Function, setItem: Function, removeItem: Function }}
+ */
+const keepWritesInMemory = (kv) => {
+  const written = new Map();
+  return {
+    ...kv,
+    getItem: (key) => (written.has(key) ? written.get(key) : kv.getItem(key)),
+    setItem: (key, value) => { written.set(key, value); },
+    removeItem: (key) => { written.set(key, null); },
+  };
+};
+
 /**
  * Build the legacy `Countly` object of this copy of the SDK.
  * @returns {Record<string, any>}
  */
 const createCountly = () => wireLegacyShim({
+  prerender: { isPrerendering, onceOpened },
   buildClient: (init, hooks) => {
     const ns = init.namespace;
     // The storage keeps the countly-sdk-js layout and applies a caller-supplied
@@ -135,6 +156,13 @@ const createCountly = () => wireLegacyShim({
       codec,
       warn: (message, code) => startupWarnings.push(code ? { message, code } : message),
     });
+    // the client of a page that the visitor may never open only answers the page: it stores and sends nothing, and it
+    // does not use the storage of the tab, which is a copy of what the page that is still open stored
+    const idle = init.waitsForVisitor === true;
+    if (idle) {
+      Object.assign(layout, { kv: keepWritesInMemory(layout.kv), tabKv: null });
+      delete init.fakeRequestHandler;
+    }
     init.startupWarnings = startupWarnings;
     if (init.enableTempConsentMode === true) init.tempConsent = enableTempConsentMode(layout.kv);
     const kv = init.tempConsent ? init.tempConsent.backend : layout.kv;
@@ -142,7 +170,7 @@ const createCountly = () => wireLegacyShim({
     init.storageMode = typeof init.storage === 'string' ? init.storage : (init.storage ? 'custom' : 'default');
     delete init.storage;
     layout.migrate();
-    if (isOpenersCopy()) layout.dropTabCopy();
+    if (!idle && isOpenersCopy()) layout.dropTabCopy();
     if (readOptOutSync(init.appKey, null, kv)) init.initialOptOut = true;
     captureCampaignUrlParamsSync(init.appKey, init.getSearchQuery, null, kv);
     if (!init.clearStoredID) {
@@ -182,17 +210,25 @@ const createCountly = () => wireLegacyShim({
         && userAgentSearchBotDetection()) {
       init.ignoreVisitor = true;
     }
-    if (init.ignoreVisitor !== true && init.ignorePrefetch !== false && isPrerendering()) {
+    // the ID that such a page got for a new visitor stays the visitor's
+    if (!init.freshDeviceState && init.shownDeviceId) init.freshDeviceState = { id: init.shownDeviceId, type: DeviceIdType.SDK_GENERATED };
+    if (!idle && init.ignoreVisitor !== true && init.ignorePrefetch !== false && isPrerendering()) {
       init.ignoreVisitor = true;
     }
-    if (maybeLoadHeatmapPreview({ appKey: init.appKey, url: init.url, whitelist: init.heatmapWhitelist, namespace: init.namespace, isGlobal: true })) {
+    if (maybeLoadHeatmapPreview({ appKey: init.appKey, url: init.url, whitelist: init.heatmapWhitelist, namespace: init.namespace, isGlobal: true, storage: hooks?.storage })) {
       init.ignoreVisitor = true;
     }
+    /** The remote_config callback of init, in its classic shape: the error or false, then every stored value. */
+    const onAutomaticDownload = (requestResult, error) => {
+      const cb = hooks?.remoteConfigCallback?.();
+      if (typeof cb !== 'function') return;
+      try { cb(error === null ? false : new Error(error), client.remoteConfig.getAll()); } catch { /* a callback of the page must not break the SDK */ }
+    };
     const fakeHandlerBox = { handler: typeof init.fakeRequestHandler === 'function' ? init.fakeRequestHandler : null };
     const client = createClient({
       transport: capturingTransport(
         fakeableTransport(
-          browserTransport({ headers: init.headers, useSendBeacon: init.useSendBeacon }),
+          idle ? SILENT_TRANSPORT : browserTransport({ headers: init.headers, useSendBeacon: init.useSendBeacon }),
           fakeHandlerBox,
         )
       ),
@@ -202,21 +238,26 @@ const createCountly = () => wireLegacyShim({
       fakeRequestHandlerBox: fakeHandlerBox,
       healthCheckPerVisit: true,
       manualSessionControl: true,
+      // where the web SDK and the modular API follow different rules, those of the web SDK apply
+      webSdkRules: true,
       // countly-sdk-js stores its queues at every change; a page closed right after an event keeps it
       persistDebounceMs: 0,
       ...init,
+      ...(idle ? { disableHeartbeat: true } : {}),
     })
-      .use(metrics()).use(sessions({ sessionCookie: init.useSessionCookie !== false, sessionCookieTimeout: init.sessionCookieTimeout, inactivityMin: init.inactivityTime })).use(events()).use(orientation()).use(views()).use(users({ maxPictureSize: init.maxPictureSize }))
+      .use(metrics()).use(sessions({ sessionCookie: init.useSessionCookie !== false, sessionCookieTimeout: init.sessionCookieTimeout, inactivityMin: init.inactivityTime })).use(events()).use(orientation()).use(views()).use(users({ maxPictureSize: init.maxPictureSize, acceptObjects: true }))
       .use(utm({ tags: init.utm, getSearchQuery: utmGetSearchQuery }))
       .use(crashes())
       .use(remoteConfig({
         autoFetchGate: () => hooks?.remoteConfigEnabled?.() === true,
+        onAutomaticDownload,
         useExplicitRcApi: init.useExplicitRcApi,
       }))
       .use(apm()).use(abTesting()).use(feedback())
+      .use(optOut())
       .use(starRating()).use(attribution()).use(location())
       .use(spaViews({
-        automatic: init.enableAutomaticViewTracking === true,
+        automatic: !idle && init.enableAutomaticViewTracking === true,
         initialView: true,
         mode: init.automaticViewTrackingMode,
         exclusions: init.automaticViewTrackingExclusions,
@@ -224,21 +265,16 @@ const createCountly = () => wireLegacyShim({
         urlExtractor: typeof init.getViewUrl === 'function' && init.getViewUrl !== defaultGetViewUrl ? init.getViewUrl : undefined,
       })).use(clicks({ autoAttach: false })).use(scrolls({ autoAttach: false })).use(links({ autoAttach: false }))
       .use(forms({ autoAttach: false, collectValues: init.trackFormValues !== false }))
-      .use(content()).use(connectionTest()).use(webPush()).use(testUtils());
+      .use(content()).use(connectionTest()).use(testUtils());
+    if (idle) return client;
+    client.use(webPush());
 
     if (!init.clearStoredID) {
       writeModernDeviceIdSync(init.appKey, { id: client.deviceId, type: client.deviceIdType }, null, kv);
     }
 
-    client.remoteConfig?.registerDownloadCallback((requestResult, error) => {
-      const cb = hooks?.remoteConfigCallback?.();
-      if (typeof cb === 'function') {
-        try { cb(error === null ? null : new Error(error), client.remoteConfig.getAll()); } catch { /* user callback must not break the SDK */ }
-      }
-    });
-
     client.ready.then(() => {
-      if (hooks?.remoteConfigEnabled?.()) client.remoteConfig?.fetch().catch(() => { /* routed to the bridge */ });
+      if (hooks?.remoteConfigEnabled?.()) client.remoteConfig?.fetch({}, onAutomaticDownload).catch(() => { /* the callback hears it */ });
     }).catch(() => { /* ready failure already logged by core */ });
 
     return client;
@@ -253,11 +289,23 @@ const createCountly = () => wireLegacyShim({
 // One Countly per page or worker, as with the script tag: another copy of the
 // SDK on the page, as from a script tag and a bundle, shares the Countly of
 // the first copy and its instances, and `countly-sdk-javascript/loader` finds
-// the SDK an app imported first.
+// the SDK an app imported first. An earlier release that already runs is shared
+// too, as the web SDK does, so that a visit is not recorded twice; the
+// functions it does not have are there, but do nothing.
 const globalObject = getGlobal();
 const runningCountly = globalObject.Countly;
-const Countly = runningCountly && typeof runningCountly === 'object' && runningCountly.clySdk === true
+const earlierRuns = earlierRelease(runningCountly) === 'runs';
+const Countly = earlierRuns || (runningCountly && typeof runningCountly === 'object' && runningCountly.clySdk === true)
   ? runningCountly
   : createCountly();
+if (earlierRuns) addPreInitFunctions(Countly, true);
 if (callsWaitForInit()) globalObject.Countly = Countly;
+// `import` and `require()` give Countly itself. Code written as Countly.default.init, and what a compiler makes of a
+// default import without esModuleInterop, find it under `default`; neither shows when Countly is listed. The script
+// file of an earlier release on the page fixes the second one on its Countly.
+for (const [name, value] of [['default', Countly], ['__esModule', true]]) {
+  if (Object.getOwnPropertyDescriptor(Countly, name)?.configurable !== false) {
+    Object.defineProperty(Countly, name, { value, enumerable: false, writable: true, configurable: true });
+  }
+}
 export default Countly;

@@ -18,7 +18,7 @@ import { DeviceIdType, DEVICE_ID_TYPE_TO_NUMERIC, TEMPORARY_ID_VALUE } from '../
 import { secureRandom21 } from '../core/runtime-uuid.js';
 import { defaultSerialize, defaultDeserialize } from './legacy-config.js';
 import { encodeLegacyCookieValue, decodeLegacyCookieValue } from './legacy-cookie.js';
-import { isStorageObject } from '../adapters/browser/storage.js';
+import { isStorageObject, canUseCookies } from '../adapters/browser/storage.js';
 
 const COOKIE_DAYS = 30;
 
@@ -43,6 +43,7 @@ const JSON_NAMES = /* @__PURE__ */ Object.freeze({
   cly_fb_widgets: 'cly_fb_widgets',
   ct_gaps: 'cly_ct_gaps',
   deviceIdBeforeOffline: 'cly_id_before_offline',
+  browser: 'cly_browser',
 });
 
 /** Core names kept as text under a countly-sdk-js name. */
@@ -60,6 +61,16 @@ const camel = (name) => name.replace(/_([a-z])/g, (_, c) => c.toUpperCase());
 const isPlainObject = (v) => !!v && typeof v === 'object' && !Array.isArray(v);
 
 /**
+ * @param {Storage} storage
+ * @returns {string[]} the names of everything a browser storage holds
+ */
+function storedKeys(storage) {
+  const keys = [];
+  for (let i = 0; i < storage.length; i++) keys.push(storage.key(i));
+  return keys;
+}
+
+/**
  * localStorage, or null when it can't be read or written.
  * @returns {{ getItem: Function, setItem: Function, removeItem: Function, keys: Function } | null}
  */
@@ -69,11 +80,19 @@ function localBackend() {
     localStorage.setItem('cly_testLocal', 'true');
     localStorage.removeItem('cly_testLocal');
   } catch { return null; }
+  return localAccess();
+}
+
+/**
+ * localStorage as it is at each call: a write throws while it is full or the browser refuses it.
+ * @returns {{ getItem: Function, setItem: Function, removeItem: Function, keys: Function }}
+ */
+function localAccess() {
   return {
     getItem: (k) => localStorage.getItem(k),
     setItem: (k, v) => localStorage.setItem(k, v),
     removeItem: (k) => localStorage.removeItem(k),
-    keys: () => Array.from({ length: localStorage.length }, (_, i) => localStorage.key(i)),
+    keys: () => storedKeys(localStorage),
   };
 }
 
@@ -92,7 +111,7 @@ function sessionBackend() {
     getItem: (k) => sessionStorage.getItem(k),
     setItem: (k, v) => sessionStorage.setItem(k, v),
     removeItem: (k) => sessionStorage.removeItem(k),
-    keys: () => Array.from({ length: sessionStorage.length }, (_, i) => sessionStorage.key(i)),
+    keys: () => storedKeys(sessionStorage),
   };
 }
 
@@ -102,7 +121,7 @@ function sessionBackend() {
  * @returns {{ getItem: Function, setItem: Function, removeItem: Function, keys: Function } | null}
  */
 function cookieBackend() {
-  if (typeof document === 'undefined' || typeof document.cookie !== 'string') return null;
+  if (!canUseCookies()) return null;
   const parts = () => document.cookie.split(';').map((p) => p.replace(/^ +/, '')).filter(Boolean);
   const write = (k, v, days) => {
     const expires = new Date(Date.now() + days * 24 * 60 * 60 * 1000).toUTCString();
@@ -150,11 +169,11 @@ function objectBackend(obj) {
 }
 
 /**
- * Values in a backend with the countly-sdk-js rules: a storage object of the
- * app gets the value as it is, other backends the serialized value; reads are
- * deserialized, except the device ID, which is read as it is.
+ * Values in a backend with the countly-sdk-js rules: values are stored
+ * serialized and read deserialized, except the device ID, which is stored and
+ * read as it is (`raw`).
  * @param {ReturnType<typeof memoryBackend>} backend
- * @param {{ object: boolean, serialize: Function, deserialize: Function }} rules
+ * @param {{ serialize: Function, deserialize: Function }} rules
  */
 function valueStore(backend, rules) {
   return {
@@ -164,10 +183,12 @@ function valueStore(backend, rules) {
       if (raw || data === null || data === undefined) return data;
       try { return rules.deserialize(data); } catch { return data; }
     },
-    set(key, value) {
+    set(key, value, raw) {
       if (value === undefined || value === null) return;
-      try { backend.setItem(key, rules.object ? value : rules.serialize(value)); } catch { /* the value is not kept */ }
+      try { this.put(key, value, raw); } catch { /* the value is not kept */ }
     },
+    /** Store a value; throws when it is not kept. */
+    put(key, value, raw) { backend.setItem(key, raw ? value : rules.serialize(value)); },
     remove(key) {
       try { backend.removeItem(key); } catch { /* nothing to remove */ }
     },
@@ -247,7 +268,6 @@ export function createJsStorageLayout({ mode, namespace, appKey, codec, warn }) 
   const jsKey = (name) => prefix + name;
   const corePrefix = `countly:${appKey}:`;
   const rules = {
-    object: false,
     serialize: codec && typeof codec.serialize === 'function' ? codec.serialize : defaultSerialize,
     deserialize: codec && typeof codec.deserialize === 'function' ? codec.deserialize : defaultDeserialize,
   };
@@ -271,15 +291,16 @@ export function createJsStorageLayout({ mode, namespace, appKey, codec, warn }) 
     }
   }
   const objectMode = isStorageObject(mode);
-  const main = valueStore(mainBackend, { ...rules, object: objectMode });
+  const main = valueStore(mainBackend, rules);
 
   // countly-sdk-js keeps each tab's queues in sessionStorage, also in cookie mode, and the shared request list in localStorage
   const tabBackend = inBrowser && mode !== 'none' && !objectMode ? sessionBackend() : null;
   const tab = tabBackend ? valueStore(tabBackend, rules) : null;
   let sharedQueue = main;
   if (!objectMode) {
-    const local = mode === 'none' || !inBrowser ? null : localBackend();
-    sharedQueue = local ? valueStore(local, rules) : valueStore(memoryBackend(), rules);
+    // a page that loads while localStorage is full keeps its requests in the tab: the list has to refuse them then
+    const local = tab ? localAccess() : (mode === 'none' || !inBrowser ? null : localBackend());
+    sharedQueue = valueStore(local || memoryBackend(), rules);
   }
   const eventStore = tab || main;
   // the tab handover signal is plain JSON in localStorage, whatever the storage mode, as countly-sdk-js writes it
@@ -304,8 +325,12 @@ export function createJsStorageLayout({ mode, namespace, appKey, codec, warn }) 
   };
 
   const readDeviceId = () => {
-    // countly-sdk-js reads the device ID as it is, so a numeric ID stays text; a custom codec still has to decode it
-    let id = main.get(jsKey('cly_id'), !codec);
+    // countly-sdk-js keeps the device ID as it is, so a numeric ID stays text; releases up to 26.8.1 stored it through a custom codec
+    let id = main.get(jsKey('cly_id'), true);
+    if (codec && typeof id === 'string') {
+      const decoded = main.get(jsKey('cly_id'));
+      try { if (typeof decoded === 'string' && decoded.length && rules.serialize(decoded) === id) id = decoded; } catch { /* it was stored as it is */ }
+    }
     if (id !== null && id !== undefined && typeof id !== 'string') id = String(id);
     if (typeof id !== 'string' || !id.length) return null;
     const rawType = main.get(jsKey('cly_id_type'));
@@ -318,7 +343,7 @@ export function createJsStorageLayout({ mode, namespace, appKey, codec, warn }) 
     let state;
     try { state = JSON.parse(text); } catch { return; }
     if (!state || typeof state.id !== 'string' || !state.id.length) return;
-    main.set(jsKey('cly_id'), state.id);
+    main.set(jsKey('cly_id'), state.id, true);
     const numeric = DEVICE_ID_TYPE_TO_NUMERIC[state.type];
     if (numeric !== undefined) main.set(jsKey('cly_id_type'), numeric);
   };
@@ -404,6 +429,16 @@ export function createJsStorageLayout({ mode, namespace, appKey, codec, warn }) 
   };
 
   /**
+   * The requests kept in the given place, or null.
+   * @param {boolean} inTab - the core's tab storage
+   * @returns {Array<object> | null}
+   */
+  const readRequests = (inTab) => {
+    const list = (inTab ? tab : sharedQueue)?.get(jsKey('cly_queue'));
+    return Array.isArray(list) ? fromJsRequests(list) : null;
+  };
+
+  /**
    * A value under a core name, as text, from the given place.
    * @param {string} name
    * @param {boolean} inTab - the core's tab storage
@@ -411,8 +446,8 @@ export function createJsStorageLayout({ mode, namespace, appKey, codec, warn }) 
    */
   const read = (name, inTab) => {
     if (name === 'queue') {
-      const list = (inTab ? tab : sharedQueue)?.get(jsKey('cly_queue'));
-      return Array.isArray(list) ? JSON.stringify(fromJsRequests(list)) : null;
+      const requests = readRequests(inTab);
+      return requests && JSON.stringify(requests);
     }
     if (name === 'deviceId') return readDeviceId();
     if (name === 'eventQueue') return readEvents();
@@ -431,7 +466,10 @@ export function createJsStorageLayout({ mode, namespace, appKey, codec, warn }) 
       const value = main.get(jsKey(TEXT_NAMES[name]));
       return value === null || value === undefined ? null : String(value);
     }
-    if (name.indexOf('push:') === 0) return readJson(main, `cly_push_${snake(name.slice(5))}`);
+    if (name.indexOf('push:') === 0) {
+      const value = main.get(jsKey(`cly_push_${snake(name.slice(5))}`));
+      return value === null || value === undefined ? null : JSON.stringify(value);
+    }
     if (name.indexOf('js:') === 0) return readJson(main, name.slice(3));
     return readJson(main, name);
   };
@@ -544,6 +582,8 @@ export function createJsStorageLayout({ mode, namespace, appKey, codec, warn }) 
       if (name === null) main.remove(key);
       else remove(name, inTab);
     },
+    getList: () => readRequests(inTab),
+    setList: (key, requests) => { (inTab ? tab : sharedQueue)?.put(jsKey('cly_queue'), toJsRequests(requests)); },
     keys() {
       return inTab ? keysOf([tab]) : keysOf([main, sharedQueue, eventStore].filter((s, i, all) => all.indexOf(s) === i));
     },
@@ -554,10 +594,10 @@ export function createJsStorageLayout({ mode, namespace, appKey, codec, warn }) 
    */
   const migrate = () => {
     const old = (name) => `${typeof namespace === 'string' ? namespace : ''}${name}`;
-    const oldStore = valueStore(objectMode ? mainBackend : (mode === 'none' || !inBrowser ? memoryBackend() : (cookieBackend() || memoryBackend())), { ...rules, object: objectMode });
+    const oldStore = valueStore(objectMode ? mainBackend : (mode === 'none' || !inBrowser ? memoryBackend() : (cookieBackend() || memoryBackend())), rules);
     const id = oldStore.get(old('cly_id'), true);
     if (!id) return;
-    main.set(jsKey('cly_id'), id);
+    main.set(jsKey('cly_id'), id, true);
     for (const name of ['cly_id_type', 'cly_event', 'cly_session', 'cly_cmp_id', 'cly_cmp_uid', 'cly_ignore']) {
       const value = oldStore.get(old(name));
       if (value !== null && value !== undefined) main.set(jsKey(name), value);

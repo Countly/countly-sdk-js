@@ -40,6 +40,21 @@ describe('RequestQueue', () => {
     expect(seen).toHaveLength(1);
   });
 
+  it('drops a request that ended because the page was left, and does not store the one on its way for the next page', async () => {
+    let end;
+    const { queue, storage, transport } = setup();
+    transport.send = vi.fn(() => new Promise((resolve) => { end = resolve; }));
+    queue.push(env(1)); queue.push(env(2));
+    queue.drainOnce();
+    await vi.advanceTimersByTimeAsync(0);
+    await queue.leave();
+    expect(JSON.parse(await storage.get('countly:K:queue')).map((e) => e.id), 'stored for the next page').toEqual([2]);
+    end({ ok: false, status: 0, body: '', durationMs: 1, error: new TypeError('Failed to fetch'), pageLeft: true });
+    await vi.advanceTimersByTimeAsync(PERSIST_DEBOUNCE_MS_TEST);
+    expect(queue.snapshot().map((e) => e.id)).toEqual([2]);
+    expect(queue.isFailCooldown(), 'no failure of the server').toBe(false);
+  });
+
   // The debounced persist must attach a rejection
   // handler so a rejecting storage.set (a full quota, a failing custom adapter) can
   // never surface as an unhandled rejection. Mirrors the

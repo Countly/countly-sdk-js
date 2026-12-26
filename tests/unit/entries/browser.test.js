@@ -177,12 +177,13 @@ describe('browser entry — the stored data of countly-sdk-web without migrateLe
     ...extra,
   }).use(sessions()).use(events());
 
-  it('is left where it is: the client keeps its own device ID and sends none of it', async () => {
+  it('gives the client its device ID, so the visitor stays the same; the requests and events are left where they are', async () => {
     seedWebData('WK');
     const client = build('WK');
     await client.ready;
     await client.flush();
-    expect(client.deviceId).not.toBe('legacy-web-uuid');
+    expect(client.deviceId).toBe('legacy-web-uuid');
+    expect(client.deviceIdType).toBe('sdk-generated');
     const sent = JSON.stringify(inspectRequests(client.config.transport).sent);
     expect(sent).not.toContain('stranded_evt');
     expect(sent).not.toContain('buffered_evt');
@@ -191,13 +192,50 @@ describe('browser entry — the stored data of countly-sdk-web without migrateLe
     expect(localStorage.getItem('WK/cly_event')).toContain('buffered_evt');
   });
 
+  it('does not merge the user of an ID without a type, which releases up to 21.11 stored, into the one who logs in next', async () => {
+    localStorage.setItem('UK/cly_id', 'user-a');
+    const client = build('UK');
+    await client.ready;
+    await client.setID('user-b');
+    const requests = client.snapshotQueues().rq.map((request) => request.payload);
+    expect(client.deviceId).toBe('user-b');
+    expect(requests.some((payload) => payload.begin_session && payload.device_id === 'user-a')).toBe(true);
+    expect(requests.filter((payload) => payload.old_device_id)).toEqual([]);
+  });
+
   it('is left where it is when migrateLegacyData is not the function the package exports, with a warning', async () => {
     seedWebData('XK');
     const logs = [];
     const client = build('XK', { migrateLegacyData: true, logLevel: 'verbose', logger: (msg, level) => logs.push([level, msg]) });
     await client.ready;
-    expect(client.deviceId).not.toBe('legacy-web-uuid');
+    expect(client.snapshotQueues().rq.some((request) => JSON.stringify(request).includes('stranded_evt'))).toBe(false);
     expect(logs.some(([level, msg]) => level === 'warn'
       && msg.includes('migrateLegacyData must be the function that the package exports; it is ignored:[true]'))).toBe(true);
+  });
+
+  it('gives no device ID with clearStoredID, for another namespace, from its offline mode, or once the client has its own', async () => {
+    seedWebData('CK');
+    expect(build('CK', { clearStoredID: true }).deviceId).not.toBe('legacy-web-uuid');
+    seedWebData('NK');
+    expect(build('NK', { namespace: 'other' }).deviceId).not.toBe('legacy-web-uuid');
+    localStorage.setItem('shop/NK/cly_id', 'id-of-the-shop');
+    expect(build('NK', { namespace: 'shop' }).deviceId).toBe('id-of-the-shop');
+    localStorage.setItem('TK/cly_id', '[CLY]_temp_id');
+    localStorage.setItem('TK/cly_id_type', '2');
+    const online = build('TK');
+    expect([online.deviceIdType, online.config.offlineMode]).toEqual(['sdk-generated', false]);
+    localStorage.setItem('countly:OK:deviceId', JSON.stringify({ id: 'own', type: 'sdk-generated' }));
+    seedWebData('OK');
+    expect(build('OK').deviceId).toBe('own');
+  });
+
+  it('keeps a visitor out who opted out there, also under a namespace', () => {
+    localStorage.setItem('shop/PK/cly_ignore', 'true');
+    const recorded = (extra) => {
+      const client = build('PK', extra);
+      client.events.track({ key: 'visit' });
+      return client.snapshotQueues().eq.length;
+    };
+    expect([recorded({ namespace: 'shop' }), recorded({ namespace: 'other' }), recorded()]).toEqual([0, 1, 1]);
   });
 });

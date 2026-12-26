@@ -1,11 +1,14 @@
+import { DeviceIdType, DEVICE_ID_TYPE_TO_NUMERIC } from '../../core/constants.js';
 import { sdkSetInterval, sdkClearInterval } from '../../core/zone-free.js';
+
 /**
  * Bulk plugin — server-side / high-throughput batch ingestion ergonomics.
  *
  * Use case: server-side migration scripts, backend services that fan out
  * events for many users from a single SDK instance, etc. Each per-user
- * "batch" stamps a fixed device_id onto every request it produces, so the
- * caller does not need to mutate the client's device id between users.
+ * "batch" stamps a fixed device_id onto every request it produces, as an ID
+ * given by the developer (`t: 0`), so the caller does not need to mutate the
+ * client's device id between users.
  *
  * Design note (v1 scope):
  *   The canonical Countly wire-level bulk endpoint is POST /i/bulk with a
@@ -48,7 +51,7 @@ export function bulk(opts = {}) {
   const defaultIntervalMs = opts.defaultIntervalMs ?? 5000;
 
   return {
-    name: 'bulk',
+    name: /** @type {const} */ ('bulk'),
     consentFeatures: [],
     install(client, ctx) {
       ctx.logger.info('bulk, initialized');
@@ -78,7 +81,7 @@ export function bulk(opts = {}) {
         const reqCtx = makeRequestCtx(deviceId);
 
         const push = (fields, buildOpts) => {
-          buffered.push(ctx.request.build(fields, reqCtx, buildOpts));
+          buffered.push(ctx.request.build({ t: DEVICE_ID_TYPE_TO_NUMERIC[DeviceIdType.DEVELOPER_SUPPLIED], ...fields }, reqCtx, buildOpts));
         };
 
         const pushFields = (fields, buildOpts) => push(fields, buildOpts);

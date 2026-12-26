@@ -1,8 +1,9 @@
 import { secureRandom21 } from '../../core/runtime-uuid.js';
-import { isReferrerUsable } from '../../legacy/utm-referrer.js';
+import { isReferrerUsable, isExternalReferrer } from '../../legacy/utm-referrer.js';
 import { BusEvent } from '../../core/constants.js';
 import { sanitizeSegmentation } from '../../core/sanitize.js';
 import { limitKey, limitMap } from '../../core/limits.js';
+import { sdkAddListener, sdkRemoveListener } from '../../core/zone-free.js';
 
 /** Segmentation keys the SDK sets itself; the app's segmentation can't override them. */
 const RESERVED_KEYS = ['name', 'visit', 'start', 'segment', 'bounce', 'exit', 'view', 'domain', 'dur'];
@@ -32,11 +33,19 @@ const RESERVED_KEYS = ['name', 'visit', 'start', 'segment', 'bounce', 'exit', 'v
  * device ID change without merge stops them under the old ID, and automatic
  * view tracking then starts a view for the current route under the new ID.
  *
+ * In a page, the time of the running views pauses while the page is hidden,
+ * and they end when the page is left.
+ *
+ * With `webSdkRules` in the config, as in the drop-in build, the time also
+ * pauses while the page does not have the focus and the sessions are
+ * automatic, and the view that a page records before its session begins is
+ * the first one of the session.
+ *
  * @param {{ ignoreList?: Array<string|RegExp> }} [opts]
  */
 export function views(opts = {}) {
   return {
-    name: 'views',
+    name: /** @type {const} */ ('views'),
     consentFeatures: ['views'],
     requires: ['events'],
     install(client, ctx) {
@@ -52,6 +61,7 @@ export function views(opts = {}) {
         };
       }
 
+      const webSdkRules = client.config?.webSdkRules === true;
       /** @type {Map<string, { id: string, name: string, pvid: string, startedAt: number, autoStopped: boolean, added: Record<string, any> }>} */
       const running = new Map();
       let currentAutoStoppedId = null;
@@ -88,7 +98,7 @@ export function views(opts = {}) {
        * @returns {Record<string, any>}
        */
       const ownSegmentation = (fn, seg) => {
-        const clean = sanitizeSegmentation(seg, ctx.logger, fn) || {};
+        const clean = sanitizeSegmentation(seg, ctx.logger, fn, client.config.webSdkRules === true) || {};
         const removed = RESERVED_KEYS.filter((k) => k in clean);
         if (removed.length) {
           ctx.logger.warn(`${fn}, the reserved segmentation keys are set by the SDK; removed:[${removed.join(', ')}]`);
@@ -156,21 +166,22 @@ export function views(opts = {}) {
 
       /**
        * Whether this view is the first one of a running session. A view
-       * recorded before the automatic session of the page has begun counts
-       * as the first view of that session.
+       * recorded before the session of the page has begun counts as the first
+       * view of that session: before the automatic session begins, or, with
+       * `webSdkRules`, before the page calls track_sessions.
        * @returns {boolean}
        */
       const takeFirstViewFlag = () => {
+        // without a session cookie each page is a session of its own; the web SDK tells the landing page by its referrer
+        if (webSdkRules && client.sessions?._keepsSession?.() === false) return isExternalReferrer();
         if (inSession) {
           if (!firstViewPending) return false;
           firstViewPending = false;
           return true;
         }
-        if (!ready && client.sessions?.isAutomatic?.() === true && !claimedBeforeSession) {
-          claimedBeforeSession = true;
-          return true;
-        }
-        return false;
+        if (claimedBeforeSession || (ready && !webSdkRules) || client.sessions?._viewStartsVisit?.() !== true) return false;
+        claimedBeforeSession = true;
+        return true;
       };
 
       ctx.onReady?.(() => { ready = true; });
@@ -229,7 +240,27 @@ export function views(opts = {}) {
         ctx.events.push(ctx.request.formatEvent({ key: '[CLY]_view', id: view.id, count: 1, dur, pvid: view.pvid, segmentation }, requestCtx), { originalViewName: view.name });
       };
 
-      const elapsedSec = (view) => (view.startedAt === 0 ? 0 : Math.round((Date.now() - view.startedAt) / 1000));
+      /** When the visitor stopped to look at the page, 0 while they look at it: the time of the running views pauses meanwhile. */
+      let awaySince = 0;
+      const elapsedSec = (view) => (view.startedAt === 0 ? 0 : Math.max(0, Math.round(((awaySince || Date.now()) - view.startedAt) / 1000)));
+
+      /**
+       * Pause the time of the running views while the page is not looked at,
+       * and go on with it afterwards. No event is recorded for either.
+       * @param {boolean} away
+       */
+      const setAway = (away) => {
+        if (away === (awaySince !== 0)) return;
+        const now = Date.now();
+        if (away) {
+          awaySince = now;
+          return;
+        }
+        for (const view of running.values()) {
+          if (view.startedAt !== 0) view.startedAt += now - Math.max(awaySince, view.startedAt);
+        }
+        awaySince = 0;
+      };
 
       /**
        * Stop a running view: record its end event (unless the gates are
@@ -359,6 +390,27 @@ export function views(opts = {}) {
           if (view) stopView(view);
         }
       });
+
+      if (typeof window !== 'undefined' && typeof document !== 'undefined' && typeof document.addEventListener === 'function') {
+        const looksAway = () => document.hidden === true
+          || (webSdkRules && client.sessions?.isAutomatic?.() === true && typeof document.hasFocus === 'function' && !document.hasFocus());
+        const update = () => setAway(looksAway());
+        // also for a page that the browser keeps for the back button, as it may never be shown again
+        const onPageHide = () => {
+          if (running.size && !gated()) {
+            stopAll();
+            client._persistQueuesNow?.();
+          }
+        };
+        const listeners = [
+          [document, 'visibilitychange', update], [window, 'focus', update], [window, 'blur', update], [window, 'pageshow', update], [window, 'pagehide', onPageHide],
+        ];
+        for (const [target, type, listener] of listeners) sdkAddListener(target, type, listener);
+        ctx.onDestroy(() => {
+          for (const [target, type, listener] of listeners) sdkRemoveListener(target, type, listener);
+        });
+        update();
+      }
 
       const api = {
         /**

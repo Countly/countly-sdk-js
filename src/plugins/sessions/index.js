@@ -63,7 +63,7 @@ export function sessions(opts = {}) {
     ? opts.sessionCookie
     : (typeof window !== 'undefined' && typeof document !== 'undefined');
   return {
-    name: 'sessions',
+    name: /** @type {const} */ ('sessions'),
     consentFeatures: ['sessions'],
     install(client, ctx) {
       /**
@@ -133,12 +133,23 @@ export function sessions(opts = {}) {
       const sessionCookieKey = () => `countly:${client.storageAppKey ?? client.appKey}:cly_session`;
       let cookieExpiryEpochSec = Number.isFinite(client.config?.initialSessionExpiry)
         ? client.config.initialSessionExpiry : 0;
-      const cookieLive = () =>
-        sessionCookie && cookieExpiryEpochSec > Math.floor(Date.now() / 1000);
+      // a stored 0 tells that a view started the visit already while no session has begun since then
+      let visitClaimed = client.config?.initialSessionExpiry === 0;
+      /**
+       * Whether the session of the visit goes on. The other pages and tabs of the site extend or end it too, so the
+       * stored end counts where the storage can be read at once.
+       * @returns {boolean}
+       */
+      const cookieLive = () => {
+        if (!sessionCookie) return false;
+        if (typeof ctx.storage.getSync === 'function') cookieExpiryEpochSec = parseInt(ctx.storage.getSync(sessionCookieKey()), 10) || 0;
+        return cookieExpiryEpochSec > Math.floor(Date.now() / 1000);
+      };
       const persistSessionCookie = () => {
         if (!sessionCookie) return;
         const expiry = Math.floor(Date.now() / 1000) + sessionCookieTimeoutMin * 60;
         cookieExpiryEpochSec = expiry;
+        visitClaimed = false;
         Promise.resolve(ctx.storage.set(sessionCookieKey(), String(expiry)))
           .catch((err) => { ctx.logger.error('cly_session write failed', err); ctx.logger.code('e501'); });
       };
@@ -203,7 +214,8 @@ export function sessions(opts = {}) {
 
       const startInactivityTimer = () => {
         stopInactivityTimer();
-        if (!Number.isFinite(inactivityMin) || inactivityMin <= 0) return;
+        // without a page nobody can be active, and on a server the timer would keep the process running
+        if (!winTarget || !Number.isFinite(inactivityMin) || inactivityMin <= 0) return;
         inactivityTimer = setTimeoutFn(() => {
           inactivityTimer = null;
           if (!started) return;
@@ -237,7 +249,7 @@ export function sessions(opts = {}) {
         appVersion: '_app_version', os: '_os', osVersion: '_os_version',
         resolution: '_resolution', locale: '_locale', carrier: '_carrier',
         density: '_density', deviceType: '_device_type',
-        browser: '_browser', browserVersion: '_browser_version',
+        browser: '_browser', browserVersion: '_browser_version', device: '_device',
       };
 
       /**
@@ -400,7 +412,13 @@ export function sessions(opts = {}) {
         }
       });
 
-      ctx.onReady?.(() => { beginAutomatic(); });
+      ctx.onReady?.(() => {
+        // a page that was prepared in advance goes on with the session that the visitor has when they open it
+        if (client.config?.startWhen && typeof ctx.storage.getSync === 'function') {
+          cookieExpiryEpochSec = parseInt(ctx.storage.getSync(sessionCookieKey()), 10) || 0;
+        }
+        beginAutomatic();
+      });
 
       ctx.onDestroy(() => {
         stopTimer();
@@ -427,12 +445,21 @@ export function sessions(opts = {}) {
             : false;
           syncAccrual();
         };
-        const onPageShow = () => {
-          if (!started || accruing) { onVisibilityChange(); return; }
+        // the options of a session of the app that ran when the page was left
+        let leftSession = null;
+        const onPageShow = (e) => {
           onVisibilityChange();
+          if (!e || e.persisted !== true) return;
+          // the browser shows the page again without loading it: the session goes on, or a new one begins after it
+          // expired, as on a page load; a session of the app is not begun anew for it
+          const appSession = leftSession;
+          leftSession = null;
+          if (automatic()) beginAutomatic();
+          else if (appSession && cookieLive()) beginInternal(appSession);
         };
-        const onPageHide = (e) => {
-          if (e && e.persisted === true) { hidden = true; syncAccrual(); return; }
+        // also for a page that the browser keeps for the back button, as it may never be shown again
+        const onPageHide = () => {
+          leftSession = started && !automatic() ? { autoExtend } : null;
           endInternal(undefined, { asUpdate: sessionCookie, auto: true });
           client._persistQueuesNow?.();
         };
@@ -558,11 +585,34 @@ export function sessions(opts = {}) {
          * @returns {boolean}
          */
         isAutomatic() { return automatic(); },
+        /**
+         * Whether a view recorded while no session runs yet starts the visit: the stored session of the visit has
+         * expired. Where the page begins the session itself (`webSdkRules`), it can do so later, for example after its
+         * consent banner; a 0 is stored then, so that a site that tracks no sessions gets one such view for each visitor
+         * and not one for each page.
+         * @internal used by the views plugin
+         * @returns {boolean}
+         */
+        _viewStartsVisit() {
+          if (started || gated() || cookieLive()) return false;
+          if (automatic()) return true;
+          if (client.config?.webSdkRules !== true || client.config.sessionsLeftToSite === true || !sessionCookie || visitClaimed) return false;
+          visitClaimed = true;
+          Promise.resolve(ctx.storage.set(sessionCookieKey(), '0'))
+            .catch((err) => ctx.logger.warn?.('cly_session write failed', err));
+          return true;
+        },
+        /** @internal whether the session goes on across page loads */
+        _keepsSession() { return sessionCookie; },
         /** @internal exposed for testing/inspection */
         isActive() { return started; },
       };
 
-      ctx.bus.on(BusEvent.END_SESSION_FOR_ID_CHANGE, () => { endInternal(); });
+      ctx.bus.on(BusEvent.END_SESSION_FOR_ID_CHANGE, () => {
+        endInternal();
+        // also when this page has not continued it yet: the next user must not continue the session of the previous one
+        clearSessionCookie();
+      });
 
       let sessionOfPreviousApp = null;
       ctx.bus.on(BusEvent.END_SESSION_FOR_APP_KEY_CHANGE, () => {

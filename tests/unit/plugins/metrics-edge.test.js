@@ -15,6 +15,13 @@ describe('detectBrowserMetrics outside a browser page', () => {
     expect(detectBrowserMetrics()).toEqual({});
   });
 
+  it('collects what a web worker of a browser gives', () => {
+    class WorkerNavigator { userAgent = CHROME_ON_WINDOWS; language = 'de-DE'; userAgentData = { platform: 'Windows', mobile: false }; }
+    vi.stubGlobal('WorkerNavigator', WorkerNavigator);
+    vi.stubGlobal('navigator', new WorkerNavigator());
+    expect(detectBrowserMetrics()).toEqual({ os: 'Windows', deviceType: 'desktop', locale: 'de-DE', custom: { _ua: CHROME_ON_WINDOWS } });
+  });
+
   it('collects the browser fields once a window exists, and leaves the operating system and the browser to the server', () => {
     vi.stubGlobal('navigator', { userAgent: CHROME_ON_WINDOWS, language: 'en-US' });
     vi.stubGlobal('window', { devicePixelRatio: 2 });

@@ -36,15 +36,14 @@ describe('query encoding without URLSearchParams', () => {
   });
 });
 
-describe('salt hashing degrades gracefully without TextEncoder', () => {
+describe('salt hashing without TextEncoder', () => {
   const original = globalThis.TextEncoder;
   afterEach(() => { globalThis.TextEncoder = original; });
 
-  it('sends the payload unsalted instead of throwing', async () => {
+  it('gives the same checksum', async () => {
+    const expected = await applySalt({ a: 1 }, { salt: 'pepper' });
     globalThis.TextEncoder = undefined;
-    const out = await applySalt({ a: 1 }, { salt: 'pepper' });
-    expect(out.payload).toEqual({ a: 1 });
-    expect(out.wire).toBeUndefined();
+    expect(await applySalt({ a: 1 }, { salt: 'pepper' })).toEqual(expected);
   });
 });
 

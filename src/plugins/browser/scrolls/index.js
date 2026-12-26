@@ -32,7 +32,7 @@ import { sdkAddListener, sdkRemoveListener } from '../../../core/zone-free.js';
 
 export function scrolls(opts = {}) {
   return {
-    name: 'scrolls',
+    name: /** @type {const} */ ('scrolls'),
     requires: ['events'],
     consentFeatures: ['scrolls'],
     install(client, ctx) {
@@ -156,12 +156,14 @@ export function scrolls(opts = {}) {
         tracking = true;
         openPage();
         sdkAddListener(tnode, 'scroll', onScroll);
-        sdkAddListener(tnode, 'pagehide', emit);
-        sdkAddListener(tnode, 'beforeunload', emit);
+        // an element of the page never hears that the page is left
+        const leaving = unloadWin && typeof unloadWin.addEventListener === 'function' ? unloadWin : tnode;
+        sdkAddListener(leaving, 'pagehide', emit);
+        sdkAddListener(leaving, 'beforeunload', emit);
         ctx.onDestroy(() => {
           sdkRemoveListener(tnode, 'scroll', onScroll);
-          sdkRemoveListener(tnode, 'pagehide', emit);
-          sdkRemoveListener(tnode, 'beforeunload', emit);
+          sdkRemoveListener(leaving, 'pagehide', emit);
+          sdkRemoveListener(leaving, 'beforeunload', emit);
         });
       };
 

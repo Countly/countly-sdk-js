@@ -33,6 +33,8 @@
  * @property {(key: string, value: string) => void} [setSync] store a value at once
  * @property {(key: string) => void} [removeSync] remove a value at once
  * @property {(prefix?: string) => string[]} [keysSync] list the keys at once
+ * @property {(key: string) => Array<Envelope> | null} [getListSync] read the request queue at once, for a storage that keeps it in a form of its own
+ * @property {(key: string, list: Array<Envelope>) => void} [setListSync] store the request queue at once; throws when it is not kept
  */
 
 /**

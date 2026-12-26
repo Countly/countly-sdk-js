@@ -33,6 +33,8 @@ import { sdkAddListener } from '../../core/zone-free.js';
 import { sharedWidgetPresentation } from '../../core/widget-presentation.js';
 
 const RATING_PROPS = ['rating', 'comment', 'contactMe', 'email', 'platform', 'app_version'];
+/** The outline of the smiley on the sticker of a rating widget. */
+const SMILEY = 'M248 8C111 8 0 119 0 256s111 248 248 248 248-111 248-248S385 8 248 8zm0 448c-110.3 0-200-89.7-200-200S137.7 56 248 56s200 89.7 200 200-89.7 200-200 200zm105.6-151.4c-25.9 8.3-64.4 13.1-105.6 13.1s-79.6-4.8-105.6-13.1c-9.9-3.1-19.4 5.4-17.7 15.3 7.9 47.1 71.3 80 123.3 80s115.3-32.9 123.3-80c1.6-9.8-7.7-18.4-17.7-15.3zM168 240c17.7 0 32-14.3 32-32s-14.3-32-32-32-32 14.3-32 32 14.3 32 32 32zm160 0c17.7 0 32-14.3 32-32s-14.3-32-32-32-32 14.3-32 32 14.3 32 32 32z';
 
 /**
  * @param {object} [opts] reserved for future use
@@ -40,7 +42,7 @@ const RATING_PROPS = ['rating', 'comment', 'contactMe', 'email', 'platform', 'ap
 export function starRating(opts = {}) {
   void opts;
   return {
-    name: 'star-rating',
+    name: /** @type {const} */ ('star-rating'),
     consentFeatures: ['star-rating'],
     requires: ['feedback'],
     install(client, ctx) {
@@ -153,15 +155,17 @@ export function starRating(opts = {}) {
             const svgNS = 'http://www.w3.org/2000/svg';
             const svgIcon = document.createElementNS(svgNS, 'svg');
             svgIcon.id = 'feedback-sticker-svg';
-            svgIcon.setAttribute('viewBox', '0 0 496 512');
+            for (const [name, value] of [['aria-hidden', 'true'], ['data-prefix', 'far'], ['data-icon', 'grin'], ['class', 'svg-inline--fa fa-grin fa-w-16'], ['role', 'img'], ['xmlns', svgNS], ['viewBox', '0 0 496 512']]) svgIcon.setAttribute(name, value);
             const svgPath = document.createElementNS(svgNS, 'path');
             svgPath.id = 'smileyPathInStickerSvg';
             svgPath.setAttribute('fill', 'white');
-            svgPath.setAttribute('d', 'M248 8C111 8 0 119 0 256s111 248 248 248 248-111 248-248S385 8 248 8z');
+            svgPath.setAttribute('d', SMILEY);
             const stickerText = document.createElement('span');
             stickerText.innerText = currentWidget.trigger_button_text;
             const sticker = document.createElement('div');
-            sticker.style.color = (currentWidget.trigger_font_color && currentWidget.trigger_font_color.length < 7) ? '#' + currentWidget.trigger_font_color : currentWidget.trigger_font_color;
+            const fontColor = (currentWidget.trigger_font_color && currentWidget.trigger_font_color.length < 7) ? '#' + currentWidget.trigger_font_color : currentWidget.trigger_font_color;
+            sticker.style.color = fontColor;
+            svgPath.style.fill = fontColor;
             sticker.style.backgroundColor = (currentWidget.trigger_bg_color && currentWidget.trigger_bg_color.length < 7) ? '#' + currentWidget.trigger_bg_color : currentWidget.trigger_bg_color;
             sticker.className = 'countly-feedback-sticker  ' + currentWidget.trigger_position + '-' + currentWidget.trigger_size;
             sticker.id = 'countly-feedback-sticker-' + currentWidget._id;
@@ -242,6 +246,7 @@ export function starRating(opts = {}) {
             if (ratingInfo[k] !== undefined) segmentation[k] = limitValue(ratingInfo[k], requestCtx.serverLimits(), ctx.logger, 'recordRatingWidgetWithID', k);
           }
           if (ratingInfo.widget_id !== undefined) segmentation.widget_id = ratingInfo.widget_id;
+          if (!segmentation.platform) segmentation.platform = cfg.platform ?? 'Web';
           if (cfg.appVersion !== undefined && segmentation.app_version === undefined) {
             segmentation.app_version = cfg.appVersion;
           }
@@ -321,7 +326,7 @@ export function starRating(opts = {}) {
           if (webViewsOff('enableRatingWidgets')) return;
           if (!ctx.consent.has('star-rating')) return;
           if (client.config.offlineMode) { ctx.logger.warn('enableRatingWidgets, Cannot enable rating widgets in offline mode'); return; }
-          const enableWidgets = params.popups || params.widgets;
+          const enableWidgets = params?.popups || params?.widgets;
           Promise.resolve(ctx.storage.set(fbWidgetsKey(), JSON.stringify(enableWidgets))).catch(() => {});
           loadCSS(client.config.url + '/star-rating/stylesheets/countly-feedback-web.css');
           if (enableWidgets && enableWidgets.length > 0) {

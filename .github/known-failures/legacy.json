@@ -1221,9 +1221,9 @@
     },
     {
       "spec": "tests/cypress/e2e/user_details.cy.js",
-      "test": "User details tests  Checks if all custom detail recording works together (early save)",
-      "cause": "to-analyze",
-      "note": "expected 2 to equal 1"
+      "test": "User details tests  Checks if all custom detail recording works together (early save, the rest on the heartbeat)",
+      "cause": "null-for-unset-values",
+      "note": "expected null to equal ''"
     },
     {
       "spec": "tests/cypress/e2e/user_details.cy.js",

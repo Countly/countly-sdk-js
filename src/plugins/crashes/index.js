@@ -22,7 +22,7 @@
  * @param {{ crashFilter?: (crash: object) => boolean }} [opts]
  */
 import { getGlobal } from '../../core/global.js';
-import { sanitizeSegmentation } from '../../core/sanitize.js';
+import { safeStringify, sanitizeSegmentation } from '../../core/sanitize.js';
 import { limitMap } from '../../core/limits.js';
 import { sdkAddListener, sdkRemoveListener } from '../../core/zone-free.js';
 
@@ -49,7 +49,7 @@ const NON_METRIC_KEYS = new Set(['_error', '_name', '_type', '_nonfatal', '_logs
 
 export function crashes(opts = {}) {
   return {
-    name: 'crashes',
+    name: /** @type {const} */ ('crashes'),
     consentFeatures: ['crashes'],
     install(client, ctx) {
       const breadcrumbs = [];
@@ -105,7 +105,7 @@ export function crashes(opts = {}) {
         ? opts.crashFilter
         : (typeof cfg.crashFilter === 'function' ? cfg.crashFilter : null);
       const legacyCrashFilter = typeof cfg.legacyCrashFilter === 'function' ? cfg.legacyCrashFilter : null;
-      let globalSegments = sanitizeSegmentation(cfg.customCrashSegmentation, ctx.logger, 'customCrashSegmentation') ?? null;
+      let globalSegments = sanitizeSegmentation(cfg.customCrashSegmentation, ctx.logger, 'customCrashSegmentation', cfg.webSdkRules === true) ?? null;
 
       const requestCtx = {
         deviceId:     () => client.deviceId,
@@ -194,7 +194,7 @@ export function crashes(opts = {}) {
         .map((b) => (b.length > l.maxValueSize ? b.slice(0, l.maxValueSize) : b))
         .slice(-l.maxBreadcrumbCount);
 
-      const limitSegmentation = (seg, l) => limitMap(sanitizeSegmentation(seg, ctx.logger, 'crashSegmentation') || {}, l, ctx.logger, 'recordError');
+      const limitSegmentation = (seg, l) => limitMap(sanitizeSegmentation(seg, ctx.logger, 'crashSegmentation', cfg.webSdkRules === true) || {}, l, ctx.logger, 'recordError');
 
       const cleanMetrics = (metrics) => {
         const out = {};
@@ -277,20 +277,25 @@ export function crashes(opts = {}) {
       };
 
       /**
-       * Run the legacy web callback: a falsy return drops the crash, a returned
-       * object replaces the crash fields.
+       * Run the legacy web callback: a returned object replaces the crash
+       * fields, so that a field it does not have is not sent. Anything else
+       * drops the crash, also `true`, as in the filters of the other Countly
+       * SDKs.
        * @returns {boolean} true to drop
        */
       const runLegacyFilter = (data, state) => {
         const result = legacyCrashFilter(toWire(state));
-        if (!result) return true;
+        if (!result || typeof result !== 'object') return true;
         if (isPlainObject(result)) {
           if ('_name' in result) data.description = result._name;
           if ('_error' in result) data.stackTrace = result._error;
           if ('_type' in result) data.name = result._type;
           if ('_nonfatal' in result) data.fatal = result._nonfatal === false;
-          if ('_logs' in result) data.breadcrumbs = typeof result._logs === 'string' && result._logs ? result._logs.split('\n') : [];
-          if ('_custom' in result) data.crashSegmentation = isPlainObject(result._custom) ? result._custom : {};
+          data.breadcrumbs = typeof result._logs === 'string' && result._logs ? result._logs.split('\n') : [];
+          data.crashSegmentation = isPlainObject(result._custom) ? result._custom : {};
+          if (!('_type' in result)) state.name = undefined;
+          if (!('_name' in result)) state.description = '';
+          if (!('_error' in result)) state.stackTrace = '';
           const metrics = {};
           for (const [k, v] of Object.entries(result)) {
             if (k.charAt(0) === '_' && !NON_METRIC_KEYS.has(k)) metrics[k] = v;
@@ -326,7 +331,7 @@ export function crashes(opts = {}) {
           return;
         }
         const l = limits();
-        const callSegments = sanitizeSegmentation(segments, ctx.logger, 'recordError') ?? {};
+        const callSegments = sanitizeSegmentation(segments, ctx.logger, 'recordError', cfg.webSdkRules === true) ?? {};
         const state = {
           description: limitTitle(errMsg, l),
           name: error && typeof error === 'object' && typeof error.name === 'string' ? error.name : undefined,
@@ -338,7 +343,7 @@ export function crashes(opts = {}) {
         };
         breadcrumbs.length = 0;
         const before = {};
-        for (const field of Object.keys(OB_BITS)) before[field] = JSON.stringify(state[field]);
+        for (const field of Object.keys(OB_BITS)) before[field] = safeStringify(state[field]);
         const data = crashDataOf(state);
         try {
           let drop = false;
@@ -354,7 +359,7 @@ export function crashes(opts = {}) {
         }
         let ob = 0;
         for (const [field, bit] of Object.entries(OB_BITS)) {
-          if (JSON.stringify(state[field]) !== before[field]) ob |= bit;
+          if (safeStringify(state[field]) !== before[field]) ob |= bit;
         }
         state.description = limitTitle(state.description, l);
         state.stackTrace = limitStack(state.stackTrace, l);
@@ -474,7 +479,7 @@ export function crashes(opts = {}) {
             return;
           }
           if (segments !== undefined) {
-            globalSegments = sanitizeSegmentation(segments, ctx.logger, 'enableCrashReporting') ?? null;
+            globalSegments = sanitizeSegmentation(segments, ctx.logger, 'enableCrashReporting', cfg.webSdkRules === true) ?? null;
           }
           developerAuto = true;
           syncAutoHooks();

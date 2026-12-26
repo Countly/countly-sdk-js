@@ -184,7 +184,7 @@ describe('feedback plugin', () => {
     expect(sent).toHaveLength(1);
     expect(sent[0].payload.app_version).toBe('3.1');
     expect(sent[0].payload.av).toBe('3.1');
-    expect(sent[0].payload.platform).toBe('web'); // — platform on the wire
+    expect(sent[0].payload.platform).toBe('Web'); // — platform on the wire
   });
 
   // present / presentNPS/Survey/Rating / hideWidget DOM behavior is covered by

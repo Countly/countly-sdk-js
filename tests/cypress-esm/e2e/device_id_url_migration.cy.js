@@ -86,12 +86,12 @@ describe("Device ID URL + legacy-migration init parity", () => {
         });
     });
 
-    it("leaves a legacy-web ${appKey}/cly_id alone without migrateLegacyData", () => {
+    it("takes over a legacy-web ${appKey}/cly_id also without migrateLegacyData, and leaves it in place", () => {
         hp.haltAndClearStorage(() => {
             seedLegacy("legacyID", 0);
             initMain({});
-            expect(client.deviceId).not.to.equal("legacyID");
-            expect(client.deviceIdType).to.equal(DeviceIdType.SDK_GENERATED);
+            expect(client.deviceId).to.equal("legacyID");
+            expect(client.deviceIdType).to.equal(DeviceIdType.DEVELOPER_SUPPLIED);
             expect(window.localStorage.getItem(`${appKey}/cly_id`)).to.equal("legacyID");
         });
     });
@@ -110,12 +110,12 @@ describe("Device ID URL + legacy-migration init parity", () => {
         });
     });
 
-    it("migrates a legacy-web stored TEMP placeholder → resumes temp mode", () => {
+    it("does not take over a legacy-web stored TEMP placeholder", () => {
         hp.haltAndClearStorage(() => {
             seedLegacy("[CLY]_temp_id", 2); // 2 = TEMPORARY_ID (legacy numeric)
             initMain({ migrateLegacyData });
-            expect(client.deviceId).to.equal("[CLY]_temp_id");
-            expect(client.deviceIdType).to.equal(DeviceIdType.TEMPORARY_ID);
+            expect(client.deviceId).not.to.equal("[CLY]_temp_id");
+            expect(client.deviceIdType).to.equal(DeviceIdType.SDK_GENERATED);
         });
     });
 

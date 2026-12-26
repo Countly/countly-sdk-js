@@ -1,7 +1,9 @@
 import { TEMPORARY_ID_VALUE, DEVICE_ID_TYPE_TO_NUMERIC, CONSENT_FEATURES } from '../core/constants.js';
+import { numberFrom, jsonValue, jsonValues, eventFrom, ratingFrom } from './values.js';
 import { isReferrerUsable } from './utm-referrer.js';
 import { LEGACY_HOOK_NAMES, LEGACY_HOOK_DEFAULTS } from './legacy-config.js';
 import { sdkAddListener } from '../core/zone-free.js';
+import { addInstanceFields } from './instance-fields.js';
 
 /** Legacy `userData.*` operator names. */
 export const USER_DATA_OPERATIONS = /* @__PURE__ */ Object.freeze([
@@ -47,6 +49,21 @@ export const LEGACY_INSTANCE_METHOD_NAMES = /* @__PURE__ */ Object.freeze([
 export function publicDeviceIdType(type) {
   const n = DEVICE_ID_TYPE_TO_NUMERIC[type];
   return n === undefined ? -1 : n;
+}
+
+const LOG_LEVELS = /* @__PURE__ */ Object.freeze({ ERROR: 'error', WARNING: 'warn', INFO: 'info', DEBUG: 'debug', VERBOSE: 'verbose' });
+
+/**
+ * Write one SDK log line the way the classic `_internals.log(level, message)`
+ * did, which page plugins still call with the level as "[INFO]", "[INFO] " or
+ * "INFO". An unknown level counts as debug.
+ * @param {any} logger
+ * @param {string} level
+ * @param {string} message
+ */
+export function logAtLevel(logger, level, message) {
+  const name = LOG_LEVELS[String(level).replace(/[^A-Za-z]/g, '').toUpperCase()] || 'debug';
+  logger?.[name]?.(message);
 }
 
 /**
@@ -147,28 +164,35 @@ export function createUserDataBuffer() {
  * @returns {Record<string, Function>}
  */
 const userDataCalls = (client) => ({
-  set:          (key, value) => client.users?.setProperty(key, value),
-  set_once:     (key, value) => client.users?.setOnce({ [key]: value }),
+  set:          (key, value) => client.users?.setProperty(key, jsonValue(value)),
+  set_once:     (key, value) => client.users?.setOnce({ [key]: jsonValue(value) }),
   unset:        (key)        => client.users?.setProperty(key, ''),
   increment:    (key)        => client.users?.inc(key, 1),
-  increment_by: (key, n)     => client.users?.inc(key, n),
-  multiply:     (key, n)     => client.users?.mul(key, n),
-  max:          (key, n)     => client.users?.max(key, n),
-  min:          (key, n)     => client.users?.min(key, n),
-  push:         (key, value) => client.users?.push(key, value),
-  push_unique:  (key, value) => client.users?.pushUnique(key, value),
-  pull:         (key, value) => client.users?.pull(key, value),
+  increment_by: (key, n)     => client.users?.inc(key, numberFrom(n)),
+  multiply:     (key, n)     => client.users?.mul(key, numberFrom(n)),
+  max:          (key, n)     => client.users?.max(key, numberFrom(n)),
+  min:          (key, n)     => client.users?.min(key, numberFrom(n)),
+  push:         (key, value) => client.users?.push(key, jsonValue(value)),
+  push_unique:  (key, value) => client.users?.pushUnique(key, jsonValue(value)),
+  pull:         (key, value) => client.users?.pull(key, jsonValue(value)),
 });
 
 /**
  * Build the legacy `Countly.*` instance surface as a prototype view over a
  * core client: legacy methods are own properties of the returned object, every
- * core member is inherited, and the core client itself is never written to.
+ * core member is inherited, and no member is written to the core client. The
+ * client itself inherits from the prototype of `Countly.CountlyClass`, so a
+ * call that a page plugin adds there, at any time, is on every instance.
  *
  * @param {object} client - core client (createClient result)
  * @param {Object} [deps]
  * @param {() => void} [deps.drainQueue] - replays the pre-init `Countly.q` buffer
+ * @param {boolean} [deps.idle] - true for a page the visitor has not opened yet, where the instance only answers
  * @param {{ get: () => any, set: (v: any) => void }} [deps.remoteConfig] - storage for the legacy `remote_config` flag/callback
+ * @param {Record<string, any>} [deps.settings] - the init options, for the data fields
+ * @param {object} [deps.classPrototype] - the prototype of `Countly.CountlyClass`
+ * @param {{ getValueFromStorage: Function, setValueInStorage: Function, removeValueFromStorage: Function }} [deps.storage]
+ *   the classic storage functions of this instance, for its `_internals`
  * @param {Array<[string, any[]]>} [deps.pendingCustom] - `userData.*` calls recorded before init, replayed in order
  * @param {Partial<Record<'getViewName'|'getViewUrl'|'getSearchQuery'|'serialize'|'deserialize', Function>>} [deps.hooks]
  *   per-instance overrides of the legacy hook functions (init option or `Countly.<hook>` global)
@@ -180,10 +204,31 @@ export function createLegacyInstance(client, deps = {}) {
   for (const name of LEGACY_HOOK_NAMES) {
     if (typeof deps.hooks?.[name] === 'function') hooks[name] = deps.hooks[name];
   }
+  if (deps.classPrototype) Object.setPrototypeOf(client, deps.classPrototype);
   const facade = Object.create(client);
-  Object.defineProperty(facade, 'client', { value: client, enumerable: false });
+  Object.defineProperty(facade, 'client', { value: client, enumerable: false, configurable: true });
+
+  // An earlier release that the page loads too keeps its listener for the storage, which passes the changes of other
+  // tabs on to the instance of the app: releases up to 24.4 call the instance, later ones its _internals. This SDK
+  // listens itself.
+  const onStorageChange = () => {};
+  Object.defineProperty(facade, 'onStorageChange', { value: onStorageChange, enumerable: false, configurable: true });
+  if (client._internals) client._internals.onStorageChange = onStorageChange;
 
   const logger = () => client._internals?.logger;
+  const { storage } = deps;
+  Object.defineProperty(facade, '_internals', {
+    value: Object.assign(Object.create(client._internals ?? null), {
+      log(level, message) { logAtLevel(logger(), level, message); },
+    }, storage && {
+      store: storage.setValueInStorage,
+      getValueFromStorage: storage.getValueFromStorage,
+      setValueInStorage: storage.setValueInStorage,
+      removeValueFromStorage: storage.removeValueFromStorage,
+    }),
+    enumerable: false,
+    configurable: true,
+  });
   let unloadAttached = false;
   const consentGroups = {};
 
@@ -231,18 +276,27 @@ export function createLegacyInstance(client, deps = {}) {
     if (typeof userData[op] === 'function') userData[op](...args);
   }
 
+  /**
+   * Log a call that has a successor, and count it for the health check.
+   * @param {string} name
+   * @param {string} successor
+   */
+  const deprecated = (name, successor) => {
+    logger()?.warn?.(`${name}, deprecated function call! use '${successor}' instead`);
+    logger()?.code?.('w120');
+  };
+
   const methods = {
     add_event(e) {
       drainQueue();
-      client.events?.track(e);
+      client.events?.track(eventFrom(e));
     },
     track_event(e) { facade.add_event(e); },
     start_event(key) {
-      if (client.events?._hasTimer?.(key)) return;
       client.events?.startEvent?.(key);
     },
     end_event(e) {
-      const ev = typeof e === 'string' ? { key: e } : e;
+      const ev = typeof e === 'string' ? { key: e } : eventFrom(e);
       if (ev?.key && client.events?._hasTimer?.(ev.key)) drainQueue();
       client.events?.endEvent?.(ev);
     },
@@ -266,8 +320,12 @@ export function createLegacyInstance(client, deps = {}) {
     },
     session_duration(sec) { return client.sessions?.update(sec); },
     track_sessions() {
+      if (typeof window === 'undefined') {
+        logger()?.warn?.('track_sessions, there is no page here, as in a web worker, so no session is tracked; begin_session begins one');
+        return;
+      }
       client.sessions?._startAutomatic?.();
-      if (unloadAttached || typeof window === 'undefined' || typeof window.addEventListener !== 'function') return;
+      if (unloadAttached || typeof window.addEventListener !== 'function') return;
       unloadAttached = true;
       sdkAddListener(window, 'beforeunload', () => {
         drainQueue();
@@ -293,7 +351,7 @@ export function createLegacyInstance(client, deps = {}) {
           }
         }
       }
-      const segments = { ...(segs || {}) };
+      const segments = jsonValues({ ...(segs || {}) });
       const fresh = client.utm?.freshTags;
       if (fresh && Object.keys(fresh).length) {
         for (const tag in fresh) {
@@ -357,11 +415,11 @@ export function createLegacyInstance(client, deps = {}) {
         facade.user_details(data);
       });
     },
+    /** The details wait with the other pending changes for the next save: userData.save, an event, the heartbeat or the end of the page. */
     user_details(d) {
-      sendEventsForced();
-      if (d && typeof d === 'object' && d.custom === undefined) d.custom = {};
+      drainQueue();
+      if (d && typeof d === 'object') d.custom = d.custom === undefined ? {} : jsonValues(d.custom);
       client.users?.set(d);
-      client.users?.save();
     },
     uploadUserProfilePicture(imageFile, uploadOpts) {
       return client.users?.uploadUserProfilePicture?.(imageFile, uploadOpts);
@@ -399,16 +457,15 @@ export function createLegacyInstance(client, deps = {}) {
      * @param {Record<string, any>} [segments]
      */
     recordError(err, nonfatal, segments) {
-      return client.crashes?.report(err, segments, { nonfatal: !!nonfatal });
+      return client.crashes?.report(err, jsonValues(segments), { nonfatal: !!nonfatal });
     },
     log_error(err, segments) { return facade.recordError(err, true, segments); },
-    track_errors(segments) { return client.crashes?.enableCrashReporting?.(segments); },
+    track_errors(segments) { return client.crashes?.enableCrashReporting?.(jsonValues(segments)); },
     recordDirectAttribution(cid, cuid) {
       return client.attribution?.recordDirectAttribution?.({ campaign_id: cid, campaign_user: cuid });
     },
     report_conversion(cid, cuid) {
-      logger()?.warn?.("report_conversion, deprecated function call! use 'recordDirectAttribution' instead. redirecting now");
-      logger()?.code?.('w120');
+      deprecated('report_conversion', 'recordDirectAttribution');
       facade.recordDirectAttribution(cid, cuid);
     },
     report_trace(trace) { return client.apm?.recordTrace?.(trace); },
@@ -418,7 +475,7 @@ export function createLegacyInstance(client, deps = {}) {
     },
     /**
      * Legacy positional overloads: `(keys, omit_keys, callback)`, `(keys, callback)`,
-     * `(callback)`. The callback receives `(null, configs)` on success and
+     * `(callback)`. The callback receives `(false, configs)` on success and
      * `(err, currentConfigs)` when the fetch is refused or fails.
      */
     fetch_remote_config(keys, omit_keys, callback) {
@@ -447,7 +504,7 @@ export function createLegacyInstance(client, deps = {}) {
         return;
       }
       rc.fetch(args, (requestResult, error) => {
-        invoke(requestResult === 'Success' ? null : new Error(error || 'remote config download failed'), rc.getAll?.() ?? {});
+        invoke(requestResult === 'Success' ? false : new Error(error || 'remote config download failed'), rc.getAll?.() ?? {});
       });
     },
     get_remote_config(key) {
@@ -461,7 +518,9 @@ export function createLegacyInstance(client, deps = {}) {
         const v = features[name];
         if (typeof v === 'string') consentGroups[name] = { features: [v], optin: false };
         else if (Array.isArray(v) && v.length) consentGroups[name] = { features: [...v], optin: false };
-        // the core knows the group too, so that the consents init option can name it
+      }
+      // the core knows the groups too, so that the consents init option can name them; a group can contain a later one
+      for (const name of Object.keys(features)) {
         if (consentGroups[name] && CONSENT_FEATURES.indexOf(name) === -1) client.createFeatureGroup?.(name, expandConsentInput(name));
       }
     },
@@ -481,8 +540,8 @@ export function createLegacyInstance(client, deps = {}) {
     },
     remove_consent_internal(f) { facade.remove_consent(f); },
     check_consent(f) {
-      if (consentGroups[f]) return expandConsentInput(f).every((name) => client.hasConsent(name) === true);
-      return client.hasConsent(f) ?? false;
+      const features = consentGroups[f] ? expandConsentInput(f).filter((name) => CONSENT_FEATURES.indexOf(name) !== -1) : [];
+      return features.length ? features.every((name) => client.hasConsent(name) === true) : client.hasConsent(f) ?? false;
     },
     check_any_consent() { return (client.getConsent?.()?.length ?? 0) > 0; },
     /**
@@ -503,13 +562,13 @@ export function createLegacyInstance(client, deps = {}) {
     },
     /** Give the consent of every feature, as add_consent does. */
     add_all_consents() {
-      client.giveConsentAll?.();
+      client.giveAllConsents?.();
       drainQueue();
     },
     /** Remove the consent of every feature, as remove_consent does. */
-    remove_all_consents() { client.removeConsentAll?.(); },
+    remove_all_consents() { client.removeAllConsents?.(); },
     /** Log whether consent is required and the consent of every feature; it changes nothing. */
-    check_all_consents() { client.checkAllConsent?.(); },
+    check_all_consents() { client.checkAllConsents?.(); },
     enable_offline_mode() { return client.enableOfflineMode?.(); },
     disable_offline_mode(id) { return client.disableOfflineMode?.(id); },
     attempt_to_send_stored_requests() {
@@ -570,18 +629,36 @@ export function createLegacyInstance(client, deps = {}) {
     },
     present_feedback_widget(w, id, className, seg) { return client.feedback?.present?.(w, id, className, seg); },
     reportFeedbackWidgetManually(widget, widgetData, result) {
-      return client.feedback?.reportFeedback?.(widget, widgetData, result);
+      return client.feedback?.reportFeedback?.(widget, widgetData, ratingFrom(result));
     },
-    recordRatingWidgetWithID(ratingWidget) { return client.starRating?.recordRating?.(ratingWidget); },
+    recordRatingWidgetWithID(ratingWidget) { return client.starRating?.recordRating?.(ratingFrom(ratingWidget)); },
     presentRatingWidgetWithID(id) { return client.starRating?.presentRatingWidgetWithID?.(id); },
     initializeRatingWidgets(ids) { return client.starRating?.initializeRatingWidgets?.(ids); },
     enableRatingWidgets(params) { return client.starRating?.enableRatingWidgets?.(params); },
-    report_feedback(rw) { return facade.recordRatingWidgetWithID(rw); },
-    show_feedback_popup(id) { return facade.presentRatingWidgetWithID(id); },
-    initialize_feedback_popups(ids) { return facade.initializeRatingWidgets(ids); },
-    enable_feedback(params) { return facade.enableRatingWidgets(params); },
-    opt_out() { client.optOut?.(); },
-    opt_in() { client.optIn?.(); },
+    report_feedback(rw) {
+      deprecated('report_feedback', 'recordRatingWidgetWithID');
+      return facade.recordRatingWidgetWithID(rw);
+    },
+    show_feedback_popup(id) {
+      deprecated('show_feedback_popup', 'presentRatingWidgetWithID');
+      return facade.presentRatingWidgetWithID(id);
+    },
+    initialize_feedback_popups(ids) {
+      deprecated('initialize_feedback_popups', 'initializeRatingWidgets');
+      return facade.initializeRatingWidgets(ids);
+    },
+    enable_feedback(params) {
+      deprecated('enable_feedback', 'enableRatingWidgets');
+      return facade.enableRatingWidgets(params);
+    },
+    opt_out() {
+      deprecated('opt_out', 'consent');
+      client.optOut?.();
+    },
+    opt_in() {
+      deprecated('opt_in', 'consent');
+      client.optIn?.();
+    },
     enable_push_notifications(opts) {
       return client.webPush ? client.webPush.enable(opts) : Promise.resolve({ subscribed: false, reason: 'unsupported' });
     },
@@ -597,6 +674,7 @@ export function createLegacyInstance(client, deps = {}) {
     deserialize(data) { return hooks.deserialize(data); },
   };
   Object.assign(facade, methods);
+  addInstanceFields(facade, client, deps.settings);
   facade.userData = userData;
   // the web SDK's remoteConfig tools, in place of the modern remoteConfig the facade would get from the client
   Object.defineProperty(facade, 'remoteConfig', {
@@ -612,7 +690,7 @@ export function createLegacyInstance(client, deps = {}) {
     set: (v) => { remoteConfigSlot?.set?.(v); },
   });
 
-  if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
+  if (deps.idle !== true && typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
     sdkAddListener(window, 'beforeunload', () => {
       client.events?.flush();
       client.suspendEventFold?.();

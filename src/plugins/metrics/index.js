@@ -15,28 +15,31 @@
  *   - SBS gate: 'tracking' (global)
  *
  * @param {{
- *   os?: string, osVersion?: string, appVersion?: string,
+ *   os?: string, osVersion?: string, device?: string, appVersion?: string,
  *   resolution?: string, locale?: string, carrier?: string,
  *   density?: number|string, deviceType?: string,
  *   browser?: string, browserVersion?: string,
  *   custom?: Record<string, any>,
  * }} [opts]
  */
-import { detectBrowserMetrics, normalizeOsName } from './browser-detect.js';
+import { detectBrowserMetrics, inBrowser, normalizeOsName } from './browser-detect.js';
 import { isReferrerUsable } from '../../legacy/utm-referrer.js';
 // Adapter import is deliberate: the CH helper is pure (navigator-gated, no
 // browser-only module imports), so pulling it here keeps a single
 // implementation instead of duplicating the grease-brand/Windows-version
 // logic inside the plugin. Non-browser envs never call it (guard below).
 import { getUserAgentClientHints } from '../../adapters/browser/user-agent.js';
+import { storedBrowserDetails } from './stored-details.js';
 
 // PR#49 parity (countly-sdk-js "UA detection improvement"): how long the
-// request-queue drain may be held while getHighEntropyValues resolves.
+// request-queue drain may be held while getHighEntropyValues resolves, on a
+// page that finds no details stored by an earlier one.
 const CLIENT_HINTS_HOLD_MS = 1000;
 
 const STANDARD_FIELD_MAP = /* @__PURE__ */ Object.freeze({
   os:             '_os',
   osVersion:      '_os_version',
+  device:         '_device',
   appVersion:     '_app_version',
   resolution:     '_resolution',
   locale:         '_locale',
@@ -49,7 +52,7 @@ const STANDARD_FIELD_MAP = /* @__PURE__ */ Object.freeze({
 
 export function metrics(opts = {}) {
   return {
-    name: 'metrics',
+    name: /** @type {const} */ ('metrics'),
     consentFeatures: ['metrics'],
     install(client, ctx) {
       const explicit = {};
@@ -87,21 +90,23 @@ export function metrics(opts = {}) {
       const configOverride = readOverride('initialize', client.config?.metricOverride, 'metricOverride', false);
 
       let clientHintsReady = Promise.resolve(null);
-      const uaData = (typeof window !== 'undefined' && typeof navigator !== 'undefined')
-        ? /** @type {any} */ (navigator).userAgentData : undefined;
+      const uaData = inBrowser() ? /** @type {any} */ (navigator).userAgentData : undefined;
       if (opts.autoCollectBrowserMetrics !== false
           && uaData && typeof uaData.getHighEntropyValues === 'function') {
-        ctx.queue.hold?.(CLIENT_HINTS_HOLD_MS);
-        clientHintsReady = getUserAgentClientHints(uaData)
-          .then((hints) => {
+        const details = storedBrowserDetails(client, ctx);
+        const use =
+          (hints) => {
             if (hints) {
               const patch = {};
               const apply = (apiKey, value) => {
                 if (value === null || value === undefined || value === '') return;
                 if (explicit[apiKey] !== undefined) return;
                 hinted[apiKey] = value;
-                patch[STANDARD_FIELD_MAP[apiKey]] = value;
+                // a value that the app gave under the name of the request stays, as in collect()
+                const wireKey = STANDARD_FIELD_MAP[apiKey];
+                if (customDev[wireKey] === undefined && configOverride[wireKey] === undefined) patch[wireKey] = value;
               };
+              apply('device',         hints.model);
               apply('browser',        hints.browserName);
               apply('browserVersion', hints.browserVersion);
               const os = normalizeOsName(hints.platform);
@@ -109,12 +114,20 @@ export function metrics(opts = {}) {
                 apply('os',        os);
                 apply('osVersion', hints.windowsVersion ?? hints.platformVersion);
               }
-              if (Object.keys(patch).length > 0) {
+              if (Object.keys(patch).length > 0 && ctx.consent.has('metrics')) {
                 ctx.queue.patchQueuedMetrics?.(patch);
                 ctx.logger.debug(`clientHints, applied high-entropy metrics:[${JSON.stringify(patch)}]`);
               }
             }
             return hints;
+          };
+        const stored = details.read();
+        if (stored) use(stored);
+        else ctx.queue.hold?.(CLIENT_HINTS_HOLD_MS);
+        clientHintsReady = getUserAgentClientHints(uaData)
+          .then((hints) => {
+            if (hints) details.keep(hints);
+            return use(hints);
           })
           .catch(() => null)
           .finally(() => {
@@ -196,7 +209,7 @@ export function metrics(opts = {}) {
          * Shallow-merge new values into the in-memory state. Standard fields
          * are matched by API name (e.g. `os`, `appVersion`); a `custom` object
          * is merged into the custom namespace.
-         * @param {Partial<{ os: string, osVersion: string, appVersion: string,
+         * @param {Partial<{ os: string, osVersion: string, device: string, appVersion: string,
          *                   resolution: string, locale: string, carrier: string,
          *                   density: number|string, deviceType: string,
          *                   browser: string, browserVersion: string,
@@ -233,7 +246,7 @@ export function metrics(opts = {}) {
          * `appVersion` after `override({ appVersion })` is called, since
          * `client.config` itself is frozen at init time.
          *
-         * @returns {{ os?: string, osVersion?: string, appVersion?: string,
+         * @returns {{ os?: string, osVersion?: string, device?: string, appVersion?: string,
          *             resolution?: string, locale?: string, carrier?: string,
          *             density?: number|string, deviceType?: string,
          *             browser?: string, browserVersion?: string,

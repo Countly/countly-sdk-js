@@ -1,4 +1,5 @@
 import { BusEvent } from './constants.js';
+import { restampEvents } from './request-builder.js';
 import { sdkSetTimeout, sdkClearTimeout } from './zone-free.js';
 
 const storageKey = (appKey) => `countly:${appKey}:eventQueue`;
@@ -101,6 +102,12 @@ export function createEventQueue({ maxEventBatchSize, bus, pushRequest, buildReq
     /** Discard buffered events without flushing. Used by flushQueues(). */
     clear() { buffer.length = 0; schedulePersist(); },
 
+    /** Forget the buffered events for a halt that keeps what is stored; a change that is not stored yet is stored first. */
+    leaveStored() {
+      if (persistTimer) this.pausePersist();
+      buffer.length = 0;
+    },
+
     /**
      * Clear-flow step 2:
      * fold ONLY the previously-persisted events parked by the clear rehydrate
@@ -128,6 +135,8 @@ export function createEventQueue({ maxEventBatchSize, bus, pushRequest, buildReq
       pushRequest(req);
     },
     length() { return buffer.length; },
+    /** Give the events recorded so far the current time. */
+    restamp() { restampEvents(buffer); },
     /**
      * Shallow copy of the current in-memory buffer. Exposed for legacy
      * queue-inspection (`Countly._internals.getLocalQueues()`) so the cypress

@@ -4,6 +4,7 @@
 import Countly from '../../src/legacy/countly-legacy';
 
 Countly.init({ app_key: 'APP_KEY', url: 'https://try.count.ly', debug: false });
+Countly.init({ app_key: 'APP_KEY', url: '/countly', crash_filter_callback: (crash) => (/secret/.test(String(crash._error)) ? true : crash) });
 Countly.q.push(['track_sessions']);
 Countly.q.push(['track_pageview']);
 Countly.q.push(function () { /* function items are legal queue entries */ });
@@ -32,8 +33,8 @@ Countly.fetch_remote_config(['key'], [], (error: unknown, config: unknown) => { 
 Countly.opt_out();
 Countly.opt_in();
 
-const deviceId: string = Countly.get_device_id();
-const deviceIdType: Countly.DeviceIdType = Countly.get_device_id_type();
+const deviceId: string | undefined = Countly.get_device_id();
+const deviceIdType: Countly.DeviceIdType | -1 | undefined = Countly.get_device_id_type();
 const viewName: string = Countly.getViewName();
 void deviceId; void deviceIdType; void viewName;
 
@@ -44,6 +45,38 @@ Countly.add_consent(42);
 
 const fromWindow: typeof Countly = window.Countly;
 void fromWindow;
+
+// an app can have its own declaration of the global, and put its own fields on it
+declare global { interface Window { Countly: any } }
+window.Countly.field_of_the_page = true;
+
+// calls that apps written for countly-sdk-web make
+const instance: Countly.CountlyInstance | undefined = Countly.init({
+  app_key: 'APP_KEY', url: '/analytics', device_id: 42, metrics: { _app_version: 3 }, utm: { source: true, partner: true },
+  behavior_settings: { v: 1, t: 1, c: { tracking: true } },
+  onload: [(countly) => { countly.add_event({ key: 'loaded' }); }],
+});
+instance?.track_sessions();
+Countly.i?.APP_KEY.add_event({ key: 'by_app_key' });
+Countly.loadAPMScriptsAsync = true;
+Countly.customSourceBoomerang = '/boomerang.min.js';
+Countly.begin_session();
+Countly.begin_session(true);
+Countly.end_session();
+Countly.end_session(null, true);
+Countly.track_pageview([/^\/admin/]);
+Countly.track_view('/home', [/^\/admin/, '/login'], { source: 'test' });
+Countly.track_clicks(window);
+Countly.track_links(null);
+Countly.fetch_remote_config((error, config) => { void error; void config; });
+Countly.fetch_remote_config(['key'], (error, config) => { void error; void config; });
+const price: unknown = Countly.get_remote_config('price');
+void price;
+Countly.log_error('text');
+Countly.recordError(undefined, true);
+Countly.report_trace({ type: 'device', name: '/home', stz: 1, etz: 2, apm_metrics: { duration: 1 } });
+Countly.present_feedback_widget({ _id: 'id', type: 'nps' }, null, null, { plan: 'pro' });
+Countly.enable_push_notifications({ push_service_worker_registration: navigator.serviceWorker.register('/sw.js') });
 
 export {};
 

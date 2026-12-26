@@ -92,7 +92,7 @@ export const ContentStatus = /* @__PURE__ */ Object.freeze({ COMPLETED: 'COMPLET
 export function content(opts = {}) {
   const consentGated = opts.consentGated !== false;
   return {
-    name: 'content',
+    name: /** @type {const} */ ('content'),
     consentFeatures: consentGated ? ['content'] : [],
     install(client, ctx) {
       const presentation = sharedWidgetPresentation(ctx);

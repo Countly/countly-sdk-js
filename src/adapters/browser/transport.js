@@ -2,11 +2,41 @@ import { toQueryString, utf8ByteLength } from '../../core/payload-encode.js';
 import { sendMultipartUpload } from '../shared/multipart-upload.js';
 import { sendViaXhr, hasFetch } from '../shared/xhr-send.js';
 import { compressForRequest } from '../shared/gzip-body.js';
-import { sdkSetTimeout, sdkClearTimeout } from '../../core/zone-free.js';
+import { sdkSetTimeout, sdkClearTimeout, sdkAddListener } from '../../core/zone-free.js';
 
 /**
- * Browser transport: fetch when available, `XMLHttpRequest` otherwise, plus
- * sendBeacon for the pagehide drain.
+ * The most bytes of a request that is sent with keepalive. A browser allows
+ * 64 KB of such requests for each page, and the page's own tools need their
+ * part of it when the page is left.
+ */
+const KEEPALIVE_BYTES = 16 * 1024;
+
+/**
+ * How long a browser takes at most to refuse keepalive, in milliseconds. A
+ * request that fails later was on its way, so the server may have it.
+ */
+const REFUSAL_MS = 50;
+
+let watchesPage = false;
+let pageLeft = false;
+
+/**
+ * Notice when the page is left, ahead of the listeners of the page: a browser
+ * then ends the requests on their way for the page, although it goes on to send
+ * those with keepalive.
+ */
+const watchPage = () => {
+  if (watchesPage || typeof window === 'undefined') return;
+  watchesPage = true;
+  sdkAddListener(window, 'pagehide', () => { pageLeft = true; }, true);
+  sdkAddListener(window, 'pageshow', () => { pageLeft = false; }, true);
+};
+
+/**
+ * Browser transport: the browser's `fetch`, `XMLHttpRequest` where there is
+ * none or the page replaced it, plus sendBeacon for the pagehide drain. Small
+ * requests have keepalive, so that the browser finishes them after the page is
+ * left. A request that ends for that reason has `pageLeft` in its result.
  *
  * Wire format:
  *   - GET  → params on the query string (form-urlencoded)
@@ -20,6 +50,9 @@ import { sdkSetTimeout, sdkClearTimeout } from '../../core/zone-free.js';
 export function browserTransport(opts = {}) {
   const useSendBeacon = opts.useSendBeacon !== false;
   const baseHeaders = { ...(opts.headers ?? {}) };
+  // false once a request failed also without keepalive, as with a content blocker, until one gets through
+  let repeatHelps = true;
+  watchPage();
   return {
     async send(request) {
       if (request.upload) return sendMultipartUpload(request, baseHeaders);
@@ -50,14 +83,32 @@ export function browserTransport(opts = {}) {
         controller = new AbortController();
         timeoutId = sdkSetTimeout(() => controller.abort(), request.timeoutMs);
       }
-      const keepalive = body === undefined || (typeof body === 'string' ? utf8ByteLength(body) : body.length) < 60000;
+      const keepalive = body === undefined || (typeof body === 'string' ? utf8ByteLength(body) : body.length) <= KEEPALIVE_BYTES;
+      const sendWith = (options) => fetch(url, { method: request.method, headers, body, signal: controller?.signal, ...options });
+      let canBeRefusal = keepalive;
+      const refusalTimer = keepalive ? sdkSetTimeout(() => { canBeRefusal = false; }, REFUSAL_MS) : null;
       try {
-        const res = await fetch(url, { method: request.method, headers, body, keepalive, signal: controller?.signal });
+        let res;
+        try {
+          res = await sendWith({ keepalive });
+        } catch (e) {
+          // a browser refuses keepalive while the page has too many such requests on their way, and one before
+          // Chrome 81 always with custom headers; the request did not leave the browser then
+          if (!canBeRefusal || !repeatHelps || pageLeft || controller?.signal.aborted) throw e;
+          try {
+            res = await sendWith({ keepalive: false });
+          } catch (again) {
+            repeatHelps = false;
+            throw again;
+          }
+        }
+        repeatHelps = true;
         const text = await res.text();
         return withSizes({ ok: res.ok, status: res.status, body: text, durationMs: Date.now() - start });
       } catch (e) {
-        return withSizes({ ok: false, status: 0, body: '', durationMs: Date.now() - start, error: e });
+        return withSizes({ ok: false, status: 0, body: '', durationMs: Date.now() - start, error: e, ...(pageLeft ? { pageLeft } : {}) });
       } finally {
+        if (refusalTimer !== null) sdkClearTimeout(refusalTimer);
         if (timeoutId !== null) sdkClearTimeout(timeoutId);
       }
     },

@@ -5,8 +5,9 @@ client instance lives in React context for the lifetime of the app.
 
 ## What it shows
 
-- `CountlyProvider` — wraps the tree, creates the client once via `useMemo`,
-  starts the session on mount, destroys on unmount
+- `createCountly(config)` — creates the client once, outside of the components,
+  so that `React.StrictMode` cannot stop it
+- `CountlyProvider` — gives the client to the tree
 - `useCountly()` — hook to grab the client from any component
 - `ErrorBoundary` — class component that forwards React render errors to
   `client.crashes.report(error, { componentStack })`
@@ -36,7 +37,9 @@ Open <http://localhost:5174>. Replace `YOUR_APP_KEY` in `src/main.jsx`.
 Wrap your tree once near the root:
 
 ```jsx
-<CountlyProvider config={{ appKey: '...', url: '...' }}>
+const countly = createCountly({ appKey: '...', url: '...' });
+
+<CountlyProvider client={countly}>
   <ErrorBoundary>
     <App />
   </ErrorBoundary>

@@ -18,8 +18,10 @@
  * checks so importing the module under a non-DOM toolchain stays inert.
  */
 
+import { isStorageObject } from '../adapters/browser/storage.js';
 import { defaultSerialize, defaultDeserialize } from './legacy-config.js';
 import { encodeLegacyCookieValue, decodeLegacyCookieValue } from './legacy-cookie.js';
+import { canUseCookies } from '../adapters/browser/storage.js';
 
 /**
  * Build the legacy storage accessor surface. State (app key / namespace /
@@ -36,6 +38,8 @@ export function createLegacyStorage() {
   let appKey = '';
   let namespace = '';
   let mode = 'default';
+  /** The storage object of the page, when it gives one. */
+  let own = null;
   let lsSupport = true;
   let serialize = defaultSerialize;
   let deserialize = defaultDeserialize;
@@ -52,10 +56,12 @@ export function createLegacyStorage() {
     return k;
   };
 
-  const isDisabled = () => mode === 'none' || typeof window === 'undefined';
+  const isDisabled = () => mode === 'none' || (!own && typeof window === 'undefined');
+  /** The device ID is stored as it is, every other value through the codec. */
+  const isDeviceId = (key) => typeof key === 'string' && key.slice(-6) === 'cly_id';
 
   const readCookie = (cookieKey) => {
-    if (typeof document === 'undefined') return null;
+    if (!canUseCookies()) return null;
     const cookieID = cookieKey + '=';
     const cookieArray = document.cookie.split(';');
     for (let i = 0, max = cookieArray.length; i < max; i++) {
@@ -69,7 +75,7 @@ export function createLegacyStorage() {
   };
 
   const createCookie = (cookieKey, cookieVal, exp) => {
-    if (typeof document === 'undefined') return;
+    if (!canUseCookies()) return;
     const date = new Date();
     date.setTime(date.getTime() + (exp * 24 * 60 * 60 * 1000));
     const expires = '; expires=' + date.toGMTString();
@@ -86,6 +92,7 @@ export function createLegacyStorage() {
       appKey = ak == null ? '' : String(ak);
       namespace = ns == null ? '' : String(ns);
       mode = (typeof m === 'string' && m) ? m : 'default';
+      own = isStorageObject(m) ? m : null;
       serialize = typeof ser === 'function' ? ser : defaultSerialize;
       deserialize = typeof des === 'function' ? des : defaultDeserialize;
       lsSupport = true;
@@ -114,12 +121,14 @@ export function createLegacyStorage() {
       if (useLocalStorage === undefined) useLocalStorage = lsSupport;
       let data;
       try {
-        if (useLocalStorage) {
+        if (own) {
+          data = own.getItem(key);
+        } else if (useLocalStorage) {
           data = localStorage.getItem(key);
         } else if (mode !== 'localstorage') {
           data = readCookie(key);
         }
-        if (typeof key === 'string' && key.endsWith('cly_id')) return data;
+        if (isDeviceId(key)) return data;
         return deserialize(data);
       } catch { /* silent fail (legacy parity) */ }
     },
@@ -138,8 +147,10 @@ export function createLegacyStorage() {
       try {
         if (typeof value !== 'undefined' && value !== null) {
           if (useLocalStorage === undefined) useLocalStorage = lsSupport;
-          value = serialize(value);
-          if (useLocalStorage) {
+          if (!isDeviceId(key)) value = serialize(value);
+          if (own) {
+            own.setItem(key, value);
+          } else if (useLocalStorage) {
             localStorage.setItem(key, value);
           } else if (mode !== 'localstorage') {
             createCookie(key, value, 30);
@@ -159,7 +170,9 @@ export function createLegacyStorage() {
       key = resolveKey(key, useRawKey);
       try {
         if (useLocalStorage === undefined) useLocalStorage = lsSupport;
-        if (useLocalStorage) {
+        if (own) {
+          own.removeItem(key);
+        } else if (useLocalStorage) {
           localStorage.removeItem(key);
         } else if (mode !== 'localstorage') {
           createCookie(key, '', -1);

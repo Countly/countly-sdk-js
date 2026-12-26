@@ -115,17 +115,21 @@ describe('RC/AB fetch context params', () => {
     expect(transport.sent.find((r) => r.payload.method === 'rc').payload.oi).toBe(1);
   });
 
-  it('legacy fetch_remote_config sends method=rc without oi by default, also with use_explicit_rc_api:false', async () => {
-    const transport = fakeTransport({ alwaysOk: true });
-    const buildClient = (init) =>
-      createTestClient({ transport, ...init }).use(remoteConfig({ useExplicitRcApi: init.useExplicitRcApi === true })).use(events());
-    const Countly = wireLegacyShim({ buildClient });
-    const client = Countly.init({ app_key: 'K', url: 'https://t', use_explicit_rc_api: false });
-    await client.flush();
-    Countly.fetch_remote_config(() => {});
-    await vi.advanceTimersByTimeAsync(0);
-    const rc = transport.sent.find((r) => r.url.endsWith('/o/sdk'));
-    expect(rc.payload.method).toBe('rc');
-    expect(rc.payload).not.toHaveProperty('oi');
+  it('legacy fetch_remote_config sends method=rc, with oi only when use_explicit_rc_api:false asks for the API that always enrolled', async () => {
+    const downloadWith = async (options) => {
+      const transport = fakeTransport({ alwaysOk: true });
+      const buildClient = (init) =>
+        createTestClient({ transport, ...init }).use(remoteConfig({ useExplicitRcApi: init.useExplicitRcApi })).use(events());
+      const Countly = wireLegacyShim({ buildClient });
+      const client = Countly.init({ app_key: 'K', url: 'https://t', ...options });
+      await client.flush();
+      Countly.fetch_remote_config(() => {});
+      await vi.advanceTimersByTimeAsync(0);
+      const { method, oi } = transport.sent.find((r) => r.url.endsWith('/o/sdk')).payload;
+      return [method, oi];
+    };
+    expect(await downloadWith({})).toEqual(['rc', undefined]);
+    expect(await downloadWith({ use_explicit_rc_api: true })).toEqual(['rc', undefined]);
+    expect(await downloadWith({ use_explicit_rc_api: false })).toEqual(['rc', 1]);
   });
 });

@@ -6,10 +6,10 @@ import { createBackoff }        from './backoff.js';
 import { createRequestQueue }   from './request-queue.js';
 import { createEventQueue }     from './event-queue.js';
 import { createRequestBuilder, isResponseValidStrict, isResponseValidBroad, WIRE_KEY } from './request-builder.js';
-import { createBehaviorSettings, filterSegmentationBySBS } from './behavior-settings.js';
+import { createBehaviorSettings, filterSegmentationBySBS, listNames } from './behavior-settings.js';
 import { createEventMetadataTracker } from './event-metadata.js';
 import { createHealthCheck }      from './health-check.js';
-import { isHttpUrl }              from './sanitize.js';
+import { isHttpUrl, resolveServerUrl } from './sanitize.js';
 import { createTrackingGate }     from './tracking-gate.js';
 import { createDirectSender }     from './direct-send.js';
 import { createLogGathering }    from './log-gathering.js';
@@ -46,7 +46,7 @@ const DIRECT_REQUEST_RESERVED_KEYS = new Set([
  * @returns {string|null}
  */
 const initProblem = (cfg) => {
-  if (!isHttpUrl(cfg.url)) return 'the server url must be an absolute http or https url';
+  if (!isHttpUrl(cfg.url)) return 'the server url must be an http or https url, or in a page a path that starts with "/"';
   if (typeof cfg.appKey !== 'string' || !cfg.appKey.length) return 'the app key is missing';
   if (cfg.appKey === 'YOUR_APP_KEY') return 'the app key is the placeholder YOUR_APP_KEY';
   return null;
@@ -91,11 +91,7 @@ export function createClient(userConfig) {
     gatherWants: (level) => !!logGathering && logGathering.wants(level),
   });
   const cfgLog = logger.child('ModuleConfiguration');
-  // A same-origin path, as used behind a first-party proxy, is resolved against the page address.
-  if (typeof cfg.url === 'string' && /^\/(?!\/)/.test(cfg.url)
-      && typeof location !== 'undefined' && location && /^https?:$/.test(location.protocol)) {
-    cfg.url = `${location.protocol}//${location.host}${cfg.url}`;
-  }
+  cfg.url = resolveServerUrl(cfg.url);
   if (typeof cfg.url === 'string' && /\/+$/.test(cfg.url)) {
     cfg.url = cfg.url.replace(/\/+$/, '');
     cfgLog.warn('initialize, trailing slashes were removed from the server url');
@@ -208,7 +204,7 @@ export function createClient(userConfig) {
 
   const consentMgr = createConsentManager({
     appKey: cfg.appKey, storage: cfg.storage, bus, logger: logger.child('ModuleConsent'),
-    requireConsent: behaviorSettings.get('cr'),
+    requireConsent: behaviorSettings.get('cr'), webSdkRules: cfg.webSdkRules === true,
   });
   healthCheck.setAreaAllowed((area) => !consentMgr.isRequired() || consentMgr.has(area));
   /** Whether nothing is sent for now but the requests that wait in the queue. */
@@ -226,16 +222,16 @@ export function createClient(userConfig) {
     return true;
   };
   const tracking = createTrackingGate({
-    appKey: cfg.appKey, storage: cfg.storage,
     ignoreVisitor: cfg.ignoreVisitor === true || notStarted,
     initialOptOut: cfg.initialOptOut === true,
-    logger: logger.child('ModuleConsent'),
     onChange: (optedOut) => {
       if (!optedOut) sendDeferred();
     },
   });
   if (tracking.isIgnoredVisitor()) {
     logger.info('ignoreVisitor=true (e.g. botDetection match) — tracking disabled for this visitor');
+  } else if (tracking.isOptedOut()) {
+    logger.info('the visitor opted out on an earlier page; nothing is recorded or sent');
   }
 
   const builder = createRequestBuilder(cfg, logger.child('ModuleRequestQueue'));
@@ -413,8 +409,8 @@ export function createClient(userConfig) {
       const eb = behaviorSettings.get('eb');
       const ew = behaviorSettings.get('ew');
       const allowKey =
-        behaviorSettings.has('eb') ? !eb.includes(event.key)
-        : behaviorSettings.has('ew') && ew.length ? ew.includes(event.key)
+        behaviorSettings.has('eb') ? !listNames(eb, event.key, behaviorSettings.get('lkl'))
+        : behaviorSettings.has('ew') && ew.length ? listNames(ew, event.key, behaviorSettings.get('lkl'))
         : true;
       if (!allowKey) return null;
       if (event && event.segmentation && typeof event.segmentation === 'object') {
@@ -499,6 +495,9 @@ export function createClient(userConfig) {
       if (consentMgr.isRequired()) {
         const granted = consentMgr.getConsent();
         if (granted.length > 0) consentMgr.clearAllSilently('deviceIdChangedNotMerged');
+      } else if (cfg.webSdkRules === true) {
+        // the remembered consent was that of the previous user
+        consentMgr.reset();
       }
     }
   });
@@ -557,12 +556,14 @@ export function createClient(userConfig) {
    * Give the consent of the init config (consent, giveAllConsents) once
    * consent is required: at init, or when the server's behavior settings
    * start requiring it later. While consent is not required it has no effect.
+   * With `webSdkRules` it is given at init in any case: consent is remembered
+   * while it is not required, and so is what the site removes from it.
    * @param {boolean} [atInit] - true for the call at the end of init
    */
   const giveInitialConsent = (atInit) => {
     const features = cfg.giveAllConsents === true ? 'all' : cfg.consent;
     if (initialConsentGiven || !features || (Array.isArray(features) && !features.length)) return;
-    if (!consentMgr.isRequired()) {
+    if (!consentMgr.isRequired() && cfg.webSdkRules !== true) {
       if (atInit) logger.child('ModuleConsent').info('initialize, consent is not required, so the consent of the init config has no effect for now');
       return;
     }
@@ -622,12 +623,16 @@ export function createClient(userConfig) {
   };
 
   const ready = (async () => {
+    // a page the visitor has not opened yet starts when they do; what was recorded until then counts from that moment
+    if (cfg.startWhen && (await cfg.startWhen) === true) {
+      eventQueue.restamp();
+      requestQueue.restamp();
+    }
     await Promise.all([
       requestQueue.rehydrate(),
       eventQueue.rehydrate(),
       consentMgr.rehydrate(),
       behaviorSettings.rehydrate(),
-      tracking.rehydrate(),
       healthCheck.rehydrate(),
     ]);
     await deviceIdMgr.rehydrate(cfg.clearStoredID
@@ -636,7 +641,8 @@ export function createClient(userConfig) {
   })().then(() => {
     if (destroyed || halted) return;
     giveInitialConsent();
-    if (consentMgr.isRequired()) scheduleConsentState();
+    // a site gives the consent anew on every page, often a moment after init: without it nothing is known to tell yet
+    if (consentMgr.isRequired() && cfg.webSdkRules !== true) scheduleConsentState();
     if (!deviceIdMgr.isTemporary()) {
       requestQueue.rewriteDeviceId(deviceIdMgr.current().id, DEVICE_ID_TYPE_TO_NUMERIC[deviceIdMgr.current().type]);
     }
@@ -654,6 +660,7 @@ export function createClient(userConfig) {
   });
 
   let eventFoldSuspended = false;
+  let eventFoldTimer = null;
   let heartbeatTimer = null;
   let updateTimer = null;
 
@@ -681,6 +688,8 @@ export function createClient(userConfig) {
     if (heartbeatTimer) return;
     const tick = () => {
       if (destroyed) return;
+      // the web SDK saves the profile changes on its heartbeat, the modular API on the update timer
+      if (cfg.webSdkRules === true) flushPendingUserData();
       if (cfg.disableHeartbeatEventFold !== true && cfg.testModeEq !== true && !eventFoldSuspended) {
         try { eventQueue.flush(behaviorSettings.get('eqs')); }
         catch (e) { logger.error('heartbeat event-fold error', e); }
@@ -740,11 +749,10 @@ export function createClient(userConfig) {
   Object.defineProperty(client, '_internals', { value: { logger, logGathering, behaviorSettings, started: !notStarted }, enumerable: false });
   Object.defineProperty(client, 'appKey', { get: () => cfg.appKey, set() { throw new Error('client.appKey is read-only'); } });
   Object.defineProperty(client, 'storageAppKey', { get: () => storageAppKey });
-  Object.defineProperty(client, 'deviceId', { get: () => deviceIdMgr.current().id });
+  Object.defineProperty(client, 'deviceId', { configurable: true, get: () => deviceIdMgr.current().id });
   Object.defineProperty(client, 'deviceIdType', { get: () => deviceIdMgr.current().type });
   Object.defineProperty(client, 'config', { get: () => Object.freeze({ ...cfg }) });
   Object.defineProperty(client, 'ready', { get: () => ready });
-  Object.defineProperty(client, 'isOptedOut', { get: () => tracking.isOptedOut() });
 
   /**
    * Run a call that was made earlier, for example before init, with the time
@@ -798,13 +806,14 @@ export function createClient(userConfig) {
    */
   client.getConsent    = (feature) => (typeof feature === 'string' ? consentMgr.has(feature) : consentMgr.getConsent());
   /** Give consent for every feature. */
-  client.giveConsentAll = () => { consentMgr.giveConsent('all'); };
+  client.giveAllConsents = () => { consentMgr.giveConsent('all'); };
   /** Remove consent for every feature. */
-  client.removeConsentAll = () => { consentMgr.removeConsent('all'); };
+  client.removeAllConsents = () => { consentMgr.removeConsent('all'); };
   client.setConsent = (f, given) => consentMgr.setConsent(f, given);
   client.createFeatureGroup = (name, features) => consentMgr.createFeatureGroup(name, features);
   client.setConsentFeatureGroup = (name, given) => consentMgr.setConsentFeatureGroup(name, given);
-  client.checkAllConsent = () => consentMgr.checkAllConsent();
+  /** Log whether consent is required, and the consent of every feature. */
+  client.checkAllConsents = () => consentMgr.checkAllConsents();
 
   client.setID = (id)         => deviceIdMgr.setID(id);
   client.changeDeviceID = (id, opts) => deviceIdMgr.changeDeviceID(id, opts);
@@ -865,6 +874,7 @@ export function createClient(userConfig) {
    * queues and the health check counters are stored.
    */
   client._persistQueuesNow = () => {
+    if (halted) return;
     flushPendingUserData();
     Promise.resolve(requestQueue.leave()).catch(() => { /* best-effort */ });
     eventQueue.pausePersist();
@@ -916,32 +926,17 @@ export function createClient(userConfig) {
   };
 
   /**
-   * Stop recording and sending anything for this visitor. Events and requests
-   * are dropped at enqueue, queued data is held, and every direct server call
-   * is refused. The choice is persisted so it survives a reload. Reversed by
-   * `optIn()`.
-   */
-  client.optOut = () => {
-    tracking.optOut();
-    bus.emit(BusEvent.OPTED_OUT);
-  };
-
-  /**
-   * Lift a previous `optOut()`. A construction-time `ignoreVisitor` block (bot
-   * detection, heatmap preview) is not affected. Server-config and health-check
-   * sends that were skipped at start-up run once tracking is allowed again.
-   */
-  client.optIn = () => {
-    tracking.optIn();
-    bus.emit(BusEvent.OPTED_IN);
-  };
-
-  /**
    * Keep the periodic heartbeat from folding buffered events into requests for
-   * the rest of this client's life. Host adapters call this on page teardown,
-   * after their own final flush, so the unload sequence matches the legacy SDK.
+   * 2 seconds. Host adapters call this when the page starts to be left, after
+   * their own final flush, so the unload sequence matches the legacy SDK. The
+   * page can also stay, as after a click on a download link, or come back with
+   * the back button, and its events go out again then.
    */
-  client.suspendEventFold = () => { eventFoldSuspended = true; };
+  client.suspendEventFold = () => {
+    eventFoldSuspended = true;
+    sdkClearTimeout(eventFoldTimer);
+    eventFoldTimer = sdkSetTimeout(() => { eventFoldSuspended = false; }, 2000);
+  };
 
   /**
    * Change the server URL at runtime. Mutates `cfg.url` in place — the
@@ -951,15 +946,16 @@ export function createClient(userConfig) {
    * again while consent is required, the behavior settings are fetched, and
    * SERVER_URL_CHANGED lets features such as remote config download again.
    *
-   * Only an absolute http or https URL is accepted; anything else is ignored
-   * with an error log. Trailing slashes are removed.
+   * The addresses the config accepts are accepted here too; anything else is
+   * ignored with an error log. Trailing slashes are removed.
    *
-   * @param {string} newUrl
+   * @param {string} url
    */
-  client.changeServerUrl = (newUrl) => {
-    logger.info(`changeServerUrl, changing the server url to:[${newUrl}]`);
+  client.changeServerUrl = (url) => {
+    logger.info(`changeServerUrl, changing the server url to:[${url}]`);
+    const newUrl = resolveServerUrl(url);
     if (!isHttpUrl(newUrl)) {
-      logger.error(`changeServerUrl, the url must be an absolute http or https url; the change is ignored:[${newUrl}]`);
+      logger.error(`changeServerUrl, the url must be an http or https url, or in a page a path that starts with "/"; the change is ignored:[${url}]`);
       logger.code('e102');
       return;
     }
@@ -1145,23 +1141,29 @@ export function createClient(userConfig) {
   /**
    * Test-only reset (guide § Halt): stops every timer, sends nothing, drops
    * the unsent events and requests and deletes everything this instance
-   * stored. Other instances keep their storage.
+   * stored. Other instances keep their storage. With `webSdkRules` what is
+   * stored stays, the device ID included, so that the next init continues.
    */
   client.halt = () => {
-    logger.warn('halt, this call is meant for tests: the SDK stops and deletes the data it has not sent');
+    const keepsStored = cfg.webSdkRules === true;
+    logger.warn(`halt, this call is meant for tests: the SDK stops${keepsStored ? '' : ' and deletes the data it has not sent'}`);
     halted = true;
     bus.emit(BusEvent.HALT);
     requestQueue.halt();
     if (heartbeatTimer) { sdkClearTimeout(heartbeatTimer); heartbeatTimer = null; }
     stopUpdateTimer();
     behaviorSettings.stopAutoRefresh();
-    eventQueue.clear();
+    if (keepsStored) eventQueue.leaveStored();
+    else {
+      eventQueue.clear();
+      eventQueue.pausePersist();
+    }
     requestQueue.clearAll();
-    eventQueue.pausePersist();
     consentMgr.reset();
     eventMetadata.reset();
     healthCheck.reset();
     backoff.reset();
+    if (keepsStored) return;
     // deleted before halt returns where the storage allows it, so the deletion can't remove what an instance started right after stores
     if (deleteInstanceStorageNow()) return;
     Promise.resolve(requestQueue.flushPersist())

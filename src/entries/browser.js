@@ -1,11 +1,13 @@
 import { createClient as createCore } from '../core/client.js';
-import { browserTransport, browserStorage, resolveStorageBackend, resolveTabStorageBackend, isBot, isPrerendering, currentUserAgentString, currentUserAgentDataString } from '../adapters/browser/index.js';
+import { browserTransport, browserStorage, resolveStorageBackend, resolveTabStorageBackend, isBot, isPrerendering, holdUntilOpened, currentUserAgentString, currentUserAgentDataString } from '../adapters/browser/index.js';
 import { captureCampaignUrlParamsSync, readModernDeviceIdSync, readPersistedEventBufferSync, seedModernOptOutFromLegacy, readOptOutSync, readUrlDeviceIdSync, writeModernDeviceIdSync } from '../legacy/legacy-migration.js';
 import { DeviceIdType, BusEvent } from '../core/constants.js';
 import { isUsableDeviceId } from '../core/device-id.js';
 import { maybeLoadHeatmapPreview } from '../adapters/browser/heatmap-preview.js';
+import { createServerClient, onServer } from './server-client.js';
 import { followDeviceIdAcrossTabs } from '../adapters/browser/cross-tab.js';
 import { sdkAddListener, sdkRemoveListener } from '../core/zone-free.js';
+import { seedModernDeviceIdFromLegacy } from '../legacy/legacy-migration.js';
 
 /**
  * True for a storage adapter that already has the core's asynchronous
@@ -14,6 +16,19 @@ import { sdkAddListener, sdkRemoveListener } from '../core/zone-free.js';
  * @returns {boolean}
  */
 const isCoreStorage = (s) => !!s && typeof s === 'object' && typeof s.get === 'function' && typeof s.set === 'function';
+
+/** @typedef {import('./client-types.js').CountlyConfig} CountlyConfig */
+/** @typedef {import('./client-types.js').ConsentFeatureName} ConsentFeatureName */
+/** @typedef {import('./client-types.js').Segmentation} Segmentation */
+/**
+ * @template [Plugins=unknown]
+ * @typedef {import('./client-types.js').CountlyClient<Plugins>} CountlyClient
+ */
+/**
+ * @template {string} [Name=string]
+ * @template [Api=any]
+ * @typedef {import('./client-types.js').CountlyPlugin<Name, Api>} CountlyPlugin
+ */
 
 /** The running clients, by app key and namespace (an instance's identity). */
 const liveClients = new Map();
@@ -24,14 +39,19 @@ const liveClients = new Map();
  * removeItem, or a core Storage adapter; `namespace` separates the stored data
  * of several setups that share an app key. A client for an app key and
  * namespace that already runs is returned instead of a new one, with a
- * warning; while several clients run, their log lines name their instance.
+ * warning; while several clients run, their log lines name their instance. A
+ * client without a device ID takes the one that countly-sdk-web stored.
  * A site that moves from countly-sdk-web passes the exported `migrateLegacyData`
  * function as the `migrateLegacyData` option to take over the device ID, the
- * unsent requests and the events that countly-sdk-web stored.
- * @param {Record<string, any>} config
+ * unsent requests and the events that countly-sdk-web stored. On a server,
+ * where a framework renders the pages, the client does nothing; to record from
+ * a server or an edge function, use `countly-sdk-javascript/edge`.
+ * @param {import('./client-types.js').CountlyConfig} config
+ * @returns {import('./client-types.js').CountlyClient}
  */
 export function createClient(config) {
   const { storage: storageOption, migrateLegacyData: migrate, ...rest } = config && typeof config === 'object' ? config : {};
+  if (onServer() && !rest.transport) return createServerClient(rest);
   const identity = `${typeof rest.namespace === 'string' ? rest.namespace : ''}\u0000${rest.appKey}`;
   const running = liveClients.get(identity);
   if (running) {
@@ -50,7 +70,7 @@ export function createClient(config) {
           || isBot(currentUserAgentDataString(), rest.botRegex))) {
     ignoreVisitor = true;
   }
-  if (!ignoreVisitor && rest.ignorePrefetch !== false && isPrerendering()) ignoreVisitor = true;
+  const waitsForVisitor = !ignoreVisitor && rest.ignorePrefetch !== false && isPrerendering();
   if (maybeLoadHeatmapPreview({ appKey: rest.appKey, url: rest.url, whitelist: rest.heatmapWhitelist, isGlobal: true })) {
     ignoreVisitor = true;
   }
@@ -78,13 +98,14 @@ export function createClient(config) {
     const tabKv = resolveTabStorageBackend(storageOption, rest.namespace);
     if (tabKv) pre.tabStorage = browserStorage(tabKv);
     captureCampaignUrlParamsSync(rest.appKey, undefined, undefined, kv);
-    seedModernOptOutFromLegacy(rest.appKey, undefined, undefined, kv);
-    if (typeof migrate === 'function') migrate({ appKey: rest.appKey, kv, clearStoredID: Boolean(rest.clearStoredID) });
+    seedModernOptOutFromLegacy(rest.appKey, rest.namespace, undefined, kv);
+    if (typeof migrate === 'function') migrate({ appKey: rest.appKey, kv, namespace: rest.namespace, clearStoredID: Boolean(rest.clearStoredID) });
+    if (!rest.clearStoredID) seedModernDeviceIdFromLegacy(rest.appKey, rest.namespace, undefined, kv);
     if (readOptOutSync(rest.appKey, undefined, kv)) pre.initialOptOut = true;
     if (!rest.clearStoredID) {
       const storedId = readModernDeviceIdSync(rest.appKey, undefined, kv);
       if (storedId) pre.initialDeviceState = storedId;
-      const persistedEvents = readPersistedEventBufferSync(rest.appKey, undefined, kv);
+      const persistedEvents = waitsForVisitor ? null : readPersistedEventBufferSync(rest.appKey, undefined, kv);
       if (persistedEvents) pre.initialEventBuffer = persistedEvents;
       try {
         const raw = kv.getItem(`countly:${rest.appKey}:cly_session`);
@@ -112,16 +133,25 @@ export function createClient(config) {
       }
     }
   }
-  const client = createCore({
+  const parts = {
     transport: rest.transport ?? browserTransport({ headers: rest.headers, useSendBeacon: rest.useSendBeacon }),
+    storage: coreStorage ?? pre.storage,
+    ...(pre.tabStorage ? { tabStorage: pre.tabStorage } : {}),
+  };
+  const held = waitsForVisitor ? holdUntilOpened(parts) : null;
+  const client = createCore({
     ua: (typeof navigator !== 'undefined' && typeof navigator.userAgent === 'string') ? navigator.userAgent : undefined,
     healthCheckPerVisit: true,
     manualSessionControl: false,
     ...pre,
     ...rest,
-    ...(coreStorage ? { storage: coreStorage } : {}),
+    ...(held ? { transport: held.transport, storage: held.storage, tabStorage: held.tabStorage, startWhen: held.opened } : parts),
     ignoreVisitor,
   });
+  if (held) {
+    client.on?.(BusEvent.DESTROY, held.stop);
+    client.on?.(BusEvent.HALT, held.stop);
+  }
   if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
     const onPageHide = () => client._persistQueuesNow?.();
     sdkAddListener(window, 'pagehide', onPageHide);

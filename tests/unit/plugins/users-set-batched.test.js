@@ -46,13 +46,15 @@ describe('setProperties waits for save (guide § User Profiles, setProperties)',
     expect(details(client)).toEqual([]);
   });
 
-  it('the legacy user_details call still sends right away', async () => {
+  it('the legacy user_details call waits for it too', async () => {
     const Countly = wireLegacyShim({
       buildClient: (init) => createTestClient({ ...init, storage: memoryStorage() }).use(events()).use(users()),
     });
     const instance = Countly.init({ app_key: 'LEGACY_USERS', url: 'https://test.count.ly' });
     await instance.ready;
     Countly.user_details({ name: 'Ann' });
+    expect(details(instance)).toEqual([]);
+    Countly.userData.save();
     expect(details(instance).map((d) => d.name)).toEqual(['Ann']);
     Countly.halt();
   });

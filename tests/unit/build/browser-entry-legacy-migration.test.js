@@ -4,7 +4,7 @@ import { fileURLToPath } from 'node:url';
 import { dirname, resolve } from 'node:path';
 
 const browserEntry = resolve(dirname(fileURLToPath(import.meta.url)), '../../../src/entries/browser.js');
-const MIGRATION = ['seedModernDeviceIdFromLegacy', 'seedModernRequestQueueFromLegacy', 'seedModernEventBufferFromLegacy', 'clearLegacyDeviceIdKeys'];
+const MIGRATION = ['seedModernRequestQueueFromLegacy', 'seedModernEventBufferFromLegacy', 'clearLegacyDeviceIdKeys'];
 
 /**
  * Bundles a page that uses the given exports of the browser entry, the way a site's bundler treats the package
@@ -32,10 +32,10 @@ async function migrationCodeInPage(names) {
 }
 
 describe('the migration of the data countly-sdk-web stored', () => {
-  it('is left out of a page that does not import migrateLegacyData, while the opt-out is still read', async () => {
+  it('is left out of a page that does not import migrateLegacyData, while the opt-out and the device ID are still read', async () => {
     const included = await migrationCodeInPage(['createClient', 'sessions', 'events']);
     expect(included.filter((name) => MIGRATION.includes(name))).toEqual([]);
-    expect(included).toContain('seedModernOptOutFromLegacy');
+    expect(included).toEqual(expect.arrayContaining(['seedModernOptOutFromLegacy', 'seedModernDeviceIdFromLegacy']));
   });
 
   it('comes with migrateLegacyData', async () => {

@@ -14,6 +14,8 @@
 // so the caller suppresses tracking for the preview session (legacy set
 // ignore_visitor = true).
 
+import { getGlobal } from '../../core/global.js';
+
 const stripTrailingSlash = (s) =>
   (typeof s === 'string' && s.charAt(s.length - 1) === '/') ? s.slice(0, -1) : s;
 
@@ -23,6 +25,38 @@ const stripTrailingSlash = (s) =>
 // legacy installs.
 const tokenKey = (appKey, namespace, key) =>
   namespace ? `${stripTrailingSlash(namespace)}/${appKey}/${key}` : `${appKey}/${key}`;
+
+/**
+ * The storage the overlay script uses through `Countly._internals`, for an
+ * entry without storage functions of its own.
+ * @param {string} appKey
+ * @param {string} [namespace]
+ * @returns {{ getValueFromStorage: Function, setValueInStorage: Function, removeValueFromStorage: Function }}
+ */
+const plainStorage = (appKey, namespace) => {
+  const quietly = (run) => { try { return run(); } catch { return null; } };
+  return {
+    getValueFromStorage: (key) => quietly(() => localStorage.getItem(tokenKey(appKey, namespace, key))),
+    setValueInStorage: (key, value) => quietly(() => localStorage.setItem(tokenKey(appKey, namespace, key), value)),
+    removeValueFromStorage: (key) => quietly(() => localStorage.removeItem(tokenKey(appKey, namespace, key))),
+  };
+};
+
+/**
+ * Put what the overlay script reads on `window.Countly` (guide § Heatmaps,
+ * Heatmap Overlay). A Countly object of the page keeps its own functions.
+ * @param {{ passed: Record<string, any>, appKey: string, url: string, storage: Record<string, Function> }} args
+ */
+function exposeToOverlay({ passed, appKey, url, storage }) {
+  const page = getGlobal();
+  const Countly = page.Countly = page.Countly && typeof page.Countly === 'object' ? page.Countly : {};
+  Object.assign(Countly, { passed_data: passed, token: passed.token, app_key: appKey, url });
+  if (typeof Countly.getViewUrl !== 'function') Countly.getViewUrl = () => window.location.pathname;
+  if (!Countly._internals || typeof Countly._internals !== 'object') Countly._internals = {};
+  for (const name of ['getValueFromStorage', 'setValueInStorage', 'removeValueFromStorage']) {
+    if (typeof Countly._internals[name] !== 'function') Countly._internals[name] = storage[name];
+  }
+}
 
 /**
  * Parse + act on a dashboard heatmap-preview request, gated by the origin
@@ -36,6 +70,8 @@ const tokenKey = (appKey, namespace, key) =>
  * @param {string} [args.namespace] - legacy storage namespace (token key prefix)
  * @param {boolean} [args.isGlobal] - true for the default/global instance; lets a
  *   payload with no app_key through (legacy `this.#global`)
+ * @param {{ getValueFromStorage: Function, setValueInStorage: Function, removeValueFromStorage: Function }} [args.storage]
+ *   the classic storage functions of the instance; localStorage without it
  * @returns {boolean} true if the recorder was loaded (caller sets ignoreVisitor)
  */
 /**
@@ -72,7 +108,7 @@ function showLoader() {
   }
 }
 
-export function maybeLoadHeatmapPreview({ appKey, url, whitelist, namespace, isGlobal } = {}) {
+export function maybeLoadHeatmapPreview({ appKey, url, whitelist, namespace, isGlobal, storage } = {}) {
   try {
     if (typeof window === 'undefined' || typeof document === 'undefined' || !appKey) return false;
 
@@ -89,9 +125,13 @@ export function maybeLoadHeatmapPreview({ appKey, url, whitelist, namespace, isG
 
     if (passed.purpose !== 'heatmap') return false;
 
-    try {
-      localStorage.setItem(tokenKey(appKey, namespace, 'cly_token'), passed.token);
-    } catch { /* storage unavailable — recorder may fail auth, but the gate held */ }
+    const store = storage || plainStorage(appKey, namespace);
+    // the overlay renews its token; a page loaded again still has the first one in its name or address
+    if (store.getValueFromStorage('cly_old_token') !== passed.token) {
+      store.setValueInStorage('cly_token', passed.token);
+      store.setValueInStorage('cly_old_token', passed.token);
+    }
+    exposeToOverlay({ passed, appKey, url, storage: store });
 
     const loader = showLoader();
     const script = document.createElement('script');

@@ -104,6 +104,8 @@ export const INTERNAL_EVENT_KEYS = /* @__PURE__ */ Object.freeze([
   '[CLY]_view', '[CLY]_nps', '[CLY]_survey', '[CLY]_star_rating',
   '[CLY]_orientation', '[CLY]_action', '[CLY]_push_action',
   '[CLY]_content_shown', '[CLY]_content_interacted',
+  // recorded by an app or a library that observes AI models (guide § AI Observability)
+  '[CLY]_llm_interaction', '[CLY]_llm_tool_used', '[CLY]_llm_tool_usage_parameter', '[CLY]_llm_interaction_feedback',
 ]);
 
 /**

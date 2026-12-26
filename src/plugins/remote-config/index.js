@@ -52,7 +52,7 @@ const METRICS_WIRE_KEY = {
   appVersion: '_app_version', os: '_os', osVersion: '_os_version',
   resolution: '_resolution', locale: '_locale', carrier: '_carrier',
   density: '_density', deviceType: '_device_type',
-  browser: '_browser', browserVersion: '_browser_version',
+  browser: '_browser', browserVersion: '_browser_version', device: '_device',
 };
 
 const isPlainObject = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
@@ -72,17 +72,20 @@ const isPlainObject = (v) => v !== null && typeof v === 'object' && !Array.isArr
  *   config `enableRemoteConfigAutomaticTriggers`. The legacy build wires a live
  *   `client.remote_config`-backed gate so the refetch only fires when remote
  *   config was actually enabled. The values are deleted or cached regardless.
- * @param {boolean} [opts.useExplicitRcApi] - only `false` matters: it is
- *   ignored with a warning, because downloads always use `method=rc`.
+ * @param {RCDownloadCallback} [opts.onAutomaticDownload] - hears the downloads
+ *   the SDK starts itself, not the ones the app asks for
+ * @param {boolean} [opts.useExplicitRcApi] - only `false` matters: downloads
+ *   always use `method=rc`, but enroll in the A/B tests of the values, as the
+ *   earlier API that this option asks for did.
  */
 export function remoteConfig(opts = {}) {
   return {
-    name: 'remote-config',
+    name: /** @type {const} */ ('remote-config'),
     consentFeatures: ['remote-config'],
     install(client, ctx) {
       const cfg = client.config;
       if (opts.useExplicitRcApi === false) {
-        ctx.logger.warn('remoteConfig, use_explicit_rc_api:false is ignored; remote config is always downloaded with method=rc');
+        ctx.logger.warn('remoteConfig, use_explicit_rc_api:false only enrolls in the A/B tests of the values; remote config is always downloaded with method=rc');
       }
       const triggersEnabled = cfg.enableRemoteConfigAutomaticTriggers === true;
       const valueCaching = cfg.enableRemoteConfigValueCaching === true;
@@ -99,7 +102,12 @@ export function remoteConfig(opts = {}) {
       }
 
       const storageAppKey = client.storageAppKey ?? cfg.appKey;
-      ctx.storage.get(storageKey(storageAppKey)).then((raw) => {
+      /**
+       * Take over the values of the last download; a value downloaded since
+       * then stays.
+       * @param {string|null} raw - the stored text
+       */
+      const loadStored = (raw) => {
         if (!raw) return;
         try {
           const parsed = JSON.parse(raw);
@@ -111,7 +119,13 @@ export function remoteConfig(opts = {}) {
           }
           store = { ...loaded, ...store };
         } catch { /* ignore corrupt values */ }
-      }).catch(() => { /* ignore */ });
+      };
+      // a page reads its values right after init, so they load at once where the storage can do that
+      if (typeof ctx.storage.getSync === 'function') {
+        try { loadStored(ctx.storage.getSync(storageKey(storageAppKey))); } catch { /* the storage can not be read */ }
+      } else {
+        ctx.storage.get(storageKey(storageAppKey)).then(loadStored).catch(() => { /* ignore */ });
+      }
 
       // the values of another app than the init app stay in memory, so that the next init never loads them
       const persist = () => (client.appKey !== storageAppKey
@@ -192,7 +206,7 @@ export function remoteConfig(opts = {}) {
           ...localTimeFields(),
         };
         if (cfg.appVersion !== undefined) params.av = cfg.appVersion;
-        if (cfg.enrollABonRCDownload === true) params.oi = 1;
+        if (cfg.enrollABonRCDownload === true || opts.useExplicitRcApi === false) params.oi = 1;
         if (ctx.consent.has('metrics')) {
           const snapshot = client.metrics?.snapshot?.() ?? {};
           const metricsPayload = {};
@@ -215,8 +229,10 @@ export function remoteConfig(opts = {}) {
         }
         const tNumeric = DEVICE_ID_TYPE_TO_NUMERIC[client.deviceIdType];
         if (tNumeric !== undefined) params.t = tNumeric;
-        if (Array.isArray(args.keys) && args.keys.length) params.keys = JSON.stringify(args.keys);
-        if (Array.isArray(args.omit_keys) && args.omit_keys.length) params.omit_keys = JSON.stringify(args.omit_keys);
+        // a request carries one of the two lists, so the keys to leave out are taken off the keys to fetch
+        const omit = Array.isArray(args.omit_keys) ? args.omit_keys : [];
+        if (Array.isArray(args.keys) && args.keys.length) params.keys = JSON.stringify(args.keys.filter((key) => omit.indexOf(key) === -1));
+        else if (omit.length) params.omit_keys = JSON.stringify(omit);
         return params;
       };
 
@@ -234,6 +250,10 @@ export function remoteConfig(opts = {}) {
           notify(outcome, callback);
           return outcome;
         };
+        if (params.keys === '[]') {
+          ctx.logger.warn('fetchRemoteConfig, every key to fetch is also a key to leave out; nothing is fetched');
+          return done(RequestResult.Success, null);
+        }
         const gate = gated();
         if (gate) {
           ctx.logger.verbose(`fetchRemoteConfig, blocked by ${gate} gate; not fetching`);
@@ -414,7 +434,7 @@ export function remoteConfig(opts = {}) {
 
       const shouldAutoFetch = typeof opts.autoFetchGate === 'function' ? opts.autoFetchGate : () => triggersEnabled;
       let mergesBeforeFetch = 0;
-      const fireAutoFetch = () => { download({}); };
+      const fireAutoFetch = () => { download({}, typeof opts.onAutomaticDownload === 'function' ? opts.onAutomaticDownload : undefined); };
       ctx.onDeviceIdChanged(({ before, after, merge }) => {
         // Init adopting the stored ID over the start-up one keeps the same user.
         if (!initDone && merge === undefined && before !== TEMPORARY_ID_VALUE && after !== TEMPORARY_ID_VALUE) return;

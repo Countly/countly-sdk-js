@@ -1,9 +1,13 @@
 {
   "name": "countly-sdk-javascript",
-  "version": "26.6.0",
+  "version": "27.1.0",
   "description": "Modular Countly SDK for browsers and edge runtimes",
   "type": "module",
-  "sideEffects": false,
+  "sideEffects": [
+    "./dist/legacy/*",
+    "./dist/legacy-ie11/*",
+    "./dist/countly_sw.js"
+  ],
   "engines": {
     "node": ">=18"
   },
@@ -15,69 +19,135 @@
   "homepage": "https://countly.com",
   "files": [
     "dist",
+    "!dist/**/*.map",
+    "!dist/legacy/sdk.esm.js",
     "README.md",
     "LICENSE",
     "CHANGELOG.md",
     "SECURITY.md"
   ],
+  "main": "./dist/entries/browser.cjs",
+  "module": "./dist/entries/browser.esm.js",
+  "types": "./dist/types/entries/browser.d.ts",
+  "typesVersions": {
+    "*": {
+      "browser": [
+        "./dist/types/entries/browser.d.ts"
+      ],
+      "edge": [
+        "./dist/types/entries/edge.d.ts"
+      ],
+      "legacy": [
+        "./dist/types/legacy/index.d.ts"
+      ],
+      "loader": [
+        "./dist/types/legacy/loader.d.ts"
+      ],
+      "plugins/*": [
+        "./dist/types/plugins/*/index.d.ts"
+      ],
+      "adapters/*": [
+        "./dist/types/adapters/*/index.d.ts"
+      ],
+      "testing": [
+        "./dist/types/testing/index.d.ts"
+      ],
+      "testing/freeze-time": [
+        "./dist/types/testing/freeze-time.d.ts"
+      ]
+    }
+  },
   "exports": {
     ".": {
-      "browser": {
+      "import": {
         "types": "./dist/types/entries/browser.d.ts",
-        "import": "./dist/entries/browser.esm.js",
-        "require": "./dist/entries/browser.cjs"
+        "default": "./dist/entries/browser.esm.js"
       },
-      "worker": {
-        "types": "./dist/types/entries/edge.d.ts",
-        "import": "./dist/entries/edge.esm.js",
-        "require": "./dist/entries/edge.cjs"
-      },
-      "default": {
-        "types": "./dist/types/entries/edge.d.ts",
-        "import": "./dist/entries/edge.esm.js",
-        "require": "./dist/entries/edge.cjs"
+      "require": {
+        "types": "./dist/types-cjs/entries/browser.d.ts",
+        "default": "./dist/entries/browser.cjs"
       }
     },
     "./browser": {
-      "types": "./dist/types/entries/browser.d.ts",
-      "import": "./dist/entries/browser.esm.js",
-      "require": "./dist/entries/browser.cjs"
+      "import": {
+        "types": "./dist/types/entries/browser.d.ts",
+        "default": "./dist/entries/browser.esm.js"
+      },
+      "require": {
+        "types": "./dist/types-cjs/entries/browser.d.ts",
+        "default": "./dist/entries/browser.cjs"
+      }
     },
     "./edge": {
-      "types": "./dist/types/entries/edge.d.ts",
-      "import": "./dist/entries/edge.esm.js",
-      "require": "./dist/entries/edge.cjs"
+      "import": {
+        "types": "./dist/types/entries/edge.d.ts",
+        "default": "./dist/entries/edge.esm.js"
+      },
+      "require": {
+        "types": "./dist/types-cjs/entries/edge.d.ts",
+        "default": "./dist/entries/edge.cjs"
+      }
     },
     "./legacy": {
-      "types": "./dist/types/legacy/index.d.ts",
-      "import": "./dist/legacy/index.esm.js",
-      "require": "./dist/legacy/index.cjs"
+      "import": {
+        "types": "./dist/types/legacy/index.d.ts",
+        "default": "./dist/legacy/index.esm.js"
+      },
+      "require": {
+        "types": "./dist/types-cjs/legacy/index.d.ts",
+        "default": "./dist/legacy/index.cjs"
+      }
     },
     "./loader": {
-      "types": "./dist/types/legacy/loader.d.ts",
-      "import": "./dist/legacy/loader.esm.js",
-      "require": "./dist/legacy/loader.cjs"
+      "import": {
+        "types": "./dist/types/legacy/loader.d.ts",
+        "default": "./dist/legacy/loader.esm.js"
+      },
+      "require": {
+        "types": "./dist/types-cjs/legacy/loader.d.ts",
+        "default": "./dist/legacy/loader.cjs"
+      }
     },
     "./legacy-ie11": "./dist/legacy-ie11/index.umd.min.cjs",
     "./plugins/*": {
-      "types": "./dist/types/plugins/*/index.d.ts",
-      "import": "./dist/plugins/*/index.esm.js",
-      "require": "./dist/plugins/*/index.cjs"
+      "import": {
+        "types": "./dist/types/plugins/*/index.d.ts",
+        "default": "./dist/plugins/*/index.esm.js"
+      },
+      "require": {
+        "types": "./dist/types-cjs/plugins/*/index.d.ts",
+        "default": "./dist/plugins/*/index.cjs"
+      }
     },
     "./adapters/*": {
-      "types": "./dist/types/adapters/*/index.d.ts",
-      "import": "./dist/adapters/*/index.esm.js",
-      "require": "./dist/adapters/*/index.cjs"
+      "import": {
+        "types": "./dist/types/adapters/*/index.d.ts",
+        "default": "./dist/adapters/*/index.esm.js"
+      },
+      "require": {
+        "types": "./dist/types-cjs/adapters/*/index.d.ts",
+        "default": "./dist/adapters/*/index.cjs"
+      }
     },
     "./testing": {
-      "types": "./dist/types/testing/index.d.ts",
-      "import": "./dist/testing/index.esm.js",
-      "require": "./dist/testing/index.cjs"
+      "import": {
+        "types": "./dist/types/testing/index.d.ts",
+        "default": "./dist/testing/index.esm.js"
+      },
+      "require": {
+        "types": "./dist/types-cjs/testing/index.d.ts",
+        "default": "./dist/testing/index.cjs"
+      }
     },
     "./testing/freeze-time": {
-      "types": "./dist/types/testing/freeze-time.d.ts",
-      "import": "./dist/testing/freeze-time.esm.js",
-      "require": "./dist/testing/freeze-time.cjs"
+      "import": {
+        "types": "./dist/types/testing/freeze-time.d.ts",
+        "default": "./dist/testing/freeze-time.esm.js"
+      },
+      "require": {
+        "types": "./dist/types-cjs/testing/freeze-time.d.ts",
+        "default": "./dist/testing/freeze-time.cjs"
+      }
     },
     "./countly_sw.js": "./dist/countly_sw.js"
   },
@@ -90,6 +160,7 @@
     "test:watch": "vitest",
     "test:cov": "vitest run --coverage",
     "requests:update": "node scripts/requests-update.mjs",
+    "sync:web": "node scripts/sync-web.mjs",
     "test:e2e": "cypress run --config-file cypress.config.js",
     "cypress:open": "cypress open --config-file cypress.config.js",
     "prepare:cypress": "cypress install",

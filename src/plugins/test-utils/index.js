@@ -29,7 +29,7 @@ const UUID_V4_SHAPE = /[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-4[0-9a-fA-F]{3}-[0-9a-fA-F]
 
 export function testUtils() {
   return {
-    name: 'test-utils',
+    name: /** @type {const} */ ('test-utils'),
     install(client) {
       return {
         /**

@@ -32,7 +32,7 @@ import { sdkAddListener, sdkRemoveListener } from '../../../core/zone-free.js';
  */
 export function orientation(opts = {}) {
   return {
-    name: 'orientation',
+    name: /** @type {const} */ ('orientation'),
     requires: ['events'],
     consentFeatures: ['users'],
     install(client, ctx) {

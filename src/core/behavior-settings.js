@@ -90,6 +90,18 @@ const isAnswer = (a, strict) => !!a && typeof a === 'object' && !Array.isArray(a
   && (!strict || (typeof a.v === 'number' && typeof a.t === 'number'));
 
 /**
+ * Whether a filter list names a key. Keys are cut to the key length limit
+ * before they are filtered, so a longer name in the list also stands for what
+ * the limit leaves of it.
+ * @param {string[]} list
+ * @param {string} key - as it is recorded
+ * @param {number} maxKeyLength
+ * @returns {boolean}
+ */
+export const listNames = (list, key, maxKeyLength) => list.some((name) => name === key
+  || (typeof name === 'string' && name.length > maxKeyLength && name.slice(0, maxKeyLength) === key));
+
+/**
  * Legacy #filterSegmentationByBehaviorSettings: prune an
  * event's segmentation by the SBS filter keys. Global pass first — blacklist
  * `sb` wins over whitelist `sw` — then the per-event-key pass: `esb[key]` wins
@@ -106,29 +118,25 @@ export function filterSegmentationBySBS(behaviorSettings, eventKey, segmentation
   if (!segmentation || typeof segmentation !== 'object') return segmentation;
   const filtered = { ...segmentation };
   const has = (k) => (typeof behaviorSettings.has === 'function' ? behaviorSettings.has(k) : (behaviorSettings.get(k) || []).length > 0);
+  const maxKeyLength = behaviorSettings.get('lkl');
+  /** Keep the segments that a list names, or with `allow` false the other ones. */
+  const keep = (list, allow) => {
+    for (const segKey of Object.keys(filtered)) if (listNames(list, segKey, maxKeyLength) !== allow) delete filtered[segKey];
+  };
+  /** The list that a per-event setting has for this event. */
+  const listFor = (lists) => lists && lists[Object.keys(lists).find((name) => listNames([name], eventKey, maxKeyLength))];
 
   const sb = behaviorSettings.get('sb');
   const sw = behaviorSettings.get('sw');
-  if (has('sb')) {
-    for (const blockedKey of sb) delete filtered[blockedKey];
-  } else if (has('sw') && sw.length > 0) {
-    for (const segKey of Object.keys(filtered)) {
-      if (!sw.includes(segKey)) delete filtered[segKey];
-    }
-  }
+  if (has('sb')) keep(sb, false);
+  else if (has('sw') && sw.length > 0) keep(sw, true);
 
-  const esb = behaviorSettings.get('esb');
-  const esw = behaviorSettings.get('esw');
-  const specificBlacklist = esb && esb[eventKey];
+  const specificBlacklist = listFor(behaviorSettings.get('esb'));
   if (Array.isArray(specificBlacklist)) {
-    for (const blockedKey of specificBlacklist) delete filtered[blockedKey];
+    keep(specificBlacklist, false);
   } else {
-    const specificWhitelist = esw && esw[eventKey];
-    if (Array.isArray(specificWhitelist) && specificWhitelist.length > 0) {
-      for (const segKey of Object.keys(filtered)) {
-        if (!specificWhitelist.includes(segKey)) delete filtered[segKey];
-      }
-    }
+    const specificWhitelist = listFor(behaviorSettings.get('esw'));
+    if (Array.isArray(specificWhitelist) && specificWhitelist.length > 0) keep(specificWhitelist, true);
   }
 
   return filtered;
@@ -176,7 +184,32 @@ export function createBehaviorSettings(opts) {
     logger?.warn?.('setSDKBehaviorSettings, the provided behavior settings are not a valid answer ({"c": {...}}); they are ignored');
     logger?.code?.('w121');
   }
-  let answerValues = isAnswer(provided, false) ? validated('provided', provided.c) : {};
+
+  /**
+   * The answer in a stored value.
+   * @param {string|null|undefined} raw
+   * @returns {Record<string, any>|null} null when nothing is stored, or something that is not an answer
+   */
+  const storedAnswer = (raw) => {
+    if (!raw) return null;
+    try {
+      const { rawResponse } = JSON.parse(raw) ?? {};
+      return isAnswer(rawResponse, false) ? rawResponse : null;
+    } catch { return null; }
+  };
+
+  // a storage that reads at once gives the stored answer here, so that it applies to what a page does right after init
+  const readsAtOnce = typeof storage?.getSync === 'function';
+  let atInit = null;
+  if (readsAtOnce) {
+    try { atInit = storedAnswer(storage.getSync(storageKey(storageAppKey))); } catch { /* the storage can not be read */ }
+  }
+  let answerValues = {};
+  if (atInit) answerValues = validated('server', atInit.c);
+  else if (isAnswer(provided, false)) {
+    atInit = provided;
+    answerValues = validated('provided', provided.c);
+  }
   let effective = {};
 
   /**
@@ -207,8 +240,8 @@ export function createBehaviorSettings(opts) {
     }
     return triggers;
   };
-  let contentTriggers = isAnswer(provided, false) ? readContentTriggers(provided.jt) : null;
-  let settingsAtInit = isAnswer(provided, false);
+  let contentTriggers = atInit ? readContentTriggers(atInit.jt) : null;
+  let settingsAtInit = Boolean(atInit);
   let settled = false;
 
   /**
@@ -232,17 +265,21 @@ export function createBehaviorSettings(opts) {
 
   /**
    * Make an answer the one in use and notify the features of every setting
-   * whose value changed.
+   * whose value changed. The app can also turn on automatic sessions (ast)
+   * and error capture (acr) after the start, so for these it is a change too
+   * when the server begins or stops to decide.
    * @param {Record<string, any>} c - the answer's c
    */
   const adopt = (c) => {
+    const decidedBefore = answerValues;
     answerValues = validated('server', c);
     const before = effective;
     effective = compute();
     const changed = {};
     const previous = {};
     for (const k of Object.keys(SETTINGS)) {
-      if (JSON.stringify(before[k]) !== JSON.stringify(effective[k])) {
+      const decider = (k === 'ast' || k === 'acr') && (k in decidedBefore) !== (k in answerValues);
+      if (decider || JSON.stringify(before[k]) !== JSON.stringify(effective[k])) {
         changed[k] = effective[k];
         previous[k] = before[k];
       }
@@ -412,21 +449,20 @@ export function createBehaviorSettings(opts) {
     },
 
     /**
-     * Read the stored answer, which replaces the provided settings. A stored
-     * value that is not an answer is ignored.
+     * Read the stored answer, which replaces the provided settings, from a
+     * storage that does not read at once. A stored value that is not an
+     * answer is ignored.
      */
     async rehydrate() {
+      if (readsAtOnce) return;
       let cached;
       try { cached = await storage.get(storageKey(storageAppKey)); }
       catch { return; }
-      if (!cached) return;
-      let parsed;
-      try { parsed = JSON.parse(cached); }
-      catch { return; }
-      if (!parsed || !isAnswer(parsed.rawResponse, false)) return;
+      const answer = storedAnswer(cached);
+      if (!answer) return;
       settingsAtInit = true;
-      contentTriggers = readContentTriggers(parsed.rawResponse.jt);
-      adopt(parsed.rawResponse.c);
+      contentTriggers = readContentTriggers(answer.jt);
+      adopt(answer.c);
     },
   };
 }

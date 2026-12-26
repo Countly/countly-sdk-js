@@ -2,6 +2,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { wireLegacyShim } from '../../../src/legacy/shim.js';
 import { createLegacyInstance, LEGACY_INSTANCE_METHOD_NAMES } from '../../../src/legacy/instance.js';
 import { createTestClient, fakeTransport } from '../../../src/testing/index.js';
+import { optOut } from '../../../src/legacy/opt-out.js';
 import { events } from '../../../src/plugins/events/index.js';
 import { users } from '../../../src/plugins/users/index.js';
 import { sessions } from '../../../src/plugins/sessions/index.js';
@@ -13,7 +14,7 @@ import { feedback } from '../../../src/plugins/feedback/index.js';
 beforeEach(() => vi.useFakeTimers());
 afterEach(() => vi.useRealTimers());
 
-const buildClient = (init) => createTestClient(init).use(events());
+const buildClient = (init) => createTestClient(init).use(optOut()).use(events());
 const shim = (opts) => { const C = wireLegacyShim(opts); C.noHeartBeat = true; return C; };
 const buildFull = (init) => createTestClient(init)
   .use(events()).use(users()).use(sessions()).use(crashes()).use(apm()).use(remoteConfig()).use(feedback());
@@ -33,7 +34,7 @@ describe('legacy instance facade leaves the core client untouched', () => {
 
   it('writes nothing onto the core client', () => {
     const Countly = shim({ buildClient });
-    const before = createTestClient({ appKey: 'X' }).use(events());
+    const before = buildClient({ appKey: 'X' });
     const baseline = new Set(Object.getOwnPropertyNames(before));
     const inst = Countly.init({ app_key: 'K', url: 'https://t', test_mode: true, ignore_referrers: ['spam.example'] });
     const extra = Object.getOwnPropertyNames(inst.client).filter(n => !baseline.has(n));
@@ -45,7 +46,8 @@ describe('legacy instance facade leaves the core client untouched', () => {
   it('exposes exactly the documented legacy method names as own functions', () => {
     const client = createTestClient().use(events());
     const inst = createLegacyInstance(client, { drainQueue: () => {}, remoteConfig: { get: () => false, set() {} } });
-    const own = Object.getOwnPropertyNames(inst).filter(n => typeof inst[n] === 'function').sort();
+    // enumerable ones: onStorageChange is there only for the storage listener of an earlier release on the page
+    const own = Object.keys(inst).filter(n => typeof inst[n] === 'function').sort();
     expect(own).toEqual([...LEGACY_INSTANCE_METHOD_NAMES].sort());
   });
 });
@@ -108,7 +110,7 @@ describe('opt-out through the legacy surface', () => {
 });
 
 describe('restored legacy signatures', () => {
-  it('fetch_remote_config(keys, omit_keys, callback) forwards the filters and calls back (null, configs)', async () => {
+  it('fetch_remote_config(keys, omit_keys, callback) forwards the filters and calls back (false, configs)', async () => {
     const transport = fakeTransport({ responses: [{ status: 200, body: { a: 1 } }] });
     const Countly = shim({ buildClient: (init) => buildFull({ ...init, transport }) });
     const inst = Countly.init({ app_key: 'K', url: 'https://t', test_mode: true });
@@ -118,7 +120,7 @@ describe('restored legacy signatures', () => {
     Countly.fetch_remote_config(['a'], ['b'], cb);
     expect(fetchSpy).toHaveBeenCalledWith({ keys: ['a'], omit_keys: ['b'] }, expect.any(Function));
     await vi.advanceTimersByTimeAsync(10);
-    expect(cb).toHaveBeenCalledWith(null, { a: 1 });
+    expect(cb).toHaveBeenCalledWith(false, { a: 1 });
     Countly.halt();
   });
 
@@ -133,8 +135,8 @@ describe('restored legacy signatures', () => {
     expect(fetchSpy).toHaveBeenNthCalledWith(1, {}, expect.any(Function));
     expect(fetchSpy).toHaveBeenNthCalledWith(2, { keys: ['k'] }, expect.any(Function));
     await vi.advanceTimersByTimeAsync(10);
-    expect(cb1).toHaveBeenCalledWith(null, {});
-    expect(cb2).toHaveBeenCalledWith(null, {});
+    expect(cb1).toHaveBeenCalledWith(false, {});
+    expect(cb2).toHaveBeenCalledWith(false, {});
     Countly.halt();
   });
 

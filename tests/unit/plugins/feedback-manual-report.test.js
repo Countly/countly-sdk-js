@@ -58,7 +58,7 @@ describe('feedback.reportFeedback (guide: reportFeedbackWidgetManually)', () => 
     const [ev] = queuedEvents(client);
     expect(ev.key).toBe('[CLY]_nps');
     expect(ev.segmentation).toEqual({
-      widget_id: 'W1', platform: 'web', app_version: '2.1', rating: 8, comment: 'ok', extra: 'kept',
+      widget_id: 'W1', platform: 'Web', app_version: '2.1', rating: 8, comment: 'ok', extra: 'kept',
     });
   });
 
@@ -88,7 +88,7 @@ describe('feedback.reportFeedback (guide: reportFeedbackWidgetManually)', () => 
     await client.ready;
     client.feedback.reportFeedback({ _id: 'C', type: 'survey' }, {}, null);
     const [ev] = queuedEvents(client);
-    expect(ev.segmentation).toMatchObject({ widget_id: 'C', closed: 1, platform: 'web' });
+    expect(ev.segmentation).toMatchObject({ widget_id: 'C', closed: 1, platform: 'Web' });
   });
 
   it('moves the event queue into a request right away', async () => {

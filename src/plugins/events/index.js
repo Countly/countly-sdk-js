@@ -16,6 +16,10 @@ const INTERNAL_KEY_CONSENT = /* @__PURE__ */ Object.freeze({
   '[CLY]_push_action': ['push'],
   '[CLY]_content_shown':      ['content'],
   '[CLY]_content_interacted': ['content'],
+  '[CLY]_llm_interaction':          ['events'],
+  '[CLY]_llm_tool_used':            ['events'],
+  '[CLY]_llm_tool_usage_parameter': ['events'],
+  '[CLY]_llm_interaction_feedback': ['events'],
 });
 
 /**
@@ -23,7 +27,7 @@ const INTERNAL_KEY_CONSENT = /* @__PURE__ */ Object.freeze({
  */
 export function events(opts = {}) {
   return {
-    name: 'events',
+    name: /** @type {const} */ ('events'),
     consentFeatures: ['events'],
     install(client, ctx) {
       const limits = () => ({
@@ -82,7 +86,7 @@ export function events(opts = {}) {
        */
       const checkValues = (fn, event) => {
         const ev = { ...event };
-        const segmentation = sanitizeSegmentation(event.segmentation, ctx.logger, fn);
+        const segmentation = sanitizeSegmentation(event.segmentation, ctx.logger, fn, client.config?.webSdkRules === true);
         if (segmentation === undefined) delete ev.segmentation;
         else ev.segmentation = segmentation;
         if (ev.count !== undefined && !(Number.isInteger(ev.count) && ev.count >= 1)) {
@@ -140,7 +144,7 @@ export function events(opts = {}) {
             code('w701');
             return;
           }
-          const segmentation = sanitizeSegmentation(event.segmentation, ctx.logger, 'recordEvent');
+          const segmentation = sanitizeSegmentation(event.segmentation, ctx.logger, 'recordEvent', client.config?.webSdkRules === true);
           ctx.logger.info(() => `recordEvent, recording event key:[${event.key}], count:[${event.count ?? 1}], sum:[${event.sum ?? ''}], segmentation:[${safeStringify(segmentation ?? {})}]`);
           const consentFeature = typeof trackOpts?.consentFeature === 'string' ? trackOpts.consentFeature : undefined;
           if (gated(event.key, consentFeature)) {

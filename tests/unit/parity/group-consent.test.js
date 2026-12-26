@@ -85,4 +85,32 @@ describe('consent groups queryable via check_consent', () => {
     expect(Countly.check_consent('views')).toBe(true);
     expect(Countly.check_consent('crashes')).toBe(true);
   });
+
+  it('a group has consent when every known feature in it has, also through other groups; a name that is no feature does not count', () => {
+    const { Countly } = boot();
+    const groups = { all: ['activity', 'interaction'], activity: ['sessions', 'events'], interaction: 'clicks', mixed: ['views', 'not_a_feature'] };
+    const given = () => Object.keys(groups).filter((group) => Countly.check_consent(group));
+    Countly.group_features(groups);
+    expect(given()).toEqual([]);
+    Countly.add_consent('activity');
+    expect(given()).toEqual(['activity']);
+    Countly.add_consent(['clicks', 'views']);
+    expect(given()).toEqual(['all', 'activity', 'interaction', 'mixed']);
+    Countly.remove_consent('all');
+    expect(given()).toEqual(['mixed']);
+  });
+
+  it('groups without a feature, such as two that contain only each other, never have consent', () => {
+    const { Countly } = boot();
+    Countly.group_features({ one: ['two'], two: ['one'], typo: ['evnets'] });
+    Countly.add_consent(['one', 'typo']);
+    expect(['one', 'two', 'typo'].map((group) => Countly.check_consent(group))).toEqual([false, false, false]);
+  });
+
+  it('the core knows a group that is listed before the groups in it', () => {
+    const { Countly, client } = boot();
+    Countly.group_features({ most: ['activity', 'crashes'], activity: ['sessions', 'events'] });
+    client.setConsentFeatureGroup('most', true);
+    expect(['sessions', 'events', 'crashes'].map((name) => Countly.check_consent(name))).toEqual([true, true, true]);
+  });
 });

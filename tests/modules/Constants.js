@@ -9,7 +9,7 @@
 // package.json version). `sdk_info.cy.js` asserts the SDK's default
 // `sdk_name()`/`sdk_version()` equal these, so a drift here fails that spec.
 export const SDK_NAME = 'javascript_native_web';
-export const SDK_VERSION = '26.6.0';
+export const SDK_VERSION = '27.1.0';
 
 // The web push values the push specs check, as the web-push plugin and worker/countly_sw.js use them.
 export const internalEventKeyEnums = Object.freeze({

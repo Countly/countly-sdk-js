@@ -76,7 +76,7 @@ describe('legacy calls of the web SDK on staging (set_consent, set_location, rem
     Countly.add_all_consents();
     expect(['sessions', 'events', 'crashes', 'remote-config', 'location'].every((f) => Countly.check_consent(f))).toBe(true);
     Countly.check_all_consents();
-    expect(logs.some(([, message]) => message.includes('checkAllConsent, consent required:[true]') && message.includes('events:[true]'))).toBe(true);
+    expect(logs.some(([, message]) => message.includes('checkAllConsents, consent required:[true]') && message.includes('events:[true]'))).toBe(true);
     Countly.remove_all_consents();
     expect(['sessions', 'events', 'crashes', 'remote-config', 'location'].some((f) => Countly.check_consent(f))).toBe(false);
   });

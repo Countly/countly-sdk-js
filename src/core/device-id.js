@@ -122,6 +122,11 @@ export function createDeviceIdManager(cfg) {
     emit(before, state.id, undefined);
   };
 
+  /**
+   * Leave offline mode for the ID that was stored when it began, or for a new
+   * one. The ID changes at once where the storage can be read at once.
+   * @returns {Promise<void>}
+   */
   const exitTemporaryIdModeFromStorage = async () => {
     if (state.type !== DeviceIdType.TEMPORARY_ID) {
       logger?.warn?.('exitTemporaryIdModeFromStorage: not in temporary-id mode; ignoring');
@@ -132,9 +137,9 @@ export function createDeviceIdManager(cfg) {
       return;
     }
     let stored = null;
-    try { stored = await storage.get(beforeOfflineKey(appKey)); } catch { stored = null; }
-    if (!stored) {
-      try { stored = await storage.get(storageKey(appKey)); } catch { stored = null; }
+    for (const key of [beforeOfflineKey(appKey), storageKey(appKey)]) {
+      if (stored) break;
+      try { stored = typeof storage.getSync === 'function' ? storage.getSync(key) : await storage.get(key); } catch { stored = null; }
     }
     let parsed = null;
     if (stored) { try { parsed = JSON.parse(stored); } catch { parsed = null; } }

@@ -1,0 +1,16 @@
+<!-- Used in old website tests: a page that shows another page in a frame without an origin of its own, where reading
+     cookies and storage throws. The frame loads the script-tag bundle and tells this page how the SDK did -->
+<html>
+<head>
+  <script>
+    window.addEventListener("message", function (event) {
+      if (event.data && event.data.fromFrame) {
+        window.report = event.data;
+      }
+    });
+  </script>
+</head>
+<body>
+  <iframe id="frame" sandbox="allow-scripts" src="sandboxed_frame_content.html"></iframe>
+</body>
+</html>

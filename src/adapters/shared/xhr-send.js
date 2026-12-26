@@ -1,7 +1,9 @@
+import { getGlobal } from '../../core/global.js';
+
 /**
- * `XMLHttpRequest` send for browsers without `fetch` (the legacy web SDK's
- * transport, kept as the fallback so the script-tag bundle reaches the same
- * browsers). Same result contract as the fetch path: `{ ok, status, body,
+ * `XMLHttpRequest` send for browsers without `fetch` and for pages that
+ * replaced it (the legacy web SDK's transport, kept as the fallback so the
+ * script-tag bundle reaches the same browsers and pages). Same result contract as the fetch path: `{ ok, status, body,
  * durationMs }`, status 0 with `error` on a network failure, and a timeout
  * reported with an `AbortError`-named error like an aborted fetch.
  *
@@ -40,7 +42,25 @@ export function sendViaXhr({ url, method, headers = {}, body, timeoutMs }) {
   });
 }
 
-/** @returns {boolean} true when the runtime offers `fetch` */
+/**
+ * Whether a global function is the browser's own, and not one that the site or
+ * one of its tools put in its place.
+ * @param {string} name - "fetch" or "XMLHttpRequest"
+ * @returns {boolean}
+ */
+const isBrowsersOwn = (name) => {
+  const fn = getGlobal()[name];
+  return typeof fn === 'function' && new RegExp(`^function ${name}\\(\\)\\s*\\{\\s*\\[native code\\]\\s*\\}$`).test(String(fn));
+};
+
+/**
+ * Whether to send with `fetch`. A `fetch` that the page replaced is not used
+ * while the browser's own `XMLHttpRequest` is there: a wrapper can add the
+ * site's own headers, such as its login token, throw, or answer in another
+ * form. Where both are replaced, as in a test environment, the replacement is
+ * meant for the SDK too.
+ * @returns {boolean}
+ */
 export function hasFetch() {
-  return typeof fetch === 'function';
+  return typeof fetch === 'function' && (isBrowsersOwn('fetch') || !isBrowsersOwn('XMLHttpRequest'));
 }

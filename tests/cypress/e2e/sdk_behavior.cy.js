@@ -105,7 +105,7 @@ describe("SDK Behavior test", () => {
                     cy.log("Request Queue: " + JSON.stringify(rq));
                     sentReqList(2, ["server_config"]);
                     // end_session is ignored while sessions are automatic, so set_id ends the session and begins one for the new ID
-                    queues(0, 16);
+                    queues(0, 15);
                 });
             });
         });
@@ -390,7 +390,7 @@ describe("SDK Behavior Sync Disable tests", () => {
                     // Should have no server_config even with behavior_settings
                     sentReqList(0, [], ["server_config"]);
                     // end_session is ignored while sessions are automatic, so set_id ends the session and begins one for the new ID
-                    queues(0, 16);
+                    queues(0, 15);
                 });
             });
         });

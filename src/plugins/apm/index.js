@@ -30,7 +30,7 @@ const isPositiveInt = (n) => Number.isInteger(n) && n >= 0;
 export function apm(opts = {}) {
   void opts;
   return {
-    name: 'apm',
+    name: /** @type {const} */ ('apm'),
     consentFeatures: ['apm'],
     install(client, ctx) {
       ctx.logger.info('apm, initialized');
@@ -51,6 +51,12 @@ export function apm(opts = {}) {
 
       const customTraces = new Map();
       const netRequests = new Map();
+      ctx.onConsentChanged(() => {
+        if (ctx.consent.has('apm') || !(customTraces.size + netRequests.size)) return;
+        ctx.logger.debug(`apm, the consent was removed; cancelled [${customTraces.size}] running traces and [${netRequests.size}] network requests`);
+        customTraces.clear();
+        netRequests.clear();
+      });
 
       const truncStr = (s, n) =>
         (typeof s === 'string' && s.length > n ? s.slice(0, n) : s);

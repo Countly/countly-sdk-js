@@ -295,7 +295,7 @@ const CANCELLED = /* @__PURE__ */ Object.freeze({ cancelled: true });
  */
 export function connectionTest() {
   return {
-    name: 'connection-test',
+    name: /** @type {const} */ ('connection-test'),
     install(client, ctx) {
       let armed = null;
       let runToken = 0;
