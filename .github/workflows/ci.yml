@@ -71,7 +71,7 @@ jobs:
         if: ${{ !cancelled() && matrix.node == 22 && hashFiles('coverage/coverage-summary.json') != '' }}
         run: node .github/scripts/coverage-summary.mjs coverage/coverage-summary.json >> "$GITHUB_STEP_SUMMARY"
 
-      - name: Build, with the ES5 check of the legacy bundles
+      - name: Build, with the browser check of the legacy bundles
         run: npm run build
 
   size:

@@ -33,6 +33,7 @@ Changes for the users of `countly-sdk-web`:
 
 * ! Minor Breaking Change ! Every request is sent with POST; `force_post` has no effect.
 * ! Minor Breaking Change ! The builds for bundlers use ES2020 syntax. Transpile them if your site supports older browsers.
+* ! Minor Breaking Change ! The script-tag file uses ES2019 syntax, not ES5. For a build tool that reads only ES5, transpile it or use `countly-sdk-javascript/legacy-ie11`.
 * ! Minor Breaking Change ! The SDK's functions exist before `init`, and earlier calls run once the SDK starts. To see whether it was initialized, check `Countly.i` instead of `typeof Countly.add_event`.
 * ! Minor Breaking Change ! The npm package also sets the global `Countly`, as the script tag does, so two copies of the SDK on a page share one `Countly`.
 * ! Minor Breaking Change ! In Angular apps, the SDK runs outside Angular's zone and does not trigger change detection. To update the view from an SDK callback, use a signal or `NgZone.run`.

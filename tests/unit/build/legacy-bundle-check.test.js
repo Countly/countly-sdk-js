@@ -2,21 +2,27 @@ import { describe, it, expect } from 'vitest';
 import { checkLegacyBundle } from '../../../scripts/legacy-bundle-check.mjs';
 
 describe('legacy bundle floor check', () => {
-  it('accepts plain ES5 code', () => {
-    const r = checkLegacyBundle('var a = function (b) { return b + 1; }; for (var i = 0; i < 2; i++) { a(i); }');
+  it('accepts what the oldest supported browsers read', () => {
+    const r = checkLegacyBundle('const a = async (b, ...c) => { try { await b; } catch { return `t${b}`; } return { ...b, c }; }; for (const i of [1, 2]) { a(i); } var d = /^a+$/gi;');
     expect(r.ok).toBe(true);
     expect(r.problems).toEqual([]);
   });
 
-  it('rejects syntax newer than ES5', () => {
-    for (const src of ['const a = 1;', 'var f = () => 1;', 'var b = a?.b;', 'var c = a ?? 1;', 'async function f() {}', 'var s = `t`;']) {
+  it('rejects syntax that the oldest supported browsers do not read', () => {
+    for (const src of ['var b = a?.b;', 'var c = a ?? 1;', 'a ||= 1;', 'class A { b = 1; }', 'class A { #b() {} }', 'var n = 1_000;', 'var i = 1n;']) {
       const r = checkLegacyBundle(src);
       expect(r.ok, src).toBe(false);
       expect(r.problems.join(' '), src).toMatch(/syntax/i);
     }
   });
 
-  it('rejects browser APIs above the supported floor even when the syntax is ES5', () => {
+  it('rejects regular expressions that the oldest supported browsers do not read', () => {
+    for (const src of ['var r = /(?<=a)b/;', 'var r = /(?<year>a)/;', 'var r = /a.b/s;', 'var r = /\\p{L}/u;']) {
+      expect(checkLegacyBundle(src).problems.join(' '), src).toContain('regular expression');
+    }
+  });
+
+  it('rejects browser APIs above the supported floor even when the syntax is old', () => {
     const cases = {
       'var p = new URLSearchParams("a=1");': 'URLSearchParams',
       'var o = Object.fromEntries([]);': 'Object.fromEntries',

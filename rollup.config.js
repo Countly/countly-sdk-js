@@ -75,13 +75,12 @@ const modern = (input, outDir, formats = ['esm', 'cjs']) => formats.map(fmt => (
   plugins: [versionInject(), resolve({ preferBuiltins: true }), esbuild({ target: 'es2020', minify: false })],
 }));
 
-// Browser floor of the script-tag bundles. `ie 11` in the list makes Babel
-// down-level every construct to ES5 syntax; the other entries document the
-// runtime API floor (Promise, Map/Set, Object.assign/entries, XMLHttpRequest
-// or fetch) that the bundle assumes without polyfills. The IE11 bundle below
-// is the polyfilled variant for anything older. scripts/legacy-bundle-check.mjs
-// enforces the syntax floor on every build.
-const LEGACY_UMD_TARGETS = ['ie 11', 'chrome 54', 'firefox 52', 'safari 10.1', 'edge 14', 'ios 10.3'];
+// Browser floor of the script-tag bundles: the oldest browsers in which
+// countly-sdk-web 26.8.1 works, as that needs `globalThis`. Babel turns newer
+// syntax into what they read, and the bundle assumes their APIs without
+// polyfills. The IE11 bundle below is the polyfilled variant for anything
+// older. scripts/legacy-bundle-check.mjs enforces the floor on every build.
+const LEGACY_UMD_TARGETS = ['chrome 71', 'firefox 65', 'safari 12.1', 'edge 79', 'ios 12.2'];
 const legacyUmd = (input, outFile, { minify = false } = {}) => ({
   input,
   output: { file: outFile, format: 'umd', name: 'Countly', sourcemap: true, inlineDynamicImports: true },
@@ -92,9 +91,11 @@ const legacyUmd = (input, outFile, { minify = false } = {}) => ({
       babelHelpers: 'bundled',
       babelrc: false,
       configFile: false,
-      presets: [['@babel/preset-env', { targets: LEGACY_UMD_TARGETS, useBuiltIns: false }]],
+      // a?.b and a ?? b become a test for `== null`, which differs for document.all only
+      assumptions: { noDocumentAll: true },
+      presets: [['@babel/preset-env', { targets: LEGACY_UMD_TARGETS, useBuiltIns: false, bugfixes: true }]],
     }),
-    ...(minify ? [terser({ ecma: 5 })] : []),
+    ...(minify ? [terser({ ecma: 2018, compress: { passes: 2 } })] : []),
   ],
 });
 
