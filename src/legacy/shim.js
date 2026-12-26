@@ -1,6 +1,8 @@
 import { isResponseValidStrict, isResponseValidBroad } from '../core/request-builder.js';
 import { BusEvent, DEVICE_ID_TYPE_TO_NUMERIC, CONSENT_FEATURES } from '../core/constants.js';
-import { PRE_INIT_VALUES as VALUES_BEFORE_INIT, PRE_INIT_CALL_LIMIT, preInitCalls, isPreInitStandIn, callsWaitForInit } from './pre-init.js';
+import {
+  PRE_INIT_VALUES as VALUES_BEFORE_INIT, PRE_INIT_CALL_LIMIT, NOT_KEPT, preInitCalls, isPreInitStandIn, callsWaitForInit, notRunResult, waitingResult,
+} from './pre-init.js';
 import { createLegacyStorage } from './storage.js';
 import { randomUUID, secureRandom21 } from '../core/runtime-uuid.js';
 import { isReferrerUsable } from './utm-referrer.js';
@@ -23,11 +25,13 @@ const instancesByAppKey = (instances) => {
 };
 
 /** The consent calls that run ahead of the other calls made before init. */
-const CONSENT_CALL_NAMES = ['group_features', 'add_consent', 'remove_consent'];
+const CONSENT_CALL_NAMES = [
+  'group_features', 'add_consent', 'remove_consent', 'set_consent', 'add_all_consents', 'remove_all_consents', 'giveConsent', 'removeConsent',
+];
 
 // Maps legacy snake_case init keys → modern core config. `undefined` = strip
 // the key (handled elsewhere or not forwarded to core).
-const CONFIG_FIELD_MAP = {
+export const CONFIG_FIELD_MAP = {
   app_key: 'appKey', url: 'url', device_id: 'deviceId', app_version: 'appVersion',
   debug: undefined,                          // → enableConsoleLogging + logLevel (translate loop)
   require_consent: 'requireConsent', consents: 'consent', give_all_consents: 'giveAllConsents',
@@ -269,8 +273,7 @@ export function wireLegacyShim({ buildClient, userAgent, keepsCalls }) {
    */
   const onDefault = (name, args, run) => {
     if (defaultInstance) return run(defaultInstance);
-    keepCall(name, args);
-    return undefined;
+    return keepCall(name, args);
   };
 
   /**
@@ -280,17 +283,21 @@ export function wireLegacyShim({ buildClient, userAgent, keepsCalls }) {
    * call is ignored.
    * @param {string} name - the Countly.q method name
    * @param {any[]} args
+   * @returns {Promise<any>|undefined} for a function that gives a promise, one that settles once the call ran
    */
   const keepCall = (name, args) => {
-    if (!callsWait) return;
+    if (!callsWait) return notRunResult(name, NOT_KEPT.noInit);
     if (preInit.kept >= PRE_INIT_CALL_LIMIT) {
       preInit.ignored++;
-      return;
+      return notRunResult(name, NOT_KEPT.tooMany);
     }
     preInit.kept++;
+    const { result, settle } = waitingResult(name);
     const call = [name, ...args];
     Object.defineProperty(call, 'clyCalledAt', { value: Date.now() });
+    Object.defineProperty(call, 'clySettle', { value: settle });
     Countly.q.push(call);
+    return result;
   };
 
   /**
@@ -525,8 +532,7 @@ export function wireLegacyShim({ buildClient, userAgent, keepsCalls }) {
     Countly[name] = (...args) => {
       if (defaultInstance) return defaultInstance[name]?.(...args);
       if (Object.prototype.hasOwnProperty.call(VALUES_BEFORE_INIT, name)) return VALUES_BEFORE_INIT[name];
-      keepCall(name, args);
-      return undefined;
+      return keepCall(name, args);
     };
   }
 
@@ -790,13 +796,15 @@ export function wireLegacyShim({ buildClient, userAgent, keepsCalls }) {
     const name = item[arg];
     if (typeof name !== 'string') return;
     const args = item.slice(arg + 1);
+    let value;
     try {
       atCallTime(item, inst, () => {
-        if (inst && typeof inst[name] === 'function') { inst[name](...args); return; }
+        if (inst && typeof inst[name] === 'function') { value = inst[name](...args); return; }
         if (name.indexOf('.') !== -1) { dispatchDotted(inst ?? Countly, name, args); return; }
-        if (typeof Countly[name] === 'function') Countly[name](...args);
+        if (typeof Countly[name] === 'function') value = Countly[name](...args);
       });
     } catch (e) { queuedCallFailed(`call:[${name}]`, e); }
+    if (typeof item.clySettle === 'function') item.clySettle(value);
   };
 
   Object.defineProperty(Countly, 'ignore_visitor', {
