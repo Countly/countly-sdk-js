@@ -88,7 +88,7 @@ describe("Changing the server URL and the app key, and the queue operations", ()
             });
             cy.wait(1200).then(() => {
                 expect(queued(sent)).to.deep.equal([URL_A + "/i app_key_a events:while_a_is_down"]);
-                ["", "not a url", "ftp://x", "http://", "http:///", "//b.count.ly", null, undefined, 42].forEach((url) => Countly.change_server_url(url));
+                ["", "not a url", "ftp://x", "http://", "http:///", "b.count.ly", null, undefined, 42].forEach((url) => Countly.change_server_url(url));
                 expect(Countly.i[KEY_A].url).to.equal(URL_A);
                 sent.length = 0;
                 Countly.change_server_url(URL_B + "///");

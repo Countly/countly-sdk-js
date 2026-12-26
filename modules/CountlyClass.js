@@ -18,6 +18,7 @@ import {
     dispatchErrors,
     prepareParams,
     prepareFormFields,
+    absoluteServerUrl,
     stripTrailingSlash,
     isWholeNumberFrom,
     createNewObjectFromProperties,
@@ -441,11 +442,8 @@ class CountlyClass {
         this.app_key = getConfig("app_key", ob, null);
         this.#storageAppKey = this.app_key;
         var configuredUrl = getConfig("url", ob, "");
-        var urlEnd = typeof configuredUrl === "string" ? configuredUrl.length : 0;
-        while (urlEnd > 0 && configuredUrl.charAt(urlEnd - 1) === "/") {
-            urlEnd--;
-        }
-        this.url = typeof configuredUrl === "string" ? configuredUrl.slice(0, urlEnd) : configuredUrl;
+        var serverUrl = absoluteServerUrl(configuredUrl);
+        this.url = serverUrl === null ? configuredUrl : serverUrl;
         this.serialize = getConfig("serialize", ob, Countly.serialize);
         this.deserialize = getConfig("deserialize", ob, Countly.deserialize);
         this.#isSCDisabled = getConfig("disable_sdk_behavior_settings_updates", ob, false);
@@ -1052,18 +1050,8 @@ class CountlyClass {
             return;
         }
         this.#log(logLevelEnums.INFO, "server_config, Fetching server config");
-        var params = {};
-        params.app_key = this.app_key;
-        params.device_id = this.device_id;
-        params.sdk_version = this.#sdkVersion;
-        params.sdk_name = this.#sdkName;
-        params.t = this.#deviceIdType;
-        params.timestamp = getMsTimestamp();
-        var date = new Date();
-        params.hour = date.getHours();
-        params.dow = date.getDay();
-        params.av = this.app_version;
-        params.method = "sc";
+        var params = { method: "sc" };
+        this.#addBaseParams(params);
         if (this.#requestCompressionEnabled) {
             params.gzip = 1;
         }
@@ -1489,11 +1477,15 @@ class CountlyClass {
             this.#ignoreReferrers = [];
         }
 
-        if (this.url === "") {
-            this.#log(logLevelEnums.ERROR, "initialize, Please provide server URL");
+        var givenUrl = getConfig("url", ob, "");
+        if (absoluteServerUrl(givenUrl) === null) {
+            this.#log(logLevelEnums.ERROR, "initialize, The server URL must be an http or https URL, or a path of this site, the SDK does not start:[" + givenUrl + "]");
             this.ignore_visitor = true;
         }
-        else if (typeof getConfig("url", ob, "") === "string" && getConfig("url", ob, "") !== this.url) {
+        else if (!/^\s*(https?:\/\/|\/)/i.test(String(givenUrl))) {
+            this.#log(logLevelEnums.WARNING, "initialize, The server URL does not start with 'https://', 'http://' or '/', so it is used as a path of this page:[" + this.url + "]");
+        }
+        else if (typeof givenUrl === "string" && givenUrl.length > 1 && givenUrl.charAt(givenUrl.length - 1) === "/") {
             this.#log(logLevelEnums.WARNING, "initialize, Removed the trailing '/' characters of the server URL, using:[" + this.url + "]");
         }
         if (typeof this.app_key !== "string" || !this.app_key || this.app_key === "YOUR_APP_KEY") {
@@ -1857,7 +1849,8 @@ class CountlyClass {
                     this.#setValueInStorage("cly_cmp_uid", nv[1]);
                 }
                 else if (nv[0] === "cly_device_id") {
-                    deviceIdParamValue = nv[1];
+                    // a link made without a device ID, or in offline mode, names no visitor
+                    deviceIdParamValue = nv[1] && nv[1] !== "[CLY]_temp_id" ? nv[1] : null;
                 }
                 else if ((nv[0] + "").indexOf("utm_") === 0 && this.utm[nv[0].replace("utm_", "")]) {
                     utms[nv[0].replace("utm_", "")] = nv[1];
@@ -2977,6 +2970,8 @@ class CountlyClass {
                 type = this.DeviceIdType.SDK_GENERATED;
                 break;
             case DeviceIdTypeInternalEnums.URL_PROVIDED:
+                type = this.DeviceIdType.URL_PROVIDED;
+                break;
             case DeviceIdTypeInternalEnums.DEVELOPER_SUPPLIED:
                 type = this.DeviceIdType.DEVELOPER_SUPPLIED;
                 break;
@@ -4402,18 +4397,14 @@ class CountlyClass {
      */
     change_server_url = (url) => {
         this.#log(logLevelEnums.INFO, "change_server_url, Changing the server URL to:[" + url + "]");
-        var end = typeof url === "string" ? url.length : 0;
-        while (end > 0 && url.charAt(end - 1) === "/") {
-            end--;
-        }
-        var newUrl = end > 0 ? url.slice(0, end) : "";
+        var newUrl = typeof url === "string" && /^\s*(https?:\/\/|\/)/i.test(url) ? absoluteServerUrl(url) : null;
         // scheme, host or [IPv6] host, optional port and optional path, as the request paths are appended to it
-        if (!/^https?:\/\/(\[[^\]\/?#\s]+\]|[^\/?#\s:[\]]+)(:\d+)?(\/[^?#\s]*)?$/i.test(newUrl)) {
-            this.#log(logLevelEnums.ERROR, "change_server_url, The server URL must be an absolute http or https URL, keeping:[" + this.url + "]");
+        if (newUrl === null || !/^https?:\/\/(\[[^\]/?#\s]+\]|[^/?#\s:[\]]+)(:\d+)?(\/[^?#\s]*)?$/i.test(newUrl)) {
+            this.#log(logLevelEnums.ERROR, "change_server_url, The server URL must be an http or https URL, or a path of this site that starts with '/', keeping:[" + this.url + "]");
             this.#HealthCheck.recordLogCode("e102");
             return;
         }
-        if (newUrl !== url) {
+        if (url.length > 1 && url.charAt(url.length - 1) === "/") {
             this.#log(logLevelEnums.WARNING, "change_server_url, Removed the trailing '/' characters, using:[" + newUrl + "]");
         }
         var oldUrl = this.url;
@@ -4463,6 +4454,8 @@ class CountlyClass {
             this.#HealthCheck.recordUsage("sessions", "end:a");
             this.#beginSession(!this.#autoExtend, true, true);
         }
+        this.#lastViewUrl = null;
+        this.#trackAutomaticView();
         this.#remoteConfigs = {};
         this.#storeIfInitApp("cly_remote_configs", this.#remoteConfigs);
         this.#catchUp();
@@ -7685,12 +7678,8 @@ class CountlyClass {
         }
 
         var url = this.url + this.#readPath;
-        var data = {
-            method: featureEnums.FEEDBACK,
-            device_id: this.device_id,
-            app_key: this.app_key,
-            av: this.app_version
-        };
+        var data = { method: featureEnums.FEEDBACK };
+        this.#addBaseParams(data);
 
         this.#makeNetworkRequest("get_available_feedback_widgets,", url, data, (err, params, responseText) => {
             if (err) {
@@ -9390,16 +9379,35 @@ class CountlyClass {
     }
 
     /**
-     *  Prepare request params by adding common properties to it
+     *  Add the parameters that every request of the SDK has: who sends it, for which app, and when. The count of the
+     *  waiting requests is added when it is sent
      *  @param {Object} request - request object
      */
-    #prepareRequest = (request) => {
+    #addBaseParams = (request) => {
         request.app_key = this.app_key;
         request.device_id = this.device_id;
         request.sdk_name = this.#sdkName;
         request.sdk_version = this.#sdkVersion;
         request.t = this.#deviceIdType;
         request.av = this.app_version;
+        request.timestamp = getMsTimestamp();
+        if (this.#testModeTime) {
+            this.#log(logLevelEnums.DEBUG, "addBaseParams, testing timestamp is set to: " + this.#testModeTime);
+            request.timestamp = this.#testModeTime;
+        }
+
+        var date = new Date();
+        request.hour = date.getHours();
+        request.dow = date.getDay();
+        request.tz = -date.getTimezoneOffset(); // to match android and iOS SDKs its negative value
+    }
+
+    /**
+     *  Prepare request params by adding common properties to it
+     *  @param {Object} request - request object
+     */
+    #prepareRequest = (request) => {
+        this.#addBaseParams(request);
 
         var ua = this.#getUA();
         if (!request.metrics) { // if metrics not provided pass useragent with this event
@@ -9435,17 +9443,6 @@ class CountlyClass {
         else {
             request.location = "";
         }
-
-        request.timestamp = getMsTimestamp();
-        if (this.#testModeTime) {
-            this.#log(logLevelEnums.DEBUG, "prepareRequest, testing timestamp is set to: " + this.#testModeTime);
-            request.timestamp = this.#testModeTime;
-        }
-
-        var date = new Date();
-        request.hour = date.getHours();
-        request.dow = date.getDay();
-        request.tz = -date.getTimezoneOffset(); // to match android and iOS SDKs its negative value
     }
 
     /**
@@ -11019,6 +11016,9 @@ class CountlyClass {
             this.#log(logLevelEnums.DEBUG, functionName + " Waits until the device ID change is sent");
             this.#deferredRequests.push([functionName, url, params, callback, useBroadResponseValidator, forced]);
             return;
+        }
+        if (params && typeof params.device_id !== "undefined" && typeof params.rr === "undefined") {
+            params.rr = this.#requestQueue.length;
         }
         this.#generatedRequests.push({ functionName: functionName, url: url, params: params });
         

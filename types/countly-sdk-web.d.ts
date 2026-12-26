@@ -6,7 +6,11 @@ declare module "countly-sdk-web" {
     interface InitConfig {
       /** App key of your app, from the Countly dashboard. */
       app_key: string;
-      /** Address of your Countly server, such as "https://example.count.ly". */
+      /**
+       * Address of your Countly server, such as "https://example.count.ly". A server that the site reaches through its
+       * own domain can be given as a path that starts with "/". With an address that no page can reach, such as
+       * "localhost:3000" without "http://", the SDK does not start.
+       */
       url: string;
 
       /**
@@ -309,6 +313,8 @@ declare module "countly-sdk-web" {
       DEVELOPER_SUPPLIED,
       SDK_GENERATED,
       TEMPORARY_ID,
+      /** The ID came with the page address, in its cly_device_id parameter. */
+      URL_PROVIDED,
     }
 
     /**
@@ -466,7 +472,8 @@ declare module "countly-sdk-web" {
      * previous one; the app key, salt and headers stay. The new server gets the push token and, while consent is required,
      * the consent state, and the behavior settings and, with automatic remote config, remote config are fetched from it.
      * An invalid URL is ignored with an error log. Kept in memory only: on each page, call it before track_sessions.
-     * @param {string} url - absolute http or https URL of the server, trailing "/" characters are removed
+     * @param {string} url - http or https URL of the server, or a path of the site that starts with "/"; trailing "/"
+     * characters are removed
      */
     function change_server_url(url: string): void;
 

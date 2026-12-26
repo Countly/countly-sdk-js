@@ -5,6 +5,7 @@
 * ! Minor Breaking Change ! In Angular apps, the SDK now runs outside Angular's zone and no longer triggers change detection. To update the view from an SDK callback, use a signal or `NgZone.run`.
 * ! Minor Breaking Change ! The TypeScript definitions are stricter: they check the `init` options, and say which functions can return `undefined` or `null`, so some code may need a change to compile.
 * ! Minor Breaking Change ! `rc_automatic_optin_for_ab` now defaults to `false`, so downloading remote config no longer enrolls the visitor in A/B tests.
+* ! Minor Breaking Change ! `get_device_id_type` now returns `Countly.DeviceIdType.URL_PROVIDED` (3) for a device ID that came with the page address.
 * ! Minor Breaking Change ! Without an app key, or with the placeholder `YOUR_APP_KEY`, the SDK now logs an error and does not start.
 * ! Minor Breaking Change ! While the SDK tracks the sessions by itself, after `track_sessions` or by the SDK behavior setting, `begin_session`, `session_duration` and `end_session` are now ignored.
 * ! Minor Breaking Change ! With manual sessions, `end_session` now always ends the session, so the next `begin_session` starts a new one.
@@ -48,6 +49,9 @@
 * Mitigated an issue where calling `track_clicks` again for the same element recorded every click twice.
 * Mitigated an issue where a browser could keep using an old heatmap script for up to a year.
 * Mitigated an issue where the heatmap overlay did not open when the dashboard passed its data in the page address.
+* Mitigated an issue where content and the heatmap did not open when the server URL is a path of the site.
+* Mitigated an issue where an empty `cly_device_id` in the page address stopped tracking on that page.
+* Mitigated an issue where an unusable server URL, such as `localhost:3000`, was accepted silently. The SDK now logs an error and does not start.
 * Mitigated an issue where the scroll depth and up to a minute of session time could be lost when a page was left on a phone.
 * Mitigated an issue where, in a single-page app, the scroll depth of a page was recorded for the next page.
 * Mitigated an issue where calling `track_sessions` more than once made the session time stop early.
