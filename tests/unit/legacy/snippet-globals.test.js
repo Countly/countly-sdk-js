@@ -27,7 +27,7 @@ describe('async snippet: the page object is reused', () => {
     const fresh = shim();
     expect(fresh).not.toBe(undefined);
     expect(Array.isArray(fresh.q)).toBe(true);
-    const running = { init() {}, q: [] };
+    const running = { init() {}, q: [], i: { K: {} } };
     globalThis.Countly = running;
     const another = shim();
     expect(another).not.toBe(running);

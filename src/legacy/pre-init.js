@@ -119,6 +119,18 @@ export function isPreInitStandIn(value) {
 }
 
 /**
+ * Whether a Countly object is that of an earlier release of the SDK, which a
+ * page can load too, for example a pinned copy in a tag manager.
+ * @param {any} countly
+ * @returns {'runs'|'loaded'|null} whether it was started or only loaded; null for any other object
+ */
+export function earlierRelease(countly) {
+  if (!countly || typeof countly !== 'object' || countly.clySdk === true) return null;
+  if (typeof countly.init !== 'function' || isPreInitStandIn(countly.init)) return null;
+  return Object.keys(countly.i ?? {}).length > 0 ? 'runs' : 'loaded';
+}
+
+/**
  * The counts of the calls made before init: kept and ignored ones. They are
  * kept on the Countly object itself, so that the loader and the SDK, which
  * can be built apart, share them.

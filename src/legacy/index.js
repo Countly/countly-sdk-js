@@ -38,7 +38,7 @@ import { createJsStorageLayout } from './js-storage.js';
 import { isOpenersCopy } from '../adapters/browser/tab-coordination.js';
 import { DeviceIdType } from '../core/constants.js';
 import { getGlobal } from '../core/global.js';
-import { callsWaitForInit } from './pre-init.js';
+import { addPreInitFunctions, callsWaitForInit, earlierRelease } from './pre-init.js';
 import { isUsableDeviceId } from '../core/device-id.js';
 import {
   readModernDeviceIdSync,
@@ -251,12 +251,16 @@ const createCountly = () => wireLegacyShim({
 // One Countly per page or worker, as with the script tag: another copy of the
 // SDK on the page, as from a script tag and a bundle, shares the Countly of
 // the first copy and its instances, and `countly-sdk-javascript/loader` finds
-// the SDK an app imported first.
+// the SDK an app imported first. An earlier release that already runs is shared
+// too, as the web SDK does, so that a visit is not recorded twice; the
+// functions it does not have are there, but do nothing.
 const globalObject = getGlobal();
 const runningCountly = globalObject.Countly;
-const Countly = runningCountly && typeof runningCountly === 'object' && runningCountly.clySdk === true
+const earlierRuns = earlierRelease(runningCountly) === 'runs';
+const Countly = earlierRuns || (runningCountly && typeof runningCountly === 'object' && runningCountly.clySdk === true)
   ? runningCountly
   : createCountly();
+if (earlierRuns) addPreInitFunctions(Countly, true);
 if (callsWaitForInit()) globalObject.Countly = Countly;
 // `import` and `require()` give Countly itself. Code written as Countly.default.init, and what a compiler makes of a
 // default import without esModuleInterop, find it under `default`; neither shows when Countly is listed. The script

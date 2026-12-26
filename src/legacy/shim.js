@@ -16,6 +16,7 @@ import { loadPerformanceScripts } from './performance-scripts.js';
 import { addGlobalFields } from './instance-fields.js';
 import { LEGACY_HOOK_NAMES, LEGACY_HOOK_DEFAULTS, readGlobalConfig, isCustomCodec } from './legacy-config.js';
 import { stripTrailingSlash } from '../adapters/shared/url-parts.js';
+import { earlierRelease } from './pre-init.js';
 import { coordinateTabs } from '../adapters/browser/tab-coordination.js';
 import { getGlobal } from '../core/global.js';
 import { formatLogLine } from '../core/logger.js';
@@ -287,6 +288,10 @@ export function wireLegacyShim({ buildClient, userAgent, keepsCalls }) {
   };
 
   const existing = getGlobal().Countly;
+  if (earlierRelease(existing) === 'loaded') {
+    // what the page gave it stays, its functions are replaced
+    for (const name of ['init', 'halt', '_internals', 'content', 'feedback', 'remoteConfig', 'userData', ...LEGACY_HOOK_NAMES, ...LEGACY_INSTANCE_METHOD_NAMES]) delete existing[name];
+  }
   const reuseExisting = !!existing && typeof existing === 'object'
     && (typeof existing.init !== 'function' || isPreInitStandIn(existing.init));
   // The page's own snippet object is kept and completed in place (legacy

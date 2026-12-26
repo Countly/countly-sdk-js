@@ -206,6 +206,13 @@ export function createLegacyInstance(client, deps = {}) {
   const facade = Object.create(client);
   Object.defineProperty(facade, 'client', { value: client, enumerable: false });
 
+  // An earlier release that the page loads too keeps its listener for the storage, which passes the changes of other
+  // tabs on to the instance of the app: releases up to 24.4 call the instance, later ones its _internals. This SDK
+  // listens itself.
+  const onStorageChange = () => {};
+  Object.defineProperty(facade, 'onStorageChange', { value: onStorageChange, enumerable: false, configurable: true });
+  if (client._internals) client._internals.onStorageChange = onStorageChange;
+
   const logger = () => client._internals?.logger;
   const { storage } = deps;
   Object.defineProperty(facade, '_internals', {

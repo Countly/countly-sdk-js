@@ -45,7 +45,8 @@ describe('legacy instance facade leaves the core client untouched', () => {
   it('exposes exactly the documented legacy method names as own functions', () => {
     const client = createTestClient().use(events());
     const inst = createLegacyInstance(client, { drainQueue: () => {}, remoteConfig: { get: () => false, set() {} } });
-    const own = Object.getOwnPropertyNames(inst).filter(n => typeof inst[n] === 'function').sort();
+    // enumerable ones: onStorageChange is there only for the storage listener of an earlier release on the page
+    const own = Object.keys(inst).filter(n => typeof inst[n] === 'function').sort();
     expect(own).toEqual([...LEGACY_INSTANCE_METHOD_NAMES].sort());
   });
 });

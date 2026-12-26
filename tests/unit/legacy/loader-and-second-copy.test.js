@@ -132,3 +132,72 @@ describe('a second copy of the SDK on the page', () => {
     expect(first.get_device_id()).toBe('other_tab_device_id');
   });
 });
+
+describe('an earlier release of the SDK on the page', () => {
+  /** What an earlier release leaves on the page, with the functions a page calls. */
+  const earlierRelease = () => {
+    const countly = { q: [], onload: [], calls: [], app_version: '1.0' };
+    countly.init = (config) => {
+      countly.i = countly.i || {};
+      countly.i[config.app_key] = countly.i[config.app_key] || { app_key: config.app_key };
+      return countly.i[config.app_key];
+    };
+    countly.add_event = (event) => { countly.calls.push(event.key); };
+    countly.userData = { set: (key) => { countly.calls.push(key); } };
+    // as the script file of a release sets it
+    Object.defineProperty(countly, '__esModule', { value: true });
+    return countly;
+  };
+
+  it('that runs is shared, so that a visit has one instance and one session', async () => {
+    const earlier = earlierRelease();
+    window.Countly = earlier;
+    const instance = earlier.init(CONFIG);
+    const { add_event: addEvent, init } = earlier;
+    const Countly = (await import('../../../src/legacy/index.js')).default;
+    expect(Countly).toBe(earlier);
+    expect(window.Countly).toBe(earlier);
+    expect(Countly.init).toBe(init);
+    expect(Countly.add_event).toBe(addEvent);
+    expect(Countly.init(CONFIG)).toBe(instance);
+    // a function that only this release has gives no error
+    expect(() => { Countly.set_consent('events', true); Countly.remoteConfig.clearAll(); }).not.toThrow();
+    expect(globalThis.fetch).not.toHaveBeenCalled();
+  });
+
+  it('gives no error when another tab stores something, for which each release leaves a listener on the page', async () => {
+    window.Countly = earlierRelease();
+    const errors = [];
+    const passOn = (event) => {
+      const parts = `${event.key}`.split('/');
+      const key = parts.pop();
+      const instance = window.Countly.i?.[parts.pop()];
+      for (const target of [instance, instance._internals]) {
+        try { target.onStorageChange(key, event.newValue); } catch (e) { errors.push(e); }
+      }
+    };
+    window.addEventListener('storage', passOn);
+    const Countly = (await import('../../../src/legacy/index.js')).default;
+    await Countly.init(CONFIG).ready;
+    window.dispatchEvent(new StorageEvent('storage', { key: `${CONFIG.app_key}/cly_event`, newValue: '[]' }));
+    window.removeEventListener('storage', passOn);
+    expect(errors).toEqual([]);
+  });
+
+  it('that was only loaded is replaced, and the calls and settings of the page stay', async () => {
+    const earlier = earlierRelease();
+    window.Countly = earlier;
+    earlier.q.push(['add_event', { key: 'from_page' }]);
+    Object.assign(earlier, CONFIG, { app_version: '2.5' });
+    const Countly = (await import('../../../src/legacy/index.js')).default;
+    expect(Countly).toBe(earlier);
+    const instance = Countly.init();
+    await instance.ready;
+    Countly.add_event({ key: 'later' });
+    expect(earlier.calls).toEqual([]);
+    expect(Countly._internals.getLocalQueues().eventQ.map((e) => e.key)).toEqual(['from_page', 'later']);
+    expect([Countly.app_version, instance.client.config.appVersion]).toEqual(['2.5', '2.5']);
+    Countly.userData.set('plan', 'gold');
+    expect(earlier.calls).toEqual([]);
+  });
+});
