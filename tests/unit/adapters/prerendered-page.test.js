@@ -102,7 +102,8 @@ describe('the classic SDK on a page that the browser prepares in advance', () =>
     const timestamp = Date.now();
     const left = (key) => JSON.stringify([{ app_key: APP, device_id: 'visitor', t: 0, timestamp, events: JSON.stringify([{ key, count: 1, timestamp }]) }]);
     localStorage.setItem(`${APP}/cly_queue`, left('sent_by_the_open_page'));
-    Countly.init({ app_key: APP, url: URL_ });
+    // the location and the user details go into the queue at init
+    Countly.init({ app_key: APP, url: URL_, country_code: 'KR', user_properties: { plan: 'gold' } });
     await sleep(50);
     expect(localStorage.getItem(`${APP}/cly_queue`)).toBe(left('sent_by_the_open_page'));
     localStorage.setItem(`${APP}/cly_queue`, left('left_by_the_open_page'));

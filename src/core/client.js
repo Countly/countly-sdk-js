@@ -464,11 +464,12 @@ export function createClient(userConfig) {
 
   // a merge request can also be dropped, or go out from another tab, so its own sending is not what ends the wait
   let mergeAwaited = false;
-  bus.on(BusEvent.REQUEST_SENT, () => {
+  const endMergeWait = () => {
     if (!mergeAwaited || destroyed || halted || requestQueue.hasUnsentMerge()) return;
     mergeAwaited = false;
     bus.emit(BusEvent.MERGE_SENT);
-  });
+  };
+  bus.on(BusEvent.REQUEST_SENT, endMergeWait);
   bus.on(BusEvent.MERGE_SENT, () => {
     if (!cfg.disableSBSUpdates) Promise.resolve(behaviorSettings.fetchNow()).catch(() => { /* logged via bus */ });
   });
@@ -491,6 +492,8 @@ export function createClient(userConfig) {
       Promise.resolve(behaviorSettings.fetchNow()).catch(() => { /* logged via bus */ });
     } else if (merge === true) {
       mergeAwaited = true;
+      // no merge request is queued while the server has tracking off, so nothing has to wait for one
+      Promise.resolve().then(endMergeWait);
     }
   });
 

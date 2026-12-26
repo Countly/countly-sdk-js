@@ -282,7 +282,10 @@ export function createRequestQueue(args) {
     waitingToRetry = false;
     if (syncCapable) {
       const stored = readListNow(storage).filter((env) => env && typeof env === 'object');
-      if (!stored.length) return Promise.resolve();
+      if (!stored.length) {
+        releaseWaiters();
+        return Promise.resolve();
+      }
       try { storage.removeSync(queueStorageKey); } catch { return Promise.resolve(); }
       adopt(stored, sendNow, exit);
       return Promise.resolve();

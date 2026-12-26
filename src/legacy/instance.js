@@ -343,7 +343,7 @@ export function createLegacyInstance(client, deps = {}) {
           try {
             if (new RegExp(ignoreList[i]).test(name)) {
               logger()?.info?.('track_pageview, ignoring the page: ' + name);
-              client.views?.stop();
+              client.views?._leavePage();
               return;
             }
           } catch (ex) {

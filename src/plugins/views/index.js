@@ -113,7 +113,7 @@ export function views(opts = {}) {
         if (!ctx.consent.has('views')) return true;
         if (ctx.behaviorSettings.get('tracking') === false) return true;
         if (ctx.behaviorSettings.get('vt') === false) return true;
-        return false;
+        return ctx.tracking?.isOptedOut() === true;
       };
       const usage = (method) => ctx.health?.usage('views', method);
       const code = (c) => ctx.health?.code(c, 'views');
@@ -122,7 +122,8 @@ export function views(opts = {}) {
         else if (ctx.behaviorSettings.get('tracking') === false) {
           ctx.logger.warn(`${fn}, the server turned tracking off; the view is not recorded`);
           code('w505');
-        } else ctx.logger.debug(`${fn}, view tracking is disabled by the server config; not tracking`);
+        } else if (ctx.tracking?.isOptedOut()) ctx.logger.debug(`${fn}, the visitor opted out; the view is not recorded`);
+        else ctx.logger.debug(`${fn}, view tracking is disabled by the server config; not tracking`);
       };
 
       const ignorePatterns = (Array.isArray(opts.ignoreList) ? opts.ignoreList : [])
@@ -446,6 +447,16 @@ export function views(opts = {}) {
         startAutoStoppedView(name, segments) {
           usage('startAuto');
           return startView('startAutoStoppedView', name, segments, true);
+        },
+
+        /**
+         * End the views for a page that track_pageview ignores.
+         * @internal
+         */
+        _leavePage() {
+          usage('startAuto');
+          if (manualGuard('track_pageview')) return;
+          for (const view of [...running.values()]) stopView(view, undefined, true);
         },
 
         /**

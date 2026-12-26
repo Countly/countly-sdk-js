@@ -64,6 +64,11 @@ describe('legacy entry request storage across tabs (guide § Request Queue Stora
       expect(waiting()).toEqual(['KEY_B:for_a']);
     });
 
+    it('halt leaves them to the other tabs and the next page', () => {
+      Countly.halt();
+      expect(waiting()).toEqual(['TAB_KEY:for_a']);
+    });
+
     it('flush_queues discards them', () => {
       Countly.flush_queues();
       expect(waiting()).toEqual([]);

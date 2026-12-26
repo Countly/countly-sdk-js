@@ -1,5 +1,5 @@
 // What a visitor or the server decides in one tab of a site holds in the open tabs too, as with countly-sdk-web.
-import { describe, it, expect, beforeEach, afterEach } from 'vitest';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import Countly from '../../../src/legacy/index.js';
 
 const APP = 'OTHER_TABS_KEY';
@@ -63,6 +63,37 @@ describe('an opt-out in another tab', () => {
     expect(Countly.ignore_visitor).toBe(true);
     otherTabStores('cly_ignore', false, encode);
     expect(Countly.ignore_visitor).toBe(false);
+  });
+});
+
+describe('a page that was opened while the visitor was opted out', () => {
+  it.each([
+    ['in this tab', () => Countly.opt_in()],
+    ['in another tab', () => otherTabStores('cly_ignore', false)],
+  ])('begins its session when the visitor opts in %s, and has no view that never started', async (_, optIn) => {
+    vi.useFakeTimers();
+    try {
+      localStorage.setItem(`${APP}/cly_ignore`, 'true');
+      await start({ manual_session_control: false }).ready;
+      Countly.track_sessions();
+      Countly.track_pageview('/opted_out');
+      await vi.advanceTimersByTimeAsync(100000);
+      expect(sent).toEqual([]);
+      optIn();
+      Countly.track_pageview('/opted_in');
+      await vi.advanceTimersByTimeAsync(130000);
+      const session = sent.filter((params) => params.begin_session || params.session_duration !== undefined);
+      expect(session.map((params) => (params.begin_session ? 'begin' : 'update'))).toEqual(['begin', 'update', 'update']);
+      expect(session.slice(1).every((params) => Number(params.session_duration) < 70)).toBe(true);
+      expect(sent.filter((params) => params.hc)).toHaveLength(1);
+      window.dispatchEvent(new Event('pagehide'));
+      const views = [...sent, ...JSON.parse(localStorage.getItem(`${APP}/cly_queue`) || '[]')].filter((params) => params.events)
+        .flatMap((params) => JSON.parse(params.events)).filter((event) => event.key === '[CLY]_view');
+      expect(views.map((event) => event.segmentation.name)).not.toContain('/opted_out');
+      expect(views[0].segmentation).toMatchObject({ name: '/opted_in', visit: 1 });
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });
 

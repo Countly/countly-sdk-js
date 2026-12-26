@@ -51,6 +51,33 @@ describe('a crash_filter_callback that gives back no crash', () => {
   });
 });
 
+describe('an error without an error object, and one that is only a text', () => {
+  it('has the fields of countly-sdk-web, by which the server groups the crashes', async () => {
+    await start({ test_mode: true }).ready;
+    Countly.track_errors({ shop: 'a' });
+    const file = 'https://site.example/app.js';
+    const fire = (fields) => window.dispatchEvent(Object.assign(new Event('error'), { error: null, ...fields }));
+    fire({ message: 'Script error.', filename: '', lineno: 0, colno: 0 });
+    fire({ message: 'ResizeObserver loop', filename: file, lineno: 0, colno: 0 });
+    fire({ message: 'Uncaught Error: x', filename: file, lineno: 12, colno: 34 });
+    fire({ message: 'Uncaught payment declined', filename: file, lineno: 3, colno: 4, error: 'payment declined' });
+    fire({ message: 'Uncaught TypeError: boom', filename: file, lineno: 1, colno: 2, error: Object.assign(new TypeError('boom'), { stack: `TypeError: boom\n    at f (${file}:1:2)` }) });
+    Countly.log_error('checkout failed');
+    Countly.log_error({ name: 'E' });
+    const crashes = queues().requestQ.filter((request) => request.crash).map((request) => JSON.parse(request.crash));
+    const own = { _custom: { shop: 'a' } };
+    expect(crashes.map((crash) => Object.fromEntries(['_error', '_name', '_type', '_custom'].filter((field) => field in crash).map((field) => [field, crash[field]])))).toEqual([
+      { _error: 'Script error.\n\n', ...own },
+      { _error: `ResizeObserver loop\nat ${file}\n`, ...own },
+      { _error: `Uncaught Error: x\nat ${file}:12:34\n`, ...own },
+      { _error: 'payment declined', ...own },
+      { _error: `TypeError: boom\n    at f (${file}:1:2)`, _name: 'boom', _type: 'TypeError', ...own },
+      { _error: 'checkout failed', ...own },
+      { _error: 'E:', _type: 'E', ...own },
+    ]);
+  });
+});
+
 describe('an unhandled promise rejection', () => {
   it('has the text of countly-sdk-web, by which the server groups the crashes', async () => {
     await start({ test_mode: true }).ready;

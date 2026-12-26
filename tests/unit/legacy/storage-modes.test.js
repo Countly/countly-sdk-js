@@ -131,6 +131,26 @@ describe('storage modes (guide § Platform Specifics, Storage Modes)', () => {
       expect(lines.filter((line) => line.includes('quota exceeded'))).toHaveLength(2);
     });
 
+    it('is reported once when the listener of the log records the problem itself', async () => {
+      let refuses = false;
+      let heard = 0;
+      const store = {};
+      const inst = init({
+        app_key: 'FAILS_KEY', manual_session_control: true,
+        storage: { getItem: (k) => store[k] ?? null, setItem: (k, v) => { if (refuses) throw new Error('quota exceeded'); store[k] = v; }, removeItem: () => {} },
+        log_listener: (message, level) => {
+          if (level !== 'error' || !message.includes('quota exceeded')) return;
+          heard += 1;
+          if (heard < 50) Countly.log_error(message);
+        },
+        fake_request_handler: () => ({ status: 200, responseText: '{"result":"Success"}' }),
+      });
+      await inst.ready;
+      refuses = true;
+      Countly.add_event({ key: 'a' });
+      expect(heard).toBe(1);
+    });
+
     it('counts the full storage of the tab apart from localStorage, which works', async () => {
       const own = Object.getOwnPropertyDescriptor(window, 'sessionStorage');
       const real = window.sessionStorage;

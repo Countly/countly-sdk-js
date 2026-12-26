@@ -290,8 +290,10 @@ export function createJsStorageLayout({ mode, namespace, appKey, codec, warn, re
   const watchWrites = () => {
     let failing = false;
     return (key, error) => {
-      if (error !== undefined && !failing) report(`storage, storing [${key}] failed; the SDK keeps working in memory:[${error}]`, 'e501');
+      const isNew = error !== undefined && !failing;
+      // set before the report, as a listener of the log can store something itself
       failing = error !== undefined;
+      if (isNew) report(`storage, storing [${key}] failed; the SDK keeps working in memory:[${error}]`, 'e501');
     };
   };
 
@@ -385,8 +387,8 @@ export function createJsStorageLayout({ mode, namespace, appKey, codec, warn, re
     const list = store.get(jsKey(name));
     if (Array.isArray(list)) return list;
     if (list !== null && list !== undefined && list !== '' && !readOnly) {
-      report(`storage, the stored [${name}] can not be read and is deleted`, 'e503');
       store.remove(jsKey(name));
+      report(`storage, the stored [${name}] can not be read and is deleted`, 'e503');
     }
     return null;
   };

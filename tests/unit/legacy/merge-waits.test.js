@@ -7,6 +7,7 @@ import { createClient, remoteConfig } from '../../../src/entries/browser.js';
 const APP = 'MERGE_KEY';
 let down;
 let calls;
+let settings;
 /**
  * The test server: it refuses the requests of the queue while it is down.
  * @param {Record<string, any>} params
@@ -16,7 +17,7 @@ const answer = (params) => {
   const kind = params.method === 'sc' ? 'settings' : (params.method === 'rc' ? 'values' : (params.old_device_id ? 'merge' : 'queue'));
   calls.push(`${kind} ${params.app_key} ${params.device_id}`);
   if (down && (kind === 'merge' || kind === 'queue')) return { status: 503, text: 'down' };
-  return { status: 200, text: { settings: '{"v":2,"t":1,"c":{}}', values: `{"user":"${params.device_id}"}` }[kind] || '{"result":"Success"}' };
+  return { status: 200, text: { settings, values: `{"user":"${params.device_id}"}` }[kind] || '{"result":"Success"}' };
 };
 const start = (extra) => Countly.init({
   app_key: APP, url: 'https://sdk.test.invalid', device_id: 'first', manual_session_control: true, enable_orientation_tracking: false, disable_health_check: true,
@@ -26,7 +27,7 @@ const pass = (ms) => vi.advanceTimersByTimeAsync(ms);
 const fetched = () => calls.filter((call) => /^(settings|values)/.test(call));
 const mergeIsLeft = () => expect(localStorage.getItem(`${APP}/cly_queue`)).toContain('old_device_id');
 
-beforeEach(() => { vi.useFakeTimers(); localStorage.clear(); sessionStorage.clear(); down = false; calls = []; });
+beforeEach(() => { vi.useFakeTimers(); localStorage.clear(); sessionStorage.clear(); down = false; calls = []; settings = '{"v":2,"t":1,"c":{}}'; });
 afterEach(() => { Countly.halt(); vi.useRealTimers(); localStorage.clear(); sessionStorage.clear(); });
 
 describe('a request that waits for a merge request which the site removes from the queue', () => {
@@ -49,6 +50,22 @@ describe('a request that waits for a merge request which the site removes from t
     expect(fetched()).toEqual([`values ${app} second`]);
     expect(got).toHaveBeenCalledTimes(1);
     expect(got.mock.calls[0][1]).toEqual({ user: 'second' });
+  });
+
+  it('goes out when another tab took the merge request, without another request of this tab', async () => {
+    await start({ disable_sdk_behavior_settings_updates: true }).ready;
+    down = true;
+    Countly.change_id('second', true);
+    await pass(3000);
+    mergeIsLeft();
+    const got = vi.fn();
+    Countly.fetch_remote_config(got);
+    await pass(1000);
+    expect(got).not.toHaveBeenCalled();
+    localStorage.removeItem(`${APP}/cly_queue`);
+    down = false;
+    await pass(120000);
+    expect(got).toHaveBeenCalledTimes(1);
   });
 
   it('goes out after flushQueues of the npm client', async () => {
@@ -90,6 +107,17 @@ describe('the settings and remote config values of the new ID', () => {
     Countly.add_event({ key: 'later' });
     await pass(120000);
     expect(fetched().sort()).toEqual([`settings ${APP} second`, `values ${APP} second`]);
+    expect(Countly.get_remote_config()).toEqual({ user: 'second' });
+  });
+
+  it('are fetched at once when no merge request is sent, as the server has tracking off', async () => {
+    settings = '{"v":2,"t":1,"c":{"tracking":false}}';
+    await start({ remote_config: true }).ready;
+    await pass(1000);
+    calls = [];
+    Countly.change_id('second', true);
+    await pass(1000);
+    expect(calls).toEqual([`settings ${APP} second`, `values ${APP} second`]);
     expect(Countly.get_remote_config()).toEqual({ user: 'second' });
   });
 

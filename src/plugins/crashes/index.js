@@ -266,7 +266,7 @@ export function crashes(opts = {}) {
       const toWire = (state) => {
         const crash = {
           _error: state.stackTrace,
-          _name: state.description,
+          ...(state.description || cfg.webSdkRules !== true ? { _name: state.description } : {}),
           _nonfatal: !state.fatal,
           _javascript: true,
           _not_os_specific: true,
@@ -334,8 +334,10 @@ export function crashes(opts = {}) {
         }
         const l = limits();
         const callSegments = sanitizeSegmentation(segments, ctx.logger, 'recordError', cfg.webSdkRules === true) ?? {};
+        // countly-sdk-js names only an error that has a message, and the server groups the crashes by the name
+        const unnamed = cfg.webSdkRules === true && !(typeof error === 'object' && typeof error.message === 'string');
         const state = {
-          description: limitTitle(errMsg, l),
+          description: unnamed ? '' : limitTitle(errMsg, l),
           name: error && typeof error === 'object' && typeof error.name === 'string' ? error.name : undefined,
           stackTrace: limitStack(stackToString(error), l),
           breadcrumbs: limitBreadcrumbs(breadcrumbs.slice(), l),
@@ -380,8 +382,22 @@ export function crashes(opts = {}) {
           return;
         }
         const win = g.window;
+        /**
+         * An error event without an error object as countly-sdk-js reports it.
+         * @param {any} event
+         * @returns {string} the message and the place
+         */
+        const webSdkErrorText = (event) => {
+          const { message, filename, lineno, colno } = event || {};
+          return `${message || 'Unknown error'}\n${filename ? `at ${filename}` : ''}${lineno ? `:${lineno}` : ''}${colno ? `:${colno}` : ''}\n`;
+        };
         const onError = (event) => {
           let err = event && event.error;
+          if (cfg.webSdkRules === true) {
+            try { report(err || webSdkErrorText(event), undefined, { nonfatal: false, automatic: true }); }
+            catch (e) { ctx.logger.error('crashes auto-report failed', e); }
+            return;
+          }
           if (!err) {
             const message = String(event?.message ?? 'Unknown error');
             const place = event && typeof event.filename === 'string' && event.filename

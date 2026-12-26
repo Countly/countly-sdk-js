@@ -62,6 +62,19 @@ describe('the scroll depth of a page that is left without beforeunload, as phone
   });
 });
 
+describe('a page of a single-page app that track_pageview ignores', () => {
+  it('ends the scroll depth of the page before it, and has none itself', async () => {
+    await dropIn();
+    scrollTo(500);
+    Countly.track_pageview('/internal', ['internal']);
+    scrollTo(3000);
+    Countly.track_pageview('/next');
+    scrollTo(200);
+    leave();
+    expect(depths()).toEqual([500, 200]);
+  });
+});
+
 describe('a page that is shown again', () => {
   it('starts a new scroll depth with its next view, after the back button', async () => {
     await dropIn();
