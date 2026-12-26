@@ -5,6 +5,7 @@ import {
 } from './pre-init.js';
 import { createLegacyStorage } from './storage.js';
 import { randomUUID, secureRandom21 } from '../core/runtime-uuid.js';
+import { readAsLink } from './server-url.js';
 import { isReferrerUsable } from './utm-referrer.js';
 import {
   createLegacyInstance,
@@ -249,6 +250,14 @@ export function wireLegacyShim({ buildClient, userAgent, keepsCalls, prerender }
     if (Object.keys(loc).length) {
       const base = (out.location && typeof out.location === 'object') ? out.location : {};
       out.location = { ...base, ...loc };
+    }
+    const url = readAsLink(out.url);
+    if (url !== out.url) {
+      if (out.url.trim().charAt(0) !== '/') {
+        const warning = `initialize, the server url does not start with "https://", "http://" or "/", so it is used as a path of this page:[${url}]`;
+        out.startupWarnings = (Array.isArray(out.startupWarnings) ? out.startupWarnings : []).concat([warning]);
+      }
+      out.url = url;
     }
     if (legacyCfg && legacyCfg.enable_orientation_tracking !== undefined) {
       out.disableOrientationTracking = !legacyCfg.enable_orientation_tracking;

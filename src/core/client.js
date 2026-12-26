@@ -9,7 +9,7 @@ import { createRequestBuilder, isResponseValidStrict, isResponseValidBroad, WIRE
 import { createBehaviorSettings, filterSegmentationBySBS, listNames } from './behavior-settings.js';
 import { createEventMetadataTracker } from './event-metadata.js';
 import { createHealthCheck }      from './health-check.js';
-import { isHttpUrl }              from './sanitize.js';
+import { isHttpUrl, resolveServerUrl } from './sanitize.js';
 import { createTrackingGate }     from './tracking-gate.js';
 import { createDirectSender }     from './direct-send.js';
 import { createLogGathering }    from './log-gathering.js';
@@ -46,7 +46,7 @@ const DIRECT_REQUEST_RESERVED_KEYS = new Set([
  * @returns {string|null}
  */
 const initProblem = (cfg) => {
-  if (!isHttpUrl(cfg.url)) return 'the server url must be an absolute http or https url';
+  if (!isHttpUrl(cfg.url)) return 'the server url must be an http or https url, or in a page a path that starts with "/"';
   if (typeof cfg.appKey !== 'string' || !cfg.appKey.length) return 'the app key is missing';
   if (cfg.appKey === 'YOUR_APP_KEY') return 'the app key is the placeholder YOUR_APP_KEY';
   return null;
@@ -91,11 +91,7 @@ export function createClient(userConfig) {
     gatherWants: (level) => !!logGathering && logGathering.wants(level),
   });
   const cfgLog = logger.child('ModuleConfiguration');
-  // A same-origin path, as used behind a first-party proxy, is resolved against the page address.
-  if (typeof cfg.url === 'string' && /^\/(?!\/)/.test(cfg.url)
-      && typeof location !== 'undefined' && location && /^https?:$/.test(location.protocol)) {
-    cfg.url = `${location.protocol}//${location.host}${cfg.url}`;
-  }
+  cfg.url = resolveServerUrl(cfg.url);
   if (typeof cfg.url === 'string' && /\/+$/.test(cfg.url)) {
     cfg.url = cfg.url.replace(/\/+$/, '');
     cfgLog.warn('initialize, trailing slashes were removed from the server url');
@@ -955,15 +951,16 @@ export function createClient(userConfig) {
    * again while consent is required, the behavior settings are fetched, and
    * SERVER_URL_CHANGED lets features such as remote config download again.
    *
-   * Only an absolute http or https URL is accepted; anything else is ignored
-   * with an error log. Trailing slashes are removed.
+   * The addresses the config accepts are accepted here too; anything else is
+   * ignored with an error log. Trailing slashes are removed.
    *
-   * @param {string} newUrl
+   * @param {string} url
    */
-  client.changeServerUrl = (newUrl) => {
-    logger.info(`changeServerUrl, changing the server url to:[${newUrl}]`);
+  client.changeServerUrl = (url) => {
+    logger.info(`changeServerUrl, changing the server url to:[${url}]`);
+    const newUrl = resolveServerUrl(url);
     if (!isHttpUrl(newUrl)) {
-      logger.error(`changeServerUrl, the url must be an absolute http or https url; the change is ignored:[${newUrl}]`);
+      logger.error(`changeServerUrl, the url must be an http or https url, or in a page a path that starts with "/"; the change is ignored:[${url}]`);
       logger.code('e102');
       return;
     }
