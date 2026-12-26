@@ -27,13 +27,13 @@ describe('consent feature names (guide § User Consent, Exposing Available Featu
 });
 
 describe('consent calls (guide § User Consent, Exposed Methods)', () => {
-  it('giveConsentAll and removeConsentAll change every feature', async () => {
+  it('giveAllConsents and removeAllConsents change every feature', async () => {
     const client = createTestClient({ requireConsent: true });
     await client.ready;
-    client.giveConsentAll();
+    client.giveAllConsents();
     expect(client.getConsent('events')).toBe(true);
     expect(client.getConsent('crashes')).toBe(true);
-    client.removeConsentAll();
+    client.removeAllConsents();
     expect(client.getConsent('events')).toBe(false);
   });
 
@@ -70,13 +70,13 @@ describe('consent calls (guide § User Consent, Exposed Methods)', () => {
     expect(client.getConsent()).toEqual([]);
   });
 
-  it('checkAllConsent logs whether consent is required and the state of each feature', async () => {
+  it('checkAllConsents logs whether consent is required and the state of each feature', async () => {
     const { lines, logger } = linesOf();
     const client = createTestClient({ requireConsent: true, logger });
     await client.ready;
     client.giveConsent('events');
-    client.checkAllConsent();
-    const text = lines.filter(([, message]) => /checkAllConsent/.test(message)).map(([, m]) => m).join('\n');
+    client.checkAllConsents();
+    const text = lines.filter(([, message]) => /checkAllConsents/.test(message)).map(([, m]) => m).join('\n');
     expect(text).toMatch(/required:\[true\]/);
     expect(text).toMatch(/events:\[true\]/);
     expect(text).toMatch(/views:\[false\]/);

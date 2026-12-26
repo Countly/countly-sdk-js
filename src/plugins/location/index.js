@@ -70,6 +70,7 @@ export function location() {
         }
         if ((out.city !== undefined) !== (out.country_code !== undefined) && (out.city !== undefined || out.country_code !== undefined)) {
           ctx.logger.warn(`${fn}, city and country code should be given together; the server places a city only with its country`);
+          ctx.logger.code('w770');
         }
         return out;
       };
@@ -100,9 +101,13 @@ export function location() {
       };
 
       const queue = (fields) => ctx.queue.push(ctx.request.build(fields, requestCtx));
+      /** What the server is to know: the values while location is on, nothing while it is off. */
+      const present = () => (on() ? JSON.stringify(values) : '');
+      let told = null;
       const sendErase = () => {
         ctx.logger.debug('location, sending a location erase request');
         queue({ location: '' });
+        told = '';
       };
 
       /** Send the stored values in a separate request, without the IP address. */
@@ -110,6 +115,7 @@ export function location() {
         const fields = {};
         for (const k of ['country_code', 'city', 'location']) if (values[k] !== undefined) fields[k] = values[k];
         if (Object.keys(fields).length) queue(fields);
+        told = present();
       };
 
       /** The values became usable: they wait for a begin_session still to come, or go now. */
@@ -130,22 +136,24 @@ export function location() {
       ctx.onBehaviorSettingsChanged(reconsider);
       ctx.bus.on(BusEvent.SBS_ANSWER, reconsider);
 
-      ctx.onConsentChanged(({ silent } = {}) => {
+      ctx.onConsentChanged(({ silent, source } = {}) => {
         const has = ctx.consent.has('location');
         if (has === hadConsent) return;
         hadConsent = has;
-        if (!ready) return;
+        // stored server settings that require consent are read while the SDK starts: the config values wait for it then
+        if (!has && !ready && source === 'requirement') return;
         if (!has) {
           values = {};
           if (!silent) sendErase();
           return;
         }
-        sendWhenUsable();
+        if (ready) sendWhenUsable();
       });
 
       ctx.onReady?.(() => {
         ready = true;
         wasAllowed = allowed();
+        if (told === present()) return;
         if (on()) sendWhenUsable();
         else if (!sessionRunning() && !beginStillToCome()) sendErase();
       });
@@ -200,6 +208,7 @@ export function location() {
          * @returns {{country_code?: string, city?: string, ip_address?: string, location?: string}}
          */
         beginSessionFields() {
+          told = present();
           if (!on()) return { location: '' };
           const fields = {};
           for (const k of LOCATION_KEYS) if (values[k] !== undefined) fields[k] = values[k];

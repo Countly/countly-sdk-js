@@ -245,9 +245,9 @@ export function createConsentManager(cfg) {
     reset() { granted = new Set(); },
 
     /** Log whether consent is required and the consent state of every feature. */
-    checkAllConsent() {
-      const states = [...registered].map((f) => `${f}:[${api.has(f)}]`).join(', ');
-      logger?.info?.(`checkAllConsent, consent required:[${required}], ${states}`);
+    checkAllConsents() {
+      const states = [...registered].map((f) => `${f}:[${!required || granted.has(f)}]`).join(', ');
+      logger?.info?.(`checkAllConsents, consent required:[${required}], ${states}`);
     },
   };
   return api;

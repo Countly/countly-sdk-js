@@ -796,13 +796,14 @@ export function createClient(userConfig) {
    */
   client.getConsent    = (feature) => (typeof feature === 'string' ? consentMgr.has(feature) : consentMgr.getConsent());
   /** Give consent for every feature. */
-  client.giveConsentAll = () => { consentMgr.giveConsent('all'); };
+  client.giveAllConsents = () => { consentMgr.giveConsent('all'); };
   /** Remove consent for every feature. */
-  client.removeConsentAll = () => { consentMgr.removeConsent('all'); };
+  client.removeAllConsents = () => { consentMgr.removeConsent('all'); };
   client.setConsent = (f, given) => consentMgr.setConsent(f, given);
   client.createFeatureGroup = (name, features) => consentMgr.createFeatureGroup(name, features);
   client.setConsentFeatureGroup = (name, given) => consentMgr.setConsentFeatureGroup(name, given);
-  client.checkAllConsent = () => consentMgr.checkAllConsent();
+  /** Log whether consent is required, and the consent of every feature. */
+  client.checkAllConsents = () => consentMgr.checkAllConsents();
 
   client.setID = (id)         => deviceIdMgr.setID(id);
   client.changeDeviceID = (id, opts) => deviceIdMgr.changeDeviceID(id, opts);
