@@ -4898,8 +4898,8 @@ class CountlyClass {
     };
 
     /**
-     *  Change the requests waiting to be sent: the request queue, the requests held until the client hints are known and,
-     *  with a tab store, the requests left in the shared storage
+     *  Change the requests waiting to be sent: the request queue, the requests held until the client hints are known or
+     *  until the visitor decides about the consent and, with a tab store, the requests left in the shared storage
      *  @param {Function} change - takes an array of requests and returns the array to keep
      */
     #changeQueuedRequests = (change) => {
@@ -4908,6 +4908,7 @@ class CountlyClass {
         if (this.#pendingRequestBuffer) {
             this.#pendingRequestBuffer = change(this.#pendingRequestBuffer);
         }
+        this.#heldRequests = change(this.#heldRequests);
         if (this.#tabStore) {
             var left = this.#getValueFromStorage("cly_queue", true);
             if (Array.isArray(left) && left.length) {
@@ -9117,9 +9118,7 @@ class CountlyClass {
      *  be an ignored agent's
      */
     #dropPageRequests = () => {
-        var keep = (requests) => requests.filter((request) => !request || request.old_device_id || !this.#pageRequests.has(request.timestamp));
-        this.#changeQueuedRequests(keep);
-        this.#heldRequests = keep(this.#heldRequests);
+        this.#changeQueuedRequests((requests) => requests.filter((request) => !request || request.old_device_id || !this.#pageRequests.has(request.timestamp)));
         this.#log(logLevelEnums.DEBUG, "agent_signals, Dropped the requests of this page that were not sent");
     };
 
