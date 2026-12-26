@@ -68,6 +68,11 @@ Countly.report_trace({ type: "device", name: "home", stz: 1, etz: 2, apm_metrics
 // @ts-expect-error a trace without apm_metrics is dropped
 Countly.report_trace({ type: "device", name: "home", stz: 1, etz: 2, app_metrics: { duration: 1 } });
 
+Countly.recordMetrics();
+Countly.recordMetrics({ _locale: "de", _density: 2 });
+// @ts-expect-error a metric is a text or a number
+Countly.recordMetrics({ _store: { own: "shop" } });
+
 // values that are missing before init, or in some states
 if (Countly.get_remote_config("flag") === true) { }
 // @ts-expect-error get_device_id gives undefined before init and for a visitor the SDK does not record

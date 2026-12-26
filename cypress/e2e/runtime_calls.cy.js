@@ -298,6 +298,51 @@ describe("Location after init (set_location, disable_location_tracking)", () => 
     });
 });
 
+describe("The device metrics without a session (recordMetrics)", () => {
+    it("sends the metrics a session start has, with the values of the call instead of the others in this call only", () => {
+        hp.haltAndClearStorage(() => {
+            initLogging([], { app_version: "1.0", metrics: { _carrier: "init", _store: "init" } });
+            Countly.recordMetrics({ _app_version: "2.0", _store: "call", _locale: "fr-CA" });
+            Countly.recordMetrics();
+            Countly.begin_session();
+            afterQueue((rq) => {
+                expect(rq).to.have.length(3);
+                expect(rq.map((req) => !!req.begin_session)).to.deep.equal([false, false, true]);
+                var metrics = rq.map((req) => JSON.parse(req.metrics));
+                expect(metrics[2]).to.include({ _app_version: "1.0", _carrier: "init", _store: "init" });
+                expect(metrics[1]).to.deep.equal(metrics[2]);
+                expect(metrics[0]).to.deep.equal(Object.assign({}, metrics[2], { _app_version: "2.0", _store: "call", _locale: "fr-CA" }));
+                expect(rq[0]).to.include({ app_key: hp.appKey, device_id: Countly.get_device_id() });
+            });
+        });
+    });
+
+    it("leaves out the values of the call without a name or a value, and ignores something else than an object, with warnings", () => {
+        hp.haltAndClearStorage(() => {
+            var lines = [];
+            initLogging(lines, { app_version: "1.0" });
+            Countly.recordMetrics({ "": "no name", _app_version: "", _carrier: null, _store: { own: "shop" }, _density: 2 });
+            Countly.recordMetrics("fr-CA");
+            Countly.recordMetrics(["fr-CA"]);
+            Countly.recordMetrics(null);
+            Countly.begin_session();
+            afterQueue((rq) => {
+                var metrics = rq.map((req) => JSON.parse(req.metrics));
+                expect(metrics).to.have.length(5);
+                expect(metrics[0]).to.deep.equal(Object.assign({}, metrics[4], { _density: 2 }));
+                expect(metrics[1]).to.deep.equal(metrics[4]);
+                expect(metrics[2]).to.deep.equal(metrics[4]);
+                expect(metrics[3]).to.deep.equal(metrics[4]);
+                ["", "_app_version", "_carrier", "_store"].forEach((name) => {
+                    expect(logged(lines, "warning", "recordMetrics, The metric:[" + name + "]"), "a warning for [" + name + "]").to.equal(true);
+                });
+                expect(lines.filter((line) => line.indexOf("warning [Countly] recordMetrics, The metrics must be an object") === 0)).to.have.length(2);
+                expect(lines.some((line) => line.indexOf("no name") !== -1), "no value is logged").to.equal(false);
+            });
+        });
+    });
+});
+
 describe("Request headers after init (add_custom_network_request_headers)", () => {
     function initSending(lines, options) {
         Countly.init(Object.assign({

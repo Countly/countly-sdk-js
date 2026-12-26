@@ -497,6 +497,15 @@ declare module "countly-sdk-web" {
     function add_custom_network_request_headers(headers: Record<string, string>): void;
 
     /**
+     * Send the device metrics without starting a session, for example after the visitor changed the language, so that the
+     * user profile gets the new values. While consent is required, it needs the "metrics" consent.
+     * @param {Record<string, string | number>} metricOverride - metrics that win over the ones of the browser and of the
+     * metrics init option, in this call only, for example `{ _locale: "de" }`. One without a name or a value is left out
+     * with a warning.
+     */
+    function recordMetrics(metricOverride?: Record<string, string | number> | null): void;
+
+    /**
      * Change the app key. First the running view and session are ended and the pending events and user profile changes
      * are queued, all with the previous key. Then a session begins for the new app if one was running, and the new app
      * gets what a new server gets after change_server_url, without the previous app's remote config values. Queued

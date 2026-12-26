@@ -75,6 +75,8 @@ class CountlyClass {
     #consentDecided = false;
     /** The requests recorded before the visitor decided, which are neither stored nor sent */
     #heldRequests = [];
+    /** The metrics recordMetrics got with each of its requests, which win over the ones of the browser */
+    #recordedMetrics = new WeakMap();
     /** What was written to the storage before the visitor decided, by key: { value, useLocalStorage }, a value of null for a removed one */
     #heldValues = {};
     #self;
@@ -1106,10 +1108,23 @@ class CountlyClass {
     }
 
     /**
+     * Makes the metrics of a session start or of recordMetrics again, now that the client hints are there. Any other
+     * request stays as it is
+     * @param {Object} request - a request that is not in the queue yet
+     */
+    #renewMetrics = (request) => {
+        var recorded = this.#recordedMetrics.get(request);
+        if (request.begin_session || recorded) {
+            request.metrics = JSON.stringify(Object.assign(this.#getMetrics(), recorded));
+        }
+    };
+
+    /**
      * Flush pending request buffer after client hints resolution.
-     * Re-computes metrics for any buffered begin_session request so that
-     * high-entropy Client Hints values are included. All other buffered
-     * requests are pushed to the queue unchanged, preserving order.
+     * Re-computes metrics for any buffered begin_session request, and for
+     * the ones of recordMetrics, so that high-entropy Client Hints values
+     * are included. All other buffered requests are pushed to the queue
+     * unchanged, preserving order.
      * @private
      */
     #flushPendingRequestBuffer = () => {
@@ -1123,11 +1138,7 @@ class CountlyClass {
         this.#pendingRequestBuffer = null; // disable buffering — subsequent calls go directly to queue
 
         // a session that waits for the consent of the visitor gets the hints too
-        this.#heldRequests.forEach((held) => {
-            if (held.begin_session) {
-                held.metrics = JSON.stringify(this.#getMetrics());
-            }
-        });
+        this.#heldRequests.forEach(this.#renewMetrics);
 
         if (!buffer || buffer.length === 0) {
             return;
@@ -1137,9 +1148,9 @@ class CountlyClass {
 
         for (var i = 0; i < buffer.length; i++) {
             var request = buffer[i];
-            // Re-compute metrics for begin_session requests with now-resolved hints
-            if (request.begin_session && this.#mayWork(featureEnums.METRICS)) {
-                request.metrics = JSON.stringify(this.#getMetrics());
+            // Re-compute metrics with now-resolved hints
+            if (this.#mayWork(featureEnums.METRICS)) {
+                this.#renewMetrics(request);
             }
             this.#makeRoomForRequest();
             this.#requestQueue.push(request);
@@ -4708,6 +4719,39 @@ class CountlyClass {
             }
         }
         this.headers = merged;
+    };
+
+    /**
+     * Send the device metrics without starting a session, for example after the visitor changed the language, so that the
+     * user profile gets the new values. While consent is required, it needs the "metrics" consent
+     * @param {Object=} metricOverride - metrics that win over the ones of the browser and of the metrics init option, in
+     * this call only, for example { _locale: "de" }. One without a name, or without a text or a number as its value, is
+     * left out
+     */
+    recordMetrics = (metricOverride) => {
+        this.#log(logLevelEnums.INFO, "recordMetrics, Recording the device metrics without a session");
+        if (!this.#mayWork(featureEnums.METRICS)) {
+            this.#log(logLevelEnums.DEBUG, "recordMetrics, There is no consent for metrics, ignoring the call");
+            return;
+        }
+        var isObject = !!metricOverride && typeof metricOverride === "object" && !Array.isArray(metricOverride);
+        if (!isObject && metricOverride !== undefined && metricOverride !== null) {
+            this.#log(logLevelEnums.WARNING, "recordMetrics, The metrics must be an object, sending the ones of the browser only");
+            this.#HealthCheck.recordLogCode("w700");
+        }
+        var recorded = {};
+        Object.keys(isObject ? metricOverride : {}).forEach((name) => {
+            var value = metricOverride[name];
+            if (name && ((typeof value === "string" && value) || (typeof value === "number" && isFinite(value)))) {
+                recorded[name] = value;
+                return;
+            }
+            this.#log(logLevelEnums.WARNING, "recordMetrics, The metric:[" + name + "] needs a name, and a text or a number as its value, leaving it out");
+            this.#HealthCheck.recordLogCode("w700");
+        });
+        var request = { metrics: JSON.stringify(Object.assign(this.#getMetrics(), recorded)) };
+        this.#recordedMetrics.set(request, recorded);
+        this.#toRequestQueue(request);
     };
 
     /**

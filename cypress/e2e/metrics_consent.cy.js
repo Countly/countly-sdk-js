@@ -173,6 +173,20 @@ describe("The metrics consent", () => {
         });
     });
 
+    it("lets recordMetrics send the device metrics, and without it the call is ignored", () => {
+        hp.haltAndClearStorage(() => {
+            initWithConsents(["sessions"], []);
+            Countly.remove_consent("metrics");
+            Countly.recordMetrics({ _store: "refused" });
+            Countly.add_consent("metrics");
+            Countly.recordMetrics({ _store: "given" });
+            cy.wait(1500).then(() => {
+                var stores = hp.waitingQueues().requestQ.map((r) => JSON.parse(r.metrics)._store).filter((store) => store);
+                expect(stores).to.deep.equal(["given"]);
+            });
+        });
+    });
+
     it("is one of Countly.features, so add_all_consents gives it", () => {
         hp.haltAndClearStorage(() => {
             initWithConsents([], []);

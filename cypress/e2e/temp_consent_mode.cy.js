@@ -79,6 +79,22 @@ describe("Temporary consent mode", () => {
         });
     });
 
+    it("keeps the metrics of recordMetrics too, with the values of the call, until the visitor accepts", () => {
+        hp.haltAndClearStorage(() => {
+            init();
+            Countly.recordMetrics({ _store: "before_decision" });
+            cy.wait(1500).then(() => {
+                expect(sent, "sent before the decision").to.deep.equal([]);
+                Countly.add_all_consents();
+            });
+            cy.wait(2000).then(() => {
+                var metrics = sent.filter((p) => p.metrics && !p.hc).map((p) => JSON.parse(p.metrics)).filter((m) => m._store === "before_decision");
+                expect(metrics).to.have.length(1);
+                expect(metrics[0]).to.include.keys("_resolution", "_locale", "_ua");
+            });
+        });
+    });
+
     it("sends all of it when consent is no longer required, as another tab of the site learned from the server", () => {
         hp.haltAndClearStorage(() => {
             // the server gives every tab the same settings
