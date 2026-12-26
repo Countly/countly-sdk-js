@@ -50,6 +50,7 @@ describe("Offline mode that starts after init", () => {
     it("ends the session and the view of the user who leaves, as a device ID change without merge does", () => {
         hp.haltAndClearStorage(() => {
             init();
+            Countly.track_sessions();
             Countly.track_view("page of the first user");
             cy.wait(hp.sWait2).then(() => {
                 var firstId = Countly.get_device_id();

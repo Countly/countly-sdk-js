@@ -7,7 +7,7 @@
 * ! Minor Breaking Change ! Added the `metrics` consent. With `require_consent`, device details such as the screen size, the language and the browser are now sent only with it.
 * ! Minor Breaking Change ! `rc_automatic_optin_for_ab` now defaults to `false`, so downloading remote config no longer enrolls the visitor in A/B tests.
 * ! Minor Breaking Change ! Without an app key, or with the placeholder `YOUR_APP_KEY`, the SDK now logs an error and does not start.
-* ! Minor Breaking Change ! Sessions are now tracked automatically from `init`. Set the new `manual_session_control` init option to `true` to use `begin_session`, `session_duration` and `end_session` yourself.
+* ! Minor Breaking Change ! While the SDK tracks the sessions by itself, after `track_sessions` or by the SDK behavior setting, `begin_session`, `session_duration` and `end_session` are now ignored.
 * ! Minor Breaking Change ! With manual sessions, `end_session` now always ends the session, so the next `begin_session` starts a new one.
 * ! Minor Breaking Change ! `user_details` no longer sends right away. It goes out together with the pending `userData` changes, which the SDK now also saves by itself, for example when the page is left.
 * ! Minor Breaking Change ! The SDK now follows the SDK behavior settings for automatic session tracking, view tracking and crash reporting. They win over `track_sessions`, `track_pageview` and `track_errors`.
@@ -18,6 +18,7 @@
 * Added rage, dead and error clicks to `track_clicks`, as in `track_clicks(null, { rage: true, dead: true, error: true })`. An element with the `cly_frustration_ignore` class is left out. Update the Countly server first.
 * Added `enable_automatic_view_tracking` init option (default `false`) for recording a view for every page of a single-page app, with `automatic_view_tracking_mode` and `automatic_view_tracking_exclusions`.
 * Added `consents` and `give_all_consents` init options for giving consent at init.
+* Added `manual_session_control` init option (default `true`). Set it to `false` to track sessions from `init` without calling `track_sessions`.
 * Added `set_consent`, `add_all_consents`, `remove_all_consents` and `check_all_consents`.
 * Added `countly-sdk-web/loader`, a small module that loads the SDK only when `init` is called.
 * Added SDK method usage and log codes to the health check.

@@ -88,10 +88,10 @@ declare module "countly-sdk-web" {
       /** Minutes without the visitor's activity after which the session pauses. (default: 20) */
       inactivity_time?: number;
       /**
-       * Leaves the sessions to begin_session, session_duration and end_session instead of tracking them automatically
-       * from init; track_sessions still turns automatic tracking on. While the sessions are automatic, those three calls
-       * are ignored with a warning, and the session begins at the end of init, before the calls made before init run.
-       * (default: false)
+       * With false, the SDK tracks the sessions by itself from init, without a track_sessions call; the session then begins
+       * at the end of init, before the calls made before init run. Otherwise the sessions follow begin_session,
+       * session_duration and end_session until track_sessions is called. While the sessions are automatic, those three
+       * calls are ignored with a warning. (default: true)
        */
       manual_session_control?: boolean;
       /** Milliseconds between the SDK's checks for what to send. (default: 500) */
@@ -410,9 +410,9 @@ declare module "countly-sdk-web" {
      * Replaces the location values: a value that is not given clears the stored one, and a call with at least one value
      * turns location back on after disable_location_tracking. While a session runs, or no session can begin, the values
      * go in a request of their own right away; otherwise they go with the next begin_session. A value in a wrong form is
-     * not used, with a warning. Ignored while the server's behavior settings turn location tracking off. Called before
-     * init, it runs after the automatic session began, so the first begin_session does not carry the values; the
-     * country_code, city, location and ip_address init options do.
+     * not used, with a warning. Ignored while the server's behavior settings turn location tracking off. A session
+     * that begins at init does not carry the values of a call made before init; the country_code, city, location and
+     * ip_address init options are there for it.
      * @param {string | null} [country_code] - country of the user, a two-letter ISO 3166-1 code in upper case, for example "DE"
      * @param {string | null} [city] - city of the user, given together with its country
      * @param {string | null} [gps_coordinates] - latitude and longitude in decimal degrees, separated by a comma, for example "52.52,13.40"
@@ -424,8 +424,8 @@ declare module "countly-sdk-web" {
      * Turns location off until set_location is called with a value: clears the location values and sends a location erase
      * request (location=), unless the server's behavior settings keep location tracking on (lt). Applies whether or not the
      * location consent is given. Kept for this page only; the disable_location init option turns location off from init.
-     * Called before init, it runs after the automatic session began, and the server ignores a separate erase request for
-     * that session, so use the disable_location init option to keep the location out of the first begin_session.
+     * For a session that begins at init, a call made before init comes too late, and the server ignores a separate erase
+     * request for that session, so use the disable_location init option to keep the location out of it.
      */
     function disable_location_tracking(): void;
 
@@ -576,25 +576,25 @@ declare module "countly-sdk-web" {
     function set_push_notification_listener(listener: ((event: PushNotificationEvent) => void) | null): void;
 
     /**
-     * Start session. Ignored with a warning while the sessions are tracked automatically, which is the default; the
-     * manual_session_control init option leaves the sessions to this call, session_duration and end_session
+     * Start session. Ignored with a warning while the sessions are tracked automatically: after track_sessions, with the
+     * manual_session_control init option set to false, or with the server's ast
      * @param {boolean} [noHeartBeat] - true if you don't want to use internal heartbeat to manage session
      * @param {boolean} [force] - force begin session request even if session cookie is enabled
      */
     function begin_session(noHeartBeat?: boolean, force?: boolean): void;
 
     /**
-     * Report session duration. Ignored with a warning while the sessions are tracked automatically, which is the
-     * default; see manual_session_control. Also ignored with a warning for a session begun without noHeartBeat, as
-     * the SDK then sends the session updates itself
+     * Report session duration. Ignored with a warning while the sessions are tracked automatically; see begin_session.
+     * Also ignored with a warning for a session begun without noHeartBeat, as the SDK then sends the session updates
+     * itself
      * @param {number} sec - amount of seconds to report for current session
      */
     function session_duration(sec: number): void;
 
     /**
      * End current session with an end_session request and clear the stored session, so the next begin_session begins a
-     * new session. Ignored with a warning while the sessions are tracked automatically, which is the default; see
-     * manual_session_control. A device ID change without merge ends the automatic session, for example on logout
+     * new session. Ignored with a warning while the sessions are tracked automatically; see begin_session. A device ID
+     * change without merge ends the automatic session, for example on logout
      * @param {number|null} [sec] - amount of seconds to report for current session, before ending it; by default the
      * seconds since the last session update
      * @param {boolean} [force] - no longer needed, as the call always ends the session
@@ -885,8 +885,8 @@ declare module "countly-sdk-web" {
     function get_remote_config(key: string): unknown;
 
     /**
-     * Track user sessions automatically, including time user spent on your website. The SDK does this from init unless
-     * the manual_session_control init option is set; this call turns it on then.
+     * Track user sessions automatically, including time user spent on your website. With the manual_session_control init
+     * option set to false, the SDK does this from init without the call.
      * While the server's behavior settings contain `ast`, they turn automatic session tracking on or off over this call:
      * on, sessions are tracked also without the call; off, the automatic session ends, this call is ignored with a
      * warning, and sessions follow begin_session and end_session.
