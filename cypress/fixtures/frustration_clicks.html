@@ -1,0 +1,155 @@
+<!-- Used in frustration click tests: "calls" in the query string has the arguments of each track_clicks call, with the id of an element or null as the first one, and every control of the page responds to a click in its own way -->
+<html>
+<head>
+  <style>
+    body { margin: 0; min-height: 3000px; font: 16px sans-serif; }
+    .area, button, a, input { display: block; margin: 20px 10px; }
+    .area { width: 900px; height: 60px; background: #eee; }
+  </style>
+  <script type='module'>
+    import Countly from '../../Countly.js';
+
+    window.localStorage.clear();
+    window.sessionStorage.clear();
+    window.logs = [];
+    var params = new URLSearchParams(window.location.search);
+    if (params.has("stopped")) {
+      window.addEventListener("click", function (event) {
+        event.stopPropagation();
+      }, true);
+    }
+    Countly.init({
+      manual_session_control: true,
+      app_key: "TEST_APP_KEY",
+      url: "https://your.domain.count.ly",
+      require_consent: params.has("consent"),
+      log_listener: function (message, level) {
+        window.logs.push(level + " " + message);
+      },
+      test_mode: true
+    });
+    JSON.parse(params.get("calls")).forEach(function (args) {
+      Countly.track_clicks(args[0] ? document.getElementById(args[0]) : args[0], args[1]);
+    });
+    window.addEventListener("scroll", function () {
+      window.scrolledAt = Date.now();
+    });
+    customElements.define("my-counter", class extends HTMLElement {
+      connectedCallback() {
+        this.attachShadow({ mode: "open" }).innerHTML = "<b>0</b><button id='idle'>Does nothing</button>" +
+          "<input id='amount' type='number' value='1'><div id='row' style='width: 100px; overflow: auto'><p style='width: 900px'>Row</p></div>" +
+          "<div id='tip' popover>Popover</div><video id='clip' width='10' height='10'></video>" +
+          ["adds", "slides", "opens", "plays"].map(function (id) {
+            return "<button id='" + id + "'>" + id + "</button>";
+          }).join("");
+        var root = this.shadowRoot;
+        root.getElementById("adds").addEventListener("click", function () {
+          root.getElementById("amount").value++;
+        });
+        root.getElementById("slides").addEventListener("click", function () {
+          root.getElementById("row").scrollLeft += 50;
+        });
+        root.getElementById("opens").addEventListener("click", function () {
+          root.getElementById("tip").showPopover();
+        });
+        root.getElementById("plays").addEventListener("click", function () {
+          root.getElementById("clip").dispatchEvent(new Event("play"));
+        });
+      }
+      count() {
+        this.shadowRoot.querySelector("b").textContent++;
+      }
+    });
+  </script>
+</head>
+<body>
+  <div id="plain" class="area">Plain area</div>
+  <div id="other" class="area">Other area</div>
+  <div id="stops" class="area" onclick="event.stopPropagation()">An area that keeps its clicks to itself</div>
+  <div class="cly_frustration_ignore"><button id="stepper">+</button></div>
+  <button id="oneperline" class="btn
+    cly_frustration_ignore
+    large">A class on each line</button>
+  <button id="aftertab" class="btn	cly_frustration_ignore">A tab between the classes</button>
+
+  <button id="pay">Changes nothing</button>
+  <button id="works" onclick="document.getElementById('out').textContent = 'done'">Changes the DOM</button>
+  <button id="grows" onclick="document.getElementById('more').hidden = !document.getElementById('more').hidden">Opens and closes a part of the page</button>
+  <div id="more" style="height: 4000px" hidden></div>
+  <button id="moves" onclick="history.pushState({}, '', '/cypress/fixtures/moved.html' + location.search)">Changes the address</button>
+  <button id="scrolls" onclick="window.scrollTo(0, 600)">Scrolls</button>
+  <button id="focuses" onclick="document.getElementById('field').dispatchEvent(new FocusEvent('focusin', { bubbles: true }))">Moves the focus</button>
+  <button id="opens" popovertarget="tip">Opens a popover</button>
+  <div id="tip" popover>Popover</div>
+  <form><input id="needed" required><button id="sends">Asks for the missing field</button></form>
+  <div>
+    <button id="adds" onclick="amount.value = +amount.value + 1">Changes a number field</button>
+    <button id="addsearly" onmousedown="amount.value = +amount.value + 1">Changes it when the button goes down</button>
+    <button id="checks" onclick="choice.checked = !choice.checked">Changes a checkbox</button>
+    <button id="unfolds" onmousedown="document.getElementById('out').textContent = 'unfolded'">Changes the DOM when the button goes down</button>
+    <button id="likes" onmousedown="this.classList.add('liked')">Changes only itself when the button goes down</button>
+    <button id="fades" onmousedown="document.getElementById('out').dispatchEvent(new TransitionEvent('transitionrun', { bubbles: true }))">Opens a menu by CSS</button>
+    <button id="spins" onmousedown="document.getElementById('out').dispatchEvent(new AnimationEvent('animationstart', { bubbles: true }))">Opens another menu by CSS</button>
+    <button id="counts" onclick="document.getElementById('counter').count()">Changes a component</button>
+    <my-counter id="counter"></my-counter>
+    <button id="presses" onmousedown="this.classList.add('pressed')" onmouseup="this.classList.remove('pressed')">Only looks pressed</button>
+    <button id="plays" onclick="clip.dispatchEvent(new Event('play'))">Plays a clip</button>
+    <button id="pauses" onclick="clip.dispatchEvent(new Event('pause'))">Pauses a clip</button>
+    <button id="mutes" onclick="clip.dispatchEvent(new Event('volumechange'))">Mutes a clip</button>
+    <button id="enlarges" onclick="document.dispatchEvent(new Event('fullscreenchange'))">Goes full screen</button>
+    <button id="prints" onclick="window.dispatchEvent(new Event('beforeprint'))">Prints</button>
+    <button id="leaves" onclick="window.dispatchEvent(new Event('pagehide'))">Leaves the page</button>
+    <button id="opensfile" onclick="window.dispatchEvent(new Event('blur'))">Opens a file dialog</button>
+    <button id="selectsall" onclick="Array.from(sizes.options).forEach(function (option) { option.selected = true; })">Selects all</button>
+    <select id="sizes" multiple><option selected>S</option><option>M</option><option>L</option></select>
+    <button id="styles" onclick="document.head.appendChild(document.createElement('style')).textContent = 'body { color: #111; }'">Adds a style sheet</button>
+    <button id="links" onclick="document.head.appendChild(Object.assign(document.createElement('link'), { rel: 'stylesheet', href: 'data:text/css,body{color:%23222}' }))">Adds a link to a style sheet</button>
+    <input id="amount" type="number" value="1"><input id="choice" type="checkbox"><input id="secret" type="password"><video id="clip" width="10" height="10"></video>
+  </div>
+  <form action="/slow-page"><button id="submits">Slow form</button></form>
+  <form action="/slow-page" onsubmit="event.preventDefault()"><button id="keeps">Form that a script cancels</button></form>
+  <a id="routed" href="/slow-page" onclick="event.preventDefault()">Link that a script cancels</a>
+  <form id="odd"><input name="parentNode"><input name="tagName"><button id="inform" type="button">In a form with field names that hide its own properties</button></form>
+  <label id="label" onclick="event.preventDefault()">Switch <input id="switch" type="checkbox"></label>
+  <button id="tab" aria-selected="true">Open tab</button>
+  <button id="current" aria-current="page">Current page</button>
+  <button id="option" role="radio" aria-checked="true">Chosen option</button>
+  <button id="disabled" aria-disabled="true">Says it is disabled</button>
+  <button id="expanded" aria-expanded="true">Menu that opened under the pointer</button>
+  <ul><li aria-selected="true"><a id="selectedparent" href="#panel" onclick="event.preventDefault()">Open tab whose parent says so</a></li></ul>
+  <ul><li class="nav active"><a id="activeparent" href="#panel" role="tab" onclick="event.preventDefault()">Open tab whose parent has a class</a></li></ul>
+  <ul><li class="nav"><a id="closedtab" href="#other-panel" role="tab" onclick="event.preventDefault()">Tab that is not open</a></li></ul>
+  <button id="activebutton" class="active">No tab, but with that class</button>
+  <a id="placeholder" href="#">Placeholder link</a>
+  <a id="slow" href="/slow-page">Slow page</a>
+  <a id="newtab" href="https://example.com/" target="_blank" onclick="event.preventDefault()">New tab</a>
+  <a id="noaddress" role="button">Button made of a link</a>
+  <a id="script" href="javascript:void(0)">Script</a>
+  <a id="data" href="data:text/plain,x" onclick="event.preventDefault()">Data</a>
+  <a id="download" href="/file.txt" download onclick="event.preventDefault()">Download</a>
+  <a id="mail" href="mailto:info@example.com" onclick="event.preventDefault()">Mail</a>
+
+  <button id="breaks" onclick="document.getElementById('out').textContent = 'broke'; throw new TypeError('broken button')">Throws</button>
+  <button id="throws" onclick="throw new TypeError('silent failure')">Throws and changes nothing</button>
+  <button id="rejects" onclick="document.getElementById('out').textContent = 'rejected'; Promise.reject(new Error('rejected button'))">Rejects</button>
+  <button id="opaque" onclick="document.getElementById('out').textContent = 'opaque'; window.dispatchEvent(new ErrorEvent('error', { message: 'ResizeObserver loop completed with undelivered notifications.' }))">Error without its object</button>
+  <button id="aborts" onclick="document.getElementById('out').textContent = 'aborted'; Promise.reject(new DOMException('The user aborted a request.', 'AbortError'))">Cancels a request</button>
+  <button id="cancels" onclick="document.getElementById('out').textContent = 'canceled'; Promise.reject(Object.assign(new Error('canceled'), { name: 'CanceledError' }))">Cancels a request of a library</button>
+  <button id="duplicates" onclick="document.getElementById('out').textContent = 'duplicated'; Promise.reject(Object.assign(new Error('Avoided redundant navigation'), { name: 'NavigationDuplicated' }))">Goes to the route the page is on</button>
+  <button id="redirects" onclick="document.getElementById('out').textContent = 'redirected'; Promise.reject(Object.assign(new Error('Redirected when going from / to /members via a navigation guard.'), { _isRouter: true }))">Goes to a route that a guard sends elsewhere</button>
+  <button id="uploads" onclick="choice.click(); throw new TypeError('broken upload')">Clicks a field, then throws</button>
+  <label id="labelbreaks">Switch that breaks <input type="checkbox" onchange="throw new TypeError('broken switch')"></label>
+  <div class="cly_frustration_ignore"><button id="stepperbreaks" onclick="throw new TypeError('broken stepper')">+</button></div>
+
+  <section id="list-4821" class="css-1a2b3c">
+    <div class="card md:wide">
+      <span class="sc-bdVaJa icon large round" data-test="icon">Icon</span>
+      <button id="_r_0_" class="one">An ID that React makes</button>
+      <button id="radix-_R_1a_" class="two">An ID that a component library makes with it</button>
+      <button id="radix-&laquo;r2&raquo;" class="three">The same with an older React</button>
+    </div>
+  </section>
+  <input type="text" id="field">
+  <p id="out"></p>
+</body>
+</html>

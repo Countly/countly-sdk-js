@@ -45,6 +45,9 @@ Countly.enrollUserToAb();
 // @ts-expect-error a selector text is not an element, the SDK would throw
 Countly.track_clicks("#main");
 Countly.track_clicks(document.body);
+Countly.track_clicks(null, { rage: true, dead: true, error: true });
+// @ts-expect-error each kind of frustration click is on or off, its rule has no settings
+Countly.track_clicks(null, { rage: 4 });
 Countly.track_forms(document);
 
 // values the SDK records

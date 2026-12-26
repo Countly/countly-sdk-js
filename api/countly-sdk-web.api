@@ -322,7 +322,7 @@ user_details
 "countly-sdk-web".Countly.set_location: function set_location(country_code?: string | null, city?: string | null, gps_coordinates?: string | null, ip_address?: string | null): void;
 "countly-sdk-web".Countly.set_push_notification_listener: function set_push_notification_listener(listener: ((event: PushNotificationEvent) => void) | null): void;
 "countly-sdk-web".Countly.start_event: function start_event(key: string): void;
-"countly-sdk-web".Countly.track_clicks: function track_clicks(parent?: EventTarget | null): void;
+"countly-sdk-web".Countly.track_clicks: function track_clicks(parent?: EventTarget | null, options?: { rage?: boolean; dead?: boolean; error?: boolean; } | null): void;
 "countly-sdk-web".Countly.track_errors: function track_errors(segments?: Object): void;
 "countly-sdk-web".Countly.track_forms: function track_forms(parent?: Document | Element | null, trackHidden?: boolean): void;
 "countly-sdk-web".Countly.track_links: function track_links(parent?: EventTarget | null): void;

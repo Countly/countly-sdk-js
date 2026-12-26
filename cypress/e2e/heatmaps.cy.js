@@ -2,6 +2,7 @@
 
 /* eslint-disable require-jsdoc */
 var Countly = require("../../Countly.js");
+var { SDK_VERSION } = require("../../modules/Constants.js");
 var hp = require("../support/helper");
 const clickX = 20;
 const clickY = 20;
@@ -261,14 +262,16 @@ describe("Browser heatmap tests, page hide and overlay", () => {
             });
         });
     });
-    it("Opens the heatmap overlay from the #cly: URL hash, where the browser percent-encodes the JSON", () => {
+    it("Opens the heatmap overlay from the #cly: URL hash, where the browser percent-encodes the JSON, with the script of this SDK version", () => {
         const overlay = { token: "token_from_hash", purpose: "heatmap", url: "https://your.domain.count.ly", app_key: hp.appKey };
         hp.haltAndClearStorage(() => {
             window.location.hash = "#cly:" + JSON.stringify(overlay);
             Countly.init({ manual_session_control: true, app_key: hp.appKey, url: "https://your.domain.count.ly", test_mode: true });
             const storedToken = window.localStorage.getItem(hp.appKey + "/cly_old_token");
+            const script = document.querySelector("script[src*='/views/heatmap.js']");
             history.replaceState(null, "", window.location.pathname + window.location.search);
             expect(storedToken).to.equal("token_from_hash");
+            expect(script.getAttribute("src")).to.equal("https://your.domain.count.ly/views/heatmap.js?v=" + SDK_VERSION);
         });
     });
 });
