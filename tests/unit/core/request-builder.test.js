@@ -1,5 +1,5 @@
-import { describe, it, expect } from 'vitest';
-import { createRequestBuilder, isResponseValidStrict, isResponseValidBroad } from '../../../src/core/request-builder.js';
+import { describe, it, expect, vi } from 'vitest';
+import { applySalt, createRequestBuilder, isResponseValidStrict, isResponseValidBroad } from '../../../src/core/request-builder.js';
 import { createEventMetadataTracker } from '../../../src/core/event-metadata.js';
 
 const baseCfg = {
@@ -306,28 +306,21 @@ describe('RequestBuilder.formatEvent — event metadata (F1)', () => {
   });
 });
 
-// When crypto.subtle.digest is unavailable (insecure HTTP context),
-// salted requests must still ship — just without checksum256. A warning is
-// emitted via the supplied logger.
-describe('RequestBuilder.stamp — sha256 fallback (item 6)', () => {
-  it('omits checksum256 + logs warning when subtle.digest is unavailable', async () => {
-    const warns = [];
-    const logger = { warn: (m) => warns.push(m) };
-    // Monkey-patch globalThis.crypto for this test.
-    const originalSubtle = globalThis.crypto?.subtle;
-    Object.defineProperty(globalThis.crypto, 'subtle', { value: undefined, configurable: true });
-    try {
-      const b = createRequestBuilder({ ...baseCfg, salt: 's3cr3t' }, logger);
-      const env = b.build({}, buildCtx());
-      const stamped = await b.stamp(env, { appKey: 'K', queueSize: () => 0 });
-      expect(stamped).not.toHaveProperty('checksum256');
-      expect(warns.some(m => /checksum256|subtle/i.test(m))).toBe(true);
-      // All other reserved keys still stamped correctly.
-      expect(stamped.app_key).toBe('K');
-      expect(stamped.rr).toBe(0);
-    } finally {
-      Object.defineProperty(globalThis.crypto, 'subtle', { value: originalSubtle, configurable: true });
-    }
+describe('checksum256 on a page without crypto.subtle, which a page without https does not have', () => {
+  it.each(['web', 'json'])('is the same as with it, for a queued and a direct request (%s form)', async (saltFormat) => {
+    const cfg = { ...baseCfg, salt: 's3cr3t', saltFormat };
+    const b = createRequestBuilder(cfg);
+    const env = b.build({ events: [{ key: 'é漢😀' }] }, buildCtx());
+    const ctx = { appKey: 'K', queueSize: () => 0 };
+    const expected = await b.stamp(env, ctx);
+    const direct = await applySalt({ app_key: 'K', method: 'rc' }, cfg);
+    vi.stubGlobal('crypto', {});
+    const stamped = await b.stamp(env, ctx);
+    const directWithout = await applySalt({ app_key: 'K', method: 'rc' }, cfg);
+    vi.unstubAllGlobals();
+    expect(expected.checksum256).toMatch(/^[0-9A-F]{64}$/);
+    expect(stamped.checksum256).toBe(expected.checksum256);
+    expect(directWithout).toEqual(direct);
   });
 });
 
