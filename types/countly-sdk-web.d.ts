@@ -198,6 +198,13 @@ declare module "countly-sdk-web" {
       content_whitelist?: string[];
       /** Seconds between a content zone's checks for new content, a whole number of at least 15; other values are ignored with a warning. (default: 30) */
       content_zone_timer_interval?: number;
+
+      /**
+       * In-App Guides. navigate goes to the page of a guide's next Step in a single-page app; it gets the page as the guide
+       * has it, a path ("/checkout") or a hash route ("#/checkout"), and returns false when it does not go there. Without
+       * it the SDK loads the page, or changes the hash for a hash route. (default: none)
+       */
+      guides?: { navigate?: (page: string) => unknown };
       /** Theme of the content the SDK shows, or false for no theme at all. (default: the page's theme) */
       content_theme?: "light" | "dark" | false | null;
       /** Segmentation recorded with every content and feedback widget event, as content.setGlobalContentSegmentation sets it. */
@@ -1058,6 +1065,7 @@ declare module "countly-sdk-web" {
      * - exitContentZone() - exits a content zone
      * - setGlobalContentSegmentation(segmentation) - sets the segmentation recorded with every content and feedback widget event
      * - setTheme(theme) - sets the theme content and feedback widgets are shown in
+     * - startGuide(guideId) - starts an In-App Guide whose trigger is "manual"
      */
     const content: Content;
     interface Content {
@@ -1089,6 +1097,13 @@ declare module "countly-sdk-web" {
        * @param {"dark"|"light"|false|null} theme - the theme, false to tell them no theme at all, or null to follow the page again
        */
       setTheme(theme: "dark" | "light" | false | null): void;
+      /**
+       * Starts an In-App Guide whose trigger is "manual", by its ID, when the user may see it. Needs the Guides switch
+       * of the server's SDK behavior settings and the content consent. Called before the guide list arrives, it waits
+       * for the list.
+       * @param {string} guideId - the guide's ID
+       */
+      startGuide(guideId: string): void;
     }
 
     /**
