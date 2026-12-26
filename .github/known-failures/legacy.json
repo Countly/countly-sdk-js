@@ -382,14 +382,14 @@
     {
       "spec": "tests/cypress/e2e/health_check.cy.js",
       "test": "Health Check tests Reports out of order manual session calls as w760",
-      "cause": "to-repair",
-      "note": "A begin_session call while a session runs counts as begin and w760 too."
+      "cause": "deliberate",
+      "note": "A begin_session call while a session runs is counted, in the method usage and as w760 (guide, Health Checks)."
     },
     {
       "spec": "tests/cypress/e2e/health_check.cy.js",
       "test": "Health Check tests Reports the method usage of the event, view and crash features",
-      "cause": "to-repair",
-      "note": "Views that the site records count as startAuto, not as start."
+      "cause": "deliberate",
+      "note": "track_pageview starts a view that stops by itself, so it counts as startAuto, not as start (guide, Health Checks)."
     },
     {
       "spec": "tests/cypress/e2e/health_check.cy.js",
@@ -405,13 +405,13 @@
       "spec": "tests/cypress/e2e/health_check.cy.js",
       "test": "Log codes and method names of the guide Reports a failing storage write as e501, once until a write works again",
       "cause": "to-repair",
-      "note": "Codes that are counted while the page starts are in no health check."
+      "note": "A write that the storage refuses, and a stored list that can not be read, are not in the health check."
     },
     {
       "spec": "tests/cypress/e2e/health_check.cy.js",
       "test": "Log codes and method names of the guide Reports a page view call that automatic view tracking ignores as w740, and the automatic view as start:a",
-      "cause": "to-repair",
-      "note": "An automatic view counts as startAuto too, besides start:a."
+      "cause": "deliberate",
+      "note": "The ignored call of the site counts in the method usage too, as every call does (guide, Health Checks)."
     },
     {
       "spec": "tests/cypress/e2e/health_check.cy.js",
@@ -422,25 +422,31 @@
       "spec": "tests/cypress/e2e/health_check.cy.js",
       "test": "Log codes and method names of the guide Reports a stored queue that cannot be read, and is reset, as e503",
       "cause": "to-repair",
-      "note": "Codes that are counted while the page starts are in no health check."
+      "note": "A write that the storage refuses, and a stored list that can not be read, are not in the health check."
     },
     {
       "spec": "tests/cypress/e2e/health_check.cy.js",
       "test": "Log codes and method names of the guide Reports an error text cut to the stack trace limits as w205, with a warning",
-      "cause": "to-repair",
-      "note": "A crash that is cut in two ways, in its lines and in their length, counts w205 twice."
+      "cause": "deliberate",
+      "note": "The title and the stack of a crash are cut apart, and each cut counts w205 (guide, Health Checks)."
     },
     {
       "spec": "tests/cypress/e2e/health_check.cy.js",
       "test": "Log codes and method names of the guide Reports each request dropped for its age as w330",
-      "cause": "to-repair",
-      "note": "Codes that are counted while the page starts are in no health check."
+      "cause": "test-detail",
+      "note": "The dropped requests are counted after the first health check and come with the next one."
     },
     {
       "spec": "tests/cypress/e2e/heatmaps.cy.js",
       "test": "Browser heatmap tests, page hide and overlay Opens the heatmap overlay from the #cly: URL hash, where the browser percent-encodes the JSON, with the script of this SDK version",
       "cause": "to-repair",
       "note": "The heatmap script is loaded without the SDK version in its address, so a browser can keep an old one for a year."
+    },
+    {
+      "spec": "tests/cypress/e2e/heatmaps.cy.js",
+      "test": "Browser heatmap tests, page hide and overlay Records the scroll depth when the page is hidden, as phone browsers often fire no beforeunload",
+      "cause": "to-repair",
+      "note": "Where a page is left without beforeunload, the scroll depth is recorded after the queues were handed over, so it is lost; Firefox shows it."
     },
     {
       "spec": "tests/cypress/e2e/heatmaps.cy.js",
@@ -456,8 +462,8 @@
     {
       "spec": "tests/cypress/e2e/init_options.cy.js",
       "test": "Location options (location, disable_location) the server's lt true turns location on over disable_location",
-      "cause": "to-repair",
-      "note": "The server's \"location on\" does not win over disable_location."
+      "cause": "deliberate",
+      "note": "The location values of the init config are ignored with disable_location, also when the server keeps location on (guide, Location)."
     },
     {
       "spec": "tests/cypress/e2e/init_options.cy.js",
@@ -599,14 +605,14 @@
     {
       "spec": "tests/cypress/e2e/log_gathering.cy.js",
       "test": "Log gathering lifecycle never mixes two gather ids: a new id drops what the old one gathered",
-      "cause": "to-repair",
-      "note": "What another tab of the site stores is not followed until the next page load: the opt-out, the behavior settings and the remote config values."
+      "cause": "deliberate",
+      "note": "Each tab takes the gather from its own live answer only, as it is never stored (guide, Log Gathering); the test gives it as stored by another tab."
     },
     {
       "spec": "tests/cypress/e2e/log_gathering.cy.js",
       "test": "Log gathering lifecycle stops on a later live response, ships the tail with the old id and captures nothing more",
-      "cause": "to-repair",
-      "note": "What another tab of the site stores is not followed until the next page load: the opt-out, the behavior settings and the remote config values."
+      "cause": "deliberate",
+      "note": "Each tab takes the gather from its own live answer only, as it is never stored (guide, Log Gathering); the test gives it as stored by another tab."
     },
     {
       "spec": "tests/cypress/e2e/log_listener.cy.js",
@@ -1234,7 +1240,7 @@
     {
       "spec": "tests/cypress/e2e/utm.cy.js",
       "test": "UTM tests  Checks if utm tag works in multi instancing",
-      "cause": "null-for-unset-values"
+      "cause": "later-result"
     },
     {
       "spec": "tests/cypress/e2e/utm.cy.js",
