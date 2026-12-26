@@ -56,6 +56,8 @@
 * Mitigated an issue where invalid init options and SDK behavior settings, such as a queue size of 0, were used as given instead of the default.
 * Mitigated an issue where a server configuration update interval below 4 hours was raised to 4 hours.
 * Mitigated an issue where an event with a negative count or duration was recorded as given.
+* Mitigated an issue where `null`, functions and invalid numbers in segmentation were shown as "null" on the dashboard.
+* Mitigated an issue where the heatmap of a page with a very long address stayed empty.
 * Mitigated an issue where some calls, such as `add_event` or `user_details`, threw an error when a value was missing or of the wrong type.
 * Mitigated an issue where crash reports had no error type and no link to the view where the crash happened.
 * Mitigated an issue where an error in `crash_filter_callback` was thrown into the site's code.
