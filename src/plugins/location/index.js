@@ -150,6 +150,7 @@ export function location() {
         if (ready) sendWhenUsable();
       });
 
+      ctx.bus.on(BusEvent.CONSENT_REFUSED, () => { if (ready) sendErase(); });
       ctx.onReady?.(() => {
         ready = true;
         wasAllowed = allowed();

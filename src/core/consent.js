@@ -196,6 +196,8 @@ export function createConsentManager(cfg) {
     },
 
     isRequired() { return required; },
+    /** Whether the visitor still has to decide, which only the temporary consent mode knows. */
+    isUndecided() { return false; },
 
     /**
      * Remove every consent without notifying the server, for a device ID

@@ -2,6 +2,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { createTestClient, memoryStorage } from '../../../../src/testing/index.js';
 import { events } from '../../../../src/plugins/events/index.js';
 import { webPush } from '../../../../src/plugins/browser/web-push/index.js';
+import { enableTempConsentMode } from '../../../../src/plugins/temp-consent/index.js';
 import { optOut } from '../../../../src/legacy/opt-out.js';
 
 const keyBytes = Uint8Array.from([4, ...Array.from({ length: 64 }, (_, i) => (i * 7 + 3) % 256)]);
@@ -66,6 +67,11 @@ const pushActions = (client) => {
 
 const build = (extra = {}) => createTestClient({ testMode: true, deviceId: 'visitor', pushVapidPublicKey: VAPID, pushAutoRegister: false, ...extra })
   .use(events()).use(webPush());
+
+const buildUndecided = (storage = memoryStorage()) => {
+  const tempConsent = enableTempConsentMode(storage);
+  return build({ storage: tempConsent.backend, tempConsent, requireConsent: true });
+};
 
 beforeEach(() => vi.useFakeTimers());
 afterEach(() => {
@@ -161,6 +167,36 @@ describe('web push (guide § Push Notifications, Browser SDKs)', () => {
     client.giveConsent(['push']);
     await vi.advanceTimersByTimeAsync(10);
     expect(env.pushManager.subscribe).toHaveBeenCalledTimes(2);
+  });
+
+  it.each([['refuses', null, ['BLACKLISTED']], ['accepts', 'https://push.example/endpoint-1', []]])('an undecided visitor who %s the consent decides about the subscription of an earlier visit', async (answer, endpoint, tokens) => {
+    const env = pushEnv();
+    const storage = memoryStorage();
+    const earlier = build({ storage });
+    await earlier.ready;
+    await earlier.webPush.enable();
+    const client = buildUndecided(storage);
+    await client.ready;
+    await vi.advanceTimersByTimeAsync(10);
+    const before = tokenRequests(client).length;
+    expect(env.subscription()?.endpoint).toBe('https://push.example/endpoint-1');
+    if (answer === 'refuses') client.removeConsent('all');
+    else client.giveConsent('all');
+    await vi.advanceTimersByTimeAsync(10);
+    expect(env.subscription()?.endpoint ?? null).toBe(endpoint);
+    expect(tokenRequests(client).slice(before).map((r) => r.token)).toEqual(tokens);
+  });
+
+  it('an undecided visitor without a subscription refuses the consent, and push does nothing', async () => {
+    const env = pushEnv();
+    const client = buildUndecided();
+    await client.ready;
+    await vi.advanceTimersByTimeAsync(10);
+    env.serviceWorker.getRegistration.mockClear();
+    client.removeConsent('all');
+    await vi.advanceTimersByTimeAsync(10);
+    expect(env.serviceWorker.getRegistration).not.toHaveBeenCalled();
+    expect(tokenRequests(client)).toEqual([]);
   });
 
   it('records a click the worker hands over once, tells the listener, and acknowledges it', async () => {

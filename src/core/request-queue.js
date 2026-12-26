@@ -636,6 +636,8 @@ export function createRequestQueue(args) {
         const t = deviceIdTypeNumeric();
         if (t !== undefined) envelope.payload.t = t;
       }
+      // the temporary consent mode keeps new requests in memory
+      if (api.keep?.(envelope)) return;
       const cap = queueCap();
       if (envelopes.length >= cap) {
         const before = envelopes.length;
@@ -692,11 +694,12 @@ export function createRequestQueue(args) {
      * touched — presence/consent decisions stay with the plugin that built
      * the request.
      * @param {Record<string, any>} fields - wire-keyed metrics values
+     * @param {any[]} [list] - the envelopes to change, by default those in the queue
      */
-    patchQueuedMetrics(fields) {
+    patchQueuedMetrics(fields, list = envelopes) {
       if (!fields || typeof fields !== 'object' || Object.keys(fields).length === 0) return;
       let touched = 0;
-      for (const env of envelopes) {
+      for (const env of list) {
         const p = env && env.payload;
         // a session that began without the metrics consent carries only the user agent
         if (p && p.begin_session !== undefined && p.metrics && typeof p.metrics === 'object' && Object.keys(p.metrics).some((key) => key !== '_ua')) {

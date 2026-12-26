@@ -6,7 +6,7 @@
  */
 export const LEGACY_CONFIG_KEYS = /* @__PURE__ */ Object.freeze([
   'app_key', 'url', 'device_id', 'app_version', 'debug', 'log_listener',
-  'require_consent', 'consents', 'give_all_consents', 'max_events', 'queue_size', 'interval', 'force_post',
+  'require_consent', 'consents', 'give_all_consents', 'enable_temp_consent_mode', 'max_events', 'queue_size', 'interval', 'force_post',
   'sdk_name', 'sdk_version', 'metrics', 'headers', 'storage', 'namespace',
   'behavior_settings', 'disable_sdk_behavior_settings_updates', 'disable_backoff_mechanism', 'disable_health_check', 'enable_request_compression', 'disable_auto_content_triggers',
   'enable_orientation_tracking', 'enable_automatic_view_tracking', 'automatic_view_tracking_mode', 'automatic_view_tracking_exclusions',

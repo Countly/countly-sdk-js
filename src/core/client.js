@@ -198,7 +198,7 @@ export function createClient(userConfig) {
     requestCompression: cfg.enableRequestCompression === true,
     disableContentTriggers: cfg.disableAutoContentTriggers === true,
     offlineMode: () => cfg.offlineMode,
-    blocked: () => tracking.blocked(),
+    blocked: () => silent(),
     queueLength: () => requestQueue.length(),
   });
 
@@ -207,15 +207,25 @@ export function createClient(userConfig) {
     requireConsent: behaviorSettings.get('cr'), webSdkRules: cfg.webSdkRules === true,
   });
   healthCheck.setAreaAllowed((area) => !consentMgr.isRequired() || consentMgr.has(area));
+  /** Whether nothing is sent for now but the requests that wait in the queue. */
+  const silent = () => tracking.blocked() || consentMgr.isUndecided();
 
   let bootstrapDeferred = false;
+  /**
+   * Send what the start left out while nothing was to be sent.
+   * @returns {boolean} true when there was something
+   */
+  const sendDeferred = () => {
+    if (silent() || !bootstrapDeferred) return false;
+    bootstrapDeferred = false;
+    runBootstrapSends();
+    return true;
+  };
   const tracking = createTrackingGate({
     ignoreVisitor: cfg.ignoreVisitor === true || notStarted,
     initialOptOut: cfg.initialOptOut === true,
     onChange: (optedOut) => {
-      if (optedOut || tracking.blocked() || !bootstrapDeferred) return;
-      bootstrapDeferred = false;
-      runBootstrapSends();
+      if (!optedOut) sendDeferred();
     },
   });
   if (tracking.isIgnoredVisitor()) {
@@ -307,7 +317,7 @@ export function createClient(userConfig) {
     cfg.transport = {
       ...rawTransport,
       send: (req) => {
-        if (tracking.blocked()) {
+        if (tracking.blocked() || (silent() && req?.queued !== true)) {
           logger.debug?.('transport send suppressed: tracking blocked for this visitor', { functionName: req?.functionName });
           return Promise.resolve({ ok: false, status: 0, body: '', durationMs: 0, blockedByTrackingGate: true });
         }
@@ -507,7 +517,7 @@ export function createClient(userConfig) {
    */
   const sendConsentState = () => {
     if (consentSendTimer) { sdkClearTimeout(consentSendTimer); consentSendTimer = null; }
-    if (destroyed || halted || !consentMgr.isRequired()) return;
+    if (destroyed || halted || !consentMgr.isRequired() || consentMgr.isUndecided()) return;
     const afterSet = new Set(consentMgr.getConsent());
     const consentRecord = {};
     for (const f of consentMgr.getRegistered()) consentRecord[f] = afterSet.has(f);
@@ -638,7 +648,7 @@ export function createClient(userConfig) {
     }
     isReady = true;
     bus.emit(BusEvent.READY);
-    if (tracking.blocked()) bootstrapDeferred = true;
+    if (silent()) bootstrapDeferred = true;
     else runBootstrapSends();
     requestQueue.start();
     if (!destroyed && cfg.disableHeartbeat !== true) {
@@ -1325,6 +1335,10 @@ export function createClient(userConfig) {
   cfgLog.info(`initialize, salt given:[${!!cfg.salt}]`);
   cfgLog.info(`initialize, offline_mode:[${cfg.offlineMode}], user info won't be sent to the servers`);
   if (cfg.testMode) cfgLog.warn(`initialize, test_mode:[${cfg.testMode}], request queue won't be processed`);
+  cfg.tempConsent?.connect({
+    cfg, client, bus, logger: logger.child('ModuleConsent'), consent: consentMgr, requestQueue, eventQueue, healthCheck, behaviorSettings,
+    flushUserData: flushPendingUserData, sendDeferred, sendConsentState: scheduleConsentState,
+  });
   // as in countly-sdk-js, the consent of the init config is in force when init returns, so the calls made right after init are not ignored
   giveInitialConsent(true);
   cfgLog.info(`initialize, Countly initialized: app_key:[${cfg.appKey}], url:[${cfg.url}]`);

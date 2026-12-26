@@ -37,6 +37,7 @@ import { wireLegacyShim, toWireParams } from './shim.js';
 import { optOut }       from './opt-out.js';
 import { isCustomCodec, defaultGetViewName, defaultGetViewUrl } from './legacy-config.js';
 import { createJsStorageLayout } from './js-storage.js';
+import { enableTempConsentMode } from '../plugins/temp-consent/index.js';
 import { isOpenersCopy } from '../adapters/browser/tab-coordination.js';
 import { DeviceIdType } from '../core/constants.js';
 import { getGlobal } from '../core/global.js';
@@ -163,7 +164,8 @@ const createCountly = () => wireLegacyShim({
       delete init.fakeRequestHandler;
     }
     init.startupWarnings = startupWarnings;
-    const kv = layout.kv;
+    if (init.enableTempConsentMode === true) init.tempConsent = enableTempConsentMode(layout.kv);
+    const kv = init.tempConsent ? init.tempConsent.backend : layout.kv;
     const tabKv = layout.tabKv;
     init.storageMode = typeof init.storage === 'string' ? init.storage : (init.storage ? 'custom' : 'default');
     delete init.storage;

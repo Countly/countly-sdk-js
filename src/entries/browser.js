@@ -74,14 +74,26 @@ export function createClient(config) {
   if (maybeLoadHeatmapPreview({ appKey: rest.appKey, url: rest.url, whitelist: rest.heatmapWhitelist, isGlobal: true })) {
     ignoreVisitor = true;
   }
-  const coreStorage = isCoreStorage(storageOption) ? storageOption : null;
+  /**
+   * The storage to use: with the temporary consent mode one that keeps in
+   * memory what is written before the visitor decides.
+   */
+  const storageFor = (backend) => {
+    if (typeof rest.enableTempConsentMode !== 'function') return backend;
+    rest.tempConsent = rest.enableTempConsentMode(backend);
+    return rest.tempConsent.backend;
+  };
+  const coreStorage = isCoreStorage(storageOption) ? storageFor(storageOption) : null;
   const startupWarnings = [];
   if (migrate !== undefined && typeof migrate !== 'function') {
     startupWarnings.push({ message: `initialize, migrateLegacyData must be the function that the package exports; it is ignored:[${String(migrate)}]`, code: 'w121' });
   }
+  if (rest.enableTempConsentMode && typeof rest.enableTempConsentMode !== 'function') {
+    startupWarnings.push({ message: `initialize, enableTempConsentMode must be the function that the package exports; it is ignored:[${String(rest.enableTempConsentMode)}]`, code: 'w121' });
+  }
   const pre = { storageMode: typeof storageOption === 'string' ? storageOption : (storageOption ? 'custom' : 'default'), startupWarnings };
   if (!coreStorage) {
-    const kv = resolveStorageBackend(storageOption, rest.namespace, { warn: (message, code) => startupWarnings.push(code ? { message, code } : message) });
+    const kv = storageFor(resolveStorageBackend(storageOption, rest.namespace, { warn: (message, code) => startupWarnings.push(code ? { message, code } : message) }));
     pre.storage = browserStorage(kv);
     const tabKv = resolveTabStorageBackend(storageOption, rest.namespace);
     if (tabKv) pre.tabStorage = browserStorage(tabKv);
@@ -196,3 +208,4 @@ export { userAgentDeviceDetection, userAgentSearchBotDetection } from '../adapte
 // the ported view_utm_referrer spec) can reach the same logic without the shim.
 export { isReferrerUsable, isExternalReferrer } from '../legacy/utm-referrer.js';
 export { migrateLegacyData } from '../legacy/legacy-migration.js';
+export { enableTempConsentMode } from '../plugins/temp-consent/index.js';
