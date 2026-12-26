@@ -129,6 +129,7 @@
         "content.exitContentZone",
         "content.setGlobalContentSegmentation",
         "content.setTheme",
+        "content.startGuide",
         "remoteConfig.exitABTestsForKeys",
         "remoteConfig.registerDownloadCallback",
         "remoteConfig.removeDownloadCallback",
