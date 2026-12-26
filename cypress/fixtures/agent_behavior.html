@@ -1,9 +1,11 @@
 <!-- Used in agent behavior tests: a form that the tests fill with input the browser itself makes, as an AI agent that
      drives it through its debugging interface does.
      ?top=1 makes the page count as the top window (Cypress shows it in a frame); ?behavior=0 leaves agent_behavior off;
-     ?ags=0 turns agent_signals off; ?consent=1 requires consent and gives none; ?iga=1 turns ignore_agents on;
-     ?agb=1 or ?agb=0 gives the "agb" behavior settings key at init; ?scagb=1 or ?scagb=0 answers the behavior settings
+     ?ags=0 turns agent_signals off; ?consent=1 requires consent and gives none; ?temp=1 does so in the
+     temporary consent mode; ?iga=1 turns ignore_agents on;
+     ?agb=1 or ?agb=0 gives the "agb" behavior settings key at init and in the server's answer; ?scagb=1 or ?scagb=0 answers the behavior settings
      request with it; ?sccr=0 answers it with consent no longer required; ?offline=1 starts in offline mode;
+     ?storage=none stores nothing;
      ?early=x labels the visit "x" with set_agent before init, ?late=x right after it;
      ?evidence=1 keeps the test browser's automation evidence, which the page hides otherwise, as an agentic browser shows
      none; ?hidden=1 shows the page as in the background; ?net=1 sends to the network instead of window.sentRequests -->
@@ -39,8 +41,11 @@
       agent_behavior: params.get("behavior") !== "0",
       agent_signals: params.get("ags") !== "0",
       ignore_agents: params.get("iga") === "1",
-      require_consent: params.get("consent") === "1",
-      offline_mode: params.get("offline") === "1"
+      manual_session_control: false,
+      require_consent: params.get("consent") === "1" || params.get("temp") === "1",
+      enable_temp_consent_mode: params.get("temp") === "1",
+      offline_mode: params.get("offline") === "1",
+      storage: params.get("storage") || "default"
     };
     if (params.get("agb") !== null) {
       config.behavior_settings = { c: { agb: params.get("agb") === "1" } };
@@ -48,7 +53,7 @@
     if (params.get("net") !== "1") {
       config.fake_request_handler = function (req) {
         if (req.params.method === "sc") {
-          var answer = { c: {} };
+          var answer = config.behavior_settings || { c: {} };
           if (params.get("scagb") !== null) {
             answer.c.agb = params.get("scagb") === "1";
           }

@@ -931,3 +931,95 @@ describe("Automatic sessions, automatic crash reporting and the user property ca
         });
     });
 });
+
+describe("A setting that the server takes out of its answer", () => {
+    var answers;
+    var lines;
+
+    // inits the SDK so that each behavior settings request gets the next answer; the last one stays
+    function init(options) {
+        lines = [];
+        Countly.init(Object.assign({
+            manual_session_control: true,
+            app_key: hp.appKey,
+            url: "https://example.count.ly",
+            test_mode: true,
+            test_mode_eq: true,
+            log_listener: (message, level) => lines.push(level + " " + message),
+            fake_request_handler: (req) => {
+                if (req.functionName === "server_config") {
+                    return { status: 200, responseText: JSON.stringify({ v: 1, t: 1, c: answers.length > 1 ? answers.shift() : answers[0] }) };
+                }
+                return undefined;
+            }
+        }, options || {}));
+    }
+    // a device ID change without merge fetches the settings again
+    function fetchAgain() {
+        Countly.change_id("user " + answers.length, false);
+    }
+    function recorded() {
+        return hp.waitingQueues().requestQ.filter((r) => r.events).flatMap((r) => JSON.parse(r.events)).concat(hp.waitingQueues().eventQ).map((e) => e.key);
+    }
+
+    it("goes back to the default at once", () => {
+        answers = [{ eb: ["blocked"], cet: true, lkl: 5, sb: ["secret"], tracking: true }, {}];
+        hp.haltAndClearStorage(() => {
+            init();
+            cy.wait(100).then(() => {
+                Countly.add_event({ key: "blocked" });
+                Countly.add_event({ key: "a_long_key", segmentation: { secret: 1 } });
+                fetchAgain();
+            });
+            cy.wait(1500).then(() => {
+                Countly.add_event({ key: "blocked" });
+                Countly.add_event({ key: "a_long_key", segmentation: { secret: 1 } });
+                expect(recorded().filter((key) => key.indexOf("[CLY]_") !== 0)).to.deep.equal(["a_lon", "blocked", "a_long_key"]);
+                expect(hp.waitingQueues().eventQ.pop().segmentation).to.deep.equal({ secret: 1 });
+            });
+        });
+    });
+
+    it("goes back to what the site gave at init", () => {
+        answers = [{ cr: false, lkl: 5, avt: true }, {}];
+        hp.haltAndClearStorage(() => {
+            init({ require_consent: true, max_key_length: 7 });
+            cy.wait(100).then(() => {
+                Countly.add_event({ key: "a_long_key" });
+                expect(recorded()).to.include("a_lon").and.to.include("[CLY]_view");
+                fetchAgain();
+            });
+            cy.wait(1500).then(() => {
+                expect(Countly.check_consent("events"), "consent").to.equal(false);
+                var before = recorded().length;
+                Countly.add_event({ key: "without_consent" });
+                expect(recorded().length).to.equal(before);
+                Countly.add_consent("events");
+                Countly.add_event({ key: "a_long_key" });
+                expect(recorded().pop()).to.equal("a_long_");
+            });
+        });
+    });
+
+    it("lets tracking and networking start again", () => {
+        answers = [{ tracking: false, networking: false }];
+        hp.haltAndClearStorage(() => {
+            init();
+            cy.wait(100).then(() => {
+                Countly.add_event({ key: "while_off" });
+                Countly.user_details({ name: "while_off" });
+                Countly.userData.save();
+                Countly.begin_session();
+                expect(recorded()).to.deep.equal([]);
+                expect(lines.filter((line) => line.indexOf("warning") === 0 && line.indexOf("racking is disabled") !== -1).length, "warnings").to.be.at.least(3);
+                Countly.halt();
+                answers = [{}];
+                init();
+            });
+            cy.wait(200).then(() => {
+                Countly.add_event({ key: "on_again" });
+                expect(recorded()).to.include("on_again");
+            });
+        });
+    });
+});

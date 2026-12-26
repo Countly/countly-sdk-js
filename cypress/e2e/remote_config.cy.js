@@ -267,3 +267,28 @@ describe("Automatic remote config downloads after consent and after offline mode
         });
     });
 });
+
+describe("Remote config keys", () => {
+    it("are sent as one list when the site gives both the keys to fetch and the keys to leave out", () => {
+        var requests = [];
+        hp.haltAndClearStorage(() => {
+            initRecording({}, requests, []);
+            Countly.fetch_remote_config(["a", "b"], ["b", "c"]);
+            Countly.fetch_remote_config(["a"], null);
+            Countly.fetch_remote_config(null, ["b"]);
+            expect(requests.map((params) => [params.keys, params.omit_keys])).to.deep.equal([["[\"a\"]", undefined], ["[\"a\"]", undefined], [undefined, "[\"b\"]"]]);
+        });
+    });
+
+    it("are not asked for when every key to fetch is also one to leave out", () => {
+        var requests = [];
+        var answers = [];
+        hp.haltAndClearStorage(() => {
+            initRecording({}, requests, []);
+            Countly.fetch_remote_config();
+            Countly.fetch_remote_config(["a"], ["a"], (error, values) => answers.push([error, values]));
+            expect(requests.length).to.equal(1);
+            expect(answers).to.deep.equal([[null, { color: "red" }]]);
+        });
+    });
+});

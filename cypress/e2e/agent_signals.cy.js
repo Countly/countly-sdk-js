@@ -348,6 +348,7 @@ describe("Agent signals", () => {
             Countly.init({
                 app_key: hp.appKey,
                 url: "https://your.domain.count.ly",
+                manual_session_control: false,
                 ignore_agents: true,
                 remote_config: true,
                 fake_request_handler: (req) => {
@@ -450,6 +451,186 @@ describe("Agent signals", () => {
     });
 });
 
+describe("Agent signals, with the server's answers", () => {
+    /**
+     * Inits the SDK against a server whose answers to the behavior settings requests are given, and keeps what it gets
+     * @param {Object} settings - the behavior settings of the answer
+     * @param {Object=} options - more init options
+     * @returns {Array<Object>} the parameters of every other request, filled as they are sent
+     */
+    function initAnswered(settings, options) {
+        var sent = [];
+        Countly.init(Object.assign({
+            manual_session_control: true,
+            app_key: hp.appKey,
+            url: "https://your.domain.count.ly",
+            interval: 200,
+            fake_request_handler: (req) => {
+                if (req.params.method === "sc") {
+                    return { status: 200, responseText: JSON.stringify({ v: 1, t: 1, c: settings }) };
+                }
+                sent.push(JSON.parse(JSON.stringify(req.params)));
+                return { status: 200, responseText: "{\"result\":\"Success\"}" };
+            }
+        }, options || {}));
+        return sent;
+    }
+
+    [["ags", { agent_signals: false }, { c: { ags: true } }], ["ags", {}, { c: { ags: false } }]].forEach(([key, options, stored]) => {
+        it("Goes back to the site's own " + key + " (" + (options.agent_signals !== false) + ") once the server takes the setting out", () => {
+            hp.haltAndClearStorage(() => {
+                initAnswered({}, Object.assign({ behavior_settings: stored, test_mode: true }, options));
+                recordEvent("setting_taken_back");
+                queuedMetrics().then((queued) => {
+                    var agent = withEvent(queued, "setting_taken_back").metrics._agent;
+                    expect(agent).to.equal(options.agent_signals === false ? undefined : hp.agentEvidence());
+                });
+            });
+        });
+    });
+
+    it("Ignores an iga that is not true or false", () => {
+        hp.haltAndClearStorage(() => {
+            var sent = initAnswered({ iga: "yes" }, { behavior_settings: { c: { iga: "yes" } } });
+            Countly.begin_session();
+            cy.wait(1500).then(() => {
+                expect(sent.filter((params) => params.begin_session)).to.have.length(1);
+            });
+        });
+    });
+
+    it("Begins no session when one answer turns on the automatic sessions and iga", () => {
+        hp.haltAndClearStorage(() => {
+            var sent = initAnswered({ ast: true, iga: true }, { behavior_settings: { c: { ast: false } } });
+            cy.wait(1500).then(() => {
+                expect(sent.filter((params) => params.begin_session)).to.eql([]);
+            });
+        });
+    });
+
+    it("Drops what the page has not sent yet when the server's answer turns iga on", () => {
+        cy.intercept("https://your.domain.count.ly/o/sdk*", { delay: 1000, statusCode: 200, body: { v: 1, t: 1, c: { iga: true } } }).as("settings");
+        hp.haltAndClearStorage(() => {
+            var waiting = () => Countly._internals.getLocalQueues().requestQ;
+            initMain();
+            recordEvent("before_answer");
+            cy.wait(500).then(() => {
+                expect(waiting(), "requests before the answer").to.have.length(1);
+            });
+            cy.wait("@settings");
+            cy.fetch_local_request_queue().then((rq) => {
+                expect(rq).to.eql([]);
+                expect(waiting()).to.eql([]);
+            });
+        });
+    });
+});
+
+describe("Agent signals, before the visitor decides about the consent", () => {
+    var sent = [];
+
+    /**
+     * Inits the SDK in the temporary consent mode, with an automatic session, and keeps what it sends in "sent"
+     * @param {Object=} options - more init options
+     */
+    function initUndecided(options) {
+        sent = [];
+        Countly.init(Object.assign({
+            app_key: hp.appKey,
+            url: "https://your.domain.count.ly",
+            manual_session_control: false,
+            interval: 200,
+            require_consent: true,
+            enable_temp_consent_mode: true,
+            fake_request_handler: (req) => {
+                sent.push(JSON.parse(JSON.stringify(req.params)));
+                return { status: 200, responseText: req.params.method === "sc" ? "{\"v\":1,\"t\":1,\"c\":{}}" : "{\"result\":\"Success\"}" };
+            }
+        }, options || {}));
+    }
+
+    it("Sends the evidence and the label of the waiting session start once the visitor accepts", () => {
+        hp.haltAndClearStorage(() => {
+            initUndecided();
+            Countly.set_agent("chatgpt-agent");
+            cy.wait(1500).then(() => {
+                expect(sent, "sent before the decision").to.eql([]);
+                Countly.add_all_consents();
+            });
+            cy.wait(2500).then(() => {
+                var starts = sent.filter((params) => params.begin_session);
+                expect(starts).to.have.length(1);
+                expect(JSON.parse(starts[0].metrics)._agent).to.equal(hp.agentEvidence() + ",d:chatgpt-agent");
+                expect(JSON.parse(starts[0].metrics)).to.include.keys("_resolution", "_ua");
+            });
+        });
+    });
+
+    it("Sends no evidence when the visitor refuses", () => {
+        hp.haltAndClearStorage(() => {
+            initUndecided();
+            Countly.set_agent("chatgpt-agent");
+            Countly.remove_all_consents();
+            cy.wait(2500).then(() => {
+                expect(sent.filter((params) => params.consent), "the state of the consent").to.have.length(1);
+                expect(sent.filter((params) => (params.metrics || "").indexOf("_agent") !== -1)).to.eql([]);
+            });
+        });
+    });
+
+    it("Sends the events of an earlier page without what this page shows", () => {
+        hp.haltAndClearStorage(() => {
+            sessionStorage.setItem(hp.appKey + "/cly_event", JSON.stringify([{ key: "event_of_earlier_page", count: 1, timestamp: Date.now(), hour: 1, dow: 1 }]));
+            initUndecided();
+            cy.wait(1500).then(() => {
+                var earlier = sent.filter((params) => params.events);
+                expect(earlier).to.have.length(1);
+                expect(Object.keys(JSON.parse(earlier[0].metrics))).to.eql(["_ua"]);
+            });
+        });
+    });
+
+    it("Drops what waits for the decision once the site labels the visit an ignored agent's", () => {
+        cy.visit("./cypress/fixtures/agent_behavior.html?temp=1&iga=1");
+        cy.wait(500);
+        cy.window().then((win) => {
+            var waiting = () => win.Countly._internals.getLocalQueues().requestQ;
+            expect(waiting().filter((request) => request.begin_session), "sessions that wait").to.have.length(1);
+            win.Countly.set_agent("bot-manager");
+            expect(waiting()).to.eql([]);
+            win.Countly.add_all_consents();
+        });
+        cy.wait(2500);
+        cy.window().then((win) => expect(win.sentRequests).to.eql([]));
+    });
+});
+
+describe("Agent signals, on a page that the browser prepares in advance", () => {
+    afterEach(() => {
+        delete document.prerendering;
+    });
+
+    it("Sends the evidence and the label once the visitor opens the page", () => {
+        hp.haltAndClearStorage(() => {
+            var prerendering = true;
+            var context = installModelContext();
+            Object.defineProperty(document, "prerendering", { configurable: true, get: () => prerendering });
+            initMain({ manual_session_control: false });
+            Countly.set_agent("chatgpt-agent");
+            expect(context.toolListeners, "listeners before the page is opened").to.equal(0);
+            prerendering = false;
+            document.dispatchEvent(new Event("prerenderingchange"));
+            expect(context.toolListeners, "listeners once it is opened").to.equal(1);
+            delete document.modelContext;
+            queuedMetrics().then((queued) => {
+                var starts = queued.filter((q) => q.request.begin_session);
+                expect(starts).to.have.length(1);
+                expect(starts[0].metrics._agent).to.equal(hp.agentEvidence() + ",d:chatgpt-agent");
+            });
+        });
+    });
+});
+
 // the page hides the test browser's own evidence, as an agent that drives a normal browser shows none
 describe("Agent signals, a label on a page without evidence", () => {
     const fixture = "./cypress/fixtures/agent_behavior.html";
@@ -469,6 +650,27 @@ describe("Agent signals, a label on a page without evidence", () => {
             cy.wait(1500);
             cy.window().then((win) => expect(win.sentRequests).to.eql([]));
         });
+    });
+
+    it("Loses no request once the label is cleared, also when a dropped one is on its way", () => {
+        var arrived = [];
+        cy.intercept("https://your.domain.count.ly/**", (req) => {
+            var events = JSON.parse(new URLSearchParams(typeof req.body === "string" ? req.body : "").get("events") || "[]");
+            var own = events.map((e) => e.key).filter((key) => key.indexOf("[CLY]_") !== 0);
+            arrived.push(...own);
+            req.reply({ delay: own.length ? 1500 : 0, statusCode: 200, body: { result: "Success" } });
+        });
+        // with storage "none" the sent request is taken off the front of the queue
+        cy.visit(fixture + "?iga=1&net=1&storage=none");
+        cy.wait(1200);
+        cy.window().then((win) => win.Countly.add_event({ key: "first" }));
+        cy.wrap(arrived, { timeout: 5000 }).should("eql", ["first"]);
+        cy.window().then((win) => {
+            win.Countly.set_agent("bot-manager");
+            win.Countly.set_agent(null);
+            win.Countly.add_event({ key: "second" });
+        });
+        cy.wrap(arrived, { timeout: 8000 }).should("eql", ["first", "second"]);
     });
 
     it("Leaves a visit without a label its session start and its one health check with ignore_agents on", () => {
