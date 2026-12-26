@@ -54,6 +54,8 @@
 * Mitigated an issue where an empty `cly_device_id` in the page address stopped tracking on that page.
 * Mitigated an issue where an unusable server URL, such as `localhost:3000`, was accepted silently. The SDK now logs an error and does not start.
 * Mitigated an issue where the scroll depth and up to a minute of session time could be lost when a page was left on a phone.
+* Mitigated an issue where a page that the browser prerendered was counted although the visitor never opened it.
+* Mitigated an issue where the time after a visitor came back with the back or forward button was not counted in the session.
 * Mitigated an issue where, in a single-page app, the scroll depth of a page was recorded for the next page.
 * Mitigated an issue where a request could be lost when the visitor left the page while it was on its way.
 * Mitigated an issue where nothing was sent from a page without `https` when a `salt` was set.

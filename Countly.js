@@ -1,10 +1,12 @@
 import CountlyClass from "./modules/CountlyClass.js";
 import { featureList, DeviceIdTypeInternalEnums, CDN, logLevelEnums, preInitCallLimit } from "./modules/Constants.js";
-import { add_event_listener, sdkClearInterval, sdkSetInterval, stripTrailingSlash } from "./modules/Utils.js";
+import { add_event_listener, getConfig, sdkClearInterval, sdkSetInterval, stripTrailingSlash } from "./modules/Utils.js";
 import { isBrowser, Countly } from "./modules/Platform.js";
-import { addPreInitFunctions, preInitCalls } from "./modules/PreInit.js";
+import { addPreInitFunctions, holdCalls, preInitCalls } from "./modules/PreInit.js";
+import { isPrerendered, onceOpened } from "./modules/Prerender.js";
 
 var apmLibrariesNotLoaded = true; // used to prevent loading apm scripts multiple times.
+var waitingStarts = []; // starts the instances of a page that the visitor has not opened yet
 
 Countly.features = featureList.slice();
 Countly.q = Countly.q || [];
@@ -20,25 +22,20 @@ Countly.init = function (conf) {
     }
     var appKey = conf.app_key || Countly.app_key;
     if (!Countly.i || !Countly.i[appKey]) {
-        var inst = new CountlyClass(conf);
+        var waits = isPrerendered() && getConfig("ignore_prefetch", conf, true);
+        var inst = new CountlyClass(conf, waits);
+        var ownCalls = waits ? holdCalls(Countly, inst) : null;
+        var takeBack = null;
         if (!Countly.i) {
             Countly.i = {};
-            for (var key in inst) {
-                Countly[key] = inst[key];
-            }
+            takeBack = standForInstance(inst);
         }
         Countly.i[appKey] = inst;
-        var calls = preInitCalls(Countly);
-        if (calls.ignored > 0) {
-            inst._internals.log(logLevelEnums.WARNING, "init, " + calls.ignored + " calls made before init were ignored, as " + preInitCallLimit + " were waiting already");
-            calls.ignored = 0;
+        if (waits) {
+            startOnceOpened(inst, conf, appKey, ownCalls, takeBack);
         }
-        if (!inst.check_any_consent()) {
-            runQueuedConsentCalls();
-        }
-        // made before init, they run ahead of the calls made after it, but wait for the consent an app gives right after init
-        if (inst.check_any_consent()) {
-            inst._internals.processAsyncQueue();
+        else {
+            runWaitingCalls(inst);
         }
     }
     else {
@@ -50,6 +47,99 @@ Countly.init = function (conf) {
     }
     return Countly.i[appKey];
 };
+
+/**
+ * Gives the Countly object all members of the first instance, which it stands for
+ * @param {Object} inst - the instance
+ * @returns {Function} takes them back, so that the Countly object holds what it held before
+ */
+function standForInstance(inst) {
+    var had = {};
+    for (var key in inst) {
+        if (Object.prototype.hasOwnProperty.call(Countly, key)) {
+            had[key] = Countly[key];
+        }
+        Countly[key] = inst[key];
+    }
+    return function () {
+        for (var name in inst) {
+            if (Countly[name] !== inst[name]) {
+                continue;
+            }
+            if (Object.prototype.hasOwnProperty.call(had, name)) {
+                Countly[name] = had[name];
+            }
+            else {
+                delete Countly[name];
+            }
+        }
+    };
+}
+
+/**
+ * Runs the calls made before init. They run ahead of the calls made after it, but wait for the consent an app gives right
+ * after init
+ * @param {Object} inst - the instance that starts
+ */
+function runWaitingCalls(inst) {
+    var calls = preInitCalls(Countly);
+    if (calls.ignored > 0) {
+        inst._internals.log(logLevelEnums.WARNING, "init, " + calls.ignored + " calls made before init were ignored, as " + preInitCallLimit + " were waiting already");
+        calls.ignored = 0;
+    }
+    if (!inst.check_any_consent()) {
+        runQueuedConsentCalls();
+    }
+    if (inst.check_any_consent()) {
+        inst._internals.processAsyncQueue();
+    }
+}
+
+/**
+ * Starts an instance once the visitor opens a page that the browser only prepares in advance. Until then the page has the
+ * instance with everything it can read, and its calls wait; they count from the moment the page is opened
+ * @param {Object} inst - the instance
+ * @param {Object} conf - the init options
+ * @param {String} appKey - the app key
+ * @param {Function} ownCalls - gives the instance its own functions again
+ * @param {Function|null} takeBack - for the instance that the Countly object stands for: takes its members back, as the
+ * start reads the options a page set there
+ */
+function startOnceOpened(inst, conf, appKey, ownCalls, takeBack) {
+    waitingStarts.push(function () {
+        // halted meanwhile
+        if (!Countly.i || Countly.i[appKey] !== inst) {
+            ownCalls();
+            return null;
+        }
+        if (takeBack) {
+            takeBack();
+        }
+        ownCalls();
+        inst._internals.startForVisitor(conf);
+        if (takeBack) {
+            standForInstance(inst);
+        }
+        return inst;
+    });
+    if (waitingStarts.length > 1) {
+        return;
+    }
+    onceOpened(function () {
+        Countly.q.forEach(function (call) {
+            if (typeof call === "function") {
+                call.clyCalledAt = null;
+            }
+        });
+        waitingStarts.splice(0, waitingStarts.length).map(function (start) {
+            return start();
+        }).forEach(function (started) {
+            if (started) {
+                runWaitingCalls(started);
+            }
+        });
+    });
+}
 
 /**
  * Runs the consent calls waiting in Countly.q ahead of the other calls there, so that the consent an app gave before init

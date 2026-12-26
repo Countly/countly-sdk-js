@@ -1,6 +1,7 @@
 import { DeviceIdTypeInternalEnums, SDK_NAME, SDK_VERSION, configurationDefaultValues, contentReservedSegmentationKeys, contentReservedSegmentationPrefix, contentTriggerGaps, contentTriggerKeys, featureEnums, featureList, healthCheckCounterEnum, internalEventKeyEnums, internalEventKeyEnumsArray, keepaliveBytes, leavingPageTime, logGatheringDefaultValues, logLevelEnums, logLevelToListenerName, logLevelToWireChar, logLineConsent, pushConstants, pushMessageTypes, pushStorageKeys, pushWorkerParams, requestCompressionValues, tabHandoverTimes, urlParseRE } from "./Constants.js";
 import { runConnectionTest, probeViaFetch, capReport } from "./ConnectionTest.js";
 import { FrustrationClicks } from "./FrustrationClicks.js";
+import { isPrerendered } from "./Prerender.js";
 import {
     isSafeActionUrl,
     isSensitiveFieldName,
@@ -278,6 +279,10 @@ class CountlyClass {
     #orientationListening = false;
     #hcCountersLoaded = false;
     #idBeforeOfflineMode;
+    /** True while the visitor has not opened the page, which the browser only prepares in advance */
+    #waitsForVisitor = false;
+    /** The device ID generated for such a page, which its start uses, or null */
+    #shownId = null;
     #passwordFields = new WeakMap();
     #passwordWatchRoots = new WeakMap();
     #clickParents = new WeakMap();
@@ -293,10 +298,21 @@ class CountlyClass {
     /**
      * Create a new Countly instance with configuration
      * @param {Object} ob - Configuration object for Countly initialization
+     * @param {Boolean} [waits] - true for a page that the visitor has not opened yet: the instance then only answers what a
+     * page can ask for, and starts with startForVisitor
      */
-    constructor(ob) {
+    constructor(ob, waits) {
         this.#self = this;
         this.#global = !Countly.i;
+        this.#waitsForVisitor = waits === true;
+        this.#setUp(ob);
+    }
+
+    /**
+     * Sets every state to its start value, reads the init options and starts the SDK
+     * @param {Object} ob - Configuration object for Countly initialization
+     */
+    #setUp = (ob) => {
         this.#sessionStarted = false;
         this.#apiPath = "/i";
         this.#readPath = "/o/sdk";
@@ -472,6 +488,11 @@ class CountlyClass {
             this.#consents[Countly.features[it]] = {};
         }
 
+        if (this.#waitsForVisitor) {
+            this.#initialize(ob);
+            return;
+        }
+
         this.#initializeClientHints();
 
         this.#initialize(ob);
@@ -521,6 +542,17 @@ class CountlyClass {
         this.#syncAutomaticSessions();
         this.#startAutomaticViewTracking();
         this.#log(logLevelEnums.INFO, "initialize, Countly initialized");
+    };
+
+    /**
+     * Starts the instance of a page that the visitor has opened now, as on a normal page load
+     * @param {Object} ob - the init options
+     */
+    #startForVisitor = (ob) => {
+        this.#waitsForVisitor = false;
+        this.device_id = undefined;
+        this.#HealthCheck.resetCounters();
+        this.#setUp(ob);
     };
 
     /**
@@ -810,11 +842,11 @@ class CountlyClass {
             this.#HealthCheck.saveState(true);
         };
         this.#listenForAutomaticSessions(window, "beforeunload", leavePage);
-        // phones often leave a page without beforeunload; a page kept for the back and forward buttons only stops the clock
-        this.#listenForAutomaticSessions(window, "pagehide", (event) => {
-            if (!(event && event.persisted)) {
-                leavePage();
-            }
+        // phones often leave a page without beforeunload; a page that comes back with the back or forward button goes on with the session
+        this.#listenForAutomaticSessions(window, "pagehide", () => {
+            leavePage();
+            // the page has left its other requests to the next one already
+            this.#handOver();
         });
 
         // manage sessions on window visibility events
@@ -1537,6 +1569,14 @@ class CountlyClass {
         if (this.#getValueFromStorage("cly_ignore")) {
             // opted out user
             this.ignore_visitor = true;
+        }
+        if (this.#waitsForVisitor) {
+            if (!this.ignore_visitor) {
+                this.#showVisitor(ob);
+            }
+            // the visitor may never open the page, so nothing is recorded or sent until then
+            this.ignore_visitor = true;
+            return;
         }
         this.#checkIgnore();
 
@@ -6288,6 +6328,31 @@ class CountlyClass {
     };
 
     /**
+     * A copy of the segmentation the site gives for a view, without the keys the SDK sets itself: the server reads them, for
+     * example "bounce" and "exit", to tell how visits went
+     * @param {Object} segmentation - the segmentation
+     * @returns {Object} the copy
+     */
+    #withoutReservedViewKeys = (segmentation) => {
+        var own = {};
+        var removed = [];
+        ["name", "visit", "start", "segment", "bounce", "exit", "view", "domain", "dur"].forEach((key) => {
+            if (typeof segmentation[key] !== "undefined") {
+                removed.push(key);
+            }
+        });
+        for (var key in segmentation) {
+            if (removed.indexOf(key) === -1) {
+                own[key] = segmentation[key];
+            }
+        }
+        if (removed.length) {
+            this.#log(logLevelEnums.WARNING, "track_pageview, The SDK sets these segmentation keys itself, so they are left out:[" + removed.join(", ") + "]");
+        }
+        return own;
+    };
+
+    /**
     * Track page views user visits
     * @param {string=} page - optional name of the page, by default uses current url path
     * @param {array=} ignoreList - optional array of strings or regexps to test for the url/view name to ignore and not report
@@ -6350,6 +6415,8 @@ class CountlyClass {
             this.#HealthCheck.recordLogCode("w710", "views");
             return;
         }
+
+        viewSegments = viewSegments && this.#withoutReservedViewKeys(viewSegments);
 
         if (ignoreList && ignoreList.length) {
             for (var i = 0; i < ignoreList.length; i++) {
@@ -8459,7 +8526,7 @@ class CountlyClass {
      */
     #checkIgnore = () => {
         this.#log(logLevelEnums.INFO, "checkIgnore, Checking if user or visit should be ignored");
-        if (this.ignore_prefetch && isBrowser && typeof document.visibilityState !== "undefined" && document.visibilityState === "prerender") {
+        if (this.ignore_prefetch && isPrerendered()) {
             this.ignore_visitor = true;
             this.#log(logLevelEnums.DEBUG, "checkIgnore, Ignoring visit due to prerendering");
         }
@@ -10331,8 +10398,50 @@ class CountlyClass {
             this.#deviceIdType = this.#getValueFromStorage("cly_id_type");
             return storedDeviceId;
         }
-        return generateUUID();
+        return this.#shownId || generateUUID();
     }
+
+    /**
+     *  What a page that is not opened yet can already ask for, as pages put the device ID in links: the ID its visitor will
+     *  have, with its type, and the stored remote config. The ID is found in the order of the start, without storing
+     *  anything; the start takes an ID that is generated here
+     *  @param {Object} ob - the init options
+     */
+    #showVisitor = (ob) => {
+        this.#remoteConfigs = this.#getValueFromStorage("cly_remote_configs") || {};
+        var stored = this.clearStoredId ? null : this.#getValueFromStorage("cly_id");
+        var inLink = /[?&]cly_device_id=([^&]+)/.exec("&" + (this.getSearchQuery() || ""));
+        var given = getConfig("device_id", ob, undefined);
+        if (inLink) {
+            try {
+                inLink = decodeURIComponent(inLink[1]);
+            }
+            catch (e) {
+                this.#log(logLevelEnums.DEBUG, "showVisitor, The device ID in the address is not encoded: " + e);
+                inLink = inLink[1];
+            }
+        }
+        if (stored && stored !== "[CLY]_temp_id") {
+            this.device_id = stored;
+            this.#deviceIdType = this.#getValueFromStorage("cly_id_type") || DeviceIdTypeInternalEnums.DEVELOPER_SUPPLIED;
+        }
+        else if (inLink && inLink !== "[CLY]_temp_id") {
+            this.device_id = inLink;
+            this.#deviceIdType = DeviceIdTypeInternalEnums.URL_PROVIDED;
+        }
+        else if (given) {
+            this.device_id = String(given);
+            this.#deviceIdType = DeviceIdTypeInternalEnums.DEVELOPER_SUPPLIED;
+        }
+        else if (this.#offlineMode || stored) {
+            this.device_id = "[CLY]_temp_id";
+            this.#deviceIdType = DeviceIdTypeInternalEnums.TEMPORARY_ID;
+        }
+        else {
+            this.#shownId = generateUUID();
+            this.device_id = this.#shownId;
+        }
+    };
 
     /**
      *  The device ID and type stored when offline mode started after init, which disable_offline_mode returns to
@@ -12352,6 +12461,7 @@ class CountlyClass {
         add_event_listener(window, "pageshow", (event) => {
             if (event && event.persisted && !document.hidden) {
                 this.#takeHandedOver(true);
+                this.#continueRestoredPage();
             }
         });
         add_event_listener(document, "visibilitychange", () => {
@@ -12362,6 +12472,21 @@ class CountlyClass {
                 this.#takeHandedOver(true);
             }
         });
+    };
+
+    /**
+     *  Go on after the browser shows this page again for the back or the forward button, without loading it: with
+     *  automatic sessions the session continues, or begins when the earlier one expired, and with automatic view tracking
+     *  the page is a new visit, as on a page load
+     */
+    #continueRestoredPage = () => {
+        if (this.#autoSessionTracking && !this.#sessionStarted) {
+            // the time until the page was left has been reported
+            this.#storedDuration = 0;
+            this.#beginSession(undefined, undefined, true);
+        }
+        this.#lastViewUrl = null;
+        this.#trackAutomaticView();
     };
 
     /**
@@ -12523,6 +12648,7 @@ class CountlyClass {
         getToken: this.#getToken,
         showLoader: showLoader,
         hideLoader: hideLoader,
+        startForVisitor: this.#startForVisitor,
         setValueInStorage: this.#setValueInStorage,
         getValueFromStorage: this.#getValueFromStorage,
         removeValueFromStorage: this.#removeValueFromStorage,

@@ -3403,7 +3403,7 @@ describe("Web push tests", () => {
         Countly.opt_out();
         Countly.opt_in();
     }]].forEach(([also, beforeConsent]) => {
-        it("Does not mark later clicks as never to be recorded when push consent is given on a visit that is ignored only because it is prerendered" + also, () => {
+        it("Tells the worker nothing when push consent is given on a page that is only prerendered" + also, () => {
             hp.haltAndClearStorage(() => {
                 Object.defineProperty(document, "visibilityState", { value: "prerender", configurable: true });
                 push.restore.push(() => delete document.visibilityState);
@@ -3414,9 +3414,7 @@ describe("Web push tests", () => {
                     Countly.add_consent(["push"]);
                 });
                 cy.wait(hp.sWait).then(() => {
-                    var ready = workerMessages("countly_push_ready");
-                    expect(ready.length).to.equal(1);
-                    expect(ready[0].owner).to.equal(undefined);
+                    expect(push.controllerMessages).to.deep.equal([]);
                 });
             });
         });
