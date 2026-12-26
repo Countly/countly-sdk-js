@@ -88,6 +88,7 @@
 * Mitigated an issue where the callbacks of `get_available_feedback_widgets` and `getFeedbackWidgetData` did not get an `Error` when the request failed, or did not run.
 * Mitigated an issue where offline mode ended at the next page load, so what was recorded after that went to the previous user.
 * Mitigated an issue where `enable_offline_mode` kept the session and the view of the previous user, and some requests, such as remote config, were still sent.
+* Mitigated an issue where requests could be sent with the temporary device ID when offline mode ended right after `init`.
 * Mitigated an issue where `get_remote_config` could return the previous user's values after a device ID change.
 * Mitigated an issue where remote config was not downloaded when its consent was given after init, or when offline mode ended.
 * Mitigated an issue where custom `serialize` and `deserialize` functions did not work with a custom storage object, and could change the device ID on the next page.

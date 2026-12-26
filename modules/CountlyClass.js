@@ -3705,14 +3705,16 @@ class CountlyClass {
     };
 
     /**
-     *  Moves the requests queued under the temporary device ID to the current device ID
+     *  Moves the requests recorded under the temporary device ID to the current device ID: those in the request queue, and
+     *  those that wait in memory for the client hints or the visitor's decision about the consent
      */
     #giveTemporaryIdRequestsToCurrentId = () => {
         var changed = false;
-        for (var i = 0; i < this.#requestQueue.length; i++) {
-            if (this.#requestQueue[i].device_id === "[CLY]_temp_id") {
-                this.#requestQueue[i].device_id = this.device_id;
-                this.#requestQueue[i].t = this.#deviceIdType;
+        var requests = this.#requestQueue.concat(this.#pendingRequestBuffer || [], this.#heldRequests);
+        for (var i = 0; i < requests.length; i++) {
+            if (requests[i].device_id === "[CLY]_temp_id") {
+                requests[i].device_id = this.device_id;
+                requests[i].t = this.#deviceIdType;
                 changed = true;
             }
         }
@@ -3789,8 +3791,9 @@ class CountlyClass {
             this.#syncPushWorkerConfig();
         }
         if (this.#shouldSendHC) {
-            this.#HealthCheck.sendInstantHCRequest();
+            // sending sets it again while the visitor has not decided about the consent
             this.#shouldSendHC = false;
+            this.#HealthCheck.sendInstantHCRequest();
         }
         this.#getAndSetServerConfig();
         if (this.remote_config) {
