@@ -1023,18 +1023,54 @@ class CountlyClass {
                 this.#uaClientHints = clientHints;
                 this.#uaClientHintsStatus = "resolved";
                 this.#log(logLevelEnums.DEBUG, "ua_logic, high-entropy hints resolved:[" + JSON.stringify(clientHints) + "]");
+                if (this.check_consent(featureEnums.METRICS)) {
+                    this.#storeClientHints();
+                }
             }
             else {
                 this.#uaClientHintsStatus = "unavailable";
                 this.#log(logLevelEnums.DEBUG, "ua_logic, high-entropy hints unavailable or not returned");
             }
         }).catch((err) => {
-            this.#uaClientHints = null;
             this.#uaClientHintsStatus = "failed";
             this.#log(logLevelEnums.DEBUG, "ua_logic, high-entropy hints fetch failed:[" + err + "]");
         }).finally(() => {
             this.#flushPendingRequestBuffer();
         });
+    }
+
+    /**
+     * Use the browser details that an earlier page stored, so that the requests of this page do not wait for them.
+     * The details of another browser version are not used, and what the browser says now replaces them.
+     * @private
+     */
+    #useStoredClientHints = () => {
+        var stored = this.#getValueFromStorage("cly_browser");
+        if (this.#uaClientHintsStatus !== "pending" || !stored || !stored.hints || stored.of !== currentUserAgentString()) {
+            return;
+        }
+        this.#log(logLevelEnums.DEBUG, "ua_logic, using the hints stored on an earlier page:[" + JSON.stringify(stored.hints) + "]");
+        this.#uaClientHints = stored.hints;
+        this.#flushPendingRequestBuffer();
+    }
+
+    /**
+     * Store the browser details for the next pages. They are not stored for an ignored visitor, nor in a cookie, which
+     * would go to the site with every request.
+     * @private
+     */
+    #storeClientHints = () => {
+        if (this.#uaClientHintsStatus !== "resolved" || this.ignore_visitor || !(this.#lsSupport || typeof this.storage === "object")) {
+            return;
+        }
+        var hints = {};
+        ["platform", "platformVersion", "model", "browserName", "browserVersion", "windowsVersion"].forEach((name) => {
+            hints[name] = this.#uaClientHints[name];
+        });
+        var details = { of: currentUserAgentString(), hints: hints };
+        if (JSON.stringify(details) !== JSON.stringify(this.#getValueFromStorage("cly_browser"))) {
+            this.#setValueInStorage("cly_browser", details);
+        }
     }
 
     /**
@@ -1648,6 +1684,7 @@ class CountlyClass {
         }
 
         this.#migrate();
+        this.#useStoredClientHints();
 
         this.#tabStore = this.#canUseTabStore();
         if (this.#tabStore) {
@@ -2657,6 +2694,12 @@ class CountlyClass {
             this.#toRequestQueue({ consent: JSON.stringify(consentMessage) });
             this.#log(logLevelEnums.DEBUG, "Consent update request has been sent to the queue.");
             this.#handleJourneyTrigger(contentTriggerKeys.CONSENT);
+            if (this.check_consent(featureEnums.METRICS)) {
+                this.#storeClientHints();
+            }
+            else {
+                this.#removeValueFromStorage("cly_browser");
+            }
         }, 1000);
     };
 
