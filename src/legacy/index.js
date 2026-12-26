@@ -242,7 +242,7 @@ const createCountly = () => wireLegacyShim({
       ...init,
       ...(idle ? { disableHeartbeat: true } : {}),
     })
-      .use(metrics()).use(sessions({ sessionCookie: init.useSessionCookie !== false, sessionCookieTimeout: init.sessionCookieTimeout, inactivityMin: init.inactivityTime })).use(events()).use(orientation()).use(views()).use(users({ maxPictureSize: init.maxPictureSize }))
+      .use(metrics()).use(sessions({ sessionCookie: init.useSessionCookie !== false, sessionCookieTimeout: init.sessionCookieTimeout, inactivityMin: init.inactivityTime })).use(events()).use(orientation()).use(views()).use(users({ maxPictureSize: init.maxPictureSize, acceptObjects: true }))
       .use(utm({ tags: init.utm, getSearchQuery: utmGetSearchQuery }))
       .use(crashes())
       .use(remoteConfig({

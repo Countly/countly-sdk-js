@@ -1,4 +1,5 @@
 import { TEMPORARY_ID_VALUE, DEVICE_ID_TYPE_TO_NUMERIC, CONSENT_FEATURES } from '../core/constants.js';
+import { numberFrom, jsonValue, jsonValues, eventFrom, ratingFrom } from './values.js';
 import { isReferrerUsable } from './utm-referrer.js';
 import { LEGACY_HOOK_NAMES, LEGACY_HOOK_DEFAULTS } from './legacy-config.js';
 import { sdkAddListener } from '../core/zone-free.js';
@@ -163,17 +164,17 @@ export function createUserDataBuffer() {
  * @returns {Record<string, Function>}
  */
 const userDataCalls = (client) => ({
-  set:          (key, value) => client.users?.setProperty(key, value),
-  set_once:     (key, value) => client.users?.setOnce({ [key]: value }),
+  set:          (key, value) => client.users?.setProperty(key, jsonValue(value)),
+  set_once:     (key, value) => client.users?.setOnce({ [key]: jsonValue(value) }),
   unset:        (key)        => client.users?.setProperty(key, ''),
   increment:    (key)        => client.users?.inc(key, 1),
-  increment_by: (key, n)     => client.users?.inc(key, n),
-  multiply:     (key, n)     => client.users?.mul(key, n),
-  max:          (key, n)     => client.users?.max(key, n),
-  min:          (key, n)     => client.users?.min(key, n),
-  push:         (key, value) => client.users?.push(key, value),
-  push_unique:  (key, value) => client.users?.pushUnique(key, value),
-  pull:         (key, value) => client.users?.pull(key, value),
+  increment_by: (key, n)     => client.users?.inc(key, numberFrom(n)),
+  multiply:     (key, n)     => client.users?.mul(key, numberFrom(n)),
+  max:          (key, n)     => client.users?.max(key, numberFrom(n)),
+  min:          (key, n)     => client.users?.min(key, numberFrom(n)),
+  push:         (key, value) => client.users?.push(key, jsonValue(value)),
+  push_unique:  (key, value) => client.users?.pushUnique(key, jsonValue(value)),
+  pull:         (key, value) => client.users?.pull(key, jsonValue(value)),
 });
 
 /**
@@ -278,15 +279,14 @@ export function createLegacyInstance(client, deps = {}) {
   const methods = {
     add_event(e) {
       drainQueue();
-      client.events?.track(e);
+      client.events?.track(eventFrom(e));
     },
     track_event(e) { facade.add_event(e); },
     start_event(key) {
-      if (client.events?._hasTimer?.(key)) return;
       client.events?.startEvent?.(key);
     },
     end_event(e) {
-      const ev = typeof e === 'string' ? { key: e } : e;
+      const ev = typeof e === 'string' ? { key: e } : eventFrom(e);
       if (ev?.key && client.events?._hasTimer?.(ev.key)) drainQueue();
       client.events?.endEvent?.(ev);
     },
@@ -341,7 +341,7 @@ export function createLegacyInstance(client, deps = {}) {
           }
         }
       }
-      const segments = { ...(segs || {}) };
+      const segments = jsonValues({ ...(segs || {}) });
       const fresh = client.utm?.freshTags;
       if (fresh && Object.keys(fresh).length) {
         for (const tag in fresh) {
@@ -405,11 +405,11 @@ export function createLegacyInstance(client, deps = {}) {
         facade.user_details(data);
       });
     },
+    /** The details wait with the other pending changes for the next save: userData.save, an event, the heartbeat or the end of the page. */
     user_details(d) {
-      sendEventsForced();
-      if (d && typeof d === 'object' && d.custom === undefined) d.custom = {};
+      drainQueue();
+      if (d && typeof d === 'object') d.custom = d.custom === undefined ? {} : jsonValues(d.custom);
       client.users?.set(d);
-      client.users?.save();
     },
     uploadUserProfilePicture(imageFile, uploadOpts) {
       return client.users?.uploadUserProfilePicture?.(imageFile, uploadOpts);
@@ -447,10 +447,10 @@ export function createLegacyInstance(client, deps = {}) {
      * @param {Record<string, any>} [segments]
      */
     recordError(err, nonfatal, segments) {
-      return client.crashes?.report(err, segments, { nonfatal: !!nonfatal });
+      return client.crashes?.report(err, jsonValues(segments), { nonfatal: !!nonfatal });
     },
     log_error(err, segments) { return facade.recordError(err, true, segments); },
-    track_errors(segments) { return client.crashes?.enableCrashReporting?.(segments); },
+    track_errors(segments) { return client.crashes?.enableCrashReporting?.(jsonValues(segments)); },
     recordDirectAttribution(cid, cuid) {
       return client.attribution?.recordDirectAttribution?.({ campaign_id: cid, campaign_user: cuid });
     },
@@ -620,9 +620,9 @@ export function createLegacyInstance(client, deps = {}) {
     },
     present_feedback_widget(w, id, className, seg) { return client.feedback?.present?.(w, id, className, seg); },
     reportFeedbackWidgetManually(widget, widgetData, result) {
-      return client.feedback?.reportFeedback?.(widget, widgetData, result);
+      return client.feedback?.reportFeedback?.(widget, widgetData, ratingFrom(result));
     },
-    recordRatingWidgetWithID(ratingWidget) { return client.starRating?.recordRating?.(ratingWidget); },
+    recordRatingWidgetWithID(ratingWidget) { return client.starRating?.recordRating?.(ratingFrom(ratingWidget)); },
     presentRatingWidgetWithID(id) { return client.starRating?.presentRatingWidgetWithID?.(id); },
     initializeRatingWidgets(ids) { return client.starRating?.initializeRatingWidgets?.(ids); },
     enableRatingWidgets(params) { return client.starRating?.enableRatingWidgets?.(params); },

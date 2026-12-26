@@ -44,6 +44,7 @@ Changes for the users of `countly-sdk-web`:
 * ! Minor Breaking Change ! `rc_automatic_optin_for_ab` defaults to `false`, so downloading remote config does not enroll the visitor in A/B tests.
 * ! Minor Breaking Change ! Without an app key or a valid server URL, the SDK logs an error and does not start.
 * ! Minor Breaking Change ! `end_session` always ends the session, so the next `begin_session` starts a new one.
+* ! Minor Breaking Change ! `user_details` does not send right away. It goes out together with the pending `userData` changes, which the SDK also saves by itself, for example when the page is left.
 * ! Minor Breaking Change ! The SDK follows the SDK behavior settings for automatic session tracking, view tracking and crash reporting. They win over `track_sessions`, `track_pageview` and `track_errors`.
 * ! Minor Breaking Change ! The "enter content zone" SDK behavior setting applies only when the SDK starts.
 * ! Minor Breaking Change ! Unhandled promise rejections are reported as fatal crashes, so the crash-free numbers can go down.

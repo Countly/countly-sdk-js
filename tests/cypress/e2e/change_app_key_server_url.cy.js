@@ -225,7 +225,8 @@ describe("Changing the server URL and the app key, and the queue operations", ()
                 expect(Countly._internals.getLocalQueues()).to.deep.equal({ eventQ: [], requestQ: [] });
             });
             cy.fetch_local_request_queue(KEY_A).then((rq) => {
-                expect(rq).to.deep.equal([]);
+                // the heartbeat can have saved the pending profile change by now
+                expect(rq.filter((request) => !request.user_details)).to.deep.equal([]);
                 Countly.test_mode_rq(false);
                 Countly.end_event("timed");
                 Countly.add_event({ key: "after_the_flush" });
