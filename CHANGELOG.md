@@ -13,6 +13,7 @@
 * ! Minor Breaking Change ! The SDK now follows the SDK behavior settings for automatic session tracking, view tracking and crash reporting. They win over `track_sessions`, `track_pageview` and `track_errors`.
 * ! Minor Breaking Change ! Unhandled promise rejections are now reported as fatal crashes, so the crash-free numbers can go down.
 * ! Minor Breaking Change ! The "enter content zone" SDK behavior setting now applies only when the SDK starts.
+* ! Minor Breaking Change ! Requests from a page that software drives, such as an end-to-end test run, now carry an `_agent` key in their `metrics`.
 
 * Added content triggers. While the content zone is entered, whatever starts a journey or campaign with content, such as an event or a view, now requests that content right away. `disable_auto_content_triggers` turns them off.
 * Added support for journey trigger views set in SDK behavior settings.
@@ -24,6 +25,10 @@
 * Added the `metrics` consent for device details such as the screen size, the language and the browser. Until a site uses it, the `sessions` consent covers them.
 * Added `countly-sdk-web/loader`, a small module that loads the SDK only when `init` is called.
 * Added `enable_temp_consent_mode` init option. Until the visitor decides about consent, the SDK records in memory only. `add_all_consents` then sends the data; `remove_all_consents` or leaving the page deletes it.
+* Added the `_agent` metric, which tells the server that software or an AI agent drives the page (requires a Countly server with support for it). The `agent_signals` init option (default `true`) turns it off.
+* Added `set_agent` for labeling a visit as an AI agent's, for example with the name that your bot manager gives.
+* Added `ignore_agents` init option (default `false`) for sending nothing from a visit that shows automation or an AI agent, except the request for the SDK behavior settings and a device ID merge.
+* Added `agent_behavior` init option (default `false`) for marking a visit as a suspected agent when its clicks and text come as only software makes them. It needs the `clicks` and `sessions` consents.
 * Added SDK method usage and log codes to the health check.
 * Added `change_server_url` to change the server URL after init.
 * Added `change_app_key` to change the app key after init.
@@ -83,6 +88,7 @@
 * Mitigated an issue where the callbacks of `get_available_feedback_widgets` and `getFeedbackWidgetData` did not get an `Error` when the request failed, or did not run.
 * Mitigated an issue where offline mode ended at the next page load, so what was recorded after that went to the previous user.
 * Mitigated an issue where `enable_offline_mode` kept the session and the view of the previous user, and some requests, such as remote config, were still sent.
+* Mitigated an issue where requests could be sent with the temporary device ID when offline mode ended right after `init`.
 * Mitigated an issue where `get_remote_config` could return the previous user's values after a device ID change.
 * Mitigated an issue where remote config was not downloaded when its consent was given after init, or when offline mode ended.
 * Mitigated an issue where custom `serialize` and `deserialize` functions did not work with a custom storage object, and could change the device ID on the next page.

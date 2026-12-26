@@ -321,6 +321,17 @@ describe("Log gathering consent", () => {
         });
     });
 
+    it("gathers what the page shows about an agent, and the site's label, only under the sessions consent", () => {
+        hp.haltAndClearStorage(() => {
+            initWithDirective({ e: true, i: GATHER_ID, b: 500 }, { require_consent: true });
+            Countly.set_agent("chatgpt-agent");
+            Countly.add_consent(["events", "users"]);
+            expect(bufferedText(), "without the sessions consent").to.not.contain("chatgpt-agent").and.not.contain("Automation evidence");
+            Countly.add_consent("sessions");
+            expect(bufferedText(), "with it").to.contain("chatgpt-agent").and.contain("Automation evidence");
+        });
+    });
+
     it("holds the start-up lines in memory and gathers them in time order once their consent is given", () => {
         hp.haltAndClearStorage(() => {
             initWithDirective({ e: true, i: GATHER_ID, b: 500 }, { require_consent: true });

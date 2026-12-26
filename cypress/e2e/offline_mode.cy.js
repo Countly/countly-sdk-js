@@ -93,3 +93,53 @@ describe("Offline mode that starts after init", () => {
         });
     });
 });
+
+describe("Offline mode that ends with requests kept in memory", () => {
+    /**
+     * Inits the SDK in offline mode with an automatic session and keeps the parameters of what it sends
+     * @param {Object=} extra - more init options
+     * @returns {Array<Object>} the parameters of every request, filled as they are sent
+     */
+    function initOffline(extra) {
+        var sent = [];
+        init(Object.assign({
+            manual_session_control: false,
+            test_mode: false,
+            offline_mode: true,
+            interval: 200,
+            fake_request_handler: (req) => {
+                sent.push(JSON.parse(JSON.stringify(req.params)));
+                return { status: 200, responseText: req.params.method === "sc" ? "{\"v\":1,\"t\":1,\"c\":{}}" : "{\"result\":\"Success\"}" };
+            }
+        }, extra || {}));
+        return sent;
+    }
+
+    it("sends the session under the new device ID when offline mode ends right after init", () => {
+        hp.haltAndClearStorage(() => {
+            var sent = initOffline();
+            Countly.disable_offline_mode("person");
+            cy.wait(2000).then(() => {
+                expect(sent.filter((params) => params.begin_session).map((params) => params.device_id + " " + params.t)).to.deep.equal(["person 0"]);
+                expect(sent.filter((params) => params.device_id !== "person"), "requests under another device ID").to.deep.equal([]);
+            });
+        });
+    });
+
+    it("sends what waited for the consent under the new device ID, and one health check", () => {
+        hp.haltAndClearStorage(() => {
+            var sent = initOffline({ require_consent: true, enable_temp_consent_mode: true });
+            Countly.add_event({ key: "while_offline" });
+            cy.wait(1000).then(() => {
+                Countly.disable_offline_mode("person");
+                expect(sent, "sent before the decision").to.deep.equal([]);
+                Countly.add_all_consents();
+            });
+            cy.wait(2000).then(() => {
+                expect(sent.filter((params) => params.begin_session)).to.have.length(1);
+                expect(sent.filter((params) => params.device_id !== "person"), "requests under another device ID").to.deep.equal([]);
+                expect(sent.filter((params) => params.hc), "health checks").to.have.length(1);
+            });
+        });
+    });
+});

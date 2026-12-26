@@ -91,6 +91,7 @@
         "recordError",
         "change_id",
         "set_id",
+        "set_agent",
         "uploadUserProfilePicture",
         "add_consent",
         "remove_consent",
