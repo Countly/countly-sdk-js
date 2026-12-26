@@ -13,6 +13,7 @@ var hp = require("../support/helper.js");
  */
 function initMain(offline) {
     Countly.init({
+        manual_session_control: true,
         app_key: "TEST_APP_KEY",
         url: "https://your.domain.count.ly",
         test_mode: true,
@@ -129,6 +130,21 @@ describe("Device ID change tests ", ()=>{
             }, undefined, true);
         });
     });
+    it("Gives the device ID that disable_offline_mode makes after an init in offline mode the SDK generated type", ()=>{
+        hp.haltAndClearStorage(() => {
+            initMain(true);
+            expect(Countly.get_device_id_type(), "the type in offline mode").to.equal(Countly.DeviceIdType.TEMPORARY_ID);
+            Countly.disable_offline_mode();
+            expect(Countly.get_device_id_type(), "the type of the generated device ID").to.equal(Countly.DeviceIdType.SDK_GENERATED);
+            Countly.add_event(eventObj("after offline mode"));
+            cy.wait(500);
+            cy.fetch_local_request_queue().then((rq) => {
+                var last = rq[rq.length - 1];
+                expect(last.device_id.length, "a generated device ID").to.equal(36);
+                expect(last.t, "the device ID type the request carries").to.equal(1);
+            });
+        });
+    });
     it("Check init time temp mode with merge change_id", ()=>{
         hp.haltAndClearStorage(() => {
             initMain(true); // init in offline mode
@@ -223,6 +239,7 @@ describe("Set ID change tests ", () => {
     it('set_id should be non merge as there was dev provided id', () => {
         hp.haltAndClearStorage(() => {
             Countly.init({
+                manual_session_control: true,
                 app_key: "TEST_APP_KEY",
                 url: "https://your.domain.count.ly",
                 test_mode: true,
@@ -279,6 +296,7 @@ describe("Device ID remote config sequencing", () => {
         var sent = [];
         hp.haltAndClearStorage(() => {
             var inst = Countly.init({
+                manual_session_control: true,
                 app_key: hp.appKey,
                 url: "https://test.count.ly",
                 device_id: "old ID",
@@ -319,6 +337,7 @@ describe("Device ID remote config sequencing", () => {
         var sent = [];
         hp.haltAndClearStorage(() => {
             var inst = Countly.init({
+                manual_session_control: true,
                 app_key: hp.appKey,
                 url: "https://test.count.ly",
                 device_id: "old ID",
@@ -347,6 +366,7 @@ describe("Device ID remote config sequencing", () => {
 describe("Sessions around a device ID change without merge", () => {
     function initWithDeveloperId() {
         Countly.init({
+            manual_session_control: true,
             app_key: "TEST_APP_KEY",
             url: "https://your.domain.count.ly",
             test_mode: true,
@@ -408,6 +428,7 @@ describe("Device ID change details", () => {
     it("saves the previous user's pending profile changes before a change without merge", () => {
         hp.haltAndClearStorage(() => {
             Countly.init({
+                manual_session_control: true,
                 app_key: "TEST_APP_KEY",
                 url: "https://your.domain.count.ly",
                 test_mode: true,
@@ -427,6 +448,7 @@ describe("Device ID change details", () => {
     it("never gives the next user profile changes the previous user could not save", () => {
         hp.haltAndClearStorage(() => {
             Countly.init({
+                manual_session_control: true,
                 app_key: "TEST_APP_KEY",
                 url: "https://your.domain.count.ly",
                 test_mode: true,
@@ -448,16 +470,17 @@ describe("Device ID change details", () => {
         });
     });
 
-    it("changes a device ID that came from the page link without merge, as it is reported as developer supplied", () => {
+    it("changes a device ID that came from the page link without merge", () => {
         hp.haltAndClearStorage(() => {
             Countly.init({
+                manual_session_control: true,
                 app_key: "TEST_APP_KEY",
                 url: "https://your.domain.count.ly",
                 test_mode: true,
                 debug: true,
                 getSearchQuery: () => "?cly_device_id=from_link"
             });
-            expect(Countly.get_device_id_type()).to.equal(Countly.DeviceIdType.DEVELOPER_SUPPLIED);
+            expect(Countly.get_device_id_type()).to.equal(Countly.DeviceIdType.URL_PROVIDED);
             Countly.set_id("new ID");
             cy.wait(500).then(() => {
                 expect(Countly.get_device_id()).to.equal("new ID");
@@ -470,6 +493,7 @@ describe("Device ID change details", () => {
         var settingsFetches = [];
         hp.haltAndClearStorage(() => {
             Countly.init({
+                manual_session_control: true,
                 app_key: "TEST_APP_KEY",
                 url: "https://your.domain.count.ly",
                 test_mode: true,
@@ -496,6 +520,7 @@ describe("Device ID change details", () => {
         var sent = [];
         hp.haltAndClearStorage(() => {
             Countly.init({
+                manual_session_control: true,
                 app_key: "TEST_APP_KEY",
                 url: "https://your.domain.count.ly",
                 debug: true,
@@ -525,6 +550,7 @@ describe("Device ID change details", () => {
             // a request an earlier page could not send
             localStorage.setItem("TEST_APP_KEY/cly_queue", JSON.stringify([{ app_key: "TEST_APP_KEY", device_id: "old ID", t: 0, user_details: "{}" }]));
             Countly.init({
+                manual_session_control: true,
                 app_key: "TEST_APP_KEY",
                 url: "https://your.domain.count.ly",
                 debug: true,
@@ -572,6 +598,7 @@ describe("Request order around a device ID change", () => {
         var viewEnds = [];
         hp.haltAndClearStorage(() => {
             Countly.init({
+                manual_session_control: true,
                 app_key: "TEST_APP_KEY",
                 url: "https://your.domain.count.ly",
                 debug: true,
@@ -597,6 +624,7 @@ describe("Request order around a device ID change", () => {
         var viewEnds = [];
         hp.haltAndClearStorage(() => {
             Countly.init({
+                manual_session_control: true,
                 app_key: "TEST_APP_KEY",
                 url: "https://your.domain.count.ly",
                 debug: true,
@@ -625,6 +653,7 @@ describe("Request order around a device ID change", () => {
             localStorage.setItem("TEST_APP_KEY/cly_id_type", "0");
             localStorage.setItem("TEST_APP_KEY/cly_queue", JSON.stringify([{ app_key: "TEST_APP_KEY", device_id: "new ID", t: 0, timestamp: 1700000000000, old_device_id: "old ID" }]));
             Countly.init({
+                manual_session_control: true,
                 app_key: "TEST_APP_KEY",
                 url: "https://your.domain.count.ly",
                 debug: true,
@@ -646,6 +675,7 @@ describe("Request order around a device ID change", () => {
         var order = [];
         hp.haltAndClearStorage(() => {
             Countly.init({
+                manual_session_control: true,
                 app_key: "TEST_APP_KEY",
                 url: "https://your.domain.count.ly",
                 debug: true,
@@ -679,7 +709,7 @@ describe("Request order around a device ID change", () => {
             req.reply({ delay: slow ? 2000 : 0, statusCode: 200, body: { result: "Success" } });
         });
         hp.haltAndClearStorage(() => {
-            Countly.init({ app_key: "TEST_APP_KEY", url: "https://your.domain.count.ly", debug: true, device_id: "old ID", getSearchQuery: () => "" });
+            Countly.init({ manual_session_control: true, app_key: "TEST_APP_KEY", url: "https://your.domain.count.ly", debug: true, device_id: "old ID", getSearchQuery: () => "" });
             cy.wait(1200).then(() => {
                 Countly.add_event({ key: "before_the_change", count: 1 });
             });

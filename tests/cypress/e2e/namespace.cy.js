@@ -9,7 +9,8 @@ describe("-", () => {
     it("-", () => {
         hp.haltAndClearStorage(() => {
             Countly.init({
-                app_key: "TEST_APP_KEY1",
+                manual_session_control: true,
+                app_key: "YOUR_APP_KEY1",
                 url: "https://your.domain.count.ly",
                 namespace: "namespace1",
                 clear_stored_id: true,
@@ -30,7 +31,8 @@ describe("-", () => {
             });
 
             Countly.q.push(["init", {
-                app_key: "TEST_APP_KEY2", //must have different APP key
+                manual_session_control: true,
+                app_key: "YOUR_APP_KEY2", //must have different APP key
                 url: "https://your.domain.count.ly",
                 namespace: "namespace2",
                 clear_stored_id: true,
@@ -38,13 +40,13 @@ describe("-", () => {
                 require_consent: true,
                 enable_orientation_tracking: false,
             }])
-            Countly.q.push(["TEST_APP_KEY2", "add_consent", c2]);
-            Countly.q.push(["TEST_APP_KEY2", "user_details", {organization: "Test Organization2", custom: {"Test User2": "Test User2"}}]);
-            Countly.q.push(["TEST_APP_KEY2", "track_sessions"]);
-            Countly.q.push(["TEST_APP_KEY2", "track_pageview", undefined, undefined, {test: "test2"}]);
-            Countly.q.push(["TEST_APP_KEY2", "track_clicks"]);
-            Countly.q.push(["TEST_APP_KEY2", "track_scrolls"]); 
-            Countly.q.push(["TEST_APP_KEY2", "add_event", {
+            Countly.q.push(["YOUR_APP_KEY2", "add_consent", c2]);
+            Countly.q.push(["YOUR_APP_KEY2", "user_details", {organization: "Test Organization2", custom: {"Test User2": "Test User2"}}]);
+            Countly.q.push(["YOUR_APP_KEY2", "track_sessions"]);
+            Countly.q.push(["YOUR_APP_KEY2", "track_pageview", undefined, undefined, {test: "test2"}]);
+            Countly.q.push(["YOUR_APP_KEY2", "track_clicks"]);
+            Countly.q.push(["YOUR_APP_KEY2", "track_scrolls"]); 
+            Countly.q.push(["YOUR_APP_KEY2", "add_event", {
                 key: "test_event2",
                 count: 1,
                 segmentation: {test: "test2"},

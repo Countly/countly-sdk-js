@@ -1,6 +1,8 @@
 // TODO: click and scrolls tests but scrolls first, with html files
 
 /* eslint-disable require-jsdoc */
+var Countly = require("../../../dist/legacy/index.cjs");
+var { SDK_VERSION } = require("../../modules/Constants.js");
 var hp = require("../support/helper");
 const clickX = 20;
 const clickY = 20;
@@ -15,6 +17,35 @@ function click_check(segmentation, offX, offY) {
     expect(segmentation.x).to.be.below(clickX + offX + 2);
     expect(segmentation.y).to.be.above(clickY + offY - 2);
     expect(segmentation.y).to.be.below(clickY + offY + 2);
+}
+
+/**
+ * Runs code as a script in the head runs: the page has no body yet
+ * @param {Function} run - the code
+ * @returns {Error|null} the error the code threw, or null
+ */
+function withoutBody(run) {
+    Object.defineProperty(document, "body", { configurable: true, value: null });
+    try {
+        run();
+        return null;
+    }
+    catch (error) {
+        return error;
+    }
+    finally {
+        delete document.body;
+    }
+}
+
+/**
+ * The scroll events in a request queue
+ * @param {Object[]} rq - request queue
+ * @returns {Object[]} scroll events
+ */
+function recordedScrolls(rq) {
+    const events = rq.filter((req) => req.events).flatMap((req) => JSON.parse(req.events));
+    return events.filter((event) => event.key === "[CLY]_action" && event.segmentation.type === "scroll");
 }
 
 describe("Browser heatmap tests, scrolls", () => {
@@ -170,6 +201,77 @@ describe("Browser heatmap tests, clicks", () => {
                 const seg = eventBatch2[0].segmentation;
                 click_check(seg, 80, 8);
             });
+        });
+    });
+});
+describe("Browser heatmap tests, page hide and overlay", () => {
+    it("Records a single-page app's scroll depth under the address and size of the page that was scrolled, after the app moved to the next page", () => {
+        cy.visit("./tests/cypress/fixtures/scroll_spa_route.html");
+        cy.scrollTo(0, 1500);
+        cy.wait(300);
+        cy.window().then((win) => {
+            win.goToShortPage();
+        });
+        // the heartbeat moves the events into a request, which waits up to a second for the user agent client hints
+        cy.wait(2500);
+        cy.fetch_local_request_queue(hp.appKey).then((rq) => {
+            const events = rq.filter((req) => req.events).flatMap((req) => JSON.parse(req.events));
+            const scrolls = events.filter((event) => event.key === "[CLY]_action" && event.segmentation.type === "scroll");
+            expect(scrolls.length).to.equal(1);
+            expect(scrolls[0].segmentation.view).to.equal("/tests/cypress/fixtures/scroll_spa_route.html");
+            expect(scrolls[0].segmentation.height).to.be.at.least(4000);
+            expect(scrolls[0].segmentation.y).to.be.at.least(1500);
+        });
+    });
+    it("Records the scroll depth when the page is hidden, as phone browsers often fire no beforeunload", () => {
+        cy.visit("./tests/cypress/fixtures/scroll_test.html");
+        cy.scrollTo("bottom");
+        cy.window().then((win) => {
+            win.dispatchEvent(new win.PageTransitionEvent("pagehide", { persisted: false }));
+        });
+        cy.fetch_local_request_queue(hp.appKey).then((rq) => {
+            const events = rq.filter((req) => req.events).flatMap((req) => JSON.parse(req.events));
+            const scrolls = events.filter((event) => event.key === "[CLY]_action" && event.segmentation.type === "scroll");
+            expect(scrolls.length).to.equal(1);
+            cy.check_scroll_event(scrolls[0]);
+        });
+    });
+    it("Starts from a script in the head, before the page has a body, without an error in that script, and records the size the page has later", () => {
+        hp.haltAndClearStorage(() => {
+            Countly.init({ manual_session_control: true, app_key: hp.appKey, url: "https://your.domain.count.ly", test_mode: true });
+            const thrown = withoutBody(() => Countly.track_scrolls());
+            expect(thrown).to.equal(null);
+            window.dispatchEvent(new PageTransitionEvent("pagehide", { persisted: false }));
+            cy.fetch_local_request_queue(hp.appKey).then((rq) => {
+                const scrolls = recordedScrolls(rq);
+                expect(scrolls.length).to.equal(1);
+                expect(scrolls[0].segmentation.height).to.be.at.least(document.body.scrollHeight);
+            });
+        });
+    });
+    it("Records the scroll depth of a page that is left before it has a body, without an error", () => {
+        hp.haltAndClearStorage(() => {
+            Countly.init({ manual_session_control: true, app_key: hp.appKey, url: "https://your.domain.count.ly", test_mode: true });
+            const thrown = withoutBody(() => {
+                Countly.track_scrolls();
+                window.dispatchEvent(new PageTransitionEvent("pagehide", { persisted: false }));
+            });
+            expect(thrown).to.equal(null);
+            cy.fetch_local_request_queue(hp.appKey).then((rq) => {
+                expect(recordedScrolls(rq).length).to.equal(1);
+            });
+        });
+    });
+    it("Opens the heatmap overlay from the #cly: URL hash, where the browser percent-encodes the JSON, with the script of this SDK version", () => {
+        const overlay = { token: "token_from_hash", purpose: "heatmap", url: "https://your.domain.count.ly", app_key: hp.appKey };
+        hp.haltAndClearStorage(() => {
+            window.location.hash = "#cly:" + JSON.stringify(overlay);
+            Countly.init({ manual_session_control: true, app_key: hp.appKey, url: "https://your.domain.count.ly", test_mode: true });
+            const storedToken = window.localStorage.getItem(hp.appKey + "/cly_old_token");
+            const script = document.querySelector("script[src*='/views/heatmap.js']");
+            history.replaceState(null, "", window.location.pathname + window.location.search);
+            expect(storedToken).to.equal("token_from_hash");
+            expect(script.getAttribute("src")).to.equal("https://your.domain.count.ly/views/heatmap.js?v=" + SDK_VERSION);
         });
     });
 });

@@ -47,7 +47,8 @@ describe("Web Worker Request Intercepting Tests", () => {
                     if (eventInRequest.key === "[CLY]_view") { // view event
                         expect(eventInRequest.segmentation.name).to.equal("home_page");
                         expect(eventInRequest.segmentation.visit).to.equal(1);
-                        expect(eventInRequest.segmentation.start).to.equal(1);
+                        // the view comes after end_session, so it is not the first view of a session
+                        expect(eventInRequest.segmentation.start).to.equal(undefined);
                         expect(eventInRequest.segmentation.view).to.equal("web_worker");
                         expect(eventInRequest.pvid).to.equal("");
                     }

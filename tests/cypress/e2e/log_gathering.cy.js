@@ -12,6 +12,7 @@ var LEVEL_CHARS = "ewidv";
 // means the response carries no directive at all.
 function initWithDirective(lg, extra) {
     var config = {
+        manual_session_control: true,
         app_key: hp.appKey,
         url: "https://test.count.ly",
         test_mode: true,
@@ -45,6 +46,17 @@ function logLines(count, level) {
     for (var i = 0; i < count; i++) {
         Countly._internals.log(level || "[DEBUG] ", "log_gathering_test, line number [" + i + "]");
     }
+}
+
+// lines of about 4,000 characters, close to the longest line the SDK keeps
+function logLongLines(count) {
+    for (var i = 0; i < count; i++) {
+        Countly._internals.log("[DEBUG] ", "log_gathering_test, long line [" + i + "] " + "x".repeat(4000));
+    }
+}
+
+function charsOf(lines) {
+    return lines.reduce((total, line) => total + line.m.length, 0);
 }
 
 function gatheredBatches(rq) {
@@ -232,6 +244,48 @@ describe("Log gathering delivery", () => {
                 });
                 expect(Countly._internals.getDroppedLogCount()).to.equal(0);
             });
+        });
+    });
+
+    it("sends what it holds as smaller batches when the gathered lines reach 128 KB, so no batch is larger", () => {
+        hp.haltAndClearStorage(() => {
+            initWithDirective({ e: true, i: GATHER_ID, b: 500 });
+            cy.wait(hp.sWait2).then(() => {
+                logLongLines(100);
+                cy.wait(hp.sWait2).then(() => {
+                    cy.fetch_local_request_queue().then((rq) => {
+                        var batches = gatheredBatches(rq);
+                        expect(batches.length).to.be.at.least(2);
+                        batches.forEach((batch) => {
+                            expect(charsOf(batch.l)).to.be.at.most(128 * 1024);
+                            expect(batch.l.length).to.be.lessThan(500);
+                        });
+                        expect(charsOf(Countly._internals.getLogBuffer())).to.be.at.most(128 * 1024);
+                    });
+                });
+            });
+        });
+    });
+
+    it("drops the oldest lines beyond 128 KB while it can not send them yet, and counts them", () => {
+        hp.haltAndClearStorage(() => {
+            // the config request never answers, so the SDK stays undecided and keeps capturing
+            initWithDirective(undefined, {
+                fake_request_handler: function(req) {
+                    if (req.functionName === "server_config") {
+                        return false;
+                    }
+                    return { status: 200, responseText: '{"result":"Success"}' };
+                }
+            });
+            expect(Countly._internals.getLogGatheringState().decided).to.equal(false);
+            var droppedBefore = Countly._internals.getDroppedLogCount();
+            logLongLines(100);
+            var buffer = Countly._internals.getLogBuffer();
+            expect(charsOf(buffer)).to.be.at.most(128 * 1024);
+            expect(buffer.length).to.be.lessThan(100);
+            expect(buffer[buffer.length - 1].m.indexOf("long line [99]")).to.not.equal(-1);
+            expect(Countly._internals.getDroppedLogCount()).to.be.greaterThan(droppedBefore);
         });
     });
 });

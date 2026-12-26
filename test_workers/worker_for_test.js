@@ -5,7 +5,7 @@
 import Countly from "../dist/legacy/sdk.esm.js";
 
 Countly.init({
-    app_key: "YOUR_APP_KEY",
+    app_key: "TEST_APP_KEY",
     url: "https://your.domain.count.ly",
     debug: true,
     test_mode: true
@@ -27,5 +27,9 @@ onmessage = function(e) {
     } else if (type === "get") {
         const queues = Countly._internals.getLocalQueues();
         postMessage(queues);
+    } else if (type === "hc") {
+        // the running instance's values, Countly itself holds the ones of init
+        const instance = Countly.i.TEST_APP_KEY;
+        postMessage({ sc: instance.hcStatusCode, em: instance.hcErrorMessage });
     }
 };
