@@ -266,8 +266,12 @@ export function createLegacyInstance(client, deps = {}) {
     },
     session_duration(sec) { return client.sessions?.update(sec); },
     track_sessions() {
+      if (typeof window === 'undefined') {
+        logger()?.warn?.('track_sessions, there is no page here, as in a web worker, so no session is tracked; begin_session begins one');
+        return;
+      }
       client.sessions?._startAutomatic?.();
-      if (unloadAttached || typeof window === 'undefined' || typeof window.addEventListener !== 'function') return;
+      if (unloadAttached || typeof window.addEventListener !== 'function') return;
       unloadAttached = true;
       sdkAddListener(window, 'beforeunload', () => {
         drainQueue();

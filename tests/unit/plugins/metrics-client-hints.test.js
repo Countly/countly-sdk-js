@@ -7,6 +7,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { createTestClient, inspectRequests } from '../../../src/testing/index.js';
 import { metrics } from '../../../src/plugins/metrics/index.js';
 import { sessions } from '../../../src/plugins/sessions/index.js';
+import { remoteConfig } from '../../../src/plugins/remote-config/index.js';
 
 const CH_VALUES = {
   platform: 'Windows',
@@ -41,7 +42,7 @@ function stubUserAgentData() {
   };
   Object.defineProperty(navigator, 'userAgentData', { value: uaData, configurable: true });
   return {
-    resolve: () => resolve(CH_VALUES),
+    resolve: (values) => resolve({ ...CH_VALUES, ...values }),
     reject: () => reject(new Error('hints denied')),
     restore: () => { delete navigator.userAgentData; },
   };
@@ -63,6 +64,26 @@ describe('metrics UA Client Hints (PR#49 port)', () => {
     expect(snap.osVersion).toBe('10');           // platformVersion major < 13 → Windows 10
   });
 
+  it('sends the model of a phone as _device with the session and with remote config, and none where the browser gives none', async () => {
+    const client = createTestClient().use(metrics()).use(sessions()).use(remoteConfig());
+    await client.ready;
+    client.sessions.begin();
+    ch.resolve({ platform: 'Android', platformVersion: '15.0.0', model: 'Pixel 9' });
+    await client.metrics.clientHintsReady;
+    await client.flush();
+    await client.remoteConfig.fetch();
+    const sent = inspectRequests(client.config.transport).sent.map((r) => r.payload);
+    const metricsOf = (payload) => (typeof payload.metrics === 'string' ? JSON.parse(payload.metrics) : payload.metrics);
+    expect(metricsOf(sent.find((p) => p.begin_session))).toMatchObject({ _device: 'Pixel 9', _os: 'Android', _os_version: '15.0.0' });
+    expect(metricsOf(sent.find((p) => p.method === 'rc'))).toMatchObject({ _device: 'Pixel 9' });
+    ch.restore();
+    ch = stubUserAgentData();
+    const desktop = createTestClient().use(metrics());
+    ch.resolve();
+    await desktop.metrics.clientHintsReady;
+    expect(desktop.metrics.snapshot()).not.toHaveProperty('device');
+  });
+
   it('explicit plugin opts win over resolved hints', async () => {
     const client = createTestClient().use(metrics({ browser: 'MyBrowser' }));
     ch.resolve();
@@ -70,6 +91,24 @@ describe('metrics UA Client Hints (PR#49 port)', () => {
     const snap = client.metrics.snapshot();
     expect(snap.browser).toBe('MyBrowser');                 // explicit — untouched
     expect(snap.browserVersion).toBe('151.0.7922.174');     // not explicit — hint applied
+  });
+
+  it('leaves the metrics that the app overrides as they are in a waiting session', async () => {
+    const metricOverride = { _device: 'Kiosk 7', _os: 'KioskOS', _os_version: '1', _browser: 'KioskBrowser', _browser_version: '2' };
+    const client = createTestClient({ metricOverride }).use(metrics()).use(sessions());
+    const partly = createTestClient().use(metrics({ custom: { _browser: 'KioskBrowser' } })).use(sessions());
+    await Promise.all([client.ready, partly.ready]);
+    client.sessions.begin();
+    partly.sessions.begin();
+    ch.resolve({ platform: 'Android', platformVersion: '15.0.0', model: 'Pixel 9' });
+    const begins = [];
+    for (const c of [client, partly]) {
+      await c.metrics.clientHintsReady;
+      await c.flush();
+      begins.push(inspectRequests(c.config.transport).sent.map((r) => r.payload).find((p) => p.begin_session).metrics);
+    }
+    expect(begins[0]).toMatchObject(metricOverride);
+    expect(begins[1]).toMatchObject({ _browser: 'KioskBrowser', _device: 'Pixel 9', _os: 'Android' });
   });
 
   it('recomputes metrics of an already-queued begin_session when hints resolve', async () => {

@@ -52,7 +52,7 @@ const METRICS_WIRE_KEY = {
   appVersion: '_app_version', os: '_os', osVersion: '_os_version',
   resolution: '_resolution', locale: '_locale', carrier: '_carrier',
   density: '_density', deviceType: '_device_type',
-  browser: '_browser', browserVersion: '_browser_version',
+  browser: '_browser', browserVersion: '_browser_version', device: '_device',
 };
 
 const isPlainObject = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
