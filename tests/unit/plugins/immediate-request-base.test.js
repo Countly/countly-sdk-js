@@ -27,7 +27,7 @@ describe('immediate requests carry the full base request (guide § SDK Storage a
     await client.feedback.getWidgetData({ _id: 'w1', type: 'nps' });
     const { payload } = transport.sent.find((r) => /\/o\/surveys\/nps\/widget$/.test(r.url));
     expect(Object.keys(payload)).toEqual(expect.arrayContaining(BASE_KEYS));
-    expect(payload).toMatchObject({ widget_id: 'w1', shown: 1, app_version: '3.1', platform: 'web', device_id: 'dev-1' });
+    expect(payload).toMatchObject({ widget_id: 'w1', shown: 1, app_version: '3.1', platform: 'Web', device_id: 'dev-1' });
   });
 
   it('the A/B variants download', async () => {

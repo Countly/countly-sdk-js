@@ -87,9 +87,10 @@ describe('RequestBuilder.formatEvent — applies server limits', () => {
 });
 
 describe('Response validators', () => {
-  it('strict: 2xx + JSON object + truthy result', () => {
+  it('strict: 2xx + JSON object with a result, also an empty one', () => {
     expect(isResponseValidStrict(200, '{"result":"Success"}')).toBe(true);
-    expect(isResponseValidStrict(200, '{"result":""}')).toBe(false);
+    expect(isResponseValidStrict(200, '{"result":""}')).toBe(true);
+    expect(isResponseValidStrict(200, '{"error":"x"}')).toBe(false);
     expect(isResponseValidStrict(200, '[1,2,3]')).toBe(false);
     expect(isResponseValidStrict(500, '{"result":"Success"}')).toBe(false);
     expect(isResponseValidStrict(200, 'not json')).toBe(false);

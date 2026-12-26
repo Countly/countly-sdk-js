@@ -102,6 +102,12 @@ export function createEventQueue({ maxEventBatchSize, bus, pushRequest, buildReq
     /** Discard buffered events without flushing. Used by flushQueues(). */
     clear() { buffer.length = 0; schedulePersist(); },
 
+    /** Forget the buffered events for a halt that keeps what is stored; a change that is not stored yet is stored first. */
+    leaveStored() {
+      if (persistTimer) this.pausePersist();
+      buffer.length = 0;
+    },
+
     /**
      * Clear-flow step 2:
      * fold ONLY the previously-persisted events parked by the clear rehydrate

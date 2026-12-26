@@ -28,6 +28,7 @@ New for the users of `countly-sdk-web`:
 * Added `remoteConfig` with `registerDownloadCallback`, `removeDownloadCallback`, `clearAll`, `exitABTestsForKeys` and methods for testing A/B tests.
 * Added `clear_crash_breadcrumbs` for removing the breadcrumbs recorded so far.
 * Added `allowed_link_schemes` and `content_url_handler` init options for the links in content.
+* Added support for the compact layout of the NPS widget in narrow windows, such as on phones (requires a Countly server with support for it).
 * Added `global_content_callback`, `content_reload_on_stall`, `content_disable_rotation` and `disable_web_view` init options, and `content.previewContent`.
 
 Changes for the users of `countly-sdk-web`:

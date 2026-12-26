@@ -888,6 +888,7 @@ export function webPush(opts = {}) {
       ctx.onBehaviorSettingsChanged(() => syncWorkerConfig());
 
       ctx.onHalt(() => {
+        clearStoredSubscription();
         halted = true;
         removeListener();
       });

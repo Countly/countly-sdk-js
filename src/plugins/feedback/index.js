@@ -49,6 +49,9 @@ const WIDGET_DATA_PATH_BY_TYPE = {
   rating: '/o/surveys/rating/widget',
 };
 
+/** The platform of a site, as the server's widget pages name it. */
+const SITE_PLATFORM = 'Web';
+
 /**
  * @param {object} [opts] reserved for future use
  */
@@ -271,7 +274,8 @@ export function feedback(opts = {}) {
             feedbackWidgetFamily = 'surveys';
           }
 
-          const custom = { tc: 1 };
+          // links of the widget open in a new tab (tc), and the compact layout for small windows is supported (cm)
+          const custom = { tc: 1, cm: 1 };
           const widgetSegmentation = presentation.withGlobalSegmentation(feedbackWidgetSegmentation);
           if (Object.keys(widgetSegmentation).length) custom.sg = widgetSegmentation;
           const resInfo = getResolution();
@@ -281,7 +285,7 @@ export function feedback(opts = {}) {
             ['app_key', client.appKey],
             ['device_id', client.deviceId],
             ['sdk_name', cfg.sdkName],
-            ['platform', cfg.platform ?? 'web'],
+            ['platform', cfg.platform ?? SITE_PLATFORM],
             ['app_version', cfg.appVersion],
             ['sdk_version', cfg.sdkVersion],
             ['custom', JSON.stringify(custom)],
@@ -588,7 +592,7 @@ export function feedback(opts = {}) {
             ...ctx.direct.base(),
             widget_id:   widget._id,
             shown:       1,
-            platform:    cfg.platform ?? 'web',
+            platform:    cfg.platform ?? SITE_PLATFORM,
           };
           if (cfg.appVersion !== undefined) payload.app_version = cfg.appVersion;
           const { value, error } = await directGet(path, payload, 'getFeedbackWidgetData,');
@@ -636,7 +640,7 @@ export function feedback(opts = {}) {
                 || (widgetData.type !== undefined && widgetData.type !== widget.type))) {
             ctx.logger.warn(`reportFeedbackWidgetManually, widget data does not match the widget:[${widget._id}]`);
           }
-          const segmentation = { widget_id: widget._id, platform: cfg.platform ?? 'web' };
+          const segmentation = { widget_id: widget._id, platform: cfg.platform ?? SITE_PLATFORM };
           if (cfg.appVersion !== undefined) segmentation.app_version = cfg.appVersion;
           if (result === undefined || result === null) {
             segmentation.closed = 1;

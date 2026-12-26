@@ -59,6 +59,8 @@ describe('legacy session and domain options', () => {
     const [view] = Countly._internals.getLocalQueues().eventQ.filter((e) => e.key === '[CLY]_view');
     expect(view.segmentation).not.toHaveProperty('domain');
     Countly.halt();
+    localStorage.clear();
+    sessionStorage.clear();
 
     const tracked = init({});
     await tracked.ready;

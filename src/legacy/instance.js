@@ -466,7 +466,7 @@ export function createLegacyInstance(client, deps = {}) {
     },
     /**
      * Legacy positional overloads: `(keys, omit_keys, callback)`, `(keys, callback)`,
-     * `(callback)`. The callback receives `(null, configs)` on success and
+     * `(callback)`. The callback receives `(false, configs)` on success and
      * `(err, currentConfigs)` when the fetch is refused or fails.
      */
     fetch_remote_config(keys, omit_keys, callback) {
@@ -495,7 +495,7 @@ export function createLegacyInstance(client, deps = {}) {
         return;
       }
       rc.fetch(args, (requestResult, error) => {
-        invoke(requestResult === 'Success' ? null : new Error(error || 'remote config download failed'), rc.getAll?.() ?? {});
+        invoke(requestResult === 'Success' ? false : new Error(error || 'remote config download failed'), rc.getAll?.() ?? {});
       });
     },
     get_remote_config(key) {

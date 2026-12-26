@@ -215,9 +215,9 @@ describe('legacy API (Web SDK parity)', () => {
     try {
       await inst.ready;
       await vi.waitFor(() => expect(initCallback).toHaveBeenCalled());
-      expect(initCallback).toHaveBeenCalledWith(null, { a: 1 });
+      expect(initCallback).toHaveBeenCalledWith(false, { a: 1 });
       const fetched = await new Promise((resolve) => Countly.fetch_remote_config((err, configs) => resolve([err, configs])));
-      expect(fetched).toEqual([null, { a: 1 }]);
+      expect(fetched).toEqual([false, { a: 1 }]);
       expect(Countly.get_remote_config()).toEqual({ a: 1 });
       expect(Countly.get_remote_config('a')).toBe(1);
     } finally {

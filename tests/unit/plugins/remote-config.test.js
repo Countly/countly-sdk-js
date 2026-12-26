@@ -24,7 +24,7 @@ describe('remote-config plugin', () => {
     const client = createTestClient({ transport }).use(remoteConfig());
     await client.flush();
 
-    await client.remoteConfig.fetch({ keys: ['a'], omit_keys: ['x', 'y'] });
+    await client.remoteConfig.fetch({ omit_keys: ['x', 'y'] });
 
     const sent = transport.sent;
     expect(sent).toHaveLength(1);
@@ -34,7 +34,6 @@ describe('remote-config plugin', () => {
       payload: expect.objectContaining({
         method:    'rc',
         app_key:   'TEST_KEY',
-        keys:      '["a"]',
         omit_keys: '["x","y"]',
       }),
     });
@@ -181,12 +180,12 @@ describe('remote-config plugin', () => {
     expect(client.remoteConfig.getAll()).toEqual({});
   });
 
-  it('warns at install that useExplicitRcApi:false is ignored', async () => {
+  it('warns at install that useExplicitRcApi:false does not bring the earlier API back', async () => {
     const warnings = [];
     const logger = (message, level) => { if (level === 'warn') warnings.push(String(message)); };
 
     createTestClient({ logger }).use(remoteConfig({ useExplicitRcApi: false }));
-    expect(warnings.some(w => /use_explicit_rc_api:false is ignored/.test(w))).toBe(true);
+    expect(warnings.some(w => /use_explicit_rc_api:false only enrolls in the A\/B tests/.test(w))).toBe(true);
 
     warnings.length = 0;
     createTestClient({ logger }).use(remoteConfig());

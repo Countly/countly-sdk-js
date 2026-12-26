@@ -215,6 +215,12 @@ const createCountly = () => wireLegacyShim({
     if (maybeLoadHeatmapPreview({ appKey: init.appKey, url: init.url, whitelist: init.heatmapWhitelist, namespace: init.namespace, isGlobal: true, storage: hooks?.storage })) {
       init.ignoreVisitor = true;
     }
+    /** The remote_config callback of init, in its classic shape: the error or false, then every stored value. */
+    const onAutomaticDownload = (requestResult, error) => {
+      const cb = hooks?.remoteConfigCallback?.();
+      if (typeof cb !== 'function') return;
+      try { cb(error === null ? false : new Error(error), client.remoteConfig.getAll()); } catch { /* a callback of the page must not break the SDK */ }
+    };
     const fakeHandlerBox = { handler: typeof init.fakeRequestHandler === 'function' ? init.fakeRequestHandler : null };
     const client = createClient({
       transport: capturingTransport(
@@ -241,6 +247,7 @@ const createCountly = () => wireLegacyShim({
       .use(crashes())
       .use(remoteConfig({
         autoFetchGate: () => hooks?.remoteConfigEnabled?.() === true,
+        onAutomaticDownload,
         useExplicitRcApi: init.useExplicitRcApi,
       }))
       .use(apm()).use(abTesting()).use(feedback())
@@ -262,15 +269,8 @@ const createCountly = () => wireLegacyShim({
       writeModernDeviceIdSync(init.appKey, { id: client.deviceId, type: client.deviceIdType }, null, kv);
     }
 
-    client.remoteConfig?.registerDownloadCallback((requestResult, error) => {
-      const cb = hooks?.remoteConfigCallback?.();
-      if (typeof cb === 'function') {
-        try { cb(error === null ? null : new Error(error), client.remoteConfig.getAll()); } catch { /* user callback must not break the SDK */ }
-      }
-    });
-
     client.ready.then(() => {
-      if (hooks?.remoteConfigEnabled?.()) client.remoteConfig?.fetch().catch(() => { /* routed to the bridge */ });
+      if (hooks?.remoteConfigEnabled?.()) client.remoteConfig?.fetch({}, onAutomaticDownload).catch(() => { /* the callback hears it */ });
     }).catch(() => { /* ready failure already logged by core */ });
 
     return client;

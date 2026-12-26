@@ -294,7 +294,14 @@ export function wireLegacyShim({ buildClient, userAgent, keepsCalls, prerender }
   const startShimHeartbeat = () => {
     if (shimHeartbeatTimer !== null) return;
     if (typeof setInterval !== 'function') return;
-    shimHeartbeatTimer = sdkSetInterval(shimHeartbeatTick, SHIM_HEARTBEAT_MS);
+    // the first one runs right after init, for the calls that the page pushes next to it; the calls that would need a
+    // consent stay for the next one, as a page often gives it a moment later
+    shimHeartbeatTimer = sdkSetInterval(() => {
+      sdkClearInterval(shimHeartbeatTimer);
+      shimHeartbeatTimer = sdkSetInterval(shimHeartbeatTick, SHIM_HEARTBEAT_MS);
+      if (defaultInstance?.check_any_consent() === false) runQueuedConsentCalls();
+      if (defaultInstance?.check_any_consent() !== false) shimHeartbeatTick();
+    }, 1);
   };
 
   const existing = getGlobal().Countly;
@@ -540,6 +547,16 @@ export function wireLegacyShim({ buildClient, userAgent, keepsCalls, prerender }
       if (idle) return startOnceOpened(cfg, init.appKey, instance, client);
       if (starting) instance = Object.setPrototypeOf(Object.defineProperties(starting.instance, Object.getOwnPropertyDescriptors(instance)), client);
       instances.set(init.appKey, instance);
+      client.on?.(BusEvent.HALT, () => {
+        if (instances.get(init.appKey) !== instance) return;
+        instances.delete(init.appKey);
+        const box = logListenerBoxes.get(init.appKey);
+        if (box) box.fn = null;
+        logListenerBoxes.delete(init.appKey);
+        if (defaultInstance === instance) defaultInstance = null;
+        if (!instances.size) stopShimHeartbeat();
+        Countly.i = instancesByAppKey(instances);
+      });
       if (refreshesDefault) {
         defaultInstance = instance;
         defaultStorage = storage;
@@ -593,15 +610,12 @@ export function wireLegacyShim({ buildClient, userAgent, keepsCalls, prerender }
       return instance;
     },
 
+    /** Stop the default instance. The instances of other app keys keep running and are stopped with their own halt. */
     halt(preventProcessing) {
       stopShimHeartbeat();
       openedAt = 0;
       if (preventProcessing) defaultInstance?.config?.storage?.destroy?.();
-      for (const inst of instances.values()) {
-        try { inst?.halt?.(); } catch { /* teardown must never throw */ }
-      }
-      for (const box of logListenerBoxes.values()) box.fn = null;
-      logListenerBoxes.clear();
+      try { defaultInstance?.halt?.(); } catch { /* teardown must never throw */ }
       Countly.q = [];
       Countly.noHeartBeat = false;
       Countly.i = undefined;
@@ -611,8 +625,8 @@ export function wireLegacyShim({ buildClient, userAgent, keepsCalls, prerender }
       }
       preInit.kept = 0;
       preInit.ignored = 0;
-      instances.clear();
       defaultInstance = null;
+      if (instances.size) startShimHeartbeat();
     },
 
     giveConsent(f)          { onDefault('giveConsent', [f], (inst) => inst.giveConsent(f)); },
