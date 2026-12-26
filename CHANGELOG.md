@@ -1,8 +1,8 @@
 # Changelog
 
-## 26.6.0
+## 27.1.0
 
-First release of `countly-sdk-javascript`, the successor of `countly-sdk-web` (last version 26.1.3).
+First release of `countly-sdk-javascript`, the successor of `countly-sdk-web` (last version 26.8.1).
 
 * Added `countly-sdk-javascript/legacy`, a drop-in replacement for `countly-sdk-web` with the same `Countly` functions, init options and stored data. Its script-tag file is `dist/legacy/index.umd.min.js`.
 * Added `createClient`, a modular API with plugins, so that an app bundles only the features it uses.

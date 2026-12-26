@@ -1,6 +1,6 @@
 {
   "name": "countly-sdk-javascript",
-  "version": "26.6.0",
+  "version": "27.1.0",
   "description": "Modular Countly SDK for browsers and edge runtimes",
   "type": "module",
   "sideEffects": false,

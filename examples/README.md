@@ -1,7 +1,7 @@
 # countly-sdk-javascript Examples
 
 This directory contains runnable, self-contained examples for the
-`countly-sdk-javascript` SDK (v26.6.0+) across browser and edge runtimes.
+`countly-sdk-javascript` SDK (v27.1.0+) across browser and edge runtimes.
 
 Each example lives in its own folder with its own `package.json` and depends on
 the SDK via a relative path:
