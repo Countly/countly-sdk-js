@@ -20,6 +20,8 @@ import { earlierRelease } from './pre-init.js';
 import { coordinateTabs } from '../adapters/browser/tab-coordination.js';
 import { getGlobal } from '../core/global.js';
 import { formatLogLine } from '../core/logger.js';
+import { PRE_INIT_QUEUED_FUNCTIONS } from './pre-init.js';
+import { DeviceIdType } from '../core/constants.js';
 import { sdkSetInterval, sdkClearInterval } from '../core/zone-free.js';
 
 const instancesByAppKey = (instances) => {
@@ -162,9 +164,17 @@ const toWireShape = (envelope, appKey) => {
  * @param {Object} [opts.userAgent] - browser UA helpers for Countly._internals (browser build only)
  * @param {boolean} [opts.keepsCalls] - whether a call made before init waits for init; by default it does in a
  *   page or a web worker, and is ignored elsewhere, for example where a server renders the pages
+ * @param {{ isPrerendering: () => boolean, onceOpened: (run: () => void) => (() => void) }} [opts.prerender]
+ *   for pages that the browser prepares in advance: whether the visitor has not opened this page yet, and a way to run
+ *   something once they do
  */
-export function wireLegacyShim({ buildClient, userAgent, keepsCalls }) {
+export function wireLegacyShim({ buildClient, userAgent, keepsCalls, prerender }) {
   const callsWait = typeof keepsCalls === 'boolean' ? keepsCalls : callsWaitForInit();
+  /** The app keys of the instances that wait for the visitor to open the page. */
+  const waiting = new Set();
+  /** An instance that starts now that its page is opened: { instance, deviceId }, or null. */
+  let starting = null;
+  let openedAt = 0;
   /** @type {Map<string, any>} */
   const instances = new Map();
   /** @type {Map<string, { fn: Function | null }>} the log_listener of each instance, emptied at halt */
@@ -348,6 +358,65 @@ export function wireLegacyShim({ buildClient, userAgent, keepsCalls }) {
   };
 
   /**
+   * Let the calls made on an instance wait in Countly.q, as calls made before
+   * init do, while its page is only prepared. Its other members work.
+   * @param {Record<string, any>} instance
+   * @param {string} appKey
+   */
+  const holdCalls = (instance, appKey) => {
+    for (const name of PRE_INIT_QUEUED_FUNCTIONS) {
+      const [group, method] = name.split('.');
+      const owner = method ? instance[group] : instance;
+      if (typeof owner?.[method ?? group] !== 'function') continue;
+      owner[method ?? group] = (...args) => {
+        const started = waiting.has(appKey) ? null : instances.get(appKey);
+        // a page can keep the function: it runs on the instance once that has started
+        if (started) return method ? started[group][method](...args) : started[group](...args);
+        const kept = Countly.q.length;
+        const result = keepCall(name, args);
+        if (Countly.q.length > kept) Countly.q[kept].unshift(appKey);
+        return result;
+      };
+    }
+  };
+
+  /**
+   * Start an instance once the visitor opens a page that the browser only
+   * prepares in advance. Until then the page has the instance with everything
+   * it can read, and its calls wait; they count from the moment the page is
+   * opened. The page keeps the instance it got.
+   * @param {any} cfg - the options given to init
+   * @param {string} appKey
+   * @param {Record<string, any>} instance
+   * @param {any} client - the idle client of the instance
+   * @returns {Record<string, any>} the instance
+   */
+  const startOnceOpened = (cfg, appKey, instance, client) => {
+    holdCalls(instance, appKey);
+    instances.set(appKey, instance);
+    if (!defaultInstance) defaultInstance = instance;
+    Countly.i = instancesByAppKey(instances);
+    const stop = prerender.onceOpened(() => {
+      waiting.delete(appKey);
+      instances.delete(appKey);
+      if (defaultInstance === instance) defaultInstance = null;
+      openedAt = Date.now();
+      starting = { instance, deviceId: client.deviceIdType === DeviceIdType.SDK_GENERATED ? client.deviceId : undefined };
+      Promise.resolve(client.destroy()).catch(() => { /* it did nothing that has to end */ });
+      try { Countly.init(cfg); } finally { starting = null; }
+    });
+    waiting.add(appKey);
+    client.on?.(BusEvent.HALT, () => {
+      stop();
+      waiting.delete(appKey);
+      instances.delete(appKey);
+      if (defaultInstance === instance) defaultInstance = null;
+      Countly.i = instancesByAppKey(instances);
+    });
+    return instance;
+  };
+
+  /**
    * Whether consent is required for an instance at the end of its init.
    * @param {Record<string, any>} init - the translated config
    * @param {any} client
@@ -414,6 +483,9 @@ export function wireLegacyShim({ buildClient, userAgent, keepsCalls }) {
         running._internals?.logger?.code?.('w110');
         return running;
       }
+      const idle = init.ignorePrefetch !== false && prerender?.isPrerendering() === true;
+      if (idle) init.waitsForVisitor = true;
+      if (starting?.deviceId) init.shownDeviceId = starting.deviceId;
       const logListener = source.log_listener;
       delete init.log_listener;
       if (typeof logListener === 'function') {
@@ -444,7 +516,7 @@ export function wireLegacyShim({ buildClient, userAgent, keepsCalls }) {
       };
       const client = buildClient(init, hooks);
       const keyPrefix = `${typeof source.namespace === 'string' && source.namespace ? `${stripTrailingSlash(source.namespace)}/` : ''}${init.appKey}/`;
-      coordinateTabs(client, (name) => keyPrefix + name, isCustomCodec(hookFns.serialize, hookFns.deserialize) ? {
+      if (!idle) coordinateTabs(client, (name) => keyPrefix + name, isCustomCodec(hookFns.serialize, hookFns.deserialize) ? {
         decode: (value) => {
           try { return hookFns.deserialize(value); } catch { return value; }
         },
@@ -453,7 +525,8 @@ export function wireLegacyShim({ buildClient, userAgent, keepsCalls }) {
         document.documentElement.setAttribute('data-countly-useragent', userAgent.currentUserAgentString());
       }
       const refreshesDefault = !defaultInstance || defaultInstance.appKey === init.appKey;
-      const instance = createLegacyInstance(client, {
+      let instance = createLegacyInstance(client, {
+        idle,
         drainQueue: () => Countly._internals.processAsyncQueue(),
         remoteConfig: {
           get: () => remoteConfigSlot.value,
@@ -464,6 +537,8 @@ export function wireLegacyShim({ buildClient, userAgent, keepsCalls }) {
         classPrototype: CountlyClass.prototype,
         storage,
       });
+      if (idle) return startOnceOpened(cfg, init.appKey, instance, client);
+      if (starting) instance = Object.setPrototypeOf(Object.defineProperties(starting.instance, Object.getOwnPropertyDescriptors(instance)), client);
       instances.set(init.appKey, instance);
       if (refreshesDefault) {
         defaultInstance = instance;
@@ -520,6 +595,7 @@ export function wireLegacyShim({ buildClient, userAgent, keepsCalls }) {
 
     halt(preventProcessing) {
       stopShimHeartbeat();
+      openedAt = 0;
       if (preventProcessing) defaultInstance?.config?.storage?.destroy?.();
       for (const inst of instances.values()) {
         try { inst?.halt?.(); } catch { /* teardown must never throw */ }
@@ -598,6 +674,12 @@ export function wireLegacyShim({ buildClient, userAgent, keepsCalls }) {
       if (Object.prototype.hasOwnProperty.call(VALUES_BEFORE_INIT, name)) return VALUES_BEFORE_INIT[name];
       return keepCall(name, args);
     };
+  }
+
+  // a page the visitor has not opened yet can already ask for these
+  for (const name of ['get_device_id', 'get_device_id_type', 'get_remote_config']) {
+    const ask = Countly[name];
+    Countly[name] = (...args) => (defaultInstance ? ask(...args) : VALUES_BEFORE_INIT[name]);
   }
 
   Countly._internals = {
@@ -837,7 +919,7 @@ export function wireLegacyShim({ buildClient, userAgent, keepsCalls }) {
    * @param {Function} run
    */
   const atCallTime = (item, inst, run) => {
-    const at = item && item.clyCalledAt;
+    const at = item && typeof item.clyCalledAt === 'number' ? Math.max(item.clyCalledAt, openedAt) : undefined;
     if (typeof at === 'number' && inst && typeof inst._withCallTime === 'function') inst._withCallTime(at, run);
     else run();
   };
@@ -848,6 +930,10 @@ export function wireLegacyShim({ buildClient, userAgent, keepsCalls }) {
       return;
     }
     if (!Array.isArray(item) || item.length === 0) return;
+    if (typeof item[0] === 'string' && waiting.has(item[0])) {
+      Countly.q.push(item);
+      return;
+    }
     let inst = defaultInstance;
     let arg = 0;
     if (typeof item[0] === 'string' && instances.has(item[0])) {

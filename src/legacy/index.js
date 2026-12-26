@@ -6,6 +6,7 @@ import {
   userAgentDeviceDetection,
   userAgentSearchBotDetection,
   isPrerendering,
+  onceOpened,
 } from '../adapters/browser/index.js';
 import { maybeLoadHeatmapPreview } from '../adapters/browser/heatmap-preview.js';
 import { metrics }      from '../plugins/metrics/index.js';
@@ -113,11 +114,30 @@ const fakeableTransport = (inner, box) => ({
   },
 });
 
+/** Sends nothing: a request never ends, so nothing of it is tried again. */
+const SILENT_TRANSPORT = /* @__PURE__ */ Object.freeze({ send: () => new Promise(() => {}), beacon: () => false });
+
+/**
+ * A storage that is read as it is, while what is written stays in memory.
+ * @param {{ getItem: Function, setItem: Function, removeItem: Function, keys?: Function }} kv
+ * @returns {{ getItem: Function, setItem: Function, removeItem: Function }}
+ */
+const keepWritesInMemory = (kv) => {
+  const written = new Map();
+  return {
+    ...kv,
+    getItem: (key) => (written.has(key) ? written.get(key) : kv.getItem(key)),
+    setItem: (key, value) => { written.set(key, value); },
+    removeItem: (key) => { written.set(key, null); },
+  };
+};
+
 /**
  * Build the legacy `Countly` object of this copy of the SDK.
  * @returns {Record<string, any>}
  */
 const createCountly = () => wireLegacyShim({
+  prerender: { isPrerendering, onceOpened },
   buildClient: (init, hooks) => {
     const ns = init.namespace;
     // The storage keeps the countly-sdk-js layout and applies a caller-supplied
@@ -134,13 +154,20 @@ const createCountly = () => wireLegacyShim({
       codec,
       warn: (message, code) => startupWarnings.push(code ? { message, code } : message),
     });
+    // the client of a page that the visitor may never open only answers the page: it stores and sends nothing, and it
+    // does not use the storage of the tab, which is a copy of what the page that is still open stored
+    const idle = init.waitsForVisitor === true;
+    if (idle) {
+      Object.assign(layout, { kv: keepWritesInMemory(layout.kv), tabKv: null });
+      delete init.fakeRequestHandler;
+    }
     init.startupWarnings = startupWarnings;
     const kv = layout.kv;
     const tabKv = layout.tabKv;
     init.storageMode = typeof init.storage === 'string' ? init.storage : (init.storage ? 'custom' : 'default');
     delete init.storage;
     layout.migrate();
-    if (isOpenersCopy()) layout.dropTabCopy();
+    if (!idle && isOpenersCopy()) layout.dropTabCopy();
     if (readOptOutSync(init.appKey, null, kv)) init.initialOptOut = true;
     captureCampaignUrlParamsSync(init.appKey, init.getSearchQuery, null, kv);
     if (!init.clearStoredID) {
@@ -180,7 +207,9 @@ const createCountly = () => wireLegacyShim({
         && userAgentSearchBotDetection()) {
       init.ignoreVisitor = true;
     }
-    if (init.ignoreVisitor !== true && init.ignorePrefetch !== false && isPrerendering()) {
+    // the ID that such a page got for a new visitor stays the visitor's
+    if (!init.freshDeviceState && init.shownDeviceId) init.freshDeviceState = { id: init.shownDeviceId, type: DeviceIdType.SDK_GENERATED };
+    if (!idle && init.ignoreVisitor !== true && init.ignorePrefetch !== false && isPrerendering()) {
       init.ignoreVisitor = true;
     }
     if (maybeLoadHeatmapPreview({ appKey: init.appKey, url: init.url, whitelist: init.heatmapWhitelist, namespace: init.namespace, isGlobal: true, storage: hooks?.storage })) {
@@ -190,7 +219,7 @@ const createCountly = () => wireLegacyShim({
     const client = createClient({
       transport: capturingTransport(
         fakeableTransport(
-          browserTransport({ headers: init.headers, useSendBeacon: init.useSendBeacon }),
+          idle ? SILENT_TRANSPORT : browserTransport({ headers: init.headers, useSendBeacon: init.useSendBeacon }),
           fakeHandlerBox,
         )
       ),
@@ -205,6 +234,7 @@ const createCountly = () => wireLegacyShim({
       // countly-sdk-js stores its queues at every change; a page closed right after an event keeps it
       persistDebounceMs: 0,
       ...init,
+      ...(idle ? { disableHeartbeat: true } : {}),
     })
       .use(metrics()).use(sessions({ sessionCookie: init.useSessionCookie !== false, sessionCookieTimeout: init.sessionCookieTimeout, inactivityMin: init.inactivityTime })).use(events()).use(orientation()).use(views()).use(users({ maxPictureSize: init.maxPictureSize }))
       .use(utm({ tags: init.utm, getSearchQuery: utmGetSearchQuery }))
@@ -216,7 +246,7 @@ const createCountly = () => wireLegacyShim({
       .use(apm()).use(abTesting()).use(feedback())
       .use(starRating()).use(attribution()).use(location())
       .use(spaViews({
-        automatic: init.enableAutomaticViewTracking === true,
+        automatic: !idle && init.enableAutomaticViewTracking === true,
         initialView: true,
         mode: init.automaticViewTrackingMode,
         exclusions: init.automaticViewTrackingExclusions,
@@ -224,7 +254,9 @@ const createCountly = () => wireLegacyShim({
         urlExtractor: typeof init.getViewUrl === 'function' && init.getViewUrl !== defaultGetViewUrl ? init.getViewUrl : undefined,
       })).use(clicks({ autoAttach: false })).use(scrolls({ autoAttach: false })).use(links({ autoAttach: false }))
       .use(forms({ autoAttach: false, collectValues: init.trackFormValues !== false }))
-      .use(content()).use(connectionTest()).use(webPush()).use(testUtils());
+      .use(content()).use(connectionTest()).use(testUtils());
+    if (idle) return client;
+    client.use(webPush());
 
     if (!init.clearStoredID) {
       writeModernDeviceIdSync(init.appKey, { id: client.deviceId, type: client.deviceIdType }, null, kv);

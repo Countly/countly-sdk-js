@@ -46,4 +46,5 @@ Changes for the users of `countly-sdk-web`:
 * ! Minor Breaking Change ! The SDK follows the SDK behavior settings for automatic session tracking, view tracking and crash reporting. They win over `track_sessions`, `track_pageview` and `track_errors`.
 * ! Minor Breaking Change ! The "enter content zone" SDK behavior setting applies only when the SDK starts.
 * ! Minor Breaking Change ! Unhandled promise rejections are reported as fatal crashes, so the crash-free numbers can go down.
+* ! Minor Breaking Change ! A page that the browser prerenders is counted only when the visitor opens it.
 * ! Minor Breaking Change ! `get_device_id_type` returns `Countly.DeviceIdType.URL_PROVIDED` (3) for a device ID that came with the page address.

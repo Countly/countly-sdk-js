@@ -186,6 +186,7 @@ const userDataCalls = (client) => ({
  * @param {object} client - core client (createClient result)
  * @param {Object} [deps]
  * @param {() => void} [deps.drainQueue] - replays the pre-init `Countly.q` buffer
+ * @param {boolean} [deps.idle] - true for a page the visitor has not opened yet, where the instance only answers
  * @param {{ get: () => any, set: (v: any) => void }} [deps.remoteConfig] - storage for the legacy `remote_config` flag/callback
  * @param {Record<string, any>} [deps.settings] - the init options, for the data fields
  * @param {object} [deps.classPrototype] - the prototype of `Countly.CountlyClass`
@@ -204,7 +205,7 @@ export function createLegacyInstance(client, deps = {}) {
   }
   if (deps.classPrototype) Object.setPrototypeOf(client, deps.classPrototype);
   const facade = Object.create(client);
-  Object.defineProperty(facade, 'client', { value: client, enumerable: false });
+  Object.defineProperty(facade, 'client', { value: client, enumerable: false, configurable: true });
 
   // An earlier release that the page loads too keeps its listener for the storage, which passes the changes of other
   // tabs on to the instance of the app: releases up to 24.4 call the instance, later ones its _internals. This SDK
@@ -660,7 +661,7 @@ export function createLegacyInstance(client, deps = {}) {
     set: (v) => { remoteConfigSlot?.set?.(v); },
   });
 
-  if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
+  if (deps.idle !== true && typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
     sdkAddListener(window, 'beforeunload', () => {
       client.events?.flush();
       client.suspendEventFold?.();
