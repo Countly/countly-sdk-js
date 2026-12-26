@@ -7,6 +7,7 @@ import { maybeLoadHeatmapPreview } from '../adapters/browser/heatmap-preview.js'
 import { createServerClient, onServer } from './server-client.js';
 import { followDeviceIdAcrossTabs } from '../adapters/browser/cross-tab.js';
 import { sdkAddListener, sdkRemoveListener } from '../core/zone-free.js';
+import { seedModernDeviceIdFromLegacy } from '../legacy/legacy-migration.js';
 
 /**
  * True for a storage adapter that already has the core's asynchronous
@@ -38,7 +39,8 @@ const liveClients = new Map();
  * removeItem, or a core Storage adapter; `namespace` separates the stored data
  * of several setups that share an app key. A client for an app key and
  * namespace that already runs is returned instead of a new one, with a
- * warning; while several clients run, their log lines name their instance.
+ * warning; while several clients run, their log lines name their instance. A
+ * client without a device ID takes the one that countly-sdk-web stored.
  * A site that moves from countly-sdk-web passes the exported `migrateLegacyData`
  * function as the `migrateLegacyData` option to take over the device ID, the
  * unsent requests and the events that countly-sdk-web stored. On a server,
@@ -84,8 +86,9 @@ export function createClient(config) {
     const tabKv = resolveTabStorageBackend(storageOption, rest.namespace);
     if (tabKv) pre.tabStorage = browserStorage(tabKv);
     captureCampaignUrlParamsSync(rest.appKey, undefined, undefined, kv);
-    seedModernOptOutFromLegacy(rest.appKey, undefined, undefined, kv);
-    if (typeof migrate === 'function') migrate({ appKey: rest.appKey, kv, clearStoredID: Boolean(rest.clearStoredID) });
+    seedModernOptOutFromLegacy(rest.appKey, rest.namespace, undefined, kv);
+    if (typeof migrate === 'function') migrate({ appKey: rest.appKey, kv, namespace: rest.namespace, clearStoredID: Boolean(rest.clearStoredID) });
+    if (!rest.clearStoredID) seedModernDeviceIdFromLegacy(rest.appKey, rest.namespace, undefined, kv);
     if (readOptOutSync(rest.appKey, undefined, kv)) pre.initialOptOut = true;
     if (!rest.clearStoredID) {
       const storedId = readModernDeviceIdSync(rest.appKey, undefined, kv);

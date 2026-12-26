@@ -10,7 +10,7 @@ First release of `countly-sdk-javascript`, the successor of `countly-sdk-web` (l
 * Added `countly-sdk-javascript/loader`, a small module that loads the SDK only when `init` is called.
 * Added `countly-sdk-javascript/legacy-ie11`, a build with polyfills for old browsers, such as Internet Explorer 11.
 * Added `countly-sdk-javascript/testing` with helpers for the tests of an app.
-* Added the `migrateLegacyData` option of `createClient` for taking over the device ID, the unsent requests and the events that `countly-sdk-web` stored.
+* Added the `migrateLegacyData` option of `createClient` for taking over the unsent requests and events of `countly-sdk-web`. Its device ID is taken over without the option.
 
 New for the users of `countly-sdk-web`:
 

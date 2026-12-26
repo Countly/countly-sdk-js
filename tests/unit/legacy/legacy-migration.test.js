@@ -32,10 +32,10 @@ describe('legacy cly_id adoption', () => {
     expect(JSON.parse(localStorage.getItem(modernKey)).type).toBe('sdk-generated');
   });
 
-  it('missing/unknown legacy type falls back to sdk-generated', () => {
+  it('an ID without a type, as releases up to 21.11 stored it, counts as given by the site', () => {
     localStorage.setItem(`${APP}/cly_id`, 'abc');
     seedModernDeviceIdFromLegacy(APP);
-    expect(JSON.parse(localStorage.getItem(modernKey)).type).toBe('sdk-generated');
+    expect(JSON.parse(localStorage.getItem(modernKey)).type).toBe('developer-supplied');
   });
 
   it('does nothing when the modern key already exists', () => {
@@ -45,15 +45,11 @@ describe('legacy cly_id adoption', () => {
     expect(JSON.parse(localStorage.getItem(modernKey)).id).toBe('modern');
   });
 
-  // Previously asserted SKIPPED; now seeds so init resumes temp mode.
-  // Temp resumption exists since the device-id-change sub-project;
-  // formalises the seeding path.
-  it('seeds a stored legacy TEMP placeholder so init stays in temp mode (guide "Stays in Temp mode")', () => {
+  it('does not take over the placeholder ID of the offline mode (guide § Device ID Management)', () => {
     localStorage.setItem(`${APP}/cly_id`, '[CLY]_temp_id');
     localStorage.setItem(`${APP}/cly_id_type`, '2');
     seedModernDeviceIdFromLegacy(APP);
-    expect(JSON.parse(localStorage.getItem(modernKey)))
-      .toEqual({ id: '[CLY]_temp_id', type: 'temporary-id' });
+    expect(localStorage.getItem(modernKey)).toBeNull();
   });
 
   it('legacy keys are left intact (idempotent migration)', () => {
@@ -88,6 +84,7 @@ describe('readUrlDeviceIdSync', () => {
     expect(readUrlDeviceIdSync('?cly_device_id=a%3Db%3Dc')).toBe('a=b=c');
     expect(readUrlDeviceIdSync('?cly_device_id=%E0%A4%A')).toBe('%E0%A4%A');   // malformed: kept as written
     expect(readUrlDeviceIdSync(() => '?utm_source=z')).toBe(null);
+    expect(readUrlDeviceIdSync('?cly_device_id=%5BCLY%5D_temp_id'), 'the placeholder of the offline mode').toBe(null);
     expect(readUrlDeviceIdSync(() => { throw new Error('boom'); })).toBe(null);
     // happy-dom provides window.location.search === '' here → empty → null.
     expect(readUrlDeviceIdSync(undefined)).toBe(null);
