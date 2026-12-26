@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeEach, afterEach } from 'vitest';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { browserTransport } from '../../../src/adapters/browser/transport.js';
 
 class FakeXHR {
@@ -19,7 +19,7 @@ class FakeXHR {
   expire() { this.ontimeout?.(); }
 }
 
-describe('browser transport falls back to XMLHttpRequest when fetch is missing', () => {
+describe('browser transport falls back to XMLHttpRequest when fetch is missing or replaced', () => {
   let originalFetch; let originalXHR;
   beforeEach(() => {
     originalFetch = globalThis.fetch; originalXHR = globalThis.XMLHttpRequest;
@@ -67,6 +67,28 @@ describe('browser transport falls back to XMLHttpRequest when fetch is missing',
     expect(FakeXHR.instances[0].timeout).toBe(1234);
     expect(res.status).toBe(0);
     expect(res.error?.name).toBe('AbortError');
+  });
+
+  it('sends through the XMLHttpRequest of the browser on a page that replaced fetch, and not in a test environment that replaced both', async () => {
+    const own = (name) => () => `function ${name}() { [native code] }`;
+    const replaced = vi.fn(async () => new Response('{"result":"Success"}', { status: 200 }));
+    const send = () => browserTransport().send({ url: 'https://s.count.ly/i', method: 'POST', payload: { a: 'b' } });
+    FakeXHR.onSend = (x) => x.respond(200, '{"result":"Success"}');
+    globalThis.fetch = replaced;
+    globalThis.XMLHttpRequest = class extends FakeXHR { static toString() { return own('XMLHttpRequest')(); } };
+    expect((await send()).ok).toBe(true);
+    expect([replaced.mock.calls.length, FakeXHR.instances.length]).toEqual([0, 1]);
+    // a wrapper made with bind looks native, but has no name
+    globalThis.fetch = replaced.bind(null);
+    await send();
+    expect([replaced.mock.calls.length, FakeXHR.instances.length]).toEqual([0, 2]);
+    globalThis.fetch = Object.assign((...args) => replaced(...args), { toString: own('fetch') });
+    await send();
+    expect([replaced.mock.calls.length, FakeXHR.instances.length], 'the fetch of the browser').toEqual([1, 2]);
+    globalThis.fetch = replaced;
+    globalThis.XMLHttpRequest = FakeXHR;
+    await send();
+    expect([replaced.mock.calls.length, FakeXHR.instances.length], 'a test environment').toEqual([2, 2]);
   });
 
   it('uploads multipart bodies through XMLHttpRequest as well', async () => {
