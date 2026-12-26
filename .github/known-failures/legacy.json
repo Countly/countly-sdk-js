@@ -237,12 +237,6 @@
     },
     {
       "spec": "tests/cypress/e2e/crashes.cy.js",
-      "test": "Crash name, type and view Leaves out what the error and the page do not give, and cuts a long message to the stack trace line length",
-      "cause": "test-detail",
-      "note": "A crash that was given as text has the text as its _name too."
-    },
-    {
-      "spec": "tests/cypress/e2e/crashes.cy.js",
       "test": "Crashes from errors given to the SDK Drops the crash and logs an error when the crash filter throws, without throwing into the site's code",
       "cause": "js-log-texts"
     },
@@ -918,19 +912,13 @@
       "spec": "tests/cypress/e2e/sdk_behavior.cy.js",
       "test": "SDK Behavior Sync Disable tests disable_sdk_behavior_settings_updates with tracking disabled - should still disable server config",
       "cause": "deliberate",
-      "note": "With tracking off, no A/B enrollment and no merge request go out, and so no settings for the merged ID are fetched."
+      "note": "With tracking off, no A/B enrollment goes out."
     },
     {
       "spec": "tests/cypress/e2e/sdk_behavior.cy.js",
       "test": "SDK Behavior test Calls back once when a request times out",
       "cause": "deliberate",
       "note": "enrollUserToAb waits in the request queue instead of a request of its own."
-    },
-    {
-      "spec": "tests/cypress/e2e/sdk_behavior.cy.js",
-      "test": "SDK Behavior test Config with both tracking and networking disabled",
-      "cause": "deliberate",
-      "note": "With tracking off, no A/B enrollment and no merge request go out, and so no settings for the merged ID are fetched."
     },
     {
       "spec": "tests/cypress/e2e/sdk_behavior.cy.js",
@@ -948,7 +936,7 @@
       "spec": "tests/cypress/e2e/sdk_behavior.cy.js",
       "test": "SDK Behavior test Config with tracking disabled",
       "cause": "deliberate",
-      "note": "With tracking off, no A/B enrollment and no merge request go out, and so no settings for the merged ID are fetched."
+      "note": "With tracking off, no A/B enrollment goes out."
     },
     {
       "spec": "tests/cypress/e2e/sdk_behavior.cy.js",
