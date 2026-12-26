@@ -147,21 +147,35 @@ export function createRequestQueue(args) {
   };
 
   const readList = async (from) => {
-    let raw;
-    try { raw = syncCapable ? from.getSync(queueStorageKey) : await from.get(queueStorageKey); } catch { return []; }
-    return parseList(raw);
+    if (syncCapable) return readListNow(from);
+    try { return parseList(await from.get(queueStorageKey)); } catch { return []; }
   };
 
   const readListNow = (from) => {
-    try { return parseList(from.getSync(queueStorageKey)); } catch { return []; }
+    try {
+      return typeof from.getListSync === 'function' ? from.getListSync(queueStorageKey) || [] : parseList(from.getSync(queueStorageKey));
+    } catch { return []; }
   };
+
+  const writeListNow = (to, list) => {
+    if (typeof to.setListSync === 'function') to.setListSync(queueStorageKey, list);
+    else to.setSync(queueStorageKey, JSON.stringify(list));
+  };
+
+  /**
+   * Whether a request is stored. In a page of the npm client a request with a file, a profile picture, stays in memory:
+   * as text the file would take the room of all other requests (guide § User Profiles). The web SDK stores it.
+   * @param {any} env
+   * @returns {boolean}
+   */
+  const isStored = (env) => !(env.upload && syncCapable && cfg.webSdkRules !== true);
 
   /**
    * Store this tab's own requests in its storage.
    * @returns {Promise<void>|void}
    */
   const writeOwn = () => (syncCapable
-    ? tabStorage.setSync(queueStorageKey, JSON.stringify(envelopes))
+    ? writeListNow(tabStorage, envelopes.filter(isStored))
     : tabStorage.set(queueStorageKey, JSON.stringify(envelopes)));
 
   const isTempEnvelope = (env) => !!(env && env.payload && env.payload.device_id === TEMPORARY_ID_VALUE);
@@ -200,7 +214,7 @@ export function createRequestQueue(args) {
    */
   const handOver = (opts = {}) => {
     const leave = (shared) => {
-      const moving = envelopes.filter((env) => opts.includeInFlight || env.id !== inFlight);
+      const moving = envelopes.filter((env) => isStored(env) && (opts.includeInFlight || env.id !== inFlight));
       // the request on its way leaves this tab's list too: it has almost always reached the server already
       const dropOnItsWay = () => {
         if (!opts.includeInFlight && inFlight !== null) envelopes = envelopes.filter((env) => env.id !== inFlight);
@@ -227,13 +241,14 @@ export function createRequestQueue(args) {
         return writeOwn();
       };
       if (syncCapable) {
-        try { storage.setSync(queueStorageKey, JSON.stringify(list)); } catch (e) { return kept(e); }
+        try { writeListNow(storage, list); } catch (e) { return kept(e); }
         return moved();
       }
       return Promise.resolve(storage.set(queueStorageKey, JSON.stringify(list))).then(moved, kept);
     };
     if (syncCapable) {
-      try { return Promise.resolve(leave(readListNow(storage))); } catch (e) { return Promise.reject(e); }
+      const nothingToMove = envelopes.every((env) => !isStored(env) || (!opts.includeInFlight && env.id === inFlight));
+      try { return Promise.resolve(leave(nothingToMove ? [] : readListNow(storage))); } catch (e) { return Promise.reject(e); }
     }
     return readList(storage).then(leave);
   };
@@ -337,22 +352,24 @@ export function createRequestQueue(args) {
       sendingUpTo = null;
       return;
     }
+    if (!canSendNow()) return;
     Promise.resolve(api.drainOnce()).catch(() => { /* logged via bus */ });
   };
 
+  /** The queue is stored at each change, during the call that changes it. */
+  const storedAtOnce = persistDelay === 0 && syncCapable;
+
   /**
-   * Store the queue: in the tab's storage while it can send, otherwise in the shared list.
+   * Store the queue: in the tab's storage while it can send, otherwise in the shared list. That list can be long, so
+   * with a queue that is stored at each change the heartbeat moves the requests there, not the call that made them.
    * @returns {Promise<void>}
    */
   const writeQueue = () => {
     try {
-      if (!tabStorage) {
-        return Promise.resolve(syncCapable
-          ? storage.setSync(queueStorageKey, JSON.stringify(envelopes))
-          : storage.set(queueStorageKey, JSON.stringify(envelopes)));
-      }
-      if (canSendNow() && !waitingToRetry) return Promise.resolve(writeOwn());
-      return handOver();
+      if (tabStorage) return storedAtOnce || (canSendNow() && !waitingToRetry) ? Promise.resolve(writeOwn()) : handOver();
+      return Promise.resolve(syncCapable
+        ? writeListNow(storage, envelopes.filter(isStored))
+        : storage.set(queueStorageKey, JSON.stringify(envelopes)));
     } catch (e) {
       return Promise.reject(e);
     }
@@ -360,7 +377,7 @@ export function createRequestQueue(args) {
 
   const schedulePersist = () => {
     if (halted) return;
-    if (persistDelay === 0 && syncCapable) {
+    if (storedAtOnce) {
       if (persistTimer) { sdkClearTimeout(persistTimer); persistTimer = null; }
       writeQueue().catch((e) => {
         logger.error('queue persist failed', e);
@@ -391,17 +408,18 @@ export function createRequestQueue(args) {
   const loadAtStart = () => {
     if (!syncCapable) return;
     const from = tabStorage || storage;
-    let raw = null;
-    try { raw = from.getSync(queueStorageKey); } catch { raw = null; }
-    if (raw) {
-      let parsed = null;
-      try { parsed = JSON.parse(raw); } catch {
+    let stored = null;
+    if (typeof from.getListSync === 'function') stored = readListNow(from);
+    else {
+      let raw = null;
+      try { raw = from.getSync(queueStorageKey); } catch { raw = null; }
+      try { stored = raw ? JSON.parse(raw) : null; } catch {
         logger.error('queue rehydrate parse failed; clearing corrupt entry');
         logger.code?.('e503');
         try { from.removeSync(queueStorageKey); } catch { /* nothing to remove */ }
       }
-      if (Array.isArray(parsed)) envelopes = parsed.filter((env) => env && typeof env === 'object').concat(envelopes);
     }
+    if (Array.isArray(stored)) envelopes = stored.filter((env) => env && typeof env === 'object').concat(envelopes);
     loadedAtStart = true;
     if (tabStorage && !hidden()) takeHandedOver(false).catch(() => { /* kept in the shared list */ });
   };
@@ -858,7 +876,7 @@ export function createRequestQueue(args) {
       if (!tabStorage && inFlight !== null) envelopes = envelopes.filter((env) => env.id !== inFlight);
       if (persistTimer) { sdkClearTimeout(persistTimer); persistTimer = null; }
       if (!tabStorage) {
-        await storage.set(queueStorageKey, JSON.stringify(envelopes));
+        await storage.set(queueStorageKey, JSON.stringify(envelopes.filter(isStored)));
         return;
       }
       await handOverAll();
@@ -1014,7 +1032,7 @@ export function createRequestQueue(args) {
       if (pauseTimer) { sdkClearTimeout(pauseTimer); pauseTimer = null; }
       try {
         if (tabStorage) await handOver({ includeInFlight: true });
-        else await storage.set(queueStorageKey, JSON.stringify(envelopes));
+        else await storage.set(queueStorageKey, JSON.stringify(envelopes.filter(isStored)));
       } catch (e) { logger.warn('final persist on destroy failed', e); }
     },
   };
