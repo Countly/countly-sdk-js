@@ -64,6 +64,7 @@
 * Mitigated an issue where the landings of views were counted wrong while no session was running, or when a session began later on the page.
 * Mitigated an issue where invalid init options and SDK behavior settings, such as a queue size of 0, were used as given instead of the default.
 * Mitigated an issue where a server configuration update interval below 4 hours was raised to 4 hours.
+* Mitigated an issue where an SDK behavior setting that was removed on the server stayed in use until the next page.
 * Mitigated an issue where an event with a negative count or duration was recorded as given.
 * Mitigated an issue where `null`, functions and invalid numbers in segmentation were shown as "null" on the dashboard.
 * Mitigated an issue where the heatmap of a page with a very long address stayed empty.

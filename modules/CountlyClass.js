@@ -427,7 +427,8 @@ class CountlyClass {
             lkl: this.#SCLimitKeyLength, lvs: this.#SCLimitValueSize, lsv: this.#SCLimitSegmentationValues, lbc: this.#SCLimitBreadcrumbCount,
             ltlpt: this.#SCLimitStackTraceLinesPerThread, ltl: this.#SCLimitStackTraceLineLength, scui: this.#SCInterval, dort: this.#SCDropOldRequestTime,
             bom_at: this.#SCBackoffAcceptedTimeout, bom_rqp: this.#SCBackoffRQPercentage, bom_ra: this.#SCBackoffRequestAge, bom_d: this.#SCBackoffDuration,
-            upcl: this.#SCUserPropertyCacheLimit
+            upcl: this.#SCUserPropertyCacheLimit, cr: this.#SCEnableConsentRequired, bom: this.#SCBackoffMechanismEnabled,
+            avt: getConfig("enable_automatic_view_tracking", ob, false) === true
         };
         this.#SCEventBlacklist = [];
         this.#SCEventWhitelist = [];
@@ -1169,6 +1170,10 @@ class CountlyClass {
             this.#log(logLevelEnums.DEBUG, "connection_test, A battery is already in flight, ignoring this delivery");
             return;
         }
+        if (!this.#SCTrackingAll || !this.#SCNetwork) {
+            this.#log(logLevelEnums.INFO, "connection_test, The behavior settings turned tracking or networking off, so the test does not run");
+            return;
+        }
         this.#log(logLevelEnums.INFO, "connection_test, Server armed a connection test, running the battery");
         this.#connectionTestRunning = true;
 
@@ -1193,17 +1198,16 @@ class CountlyClass {
     }
 
     /**
-     *  Reads a whole-number SDK behavior setting: a valid value is used, an invalid one is ignored with a warning and the
-     *  developer's value or the default comes back, and a missing one leaves the value in use
+     *  Reads a whole-number SDK behavior setting: a valid value is used, for a missing or an invalid one, which is logged
+     *  as a warning, the developer's value or the default
      *  @param {Object} cache - the settings of the answer
      *  @param {String} key - the setting
      *  @param {Number} min - the lowest valid value
-     *  @param {Number} inUse - the value in use
      *  @returns {Number} the value to use
      */
-    #wholeNumberSetting = (cache, key, min, inUse) => {
+    #wholeNumberSetting = (cache, key, min) => {
         if (!Object.prototype.hasOwnProperty.call(cache, key)) {
-            return inUse;
+            return this.#developerSC[key];
         }
         if (isWholeNumberFrom(cache[key], min)) {
             return cache[key];
@@ -1243,17 +1247,17 @@ class CountlyClass {
     };
 
     /**
-     *  Reads a list or a map SDK behavior setting: a value of the right shape is used, another one is ignored with a
-     *  warning, and a missing one leaves the value in use
+     *  Reads a list or a map SDK behavior setting: a value of the right shape is used, a missing one is empty, and so is
+     *  one of another shape, which is logged as a warning
      *  @param {Object} cache - the settings of the answer
      *  @param {String} key - the setting
      *  @param {Boolean} isMap - true for a setting that maps event keys to lists, false for a list
-     *  @param {Varies} inUse - the value in use
      *  @returns {Varies} the value to use
      */
-    #shapedSetting = (cache, key, isMap, inUse) => {
+    #shapedSetting = (cache, key, isMap) => {
+        var none = isMap ? {} : [];
         if (!Object.prototype.hasOwnProperty.call(cache, key)) {
-            return inUse;
+            return none;
         }
         var value = cache[key];
         if (isMap ? (value && typeof value === "object" && !Array.isArray(value)) : Array.isArray(value)) {
@@ -1261,12 +1265,13 @@ class CountlyClass {
         }
         this.#log(logLevelEnums.WARNING, "populateServerConfig, The behavior setting [" + key + "] must be " + (isMap ? "an object" : "a list") + " and is ignored: [" + JSON.stringify(value) + "]");
         this.#HealthCheck.recordLogCode("w121");
-        return inUse;
+        return none;
     };
 
     /**
      * Populate server configuration with received settings
-     * Updates internal server configuration settings based on server response
+     * Updates internal server configuration settings based on server response. A setting that is not in it, or is invalid,
+     * has the value the site gave at init, or the default
      * @private
      * @param {Object} mainCache - Server configuration response object
      */
@@ -1281,79 +1286,61 @@ class CountlyClass {
         }
         var cache = mainCache.c;
 
-        if (this.#hasBooleanSetting(cache, "networking")) {
-            this.#SCNetwork = cache.networking;
-        }
-        if (this.#hasBooleanSetting(cache, "tracking")) {
-            this.#SCTrackingAll = cache.tracking;
-        }
-        this.#SCSizeReqQueue = this.#wholeNumberSetting(cache, "rqs", 1, this.#SCSizeReqQueue);
-        this.#SCSizeEventBatch = this.#wholeNumberSetting(cache, "eqs", 1, this.#SCSizeEventBatch);
-        this.#SCIntervalSessionUpdate = this.#wholeNumberSetting(cache, "sui", 1, this.#SCIntervalSessionUpdate);
-        this.#SCIntervalContent = this.#wholeNumberSetting(cache, "czi", 15, this.#SCIntervalContent / 1000) * 1000;
+        this.#SCNetwork = this.#hasBooleanSetting(cache, "networking") ? cache.networking : true;
+        this.#SCTrackingAll = this.#hasBooleanSetting(cache, "tracking") ? cache.tracking : true;
+        this.#SCSizeReqQueue = this.#wholeNumberSetting(cache, "rqs", 1);
+        this.#SCSizeEventBatch = this.#wholeNumberSetting(cache, "eqs", 1);
+        this.#SCIntervalSessionUpdate = this.#wholeNumberSetting(cache, "sui", 1);
+        this.#SCIntervalContent = this.#wholeNumberSetting(cache, "czi", 15) * 1000;
         // "ecz" decides only the content zone entry at init, on the first answer of a first start, or when offline mode ends
-        if (this.#hasBooleanSetting(cache, "ecz")) {
-            this.#SCEnableContent = cache.ecz;
-        }
-        if (this.#hasBooleanSetting(cache, "cr")) {
-            this.#SCEnableConsentRequired = cache.cr;
+        this.#SCEnableContent = this.#hasBooleanSetting(cache, "ecz") ? cache.ecz : false;
+        var consentRequired = this.#hasBooleanSetting(cache, "cr") ? cache.cr : this.#developerSC.cr;
+        if (consentRequired !== this.#SCEnableConsentRequired || Object.prototype.hasOwnProperty.call(cache, "cr")) {
+            this.#SCEnableConsentRequired = consentRequired;
             this.#releaseHeldLogLines();
             this.#giveInitialConsents();
         }
-        if (this.#hasBooleanSetting(cache, "st")) {
-            this.#SCTrackingSession = cache.st;
-        }
-        if (this.#hasBooleanSetting(cache, "crt")) {
-            this.#SCTrackingCrashes = cache.crt;
-        }
-        if (this.#hasBooleanSetting(cache, "vt")) {
-            this.#SCTrackingViews = cache.vt;
-        }
-        if (this.#hasBooleanSetting(cache, "avt")) {
-            this.#setAutomaticViewTracking(cache.avt);
-        }
+        this.#SCTrackingSession = this.#hasBooleanSetting(cache, "st") ? cache.st : true;
+        this.#SCTrackingCrashes = this.#hasBooleanSetting(cache, "crt") ? cache.crt : true;
+        this.#SCTrackingViews = this.#hasBooleanSetting(cache, "vt") ? cache.vt : true;
+        this.#setAutomaticViewTracking(this.#hasBooleanSetting(cache, "avt") ? cache.avt : this.#developerSC.avt);
         this.#serverAutoSessions = this.#hasBooleanSetting(cache, "ast") ? cache.ast : undefined;
         this.#syncAutomaticSessions();
         this.#serverAutoCrashes = this.#hasBooleanSetting(cache, "acr") ? cache.acr : undefined;
         this.#syncAutomaticCrashes();
-        if (this.#hasBooleanSetting(cache, "cet")) {
-            this.#SCTrackingEvents = cache.cet;
-        }
-        this.#SCLimitKeyLength = this.#wholeNumberSetting(cache, "lkl", 1, this.#SCLimitKeyLength);
-        this.#SCLimitValueSize = this.#wholeNumberSetting(cache, "lvs", 1, this.#SCLimitValueSize);
-        this.#SCLimitSegmentationValues = this.#wholeNumberSetting(cache, "lsv", 1, this.#SCLimitSegmentationValues);
-        this.#SCLimitBreadcrumbCount = this.#wholeNumberSetting(cache, "lbc", 1, this.#SCLimitBreadcrumbCount);
-        this.#SCLimitStackTraceLinesPerThread = this.#wholeNumberSetting(cache, "ltlpt", 1, this.#SCLimitStackTraceLinesPerThread);
-        this.#SCLimitStackTraceLineLength = this.#wholeNumberSetting(cache, "ltl", 1, this.#SCLimitStackTraceLineLength);
-        this.#SCInterval = this.#wholeNumberSetting(cache, "scui", 1, this.#SCInterval);
+        this.#SCTrackingEvents = this.#hasBooleanSetting(cache, "cet") ? cache.cet : true;
+        this.#SCLimitKeyLength = this.#wholeNumberSetting(cache, "lkl", 1);
+        this.#SCLimitValueSize = this.#wholeNumberSetting(cache, "lvs", 1);
+        this.#SCLimitSegmentationValues = this.#wholeNumberSetting(cache, "lsv", 1);
+        this.#SCLimitBreadcrumbCount = this.#wholeNumberSetting(cache, "lbc", 1);
+        this.#SCLimitStackTraceLinesPerThread = this.#wholeNumberSetting(cache, "ltlpt", 1);
+        this.#SCLimitStackTraceLineLength = this.#wholeNumberSetting(cache, "ltl", 1);
+        this.#SCInterval = this.#wholeNumberSetting(cache, "scui", 1);
         this.#ltGiven = this.#hasBooleanSetting(cache, "lt");
-        if (this.#ltGiven) {
-            this.#SCTrackingLocation = cache.lt;
+        this.#SCTrackingLocation = this.#ltGiven ? cache.lt : true;
+        this.#SCDropOldRequestTime = this.#wholeNumberSetting(cache, "dort", 0);
+        this.#SCUserPropertyCacheLimit = this.#wholeNumberSetting(cache, "upcl", 1);
+        this.#SCEnableRefreshContentZone = this.#hasBooleanSetting(cache, "rcz") ? cache.rcz : true;
+        this.#SCBackoffMechanismEnabled = this.#hasBooleanSetting(cache, "bom") ? cache.bom : this.#developerSC.bom;
+        this.#SCBackoffAcceptedTimeout = this.#wholeNumberSetting(cache, "bom_at", 1);
+        if (typeof cache.bom_rqp === "undefined") {
+            this.#SCBackoffRQPercentage = this.#developerSC.bom_rqp;
         }
-        this.#SCDropOldRequestTime = this.#wholeNumberSetting(cache, "dort", 0, this.#SCDropOldRequestTime);
-        this.#SCUserPropertyCacheLimit = this.#wholeNumberSetting(cache, "upcl", 1, this.#SCUserPropertyCacheLimit);
-        if (this.#hasBooleanSetting(cache, "rcz")) {
-            this.#SCEnableRefreshContentZone = cache.rcz;
-        }
-        if (this.#hasBooleanSetting(cache, "bom")) {
-            this.#SCBackoffMechanismEnabled = cache.bom;
-        }
-        this.#SCBackoffAcceptedTimeout = this.#wholeNumberSetting(cache, "bom_at", 1, this.#SCBackoffAcceptedTimeout);
-        if (cache.hasOwnProperty("bom_rqp")) {
+        else {
             this.#SCBackoffRQPercentage = typeof cache.bom_rqp === "number" && cache.bom_rqp > 0 && cache.bom_rqp <= 1 ? cache.bom_rqp : this.#ignoredSetting("bom_rqp", cache.bom_rqp);
         }
-        this.#SCBackoffRequestAge = this.#wholeNumberSetting(cache, "bom_ra", 1, this.#SCBackoffRequestAge);
-        this.#SCBackoffDuration = this.#wholeNumberSetting(cache, "bom_d", 1, this.#SCBackoffDuration);
-        this.#SCEventBlacklist = this.#shapedSetting(cache, "eb", false, this.#SCEventBlacklist);
-        this.#SCEventWhitelist = this.#shapedSetting(cache, "ew", false, this.#SCEventWhitelist);
-        this.#SCUserPropertyBlacklist = this.#shapedSetting(cache, "upb", false, this.#SCUserPropertyBlacklist);
-        this.#SCUserPropertyWhitelist = this.#shapedSetting(cache, "upw", false, this.#SCUserPropertyWhitelist);
-        this.#SCSegmentationBlacklist = this.#shapedSetting(cache, "sb", false, this.#SCSegmentationBlacklist);
-        this.#SCSegmentationWhitelist = this.#shapedSetting(cache, "sw", false, this.#SCSegmentationWhitelist);
-        this.#SCEventSegmentationBlacklist = this.#shapedSetting(cache, "esb", true, this.#SCEventSegmentationBlacklist);
-        this.#SCEventSegmentationWhitelist = this.#shapedSetting(cache, "esw", true, this.#SCEventSegmentationWhitelist);
-        this.#SCJourneyTriggerEvents = this.#shapedSetting(cache, "jte", false, this.#SCJourneyTriggerEvents);
-        this.#SCJourneyTriggerViews = this.#shapedSetting(cache, "jtv", false, this.#SCJourneyTriggerViews);
+        this.#SCBackoffRequestAge = this.#wholeNumberSetting(cache, "bom_ra", 1);
+        this.#SCBackoffDuration = this.#wholeNumberSetting(cache, "bom_d", 1);
+        this.#SCEventBlacklist = this.#shapedSetting(cache, "eb", false);
+        this.#SCEventWhitelist = this.#shapedSetting(cache, "ew", false);
+        this.#SCUserPropertyBlacklist = this.#shapedSetting(cache, "upb", false);
+        this.#SCUserPropertyWhitelist = this.#shapedSetting(cache, "upw", false);
+        this.#SCSegmentationBlacklist = this.#shapedSetting(cache, "sb", false);
+        this.#SCSegmentationWhitelist = this.#shapedSetting(cache, "sw", false);
+        this.#SCEventSegmentationBlacklist = this.#shapedSetting(cache, "esb", true);
+        this.#SCEventSegmentationWhitelist = this.#shapedSetting(cache, "esw", true);
+        this.#SCJourneyTriggerEvents = this.#shapedSetting(cache, "jte", false);
+        this.#SCJourneyTriggerViews = this.#shapedSetting(cache, "jtv", false);
     };
 
     /**
@@ -1443,6 +1430,10 @@ class CountlyClass {
                 this.#log(logLevelEnums.WARNING, "initialize, location must be the latitude and longitude in decimal degrees, separated by a comma, ignoring it:[" + gps + "]");
                 this.#HealthCheck.recordLogCode("w121");
             }
+        }
+        if (Boolean(this.country_code) !== Boolean(this.city)) {
+            this.#log(logLevelEnums.WARNING, "initialize, city and country_code should be given together, as the server places a city only together with its country");
+            this.#HealthCheck.recordLogCode("w770");
         }
         this.#locationOffByApp = getConfig("disable_location", ob, false) === true;
         var userProperties = getConfig("user_properties", ob, null);
@@ -9903,7 +9894,8 @@ class CountlyClass {
         }
 
         if (!this.#SCTrackingAll) {
-            this.#log(logLevelEnums.DEBUG, "Tracking is disabled by server config, will not track the request: " + JSON.stringify(request));
+            this.#log(logLevelEnums.WARNING, "Tracking is disabled by server config, will not track the request: " + JSON.stringify(request));
+            this.#HealthCheck.recordLogCode("w505");
             return false;
         }
 
