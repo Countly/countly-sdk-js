@@ -123,6 +123,67 @@ describe("Temporary consent mode", () => {
         });
     });
 
+    it("records a rage click before the decision, and makes none of clicks from before a refusal", () => {
+        hp.haltAndClearStorage(() => {
+            var button = document.body.appendChild(document.createElement("button"));
+            var click = (times) => {
+                for (var i = 1; i <= times; i++) {
+                    button.dispatchEvent(new MouseEvent("click", { bubbles: true, detail: i }));
+                }
+            };
+            var rageClicks = () => eventsSent().filter((e) => e.key === "[CLY]_action" && e.segmentation.type === "rage_click");
+            init();
+            Countly.track_clicks(null, { rage: true });
+            click(4);
+            cy.wait(1000).then(() => {
+                expect(sent, "sent before the decision").to.deep.equal([]);
+                Countly.add_all_consents();
+            });
+            cy.wait(2500).then(() => {
+                expect(rageClicks(), "rage clicks after the visitor accepted").to.have.length(1);
+            });
+            cy.then(() => hp.haltAndClearStorage(() => {
+                init();
+                Countly.track_clicks(null, { rage: true });
+                click(3);
+                Countly.remove_all_consents();
+                Countly.add_all_consents();
+                click(1);
+                Countly.add_event({ key: "with_consent" });
+                cy.wait(2500).then(() => {
+                    button.remove();
+                    expect(keysSent()).to.include("with_consent");
+                    expect(rageClicks(), "rage clicks that began before the refusal").to.have.length(0);
+                });
+            }));
+        });
+    });
+
+    it("records the events of AI models before the decision", () => {
+        hp.haltAndClearStorage(() => {
+            init();
+            Countly.add_event({ key: "[CLY]_llm_interaction" });
+            Countly.add_all_consents();
+            cy.wait(2500).then(() => {
+                expect(keysSent()).to.include("[CLY]_llm_interaction");
+            });
+        });
+    });
+
+    it("marks a view before track_sessions as the start of the visit, also before the decision", () => {
+        hp.haltAndClearStorage(() => {
+            init({ manual_session_control: undefined });
+            Countly.track_pageview("/landing");
+            Countly.track_sessions();
+            Countly.track_pageview("/second");
+            Countly.add_all_consents();
+            cy.wait(2500).then(() => {
+                var views = eventsSent().filter((e) => e.key === "[CLY]_view" && e.segmentation.visit);
+                expect(views.map((e) => e.segmentation.name + (e.segmentation.start ? " start" : ""))).to.deep.equal(["/landing start", "/second"]);
+            });
+        });
+    });
+
     it("takes only a decision about all features; Countly.features and a group with every feature count as one", () => {
         hp.haltAndClearStorage(() => {
             init();

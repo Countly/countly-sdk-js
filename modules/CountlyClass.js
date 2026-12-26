@@ -3848,7 +3848,7 @@ class CountlyClass {
      * @returns {boolean} true when the view starts the visit; the session that begins after it then has its first view
      */
     #startsVisitBeforeSession = () => {
-        if (this.#firstView !== null || this.#sessionsLeftToSite || this.#autoSessionTracking || !this.#SCTrackingSession || !this.check_consent(featureEnums.SESSIONS)) {
+        if (this.#firstView !== null || this.#sessionsLeftToSite || this.#autoSessionTracking || !this.#SCTrackingSession || !this.#mayWork(featureEnums.SESSIONS)) {
             return false;
         }
         var expire = this.#getValueFromStorage("cly_session");
@@ -4164,7 +4164,7 @@ class CountlyClass {
             case internalEventKeyEnums.LLM_TOOL_USED:
             case internalEventKeyEnums.LLM_TOOL_USAGE_PARAMETER:
             case internalEventKeyEnums.LLM_INTERACTION_FEEDBACK:
-                respectiveConsent = this.check_consent(featureEnums.EVENTS);
+                respectiveConsent = this.#mayWork(featureEnums.EVENTS);
                 break;
             default:
                 respectiveConsent = this.#SCTrackingEvents ? this.#mayWork(featureEnums.EVENTS) : false;
@@ -6925,7 +6925,7 @@ class CountlyClass {
         this.#log(logLevelEnums.INFO, "track_clicks, Looking for these frustration clicks too:[" + Object.keys(types) + "]");
         if (!this.#frustrationClicks) {
             this.#frustrationClicks = new FrustrationClicks({
-                isAllowed: () => !this.#halted && !this.ignore_visitor && this.check_consent(featureEnums.CLICKS),
+                isAllowed: () => !this.#halted && !this.ignore_visitor && this.#mayWork(featureEnums.CLICKS),
                 view: () => this.getViewUrl(),
                 record: this.#recordFrustrationClick,
                 log: (line) => this.#log(logLevelEnums.DEBUG, "track_clicks, " + line)
