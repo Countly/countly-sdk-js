@@ -78,6 +78,8 @@
 * Mitigated an issue where custom `serialize` and `deserialize` functions did not work with a custom storage object, and could change the device ID on the next page.
 * Mitigated an issue where timed events could start or go on without the `events` consent.
 * Mitigated an issue where removing a consent did not end the session, the view or the feedback widget it had allowed, or delete the breadcrumbs and the location.
+* Mitigated an issue where `check_consent` still returned `true` for a feature group after its consent was removed.
+* Mitigated an issue where `enrollUserToAb` worked without the `remote-config` consent.
 * Mitigated an issue where `userData.set` and `userData.unset` worked without the `users` consent.
 * Mitigated an issue where different `userData` calls for one property before a save, such as `push` and `pull`, threw an error or lost the changes.
 * Mitigated an issue where visitors who blocked notifications later stayed in the push audience.
