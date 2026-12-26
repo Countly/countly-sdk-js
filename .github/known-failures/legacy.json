@@ -105,12 +105,6 @@
     },
     {
       "spec": "tests/cypress/e2e/change_app_key_server_url.cy.js",
-      "test": "Changing the server URL and the app key, and the queue operations remove_different_app_keys_from_queue drops the queued requests of other app keys, also those left while sending failed",
-      "cause": "to-repair",
-      "note": "remove_different_app_keys_from_queue leaves the requests that wait after a failed sending, so they still go to the previous app."
-    },
-    {
-      "spec": "tests/cypress/e2e/change_app_key_server_url.cy.js",
       "test": "Changing the server URL and the app key, and the queue operations runs the calls given to Countly.q before init in their order",
       "cause": "later-result"
     },
@@ -260,12 +254,6 @@
     },
     {
       "spec": "tests/cypress/e2e/crashes.cy.js",
-      "test": "Crashes from uncaught errors and unhandled rejections Reports an unhandled promise rejection as a fatal crash with the reason's stack",
-      "cause": "to-repair",
-      "note": "The text of an unhandled rejection does not start with \"Unhandled rejection (reason: \", so known crashes can get new groups on the dashboard."
-    },
-    {
-      "spec": "tests/cypress/e2e/crashes.cy.js",
       "test": "Crashes tests  Ignores a breadcrumb limit of 0 with a warning and keeps the breadcrumbs under the default limit",
       "cause": "js-log-texts"
     },
@@ -314,12 +302,6 @@
       "spec": "tests/cypress/e2e/event_values.cy.js",
       "test": "What the internal limits cut cuts the feedback values the site gives, but not the ID of the widget",
       "cause": "guide-immediate-flush"
-    },
-    {
-      "spec": "tests/cypress/e2e/event_values.cy.js",
-      "test": "What the internal limits cut cuts the values of an internal event that the site records itself",
-      "cause": "to-repair",
-      "note": "The values of an internal event that the site records itself are not cut to the limits."
     },
     {
       "spec": "tests/cypress/e2e/events.cy.js",
@@ -403,12 +385,6 @@
     },
     {
       "spec": "tests/cypress/e2e/health_check.cy.js",
-      "test": "Log codes and method names of the guide Reports a failing storage write as e501, once until a write works again",
-      "cause": "to-repair",
-      "note": "A write that the storage refuses, and a stored list that can not be read, are not in the health check."
-    },
-    {
-      "spec": "tests/cypress/e2e/health_check.cy.js",
       "test": "Log codes and method names of the guide Reports a page view call that automatic view tracking ignores as w740, and the automatic view as start:a",
       "cause": "deliberate",
       "note": "The ignored call of the site counts in the method usage too, as every call does (guide, Health Checks)."
@@ -417,12 +393,6 @@
       "spec": "tests/cypress/e2e/health_check.cy.js",
       "test": "Log codes and method names of the guide Reports a second init for the same app key as w110",
       "cause": "js-log-texts"
-    },
-    {
-      "spec": "tests/cypress/e2e/health_check.cy.js",
-      "test": "Log codes and method names of the guide Reports a stored queue that cannot be read, and is reset, as e503",
-      "cause": "to-repair",
-      "note": "A write that the storage refuses, and a stored list that can not be read, are not in the health check."
     },
     {
       "spec": "tests/cypress/e2e/health_check.cy.js",
@@ -435,18 +405,6 @@
       "test": "Log codes and method names of the guide Reports each request dropped for its age as w330",
       "cause": "test-detail",
       "note": "The dropped requests are counted after the first health check and come with the next one."
-    },
-    {
-      "spec": "tests/cypress/e2e/heatmaps.cy.js",
-      "test": "Browser heatmap tests, page hide and overlay Opens the heatmap overlay from the #cly: URL hash, where the browser percent-encodes the JSON, with the script of this SDK version",
-      "cause": "to-repair",
-      "note": "The heatmap script is loaded without the SDK version in its address, so a browser can keep an old one for a year."
-    },
-    {
-      "spec": "tests/cypress/e2e/heatmaps.cy.js",
-      "test": "Browser heatmap tests, page hide and overlay Records the scroll depth when the page is hidden, as phone browsers often fire no beforeunload",
-      "cause": "to-repair",
-      "note": "Where a page is left without beforeunload, the scroll depth is recorded after the queues were handed over, so it is lost; Firefox shows it."
     },
     {
       "spec": "tests/cypress/e2e/heatmaps.cy.js",
@@ -1011,12 +969,6 @@
       "note": "enrollUserToAb waits in the request queue instead of a request of its own."
     },
     {
-      "spec": "tests/cypress/e2e/sdk_behavior.cy.js",
-      "test": "SDK Behavior test Sends the queued requests on the same page once networking is switched back on",
-      "cause": "to-repair",
-      "note": "What another tab of the site stores is not followed until the next page load: the opt-out, the behavior settings and the remote config values."
-    },
-    {
       "spec": "tests/cypress/e2e/second_copy.cy.js",
       "test": "A second copy of the SDK on the page Shares Countly, and a storage change from another tab is handled once",
       "cause": "js-internals"
@@ -1149,12 +1101,6 @@
       "test": "Browser details stored for the next pages Holds the first session until the browser gave its details, and stores them",
       "cause": "test-detail",
       "note": "The first session waits in the request queue and gets the details there before it is sent."
-    },
-    {
-      "spec": "tests/cypress/e2e/stored_browser_details.cy.js",
-      "test": "Browser details stored for the next pages Stores nothing for an ignored visitor, and no cookie, which would go to the site with every request",
-      "cause": "to-repair",
-      "note": "With the cookie storage the browser details are in a cookie, which goes to the site with every request."
     },
     {
       "spec": "tests/cypress/e2e/stored_browser_details.cy.js",
@@ -1378,12 +1324,6 @@
       "spec": "tests/cypress/e2e/web_push.cy.js",
       "test": "Web push tests Sends the same token only once per page load without automatic session tracking, however long the page stays open",
       "cause": "js-internals"
-    },
-    {
-      "spec": "tests/cypress/e2e/web_push.cy.js",
-      "test": "Web push tests Still marks later clicks as never to be recorded after an opt-out in another tab",
-      "cause": "to-repair",
-      "note": "What another tab of the site stores is not followed until the next page load: the opt-out, the behavior settings and the remote config values."
     },
     {
       "spec": "tests/cypress/e2e/web_push.cy.js",
