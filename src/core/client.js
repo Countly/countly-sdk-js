@@ -650,6 +650,7 @@ export function createClient(userConfig) {
   });
 
   let eventFoldSuspended = false;
+  let eventFoldTimer = null;
   let heartbeatTimer = null;
   let updateTimer = null;
 
@@ -915,10 +916,16 @@ export function createClient(userConfig) {
 
   /**
    * Keep the periodic heartbeat from folding buffered events into requests for
-   * the rest of this client's life. Host adapters call this on page teardown,
-   * after their own final flush, so the unload sequence matches the legacy SDK.
+   * 2 seconds. Host adapters call this when the page starts to be left, after
+   * their own final flush, so the unload sequence matches the legacy SDK. The
+   * page can also stay, as after a click on a download link, or come back with
+   * the back button, and its events go out again then.
    */
-  client.suspendEventFold = () => { eventFoldSuspended = true; };
+  client.suspendEventFold = () => {
+    eventFoldSuspended = true;
+    sdkClearTimeout(eventFoldTimer);
+    eventFoldTimer = sdkSetTimeout(() => { eventFoldSuspended = false; }, 2000);
+  };
 
   /**
    * Change the server URL at runtime. Mutates `cfg.url` in place — the

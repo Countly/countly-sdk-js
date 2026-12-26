@@ -178,8 +178,18 @@ export function spaViews(opts = {}) {
         if (client.views.isAutomatic?.()) track();
       });
 
+      // a page that the browser shows again for the back or the forward button counts as a new visit
+      const onPageShow = (event) => {
+        if (stopped || !event || event.persisted !== true || !client.views.isAutomatic?.()) return;
+        client.views._stopAutomatic?.();
+        lastUrl = null;
+        track();
+      };
+      sdkAddListener(target, 'pageshow', onPageShow);
+
       const stop = () => {
         stopped = true;
+        sdkRemoveListener(target, 'pageshow', onPageShow);
         if (timer !== null) { sdkClearTimeout(timer); timer = null; }
         sdkRemoveListener(target, 'popstate', schedule);
         sdkRemoveListener(target, 'hashchange', schedule);

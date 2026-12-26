@@ -124,7 +124,7 @@ describe('opt-out switch of the script-tag API', () => {
     expect(logs.some(l => l.includes('flush bail'))).toBe(false);
   });
 
-  it('suspendEventFold stops the heartbeat from folding buffered events', async () => {
+  it('suspendEventFold stops the heartbeat from folding buffered events for a moment, as the page can also stay', async () => {
     vi.useFakeTimers();
     const client = createTestClient({ disableHeartbeat: false, heartbeatMs: 10, testMode: true }).use(events());
     await client.ready;
@@ -134,6 +134,9 @@ describe('opt-out switch of the script-tag API', () => {
     const snap = client.snapshotQueues();
     expect(snap.eq).toHaveLength(1);
     expect(snap.rq).toHaveLength(0);
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(client.snapshotQueues().eq).toHaveLength(0);
+    expect(client.snapshotQueues().rq).toHaveLength(1);
     await client.destroy();
   });
 });

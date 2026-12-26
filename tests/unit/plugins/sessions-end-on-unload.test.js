@@ -61,7 +61,7 @@ describe('sessions — auto-end on terminal page dismissal', () => {
     expect(client.sessions.isActive()).toBe(false);
   });
 
-  it('bfcache pagehide (persisted=true) pauses but does not end; pageshow resumes', async () => {
+  it('bfcache pagehide (persisted=true) sends the time without ending the session; pageshow continues it', async () => {
     const { win, doc, fire } = fakeTargets();
     const client = createTestClient().use(sessions({ ...quietTimers, windowTarget: win, documentTarget: doc }));
     await client.flush();
@@ -71,18 +71,20 @@ describe('sessions — auto-end on terminal page dismissal', () => {
 
     fire('pagehide', { persisted: true }); // entering bfcache
 
-    expect(client.sessions.isActive()).toBe(true);
-    expect(persistSpy).not.toHaveBeenCalled();
+    expect(persistSpy).toHaveBeenCalled();
     await client.flush();
+    expect(inspectRequests(client.config.transport).sent.at(-1).payload).toMatchObject({ session_duration: 3 });
     expect(inspectRequests(client.config.transport).sent.some(r => r.payload.end_session === 1)).toBe(false);
 
     fire('pageshow', { persisted: true }); // restored
+    expect(client.sessions.isActive()).toBe(true);
     await vi.advanceTimersByTimeAsync(2_000);
     client.sessions.end();
     await client.flush();
-    // 3 s folded on pause + 2 s after resume = 5 s; hidden gap (none here) excluded.
+    // the 3 s before are sent already; the time in between does not count
     expect(inspectRequests(client.config.transport).sent.at(-1).payload)
-      .toMatchObject({ end_session: 1, session_duration: 5 });
+      .toMatchObject({ end_session: 1, session_duration: 2 });
+    expect(inspectRequests(client.config.transport).sent.filter(r => r.payload.begin_session === 1)).toHaveLength(1);
   });
 
   it('does not double-end when a blur (pause) precedes terminal pagehide', async () => {
