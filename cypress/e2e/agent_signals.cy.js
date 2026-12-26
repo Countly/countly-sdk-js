@@ -243,6 +243,24 @@ describe("Agent signals", () => {
         });
     });
 
+    ["document", "navigator"].forEach((owner) => {
+        it("Starts on a page where " + owner + ".modelContext cannot be read", () => {
+            hp.haltAndClearStorage(() => {
+                Object.defineProperty(owner === "document" ? document : navigator, "modelContext", {
+                    configurable: true,
+                    get: () => {
+                        throw new Error("blocked");
+                    }
+                });
+                initMain();
+                recordEvent("on_a_blocked_page");
+                queuedMetrics().then((queued) => {
+                    expect(withEvent(queued, "on_a_blocked_page").metrics._agent).to.equal(hp.agentEvidence());
+                });
+            });
+        });
+    });
+
     it("Listens for nothing on a page without WebMCP", () => {
         hp.haltAndClearStorage(() => {
             initMain();
@@ -341,7 +359,7 @@ describe("Agent signals", () => {
         });
     });
 
-    it("Sends no health check, remote config, A/B or content request from an ignored agent visit", () => {
+    it("Sends no health check, remote config, A/B, feedback or content request from an ignored agent visit", () => {
         var sent = [];
         var answers = [];
         hp.haltAndClearStorage(() => {
@@ -361,10 +379,13 @@ describe("Agent signals", () => {
             Countly.fetch_remote_config();
             Countly.enrollUserToAb(["key"]);
             Countly.remoteConfig.testingDownloadVariantInformation((result, error) => answers.push([result, error]));
+            Countly.get_available_feedback_widgets((list, error) => answers.push([list, error.message]));
+            Countly.presentRatingWidgetWithID("widget");
+            Countly.initializeRatingWidgets(["widget"]);
             Countly.content.enterContentZone();
             cy.wait(1500).then(() => {
                 expect(sent).to.eql([]);
-                expect(answers).to.eql([["Error", "Visits with agent evidence are ignored"]]);
+                expect(answers).to.eql([["Error", "Visits with agent evidence are ignored"], [null, "Visits with agent evidence are ignored"]]);
             });
         });
     });
@@ -504,6 +525,51 @@ describe("Agent signals, with the server's answers", () => {
             var sent = initAnswered({ ast: true, iga: true }, { behavior_settings: { c: { ast: false } } });
             cy.wait(1500).then(() => {
                 expect(sent.filter((params) => params.begin_session)).to.eql([]);
+            });
+        });
+    });
+
+    it("Sends only the device ID merge of an ignored agent visit, without what the page shows about the agent", () => {
+        hp.haltAndClearStorage(() => {
+            var sent = initAnswered({}, { device_id: "before_login", ignore_agents: true });
+            Countly.change_id("user1", true);
+            recordEvent("after_login");
+            cy.wait(1500).then(() => {
+                expect(sent.map((params) => [params.old_device_id, params.device_id, params.events])).to.eql([["before_login", "user1", undefined]]);
+                expect(Object.keys(JSON.parse(sent[0].metrics))).to.eql(["_ua"]);
+            });
+        });
+    });
+
+    it("Sends no event when one answer requires the consent and turns iga on in the temporary consent mode", () => {
+        cy.intercept("https://your.domain.count.ly/o/sdk*", { delay: 2000, statusCode: 200, body: { v: 1, t: 1, c: { cr: true, iga: true } } }).as("settings");
+        hp.haltAndClearStorage(() => {
+            // past the first heartbeats, and with a long interval, the event still waits in the event queue when the answer comes
+            initMain({ enable_temp_consent_mode: true, interval: 60000 });
+            cy.wait(1200).then(() => {
+                Countly.add_event({ key: "before_answer" });
+            });
+            cy.wait("@settings");
+            cy.wait(300);
+            cy.fetch_local_request_queue().then((rq) => {
+                expect(rq).to.eql([]);
+                expect(Countly._internals.getLocalQueues().eventQ).to.eql([]);
+            });
+        });
+    });
+
+    it("Leaves the label off a session start that is sent before the visitor decides", () => {
+        cy.intercept("https://your.domain.count.ly/o/sdk*", { delay: 1000, statusCode: 200, body: { v: 1, t: 1, c: { cr: true } } }).as("settings");
+        hp.haltAndClearStorage(() => {
+            initMain({ enable_temp_consent_mode: true, manual_session_control: false });
+            cy.wait("@settings");
+            cy.wait(500).then(() => {
+                Countly.set_agent("chatgpt-agent");
+            });
+            queuedMetrics().then((queued) => {
+                var starts = queued.filter((q) => q.request.begin_session);
+                expect(starts).to.have.length(1);
+                expect(starts[0].metrics._agent).to.equal(hp.agentEvidence());
             });
         });
     });
@@ -671,6 +737,63 @@ describe("Agent signals, a label on a page without evidence", () => {
             win.Countly.add_event({ key: "second" });
         });
         cy.wrap(arrived, { timeout: 8000 }).should("eql", ["first", "second"]);
+    });
+
+    it("Drops also what the page left in the shared storage after a failed request", () => {
+        var arrived = [];
+        cy.intercept("https://your.domain.count.ly/**", (req) => {
+            var events = JSON.parse(new URLSearchParams(typeof req.body === "string" ? req.body : "").get("events") || "[]");
+            var own = events.map((e) => e.key).filter((key) => key.indexOf("[CLY]_") !== 0);
+            arrived.push(...own);
+            req.reply(own.length ? { statusCode: 500, body: {} } : { statusCode: 200, body: { result: "Success" } });
+        });
+        var shared = (win) => JSON.parse(win.localStorage.getItem("AGENT_BEHAVIOR_APP_KEY/cly_queue") || "[]");
+        cy.visit(fixture + "?iga=1&net=1");
+        cy.wait(1200);
+        cy.window().then((win) => win.Countly.add_event({ key: "first" }));
+        cy.window().should((win) => {
+            expect(arrived).to.eql(["first"]);
+            expect(shared(win), "left in the shared storage").to.have.length(1);
+        });
+        cy.window().then((win) => {
+            win.localStorage.setItem("AGENT_BEHAVIOR_APP_KEY/cly_queue", JSON.stringify(shared(win).concat({ events: "[]", timestamp: 1, device_id: "other_page" })));
+            win.Countly.set_agent("bot-manager");
+            expect(shared(win).map((request) => request.device_id), "what an earlier page left stays").to.eql(["other_page"]);
+        });
+    });
+
+    it("Keeps the device ID merge that waits when the label is given right after it, with ignore_agents on", () => {
+        cy.visit(fixture + "?iga=1");
+        cy.wait(1000);
+        cy.window().then((win) => {
+            win.sentRequests.length = 0;
+            win.Countly.change_id("user1", true);
+            win.Countly.add_event({ key: "after_login" });
+            win.Countly.set_agent("bot-manager");
+        });
+        cy.wait(1500);
+        cy.window().then((win) => {
+            expect(win.sentRequests.map((params) => [params.device_id, !!params.old_device_id])).to.eql([["user1", true]]);
+        });
+    });
+
+    it("Sends the one health check of a visitor who opts out around init and in again, with ignore_agents on", () => {
+        cy.visit(fixture + "?iga=1&optout=1");
+        cy.wait(1000);
+        cy.window().then((win) => {
+            expect(win.sentRequests.filter((params) => params.hc), "while opted out").to.eql([]);
+            // opting in reads the page's evidence again
+            delete win.Cypress;
+            win.Countly.opt_in();
+        });
+        cy.wait(1000);
+        cy.window().then((win) => {
+            expect(win.sentRequests.filter((params) => params.hc)).to.have.length(1);
+            win.Countly.opt_out();
+            win.Countly.opt_in();
+        });
+        cy.wait(500);
+        cy.window().then((win) => expect(win.sentRequests.filter((params) => params.hc)).to.have.length(1));
     });
 
     it("Leaves a visit without a label its session start and its one health check with ignore_agents on", () => {

@@ -144,6 +144,8 @@ var logLineConsent = Object.freeze({
     end_session: featureEnums.SESSIONS,
     track_sessions: featureEnums.SESSIONS,
     track_session: featureEnums.SESSIONS,
+    set_agent: featureEnums.SESSIONS,
+    agent_signals: featureEnums.SESSIONS,
     track_pageview: featureEnums.VIEWS,
     track_view: featureEnums.VIEWS,
     reportViewDuration: featureEnums.VIEWS,

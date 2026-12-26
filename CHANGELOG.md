@@ -27,7 +27,7 @@
 * Added `enable_temp_consent_mode` init option. Until the visitor decides about consent, the SDK records in memory only. `add_all_consents` then sends the data; `remove_all_consents` or leaving the page deletes it.
 * Added the `_agent` metric, which tells the server that software or an AI agent drives the page (requires a Countly server with support for it). The `agent_signals` init option (default `true`) turns it off.
 * Added `set_agent` for labeling a visit as an AI agent's, for example with the name that your bot manager gives.
-* Added `ignore_agents` init option (default `false`) for sending nothing from a visit that shows automation or an AI agent.
+* Added `ignore_agents` init option (default `false`) for sending nothing from a visit that shows automation or an AI agent, except the request for the SDK behavior settings and a device ID merge.
 * Added `agent_behavior` init option (default `false`) for marking a visit as a suspected agent when its clicks and text come as only software makes them. It needs the `clicks` and `sessions` consents.
 * Added SDK method usage and log codes to the health check.
 * Added `change_server_url` to change the server URL after init.

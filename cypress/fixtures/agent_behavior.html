@@ -6,7 +6,7 @@
      ?agb=1 or ?agb=0 gives the "agb" behavior settings key at init and in the server's answer; ?scagb=1 or ?scagb=0 answers the behavior settings
      request with it; ?sccr=0 answers it with consent no longer required; ?offline=1 starts in offline mode;
      ?storage=none stores nothing;
-     ?early=x labels the visit "x" with set_agent before init, ?late=x right after it;
+     ?early=x labels the visit "x" with set_agent before init, ?late=x right after it; ?optout=1 opts the visitor out right after init;
      ?evidence=1 keeps the test browser's automation evidence, which the page hides otherwise, as an agentic browser shows
      none; ?hidden=1 shows the page as in the background; ?net=1 sends to the network instead of window.sentRequests -->
 <html>
@@ -72,6 +72,9 @@
     Countly.init(config);
     if (params.get("late")) {
       Countly.set_agent(params.get("late"));
+    }
+    if (params.get("optout") === "1") {
+      Countly.opt_out();
     }
     window.Cypress = cypress;
     window.Countly = Countly;

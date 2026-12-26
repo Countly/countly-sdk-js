@@ -273,7 +273,7 @@ class CountlyClass {
     #stopBehaviorWatch = null;
     #agentSignalsStarted = false;
     #behaviorWatchEnded = false;
-    #pageRequests = new WeakSet();
+    #pageRequests = new Set();
     #firstCallsRan = false;
     #healthCheckHeld = false;
     #hcLogCodes = {};
@@ -710,13 +710,15 @@ class CountlyClass {
      */
     #giveInitialConsents = () => {
         if (this.#consentUndecided() && !this.#consentWasRequired && this.#eventQueue.length) {
-            // recorded with consent on an earlier page, or before the server required consent, so they are sent as usual
-            var earlierEvents = { events: JSON.stringify(this.#eventQueue) };
-            this.#prepareRequest(earlierEvents);
-            // what this page shows about an agent waits for the decision
-            earlierEvents.metrics = JSON.stringify({ _ua: this.#getUA() });
-            this.#requestQueue.push(earlierEvents);
-            this.#saveRequestQueue();
+            if (!this.#agentBlocked()) {
+                // recorded with consent on an earlier page, or before the server required consent, so they are sent as usual
+                var earlierEvents = { events: JSON.stringify(this.#eventQueue) };
+                this.#prepareRequest(earlierEvents);
+                // what this page shows about an agent waits for the decision
+                earlierEvents.metrics = JSON.stringify({ _ua: this.#getUA() });
+                this.#requestQueue.push(earlierEvents);
+                this.#saveRequestQueue();
+            }
             this.#eventQueue = [];
             this.#saveEventQueue();
         }
@@ -7641,6 +7643,9 @@ class CountlyClass {
         if (!this.ignore_visitor && !this.#hasPulse) {
             this.#heartBeat();
         }
+        if (!this.ignore_visitor && this.#healthCheckHeld) {
+            this.#HealthCheck.sendInstantHCRequest();
+        }
     };
 
     /**
@@ -7884,6 +7889,10 @@ class CountlyClass {
         if (!this.#mayWork(featureEnums.STAR_RATING)) {
             return;
         }
+        if (this.#agentBlocked()) {
+            this.#log(logLevelEnums.DEBUG, "presentRatingWidgetWithID, Visits with agent evidence are ignored, not asking for the widgets");
+            return;
+        }
         if (this.#offlineMode) {
             this.#log(logLevelEnums.ERROR, "presentRatingWidgetWithID, Cannot show ratingWidget popup in offline mode");
         }
@@ -7933,6 +7942,10 @@ class CountlyClass {
         }
         this.#log(logLevelEnums.INFO, "initializeRatingWidgets, Initializing rating widget with provided widget IDs:[ " + enableWidgets + "]");
         if (!this.#mayWork(featureEnums.STAR_RATING)) {
+            return;
+        }
+        if (this.#agentBlocked()) {
+            this.#log(logLevelEnums.DEBUG, "initializeRatingWidgets, Visits with agent evidence are ignored, not asking for the widgets");
             return;
         }
         if (!enableWidgets) {
@@ -8024,6 +8037,10 @@ class CountlyClass {
             return;
         }
         if (!this.#mayWork(featureEnums.STAR_RATING)) {
+            return;
+        }
+        if (this.#agentBlocked()) {
+            this.#log(logLevelEnums.DEBUG, "enableRatingWidgets, Visits with agent evidence are ignored, not asking for the widgets");
             return;
         }
         if (this.#offlineMode) {
@@ -8126,6 +8143,13 @@ class CountlyClass {
             return;
         }
 
+        if (this.#agentBlocked()) {
+            this.#log(logLevelEnums.DEBUG, "get_available_feedback_widgets, Visits with agent evidence are ignored, not asking for the widgets");
+            if (callback) {
+                callback(null, new Error("Visits with agent evidence are ignored"));
+            }
+            return;
+        }
         if (this.#offlineMode) {
             this.#log(logLevelEnums.ERROR, "get_available_feedback_widgets, Cannot enable feedback widgets in offline mode.");
             if (callback) {
@@ -8198,6 +8222,13 @@ class CountlyClass {
             return;
         }
 
+        if (this.#agentBlocked()) {
+            this.#log(logLevelEnums.DEBUG, "getFeedbackWidgetData, Visits with agent evidence are ignored, not asking for the widgets");
+            if (callback) {
+                callback(null, new Error("Visits with agent evidence are ignored"));
+            }
+            return;
+        }
         if (this.#offlineMode) {
             this.#log(logLevelEnums.ERROR, "getFeedbackWidgetData, Cannot enable feedback widgets in offline mode.");
             if (callback) {
@@ -8997,14 +9028,20 @@ class CountlyClass {
         if (this.#webMcpTarget) {
             return;
         }
-        var modelContext = document.modelContext;
-        if (modelContext && typeof modelContext.addEventListener === "function") {
-            this.#webMcpTarget = modelContext;
+        try {
+            var modelContext = document.modelContext;
+            if (modelContext && typeof modelContext.addEventListener === "function") {
+                this.#webMcpTarget = modelContext;
+            }
+            else if (navigator.modelContext) {
+                this.#webMcpTarget = window;
+            }
         }
-        else if (navigator.modelContext) {
-            this.#webMcpTarget = window;
+        catch (ex) {
+            // a page or an extension can redefine these properties with getters that throw
+            this.#log(logLevelEnums.DEBUG, "agent_signals, The page's WebMCP tools cannot be read: " + ex);
         }
-        else {
+        if (!this.#webMcpTarget) {
             return;
         }
         add_event_listener(this.#webMcpTarget, "toolactivated", this.#onAgentTool);
@@ -9053,8 +9090,10 @@ class CountlyClass {
         if (!this.#autoSessionTracking || !this.#agentMetric()) {
             return;
         }
-        var start = this.#requestQueue.concat(this.#pendingRequestBuffer || [], this.#heldRequests).find((request) => {
-            return this.#pageRequests.has(request) && request.begin_session && request !== this.#requestOnItsWay;
+        // what is queued although the visitor has not decided is sent before the decision, so the label stays off it
+        var waiting = this.#consentUndecided() ? this.#heldRequests : this.#requestQueue.concat(this.#pendingRequestBuffer || []);
+        var start = waiting.find((request) => {
+            return request && request.begin_session && this.#pageRequests.has(request.timestamp) && request !== this.#requestOnItsWay;
         });
         if (!start) {
             return;
@@ -9071,11 +9110,13 @@ class CountlyClass {
     };
 
     /**
-     *  Drops the requests this page queued and has not sent yet, once its visit turned out to be an ignored agent's
+     *  Drops the requests this page queued and has not sent yet, except a device ID merge, once its visit turned out to
+     *  be an ignored agent's
      */
     #dropPageRequests = () => {
-        this.#changeQueuedRequests((requests) => requests.filter((request) => !this.#pageRequests.has(request)));
-        this.#heldRequests = [];
+        var keep = (requests) => requests.filter((request) => !request || request.old_device_id || !this.#pageRequests.has(request.timestamp));
+        this.#changeQueuedRequests(keep);
+        this.#heldRequests = keep(this.#heldRequests);
         this.#log(logLevelEnums.DEBUG, "agent_signals, Dropped the requests of this page that were not sent");
     };
 
@@ -9102,10 +9143,10 @@ class CountlyClass {
     /**
      *  The "_agent" metric at this moment: the evidence tokens, "sb" when the input behaved as only software makes it,
      *  then the site's label after "d:"
-     *  @returns {string} the metric's value, empty when there is nothing to send or sending is off
+     *  @returns {string} the metric's value, empty when there is nothing to send, sending is off or the visit is ignored
      */
     #agentMetric = () => {
-        if (!this.#SCAgentSignals || (this.#agentEvidence.length === 0 && !this.#agentLabel && !this.#suspectedAgent) || !this.#mayWork(featureEnums.SESSIONS)) {
+        if (!this.#SCAgentSignals || this.#agentBlocked() || (this.#agentEvidence.length === 0 && !this.#agentLabel && !this.#suspectedAgent) || !this.#mayWork(featureEnums.SESSIONS)) {
             return "";
         }
         var parts = this.#agentEvidence.slice();
@@ -10483,7 +10524,8 @@ class CountlyClass {
             return false;
         }
 
-        if (this.#agentBlocked()) {
+        // the new device ID is stored either way, so without its merge the visitor's earlier data would stay with the old one
+        if (this.#agentBlocked() && !request.old_device_id) {
             this.#log(logLevelEnums.DEBUG, "Visits with agent evidence are ignored, will not track the request: " + JSON.stringify(request));
             return false;
         }
@@ -10494,7 +10536,7 @@ class CountlyClass {
         }
 
         this.#prepareRequest(request);
-        this.#pageRequests.add(request);
+        this.#pageRequests.add(request.timestamp);
 
         if (this.#consentUndecided()) {
             this.#holdRequest(request);

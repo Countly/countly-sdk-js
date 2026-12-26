@@ -82,7 +82,7 @@ declare module "countly-sdk-web" {
       ignore_bots?: boolean;
       /** Records nothing while the browser only prefetches or prerenders the page. (default: true) */
       ignore_prefetch?: boolean;
-      /** Records nothing from a visit that shows automation or an AI agent driving it, as ignore_bots does for crawlers. The server's behavior settings ("iga") can turn it on or off. (default: false) */
+      /** Records nothing from a visit that shows automation or an AI agent driving it. Only the request for the SDK behavior settings and a device ID merge are still sent. The server's behavior settings ("iga") can turn it on or off. (default: false) */
       ignore_agents?: boolean;
       /** Sends what the page shows about automation or an AI agent driving it, and the label given with set_agent, in each request's "_agent" metric. The server's behavior settings ("ags") can turn it on or off. (default: true) */
       agent_signals?: boolean;
