@@ -51,7 +51,7 @@ export function bulk(opts = {}) {
   const defaultIntervalMs = opts.defaultIntervalMs ?? 5000;
 
   return {
-    name: 'bulk',
+    name: /** @type {const} */ ('bulk'),
     consentFeatures: [],
     install(client, ctx) {
       ctx.logger.info('bulk, initialized');

@@ -24,7 +24,7 @@ export function createShowcaseClient(userConfig = {}) {
   const client = createClient({
     ...userConfig,
     // Always mirror SDK logs into the on-page panel (function opt, not form-set).
-    logger: (level, message, data) => logLine(level, message, data),
+    logger: (message, level, data) => logLine(level, message, data),
   })
     .use(sessions())
     .use(events())

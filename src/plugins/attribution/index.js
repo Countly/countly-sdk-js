@@ -16,7 +16,7 @@ import { safeStringify } from '../../core/sanitize.js';
 
 export function attribution(_opts = {}) {
   return {
-    name: 'attribution',
+    name: /** @type {const} */ ('attribution'),
     consentFeatures: ['attribution'],
     install(client, ctx) {
       ctx.logger.info('attribution, initialized');

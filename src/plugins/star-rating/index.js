@@ -42,7 +42,7 @@ const SMILEY = 'M248 8C111 8 0 119 0 256s111 248 248 248 248-111 248-248S385 8 2
 export function starRating(opts = {}) {
   void opts;
   return {
-    name: 'star-rating',
+    name: /** @type {const} */ ('star-rating'),
     consentFeatures: ['star-rating'],
     requires: ['feedback'],
     install(client, ctx) {

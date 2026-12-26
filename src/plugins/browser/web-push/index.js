@@ -75,7 +75,7 @@ function base64UrlToBytes(value) {
  */
 export function webPush(opts = {}) {
   return {
-    name: 'web-push',
+    name: /** @type {const} */ ('web-push'),
     consentFeatures: ['push'],
     install(client, ctx) {
       const cfg = () => client.config;
@@ -786,7 +786,7 @@ export function webPush(opts = {}) {
         releaseTokenIfPermissionRevoked();
         for (const event of waitingMessages.splice(0)) handleMessage(event);
         if (messageHandler && isConfigured()) announce();
-        sdkSetTimeout(() => autoRegister(), 1);
+        if (isSupported(true)) sdkSetTimeout(() => autoRegister(), 1);
       };
 
       const removeListener = () => {

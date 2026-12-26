@@ -149,7 +149,7 @@ export function users(opts = {}) {
   const isPropertyValue = (value) => isSegmentationValue(value) || (opts.acceptObjects === true && isJsonObject(value));
 
   return {
-    name: 'users',
+    name: /** @type {const} */ ('users'),
     consentFeatures: ['users'],
     install(client, ctx) {
       const requestCtx = {

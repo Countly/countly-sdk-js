@@ -28,7 +28,7 @@ const IPV6 = /^[0-9a-fA-F:.]+$/;
  */
 export function location() {
   return {
-    name: 'location',
+    name: /** @type {const} */ ('location'),
     consentFeatures: ['location'],
     install(client, ctx) {
       const cfg = client.config;

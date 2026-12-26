@@ -56,19 +56,23 @@ examples/
 All examples use the **modern** API:
 
 ```js
-import { createClient, events, sessions, views } from 'countly-sdk-javascript';
+import { createClient, events, metrics, sessions, views } from 'countly-sdk-javascript';
 
 const client = createClient({ appKey: 'YOUR_APP_KEY', url: 'https://api.count.ly' })
+  .use(metrics())
   .use(sessions())
   .use(events())
   .use(views());
 
-client.sessions.begin();
 client.events.track({ key: 'login' });
 client.views.track('/home');
 await client.flush();
 await client.destroy();
 ```
+
+In a browser the sessions are tracked automatically. Where a framework renders the pages on a server, the same code
+runs there too: the client has every function but records and sends nothing. To record from a server or an edge
+function, import the client from `countly-sdk-javascript/edge`.
 
 Sub-path imports work too:
 ```js

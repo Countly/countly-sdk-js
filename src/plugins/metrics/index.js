@@ -50,7 +50,7 @@ const STANDARD_FIELD_MAP = /* @__PURE__ */ Object.freeze({
 
 export function metrics(opts = {}) {
   return {
-    name: 'metrics',
+    name: /** @type {const} */ ('metrics'),
     consentFeatures: ['metrics'],
     install(client, ctx) {
       const explicit = {};

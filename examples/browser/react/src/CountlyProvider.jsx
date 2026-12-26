@@ -1,6 +1,7 @@
-import { createContext, useContext, useEffect, useMemo } from 'react';
+import { createContext, useContext } from 'react';
 import {
   createClient,
+  metrics,
   sessions,
   events,
   views,
@@ -9,37 +10,27 @@ import {
   spaViews,
 } from 'countly-sdk-javascript';
 
+/**
+ * Creates the Countly client of the app. Call it once, outside of the
+ * components: in development, React.StrictMode mounts every component twice and
+ * runs the cleanup of its effects in between, so a client that a component
+ * creates and destroys would be stopped before the page is used.
+ */
+export function createCountly(config) {
+  return createClient(config)
+    .use(metrics()) // device details with every session
+    .use(sessions()) // sessions are tracked automatically
+    .use(events())
+    .use(views())
+    .use(spaViews({ initialView: true })) // auto-track route changes via history API
+    .use(users())
+    .use(crashes());
+}
+
 const CountlyContext = createContext(null);
 
-/**
- * Provides a singleton Countly client to the React tree.
- *
- * The client is created once via useMemo so React StrictMode's double-render
- * does not produce two clients. We tear it down on unmount.
- */
-export function CountlyProvider({ config, children }) {
-  const client = useMemo(() => {
-    return createClient(config)
-      .use(sessions())
-      .use(events())
-      .use(views())
-      .use(spaViews({ initialView: true })) // auto-track route changes via history API
-      .use(users())
-      .use(crashes());
-    // We intentionally do NOT include `config` in the dep array — the client
-    // is expected to be stable for the app's lifetime. Re-create the provider
-    // (e.g. with a different `key`) if you need to swap configs.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
-
-  useEffect(() => {
-    client.sessions.begin();
-    return () => {
-      // Async destroy is fire-and-forget on unmount.
-      client.destroy();
-    };
-  }, [client]);
-
+/** Gives the client to the React tree. */
+export function CountlyProvider({ client, children }) {
   return <CountlyContext.Provider value={client}>{children}</CountlyContext.Provider>;
 }
 

@@ -36,7 +36,7 @@ import { sdkAddListener, sdkRemoveListener } from '../../../core/zone-free.js';
 
 export function forms(opts = {}) {
   return {
-    name: 'forms',
+    name: /** @type {const} */ ('forms'),
     requires: ['events'],
     consentFeatures: ['forms'],
     install(client, ctx) {

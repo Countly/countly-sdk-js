@@ -28,7 +28,7 @@ import { sdkAddListener, sdkRemoveListener } from '../../../core/zone-free.js';
 
 export function clicks(opts = {}) {
   return {
-    name: 'clicks',
+    name: /** @type {const} */ ('clicks'),
     requires: ['events'],
     consentFeatures: ['clicks'],
     install(client, ctx) {

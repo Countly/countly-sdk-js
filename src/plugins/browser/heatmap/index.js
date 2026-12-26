@@ -39,7 +39,7 @@ import { sdkAddListener, sdkRemoveListener } from '../../../core/zone-free.js';
 
 export function heatmap(opts = {}) {
   return {
-    name: 'heatmap',
+    name: /** @type {const} */ ('heatmap'),
     requires: ['events'],
     consentFeatures: ['clicks', 'scrolls'],
     install(client, ctx) {

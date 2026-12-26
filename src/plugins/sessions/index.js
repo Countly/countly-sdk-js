@@ -63,7 +63,7 @@ export function sessions(opts = {}) {
     ? opts.sessionCookie
     : (typeof window !== 'undefined' && typeof document !== 'undefined');
   return {
-    name: 'sessions',
+    name: /** @type {const} */ ('sessions'),
     consentFeatures: ['sessions'],
     install(client, ctx) {
       /**
@@ -214,7 +214,8 @@ export function sessions(opts = {}) {
 
       const startInactivityTimer = () => {
         stopInactivityTimer();
-        if (!Number.isFinite(inactivityMin) || inactivityMin <= 0) return;
+        // without a page nobody can be active, and on a server the timer would keep the process running
+        if (!winTarget || !Number.isFinite(inactivityMin) || inactivityMin <= 0) return;
         inactivityTimer = setTimeoutFn(() => {
           inactivityTimer = null;
           if (!started) return;

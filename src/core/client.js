@@ -739,7 +739,7 @@ export function createClient(userConfig) {
   Object.defineProperty(client, '_internals', { value: { logger, logGathering, behaviorSettings, started: !notStarted }, enumerable: false });
   Object.defineProperty(client, 'appKey', { get: () => cfg.appKey, set() { throw new Error('client.appKey is read-only'); } });
   Object.defineProperty(client, 'storageAppKey', { get: () => storageAppKey });
-  Object.defineProperty(client, 'deviceId', { get: () => deviceIdMgr.current().id });
+  Object.defineProperty(client, 'deviceId', { configurable: true, get: () => deviceIdMgr.current().id });
   Object.defineProperty(client, 'deviceIdType', { get: () => deviceIdMgr.current().type });
   Object.defineProperty(client, 'config', { get: () => Object.freeze({ ...cfg }) });
   Object.defineProperty(client, 'ready', { get: () => ready });
