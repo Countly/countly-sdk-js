@@ -51,14 +51,15 @@ describe("The metrics consent", () => {
         });
     });
 
-    it("is the site's own decision once it removes it, and then a session start carries only _ua", () => {
+    it("is the site's own decision once it removes it, and then a session start carries only _ua and _agent", () => {
         hp.haltAndClearStorage(() => {
             initWithConsents(["sessions"], []);
             Countly.remove_consent("metrics");
             Countly.begin_session();
             cy.wait(1500).then(() => {
                 expect(waitingBegins()).to.have.length(1);
-                expect(metricKeys(waitingBegins()[0])).to.deep.equal(["_ua"]);
+                // the evidence that automation drives the test browser needs only the sessions consent
+                expect(metricKeys(waitingBegins()[0])).to.deep.equal(["_agent", "_ua"]);
                 expect(lastConsentRequest()).to.include({ sessions: true, metrics: false });
                 Countly.remove_consent("sessions");
                 Countly.add_consent("sessions");
