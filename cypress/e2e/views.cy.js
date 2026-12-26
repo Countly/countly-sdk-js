@@ -41,6 +41,14 @@ function listIdChecker(expectedCvid, eventQ, startIndex, endIndex) {
 var pageNameOne = "test view page name1";
 var pageNameTwo = "test view page name2";
 
+// every recorded event in order: the end of a session first puts the events before it into a request
+function recordedEvents() {
+    return cy.fetch_local_request_queue().then((rq) => cy.fetch_local_event_queue().then((eq) => rq
+        .filter((r) => r.events)
+        .flatMap((r) => JSON.parse(r.events))
+        .concat(eq)));
+}
+
 describe("View ID tests ", () => {
     it("Checks if UUID and secureRandom works as intended", () => {
         hp.haltAndClearStorage(() => {
@@ -256,7 +264,7 @@ describe("View ID tests ", () => {
             Countly.track_view("A");
             Countly.add_event({ key: "A" });
 
-            cy.fetch_local_event_queue().then((eq) => {
+            recordedEvents().then((eq) => {
                 expect(eq.length).to.equal(9); // orientation added
                 cy.log(eq);
 
@@ -283,7 +291,7 @@ describe("View ID tests ", () => {
             Countly.track_view("B");
             hp.events(["[CLY]_view"]);
 
-            cy.fetch_local_event_queue().then((eq) => {
+            recordedEvents().then((eq) => {
                 expect(eq.length).to.equal(17); // orientation added
                 cy.log(eq);
 

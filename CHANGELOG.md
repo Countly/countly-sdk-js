@@ -54,6 +54,8 @@
 * Mitigated an issue where an unusable server URL, such as `localhost:3000`, was accepted silently. The SDK now logs an error and does not start.
 * Mitigated an issue where the scroll depth and up to a minute of session time could be lost when a page was left on a phone.
 * Mitigated an issue where, in a single-page app, the scroll depth of a page was recorded for the next page.
+* Mitigated an issue where a request could be lost when the visitor left the page while it was on its way.
+* Mitigated an issue where nothing was sent from a page without `https` when a `salt` was set.
 * Mitigated an issue where calling `track_sessions` more than once made the session time stop early.
 * Mitigated an issue where, with manual sessions, the session time could be counted twice.
 * Mitigated an issue where the landings of views were counted wrong while no session was running, or when a session began later on the page.

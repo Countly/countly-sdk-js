@@ -1,5 +1,6 @@
 import { isBrowser, Countly } from "./Platform.js";
 import { logLevelEnums, requestCompressionValues, urlParseRE } from "./Constants.js";
+import { sha256 } from "./Sha256.js";
 
 /**
  *  Get selected values from multi select input
@@ -409,6 +410,9 @@ function recordLogCode(logCall, logCode) {
  * @returns {string} checksum in hex format
  */
 function calculateChecksum(data, salt) {
+    if (typeof crypto === "undefined" || !crypto.subtle || typeof TextEncoder === "undefined") {
+        return Promise.resolve(sha256(data + salt));
+    }
     const msgUint8 = new TextEncoder().encode(data + salt); // encode as (utf-8) Uint8Array
     return crypto.subtle.digest("SHA-256", msgUint8).then((hashBuffer) => { // hash the message
         const hashArray = Array.from(new Uint8Array(hashBuffer)); // convert buffer to byte array

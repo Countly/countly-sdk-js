@@ -1,4 +1,4 @@
-import { DeviceIdTypeInternalEnums, SDK_NAME, SDK_VERSION, configurationDefaultValues, contentReservedSegmentationKeys, contentReservedSegmentationPrefix, contentTriggerGaps, contentTriggerKeys, featureEnums, featureList, healthCheckCounterEnum, internalEventKeyEnums, internalEventKeyEnumsArray, logGatheringDefaultValues, logLevelEnums, logLevelToListenerName, logLevelToWireChar, logLineConsent, pushConstants, pushMessageTypes, pushStorageKeys, pushWorkerParams, requestCompressionValues, tabHandoverTimes, urlParseRE } from "./Constants.js";
+import { DeviceIdTypeInternalEnums, SDK_NAME, SDK_VERSION, configurationDefaultValues, contentReservedSegmentationKeys, contentReservedSegmentationPrefix, contentTriggerGaps, contentTriggerKeys, featureEnums, featureList, healthCheckCounterEnum, internalEventKeyEnums, internalEventKeyEnumsArray, keepaliveBytes, leavingPageTime, logGatheringDefaultValues, logLevelEnums, logLevelToListenerName, logLevelToWireChar, logLineConsent, pushConstants, pushMessageTypes, pushStorageKeys, pushWorkerParams, requestCompressionValues, tabHandoverTimes, urlParseRE } from "./Constants.js";
 import { runConnectionTest, probeViaFetch, capReport } from "./ConnectionTest.js";
 import { FrustrationClicks } from "./FrustrationClicks.js";
 import {
@@ -284,6 +284,8 @@ class CountlyClass {
     #encodedCookiePrefix = "~cly~";
     /** App key the stored values are kept under: the init key, also after change_app_key */
     #storageAppKey;
+    /** When the visitor last started to leave the page, in milliseconds, or null */
+    #leftAt = null;
     /** Counts the changes of the queued requests, so a request on its way can tell the queue changed */
     #queueEpoch = 0;
 
@@ -796,6 +798,7 @@ class CountlyClass {
         this.#start_time();
         // end session on unload
         var leavePage = () => {
+            this.#leftAt = getMsTimestamp();
             // process async queue before sending events
             this.#processAsyncQueue();
             // empty the event queue
@@ -3650,6 +3653,7 @@ class CountlyClass {
                 if (!this.#useSessionCookie || force) {
                     this.#log(logLevelEnums.INFO, "end_session, Session ended");
                     this.userData.save(true); // ensure user data is saved before session end
+                    this.#sendEventsForced(); // the server counts what comes after the end of a session as a new one
                     this.#toRequestQueue({ end_session: 1, session_duration: sec });
                 }
                 else {
@@ -11058,10 +11062,38 @@ class CountlyClass {
         if (!isBrowser) {
             this.#sendFetchRequest(functionName, url, params, callback, useBroadResponseValidator);
         }
+        else if (this.#pageMayEnd() && this.#canSendWithKeepalive(params)) {
+            this.#sendFetchRequest(functionName, url, params, callback, useBroadResponseValidator, true);
+        }
         else {
             this.#sendXmlHttpRequest(functionName, url, params, callback, useBroadResponseValidator);
         }
     })
+
+    /**
+     *  Whether the page may end before a request is finished: the visitor is leaving it, or it is in the background, where
+     *  a browser can close it at any time
+     *  @returns {Boolean} true when the page may end
+     */
+    #pageMayEnd = () => {
+        return document.hidden === true || (this.#leftAt !== null && getMsTimestamp() - this.#leftAt < leavingPageTime);
+    }
+
+    /**
+     *  Whether a page can send a request with keepalive, so that the browser finishes it after the page is left. A request
+     *  with custom headers can not, as some browsers refuse those together with keepalive, nor can one with a picture,
+     *  which is larger than a browser allows. A fetch that the site or one of its tools replaced is not used: it can add
+     *  the site's own headers, or answer in another form. Nor is it used where the requests are not kept in the tab's own
+     *  storage, as with a storage object of the site: the next page finds the request on its way there and sends it again
+     *  @param {Object} params - the request parameters
+     *  @returns {Boolean} true when keepalive can be used
+     */
+    #canSendWithKeepalive = (params) => {
+        return this.#tabStore && typeof fetch === "function" && /^function fetch\(\)\s*\{\s*\[native code\]\s*\}$/.test(String(fetch))
+            && typeof AbortController === "function" && typeof Request === "function" && "keepalive" in Request.prototype
+            && Object.keys(this.headers || {}).length === 0
+            && !(params && (params._forceImageUpload || params.__imageUpload || params.imageData));
+    }
 
     /**
      *  Compresses a request body when request compression is on, the current server said it reads gzip, no compressed
@@ -11286,16 +11318,29 @@ class CountlyClass {
      *  @param {Object} params - key value object with URL params
      *  @param {Function} callback - callback when request finished or failed
      *  @param {Boolean} useBroadResponseValidator - if true that means the expected response is either a JSON object or a JSON array, if false only JSON 
+     *  @param {Boolean} [keepalive] - true to let the browser finish the request after the page is left
      */
-    #sendFetchRequest = (functionName, url, params, callback, useBroadResponseValidator) => {
+    #sendFetchRequest = (functionName, url, params, callback, useBroadResponseValidator, keepalive) => {
         useBroadResponseValidator = useBroadResponseValidator || false;
         var response;
+        var timeoutId = null;
+        var answered = false;
+        /** Tells the caller once how the request ended, whatever goes wrong after that */
+        var answer = function() {
+            if (answered) {
+                return;
+            }
+            answered = true;
+            sdkClearTimeout(timeoutId);
+            if (typeof callback === "function") {
+                callback.apply(null, arguments);
+            }
+        };
 
         try {
             this.#log(logLevelEnums.DEBUG, "Sending Fetch request");
 
             // Prepare request options
-            var method = "POST";
             var headers = { "Content-type": "application/x-www-form-urlencoded" };
             var body = null;
 
@@ -11312,21 +11357,13 @@ class CountlyClass {
                 paramSource = filtered;
             }
             (isImage ? prepareFormFields(paramSource, this.salt) : prepareParams(paramSource, this.salt)).then(saltedData => {
-                var willPost = !isImage && (this.force_post || saltedData.length >= 2000);
-                return (willPost ? this.#compressRequestBody(saltedData, url) : Promise.resolve(null)).then(compressedBody => [saltedData, compressedBody]);
+                return (isImage ? Promise.resolve(null) : this.#compressRequestBody(saltedData, url)).then(compressedBody => [saltedData, compressedBody]);
             }).then(([saltedData, compressedBody]) => {
-                if (isImage) {
-                    method = "POST";
-                }
-                else if (this.force_post || saltedData.length >= 2000) {
-                    method = "POST";
+                if (!isImage) {
                     body = compressedBody || saltedData;
                     if (compressedBody) {
                         url += "?" + requestCompressionValues.URL_MARKER;
                     }
-                }
-                else {
-                    url += "?" + saltedData;
                 }
 
                 // Add custom headers
@@ -11339,7 +11376,7 @@ class CountlyClass {
 
                 const controller = new AbortController();
                 const signal = controller.signal;
-                const timeoutId = sdkSetTimeout(() => controller.abort(), this.#requestTimeoutDuration);
+                timeoutId = sdkSetTimeout(() => controller.abort(), this.#requestTimeoutDuration);
 
                 // Make the fetch request
                 var fetchBody = body;
@@ -11347,9 +11384,8 @@ class CountlyClass {
                 if (isImage) {
                     var formData = this.#prepareImageUploadFormData(params, saltedData);
                     if (!formData) {
-                        sdkClearTimeout(timeoutId);
-                        if (typeof callback === 'function') { callback(true, params, 'invalid_formdata'); }
-                        return;
+                        answer(true, params, 'invalid_formdata');
+                        return undefined;
                     }
                     // remove explicit content-type so browser sets boundary
                     if (headers['Content-type']) {
@@ -11358,13 +11394,16 @@ class CountlyClass {
                     fetchBody = formData;
                     fetchUrl = url.split('?')[0];
                 }
-                fetch(fetchUrl, {
-                    method: method,
+                var options = {
+                    method: "POST",
                     headers: headers,
                     body: fetchBody,
                     signal: signal
-                }).then((res) => {
-                    sdkClearTimeout(timeoutId);
+                };
+                if (keepalive) {
+                    options.keepalive = body.length <= keepaliveBytes;
+                }
+                return fetch(fetchUrl, options).then((res) => {
                     response = res;
                     return response.text();
                 }).then((data) => this.#forRequest(params, () => {
@@ -11387,42 +11426,34 @@ class CountlyClass {
                     }
 
                     if (isResponseValidated) {
-                        if (typeof callback === "function") {
-                            callback(false, params, data);
-                        }
+                        answer(false, params, data);
                     }
                     else {
                         this.#log(logLevelEnums.DEBUG, functionName + " Invalid response from server");
                         if (compressedBody) {
                             this.#blockRequestCompression();
                         }
-                        if (typeof callback === "function") {
-                            callback(true, params, response.status, data);
-                        }
+                        answer(true, params, response.status, data);
                     }
-                })).catch((error) => this.#forRequest(params, () => {
-                    sdkClearTimeout(timeoutId);
-                    if (error.name === 'AbortError') {
+                }), (error) => this.#forRequest(params, () => {
+                    if (error && error.name === 'AbortError') {
                         this.#log(logLevelEnums.DEBUG, functionName + " timed out after 30 seconds");
-                        if (typeof callback === "function") {
-                            callback(true, params, 'timeout');
-                        }
+                        answer(true, params, 'timeout');
                     }
                     else {
                         this.#log(logLevelEnums.DEBUG, functionName + " Failed Fetch request: " + error);
-                        if (typeof callback === "function") {
-                            callback(true, params);
-                        }
+                        answer(true, params);
                     }
                 }));
-            });
+            }).catch((error) => this.#forRequest(params, () => {
+                this.#log(logLevelEnums.ERROR, functionName + " Something went wrong with the Fetch request attempt: " + error);
+                answer(true, params);
+            }));
         }
         catch (e) {
             // fallback
             this.#log(logLevelEnums.ERROR, functionName + " Something went wrong with the Fetch request attempt: " + e);
-            if (typeof callback === "function") {
-                callback(true, params);
-            }
+            answer(true, params);
         }
     }
 
