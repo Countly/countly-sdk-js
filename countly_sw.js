@@ -896,18 +896,28 @@ function clyReportKept(action, config) {
 }
 
 /**
- * Bring the user to the click's URL: focus the page already showing it, else open a window.
+ * Bring the user to the click's URL: focus the page already showing it, else open a window. A click
+ * without a URL shows the site: an open page of it, or its start page.
  * A failure here is logged and must not cut short the recording that runs alongside.
  * @param {?WindowClient} target - the page picked for this click, if any
  * @param {string} openUrl - the URL to open, empty when there is none to open
+ * @param {boolean} refused - true when the click has a URL that is not opened, so nothing is shown
  * @returns {Promise} settles once done
  */
-function clyNavigate(target, openUrl) {
+function clyNavigate(target, openUrl, refused) {
     var navigation;
-    if (!openUrl) {
+    if (refused) {
         return Promise.resolve();
     }
-    if (target && clySameUrl(target.url, openUrl) && "focus" in target) {
+    if (!openUrl) {
+        if (target && "focus" in target) {
+            navigation = target.focus();
+        }
+        else if (self.clients.openWindow) {
+            navigation = self.clients.openWindow("/");
+        }
+    }
+    else if (target && clySameUrl(target.url, openUrl) && "focus" in target) {
         navigation = target.focus();
     }
     else if (self.clients.openWindow) {
@@ -1052,7 +1062,7 @@ self.addEventListener("notificationclick", function (event) {
         if (button) {
             buttonIndex = idx;
             buttonTitle = button.t || "";
-            url = button.l || url;
+            url = button.l || "";
         }
     }
     clyLog("debug", "notification clicked for message [" + data.i + "], button " + buttonIndex + (url ? ", url [" + url + "]" : ""));
@@ -1076,7 +1086,7 @@ self.addEventListener("notificationclick", function (event) {
             // Exactly one page may record the action. Broadcasting it would make every open tab
             // report the same click and inflate the campaign's actioned count.
             var target = clyPickActionTarget(clientList, openUrl);
-            var navigation = clyNavigate(target, openUrl);
+            var navigation = clyNavigate(target, openUrl, Boolean(url) && !openUrl);
             var recording = Promise.all([clyConfig(), clyOwnerRecord()]).then(function (held) {
                 var owner = clyClickOwner(held[0], held[1]);
                 if (owner !== undefined) {

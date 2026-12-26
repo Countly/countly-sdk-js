@@ -60,6 +60,9 @@ import {
 import { isBrowser, Countly } from "./Platform.js";
 import { changedCrashFields, crashFieldTexts, crashTextLimit } from "./CrashFields.js";
 
+/** The platform of the widget answers a site records, as the server's widget pages name it for a site */
+var widgetPlatform = "Web";
+
 class CountlyClass {
     #consentTimer;
     #self;
@@ -5989,6 +5992,18 @@ class CountlyClass {
             callbackFiltered = callback;
         }
 
+        if (keysFiltered && omitKeysFiltered) {
+            // a request carries one of the two lists, so the keys to leave out are taken off the keys to fetch
+            var keysToFetch = keysFiltered.filter((key) => omitKeysFiltered.indexOf(key) === -1);
+            if (keysFiltered.length && !keysToFetch.length) {
+                this.#log(logLevelEnums.WARNING, "fetch_remote_config, Every key to fetch is also a key to leave out, so nothing is fetched");
+                this.#remoteConfigDone(callbackFiltered, null, "Success", false, {});
+                return;
+            }
+            omitKeysFiltered = keysFiltered.length ? null : omitKeysFiltered;
+            keysFiltered = keysFiltered.length ? keysToFetch : null;
+        }
+
         // use new RC API
         if (this.useExplicitRcApi) {
             this.#log(logLevelEnums.INFO, "fetch_remote_config, Fetching remote config");
@@ -7318,6 +7333,7 @@ class CountlyClass {
             event.segmentation.app_version = this.metrics._app_version || this.app_version;
         }
         event.segmentation.rating = rating;
+        event.segmentation.platform = event.segmentation.platform || widgetPlatform;
         event.segmentation = this.#withGlobalContentSegmentation(event.segmentation);
         this.#log(logLevelEnums.INFO, "recordRatingWidgetWithID, Reporting Rating Widget: ", event);
         this.#add_cly_events(event);
@@ -7448,7 +7464,7 @@ class CountlyClass {
             count: 1,
             segmentation: {
                 widget_id: CountlyFeedbackWidget._id,
-                platform: this.platform,
+                platform: widgetPlatform,
                 app_version: this.metrics._app_version || this.app_version
             }
         };
@@ -7831,7 +7847,7 @@ class CountlyClass {
             shown: 1,
             sdk_version: this.#sdkVersion,
             sdk_name: this.#sdkName,
-            platform: this.platform,
+            platform: widgetPlatform,
             app_version: this.app_version
         };
 
@@ -8936,6 +8952,10 @@ class CountlyClass {
     #refreshContentZoneInternal = () => {
         if (!this.#SCEnableRefreshContentZone) {
             this.#log(logLevelEnums.DEBUG, "content.refreshContentZone, Refresh content zone is disabled");
+            return;
+        }
+        if (isBrowser && document.getElementById(this.#contentIframeID)) {
+            this.#log(logLevelEnums.DEBUG, "content.refreshContentZone, Content is already being displayed, so the call is ignored");
             return;
         }
         this.#log(logLevelEnums.INFO, "content.refreshContentZone, Refreshing content zone");

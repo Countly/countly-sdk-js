@@ -74,6 +74,9 @@
 * Mitigated an issue where a rating or NPS score out of range was changed and recorded instead of being ignored.
 * Mitigated an issue where `feedback.showNPS`, `showSurvey` and `showRating` could show another widget than the one named.
 * Mitigated an issue where an NPS, survey or rating result was sent late, so an answered widget could be shown again.
+* Mitigated an issue where answers recorded with `reportFeedbackWidgetManually` and `recordRatingWidgetWithID` were listed under the platform "undefined".
+* Mitigated an issue where `content.refreshContentZone` could show a second content on the page.
+* Mitigated an issue where clicking a notification without a link did not open the site. Update the hosted `countly_sw.js` to get the fix.
 * Mitigated an issue where the callbacks of `get_available_feedback_widgets` and `getFeedbackWidgetData` did not get an `Error` when the request failed, or did not run.
 * Mitigated an issue where offline mode ended at the next page load, so what was recorded after that went to the previous user.
 * Mitigated an issue where `enable_offline_mode` kept the session and the view of the previous user, and some requests, such as remote config, were still sent.

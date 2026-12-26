@@ -104,6 +104,34 @@ describe("Leaving the content zone", () => {
     });
 });
 
+describe("Refreshing the content zone", () => {
+    afterEach(() => {
+        document.querySelectorAll("#cly-content-iframe").forEach((frame) => frame.remove());
+    });
+
+    it("does nothing while content is shown, so that no second one is asked for", () => {
+        hp.haltAndClearStorage(() => {
+            var counts = initWithContent(() => true);
+            Countly.content.enterContentZone();
+            hp.waitForContentZone(() => !!contentFrame(), "content is shown").then(() => {
+                var shown = contentFrame();
+                Countly.content.refreshContentZone();
+                cy.wait(2000).then(() => {
+                    expect(counts.content, "content requests").to.equal(1);
+                    expect(contentFrame(), "the content on the page").to.equal(shown);
+                    expect(document.querySelectorAll("#cly-content-iframe").length, "contents on the page").to.equal(1);
+                    fromContent({ close: 1 });
+                    Countly.content.refreshContentZone();
+                });
+                cy.wait(2000).then(() => {
+                    expect(counts.content, "content requests after it was closed").to.equal(2);
+                    Countly.content.exitContentZone();
+                });
+            });
+        });
+    });
+});
+
 describe("Device ID change without merge", () => {
     afterEach(() => {
         document.querySelectorAll("#cly-content-iframe").forEach((frame) => frame.remove());
