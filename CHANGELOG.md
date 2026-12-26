@@ -23,6 +23,7 @@
 * Added `set_consent`, `add_all_consents`, `remove_all_consents` and `check_all_consents`.
 * Added the `metrics` consent for device details such as the screen size, the language and the browser. Until a site uses it, the `sessions` consent covers them.
 * Added `countly-sdk-web/loader`, a small module that loads the SDK only when `init` is called.
+* Added `enable_temp_consent_mode` init option. Until the visitor decides about consent, the SDK records in memory only. `add_all_consents` then sends the data; `remove_all_consents` or leaving the page deletes it.
 * Added SDK method usage and log codes to the health check.
 * Added `change_server_url` to change the server URL after init.
 * Added `change_app_key` to change the app key after init.
