@@ -8,9 +8,12 @@ import { randomUUID, secureRandom21 } from '../core/runtime-uuid.js';
 import { isReferrerUsable } from './utm-referrer.js';
 import {
   createLegacyInstance,
+  logAtLevel,
   LEGACY_INSTANCE_METHOD_NAMES,
   USER_DATA_OPERATIONS,
 } from './instance.js';
+import { loadPerformanceScripts } from './performance-scripts.js';
+import { addGlobalFields } from './instance-fields.js';
 import { LEGACY_HOOK_NAMES, LEGACY_HOOK_DEFAULTS, readGlobalConfig, isCustomCodec } from './legacy-config.js';
 import { stripTrailingSlash } from '../adapters/shared/url-parts.js';
 import { coordinateTabs } from '../adapters/browser/tab-coordination.js';
@@ -167,7 +170,43 @@ export function wireLegacyShim({ buildClient, userAgent, keepsCalls }) {
   const logListenerBoxes = new Map();
   let defaultInstance = null;
 
-  const legacyStorage = createLegacyStorage();
+  /** The classic storage functions of the default instance, for `Countly._internals`. */
+  let defaultStorage = createLegacyStorage();
+
+  /**
+   * The class of the instances, as page plugins know it from the web SDK:
+   * what they add to its prototype is on every instance.
+   * @param {Record<string, any>} [config] - the init options
+   */
+  const CountlyClass = function CountlyClass(config) { return Countly.init(config); };
+
+  let performanceScriptsRequested = false;
+  /** The hooks an init option replaced on the global object, given back at halt. */
+  const replacedHooks = {};
+
+  /**
+   * Give the global object the calls that page plugins added to the class of
+   * the instances, as the web SDK copies them there at init.
+   */
+  const exposePluginCalls = () => {
+    for (const name in CountlyClass.prototype) {
+      if (!(name in Countly)) Countly[name] = CountlyClass.prototype[name];
+    }
+  };
+
+  /**
+   * Run callbacks that wait for the SDK.
+   * @param {any[]} callbacks
+   * @param {any} instance
+   */
+  const runOnload = (callbacks, instance) => {
+    for (const callback of callbacks) {
+      if (typeof callback !== 'function') continue;
+      try { callback(instance); } catch (error) {
+        instance._internals?.logger?.error?.(`init, a Countly.onload callback threw an error:[${error}]`);
+      }
+    }
+  };
 
   const translateConfig = (legacyCfg) => {
     const out = {};
@@ -234,6 +273,8 @@ export function wireLegacyShim({ buildClient, userAgent, keepsCalls }) {
   };
 
   const shimHeartbeatTick = () => {
+    // a page or a plugin can add a callback also after init
+    if (defaultInstance && Array.isArray(Countly.onload)) runOnload(Countly.onload.splice(0), defaultInstance);
     try {
       Countly._internals.processAsyncQueue();
     } catch { /* a periodic tick must never throw */ }
@@ -262,6 +303,7 @@ export function wireLegacyShim({ buildClient, userAgent, keepsCalls }) {
     if (typeof Countly[hook] !== 'function' || isPreInitStandIn(Countly[hook])) Countly[hook] = LEGACY_HOOK_DEFAULTS[hook];
   }
   let snippetIgnoreVisitor = Countly.ignore_visitor === true;
+  const showInstanceFields = addGlobalFields(Countly, () => defaultInstance);
 
   /**
    * Run a global call on the default instance, or keep it in Countly.q until
@@ -326,6 +368,7 @@ export function wireLegacyShim({ buildClient, userAgent, keepsCalls }) {
 
   Object.assign(Countly, {
     features: [...CONSENT_FEATURES].sort(),
+    CountlyClass,
     DeviceIdType: Object.freeze({
       DEVELOPER_SUPPLIED: 0,
       SDK_GENERATED:      1,
@@ -337,8 +380,19 @@ export function wireLegacyShim({ buildClient, userAgent, keepsCalls }) {
      * whole configuration; without one, every legacy setting is read from
      * `Countly.<key>`, the way the classic async snippet configures the SDK.
      * Pre-init callers push ['method_name', arg1, arg2, ...] into Countly.q.
+     * With `Countly.loadAPMScriptsAsync` set, the first call loads the
+     * performance scripts and starts the instance after them.
      */
     init(cfg) {
+      if (Countly.loadAPMScriptsAsync && !performanceScriptsRequested && typeof document !== 'undefined') {
+        performanceScriptsRequested = true;
+        loadPerformanceScripts(Countly, (loaded) => {
+          const started = Countly.init(cfg);
+          if (!loaded) started?._internals?.logger?.warn?.('init, the performance scripts did not load within 1.5 seconds; the SDK starts without them');
+        });
+        return undefined;
+      }
+      exposePluginCalls();
       const explicit = !!cfg && typeof cfg === 'object' && Object.keys(cfg).length > 0;
       const source = explicit ? { ...cfg } : readGlobalConfig(Countly);
       if (source.app_key === undefined && Countly.app_key != null) source.app_key = Countly.app_key;
@@ -370,7 +424,16 @@ export function wireLegacyShim({ buildClient, userAgent, keepsCalls }) {
       if (Countly.noHeartBeat === true) init.disableHeartbeat = true;
       if (init.isGlobal === undefined) init.isGlobal = () => instances.size <= 1;
       const remoteConfigSlot = { value: source.remote_config || false };
+      const storage = createLegacyStorage();
+      storage.configure({
+        appKey: init.appKey,
+        namespace: source.namespace,
+        mode: source.storage,
+        serialize: hookFns.serialize,
+        deserialize: hookFns.deserialize,
+      });
       const hooks = {
+        storage,
         remoteConfigEnabled: () => !!remoteConfigSlot.value,
         remoteConfigCallback: () => (typeof remoteConfigSlot.value === 'function' ? remoteConfigSlot.value : null),
       };
@@ -381,13 +444,6 @@ export function wireLegacyShim({ buildClient, userAgent, keepsCalls }) {
           try { return hookFns.deserialize(value); } catch { return value; }
         },
       } : {});
-      legacyStorage.configure({
-        appKey: init.appKey,
-        namespace: source.namespace,
-        mode: source.storage,
-        serialize: hookFns.serialize,
-        deserialize: hookFns.deserialize,
-      });
       if (userAgent && typeof document !== 'undefined' && document.documentElement) {
         document.documentElement.setAttribute('data-countly-useragent', userAgent.currentUserAgentString());
       }
@@ -399,27 +455,28 @@ export function wireLegacyShim({ buildClient, userAgent, keepsCalls }) {
           set: (v) => { remoteConfigSlot.value = v; },
         },
         hooks: hookFns,
+        settings: source,
+        classPrototype: CountlyClass.prototype,
+        storage,
       });
       instances.set(init.appKey, instance);
       if (refreshesDefault) {
         defaultInstance = instance;
+        defaultStorage = storage;
+        showInstanceFields();
+        for (const hook of Object.keys(hookFns)) {
+          if (Countly[hook] === hookFns[hook]) continue;
+          if (!(hook in replacedHooks)) replacedHooks[hook] = Countly[hook];
+          Countly[hook] = hookFns[hook];
+        }
         client.on?.(BusEvent.DESTROY, stopShimHeartbeat);
       }
+      if (Array.isArray(source.onload) && source.onload !== Countly.onload) runOnload(source.onload.slice(), instance);
+      if (Array.isArray(Countly.onload)) runOnload(Countly.onload.splice(0), instance);
+      // the callbacks can add calls too
+      exposePluginCalls();
       // as on the web SDK, the automatic session begins before the calls made before init run
       if (source.manual_session_control === false) instance.track_sessions();
-      const onloadCbs = Array.isArray(source.onload)
-        ? source.onload.slice()
-        : (Array.isArray(Countly.onload) ? Countly.onload.slice() : []);
-      Countly.onload = [];
-      if (onloadCbs.length && client.ready && typeof client.ready.then === 'function') {
-        client.ready.then(() => {
-          for (const fn of onloadCbs) {
-            if (typeof fn === 'function') {
-              try { fn(instance); } catch { /* a host onload callback must not break the SDK */ }
-            }
-          }
-        });
-      }
       if (replaying) {
         Countly.i = instancesByAppKey(instances);
         return instance;
@@ -466,7 +523,11 @@ export function wireLegacyShim({ buildClient, userAgent, keepsCalls }) {
       logListenerBoxes.clear();
       Countly.q = [];
       Countly.noHeartBeat = false;
-      Countly.i = {};
+      Countly.i = undefined;
+      for (const hook of Object.keys(replacedHooks)) {
+        Countly[hook] = replacedHooks[hook];
+        delete replacedHooks[hook];
+      }
       preInit.kept = 0;
       preInit.ignored = 0;
       instances.clear();
@@ -521,8 +582,6 @@ export function wireLegacyShim({ buildClient, userAgent, keepsCalls }) {
         return defaultInstance ? defaultInstance.remoteConfig.testingGetAllExperimentInfo() : VALUES_BEFORE_INIT['remoteConfig.testingGetAllExperimentInfo'];
       },
     },
-
-    i: {},
   });
 
   // Every legacy instance method gets a global delegate to the default
@@ -607,15 +666,11 @@ export function wireLegacyShim({ buildClient, userAgent, keepsCalls }) {
     clearQueue() { defaultInstance?.flushQueues?.(); },
 
     /**
-     * Legacy `_internals.log(levelPrefix, message)`: write one SDK log line,
-     * the level given as "[ERROR] ", "[WARNING] ", "[INFO] ", "[DEBUG] " or "[VERBOSE] ".
-     * @param {string} prefix
+     * Legacy `_internals.log(level, message)`: write one SDK log line.
+     * @param {string} level - for example "[INFO] "
      * @param {string} message
      */
-    log(prefix, message) {
-      const level = { '[ERROR] ': 'error', '[WARNING] ': 'warn', '[INFO] ': 'info', '[DEBUG] ': 'debug', '[VERBOSE] ': 'verbose' }[prefix] || 'debug';
-      defaultInstance?._internals?.logger?.[level]?.(message);
-    },
+    log(level, message) { logAtLevel(defaultInstance?._internals?.logger, level, message); },
 
     /**
      * Legacy log gathering hooks of the test harness.
@@ -705,14 +760,15 @@ export function wireLegacyShim({ buildClient, userAgent, keepsCalls }) {
     isResponseValid: isResponseValidStrict,
     isResponseValidBroad,
 
-    getValueFromStorage: legacyStorage.getValueFromStorage,
-    setValueInStorage: legacyStorage.setValueInStorage,
-    removeValueFromStorage: legacyStorage.removeValueFromStorage,
+    store(...args) { return defaultStorage.setValueInStorage(...args); },
+    getValueFromStorage(...args) { return defaultStorage.getValueFromStorage(...args); },
+    setValueInStorage(...args) { return defaultStorage.setValueInStorage(...args); },
+    removeValueFromStorage(...args) { return defaultStorage.removeValueFromStorage(...args); },
 
-    setToken(token) { legacyStorage.setValueInStorage('cly_token', token); },
+    setToken(token) { defaultStorage.setValueInStorage('cly_token', token); },
     getToken() {
-      const t = legacyStorage.getValueFromStorage('cly_token');
-      legacyStorage.removeValueFromStorage('cly_token');
+      const t = defaultStorage.getValueFromStorage('cly_token');
+      defaultStorage.removeValueFromStorage('cly_token');
       return t;
     },
     loadJS(js, callback) {

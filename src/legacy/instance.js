@@ -2,6 +2,7 @@ import { TEMPORARY_ID_VALUE, DEVICE_ID_TYPE_TO_NUMERIC, CONSENT_FEATURES } from 
 import { isReferrerUsable } from './utm-referrer.js';
 import { LEGACY_HOOK_NAMES, LEGACY_HOOK_DEFAULTS } from './legacy-config.js';
 import { sdkAddListener } from '../core/zone-free.js';
+import { addInstanceFields } from './instance-fields.js';
 
 /** Legacy `userData.*` operator names. */
 export const USER_DATA_OPERATIONS = /* @__PURE__ */ Object.freeze([
@@ -47,6 +48,21 @@ export const LEGACY_INSTANCE_METHOD_NAMES = /* @__PURE__ */ Object.freeze([
 export function publicDeviceIdType(type) {
   const n = DEVICE_ID_TYPE_TO_NUMERIC[type];
   return n === undefined ? -1 : n;
+}
+
+const LOG_LEVELS = /* @__PURE__ */ Object.freeze({ ERROR: 'error', WARNING: 'warn', INFO: 'info', DEBUG: 'debug', VERBOSE: 'verbose' });
+
+/**
+ * Write one SDK log line the way the classic `_internals.log(level, message)`
+ * did, which page plugins still call with the level as "[INFO]", "[INFO] " or
+ * "INFO". An unknown level counts as debug.
+ * @param {any} logger
+ * @param {string} level
+ * @param {string} message
+ */
+export function logAtLevel(logger, level, message) {
+  const name = LOG_LEVELS[String(level).replace(/[^A-Za-z]/g, '').toUpperCase()] || 'debug';
+  logger?.[name]?.(message);
 }
 
 /**
@@ -163,12 +179,18 @@ const userDataCalls = (client) => ({
 /**
  * Build the legacy `Countly.*` instance surface as a prototype view over a
  * core client: legacy methods are own properties of the returned object, every
- * core member is inherited, and the core client itself is never written to.
+ * core member is inherited, and no member is written to the core client. The
+ * client itself inherits from the prototype of `Countly.CountlyClass`, so a
+ * call that a page plugin adds there, at any time, is on every instance.
  *
  * @param {object} client - core client (createClient result)
  * @param {Object} [deps]
  * @param {() => void} [deps.drainQueue] - replays the pre-init `Countly.q` buffer
  * @param {{ get: () => any, set: (v: any) => void }} [deps.remoteConfig] - storage for the legacy `remote_config` flag/callback
+ * @param {Record<string, any>} [deps.settings] - the init options, for the data fields
+ * @param {object} [deps.classPrototype] - the prototype of `Countly.CountlyClass`
+ * @param {{ getValueFromStorage: Function, setValueInStorage: Function, removeValueFromStorage: Function }} [deps.storage]
+ *   the classic storage functions of this instance, for its `_internals`
  * @param {Array<[string, any[]]>} [deps.pendingCustom] - `userData.*` calls recorded before init, replayed in order
  * @param {Partial<Record<'getViewName'|'getViewUrl'|'getSearchQuery'|'serialize'|'deserialize', Function>>} [deps.hooks]
  *   per-instance overrides of the legacy hook functions (init option or `Countly.<hook>` global)
@@ -180,10 +202,24 @@ export function createLegacyInstance(client, deps = {}) {
   for (const name of LEGACY_HOOK_NAMES) {
     if (typeof deps.hooks?.[name] === 'function') hooks[name] = deps.hooks[name];
   }
+  if (deps.classPrototype) Object.setPrototypeOf(client, deps.classPrototype);
   const facade = Object.create(client);
   Object.defineProperty(facade, 'client', { value: client, enumerable: false });
 
   const logger = () => client._internals?.logger;
+  const { storage } = deps;
+  Object.defineProperty(facade, '_internals', {
+    value: Object.assign(Object.create(client._internals ?? null), {
+      log(level, message) { logAtLevel(logger(), level, message); },
+    }, storage && {
+      store: storage.setValueInStorage,
+      getValueFromStorage: storage.getValueFromStorage,
+      setValueInStorage: storage.setValueInStorage,
+      removeValueFromStorage: storage.removeValueFromStorage,
+    }),
+    enumerable: false,
+    configurable: true,
+  });
   let unloadAttached = false;
   const consentGroups = {};
 
@@ -601,6 +637,7 @@ export function createLegacyInstance(client, deps = {}) {
     deserialize(data) { return hooks.deserialize(data); },
   };
   Object.assign(facade, methods);
+  addInstanceFields(facade, client, deps.settings);
   facade.userData = userData;
   // the web SDK's remoteConfig tools, in place of the modern remoteConfig the facade would get from the client
   Object.defineProperty(facade, 'remoteConfig', {
