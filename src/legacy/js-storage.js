@@ -43,6 +43,7 @@ const JSON_NAMES = /* @__PURE__ */ Object.freeze({
   cly_fb_widgets: 'cly_fb_widgets',
   ct_gaps: 'cly_ct_gaps',
   deviceIdBeforeOffline: 'cly_id_before_offline',
+  browser: 'cly_browser',
 });
 
 /** Core names kept as text under a countly-sdk-js name. */
