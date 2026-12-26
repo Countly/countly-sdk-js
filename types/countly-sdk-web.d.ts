@@ -1058,6 +1058,7 @@ declare module "countly-sdk-web" {
      * - exitContentZone() - exits a content zone
      * - setGlobalContentSegmentation(segmentation) - sets the segmentation recorded with every content and feedback widget event
      * - setTheme(theme) - sets the theme content and feedback widgets are shown in
+     * - startGuide(guideId) - starts an In-App Guide whose trigger is "manual"
      */
     const content: Content;
     interface Content {
@@ -1089,6 +1090,13 @@ declare module "countly-sdk-web" {
        * @param {"dark"|"light"|false|null} theme - the theme, false to tell them no theme at all, or null to follow the page again
        */
       setTheme(theme: "dark" | "light" | false | null): void;
+      /**
+       * Starts an In-App Guide whose trigger is "manual", by its ID, when the user may see it. Needs the Guides switch
+       * of the server's SDK behavior settings and the content consent. Called before the guide list arrives, it waits
+       * for the list.
+       * @param {string} guideId - the guide's ID
+       */
+      startGuide(guideId: string): void;
     }
 
     /**
