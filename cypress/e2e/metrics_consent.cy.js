@@ -25,20 +25,115 @@ function metricKeys(request) {
     return Object.keys(JSON.parse(request.metrics || "{}")).sort();
 }
 
+function waitingBegins() {
+    return hp.waitingQueues().requestQ.filter((r) => r.begin_session);
+}
+
+function lastConsentRequest() {
+    return JSON.parse(hp.waitingQueues().requestQ.filter((r) => r.consent).pop().consent);
+}
+
 describe("The metrics consent", () => {
-    it("lets a session start carry the device metrics, and without it the request carries only _ua", () => {
+    it("follows the sessions consent while the site has not named it, so a session start carries the device metrics", () => {
         hp.haltAndClearStorage(() => {
-            initWithConsents(["sessions"], []);
+            initWithConsents([], []);
+            expect(Countly.check_consent("metrics")).to.equal(false);
+            Countly.add_consent(["sessions", "events"]);
+            expect(Countly.check_consent("metrics")).to.equal(true);
             Countly.begin_session();
             cy.wait(1500).then(() => {
-                var begins = hp.waitingQueues().requestQ.filter((r) => r.begin_session);
-                expect(begins).to.have.length(1);
-                expect(metricKeys(begins[0])).to.deep.equal(["_ua"]);
+                expect(waitingBegins()).to.have.length(1);
+                expect(metricKeys(waitingBegins()[0])).to.include.members(["_app_version", "_resolution", "_ua"]);
+                expect(lastConsentRequest()).to.include({ sessions: true, events: true, metrics: true, views: false });
+                Countly.remove_consent("sessions");
+                expect(Countly.check_consent("metrics")).to.equal(false);
             });
         });
     });
 
-    it("gives a session start the device metrics with both the sessions and the metrics consent", () => {
+    it("is the site's own decision once it removes it, and then a session start carries only _ua", () => {
+        hp.haltAndClearStorage(() => {
+            initWithConsents(["sessions"], []);
+            Countly.remove_consent("metrics");
+            Countly.begin_session();
+            cy.wait(1500).then(() => {
+                expect(waitingBegins()).to.have.length(1);
+                expect(metricKeys(waitingBegins()[0])).to.deep.equal(["_ua"]);
+                expect(lastConsentRequest()).to.include({ sessions: true, metrics: false });
+                Countly.remove_consent("sessions");
+                Countly.add_consent("sessions");
+                expect(Countly.check_consent("metrics"), "no longer follows the sessions consent").to.equal(false);
+            });
+        });
+    });
+
+    it("waits for its own group when the site lists it in one, also after the sessions consent", () => {
+        hp.haltAndClearStorage(() => {
+            initWithConsents(["sessions"], []);
+            Countly.group_features({ details: ["metrics", "location"] });
+            expect(Countly.check_consent("metrics")).to.equal(false);
+            Countly.add_consent("sessions");
+            expect(Countly.check_consent("metrics")).to.equal(false);
+            Countly.add_consent("details");
+            expect(Countly.check_consent("metrics")).to.equal(true);
+        });
+    });
+
+    it("leaves its name to a group of the site that is called metrics, and goes with it", () => {
+        hp.haltAndClearStorage(() => {
+            initWithConsents([], []);
+            Countly.group_features({ metrics: ["sessions", "events"], other: "views" });
+            Countly.add_consent("metrics");
+            expect(["metrics", "sessions", "events", "views"].map(Countly.check_consent)).to.deep.equal([true, true, true, false]);
+            Countly.begin_session();
+            cy.wait(1500).then(() => {
+                expect(metricKeys(waitingBegins()[0])).to.include.members(["_app_version", "_resolution", "_ua"]);
+                expect(lastConsentRequest()).to.include({ sessions: true, events: true, metrics: true, views: false });
+                Countly.remove_consent("metrics");
+                expect(["sessions", "events"].map(Countly.check_consent)).to.deep.equal([false, false]);
+            });
+        });
+    });
+
+    it("can be a group of the site that lists itself, which then has only its other members", () => {
+        hp.haltAndClearStorage(() => {
+            initWithConsents([], []);
+            Countly.group_features({ metrics: ["events", "metrics"], other: "other" });
+            Countly.add_consent("metrics");
+            expect(["metrics", "events", "sessions"].map(Countly.check_consent)).to.deep.equal([true, true, false]);
+            Countly.remove_consent("metrics");
+            expect(Countly.check_consent("events")).to.equal(false);
+            cy.wait(1500).then(() => {
+                expect(lastConsentRequest()).to.include({ events: false, metrics: false });
+            });
+        });
+    });
+
+    it("is not named by a call for every feature, so it goes on to follow the sessions consent", () => {
+        var before = ["sessions", "events", "views", "scrolls", "clicks", "forms", "crashes", "attribution", "users", "star-rating", "location", "apm", "feedback", "remote-config", "content", "push"];
+        hp.haltAndClearStorage(() => {
+            initWithConsents([], []);
+            Countly.add_consent(Countly.features);
+            expect(Countly.check_consent("metrics")).to.equal(true);
+            Countly.remove_consent(before);
+            expect(Countly.check_any_consent(), "after a removal by the names that a site knows").to.equal(false);
+            Countly.remove_consent(Countly.features);
+            Countly.add_consent(before);
+            expect(Countly.check_consent("metrics")).to.equal(true);
+        });
+    });
+
+    it("follows the sessions consent of the next user after a device ID change without merge", () => {
+        hp.haltAndClearStorage(() => {
+            initWithConsents(["sessions"], []);
+            Countly.change_id("next_user", false);
+            expect(Countly.check_consent("metrics")).to.equal(false);
+            Countly.add_consent("sessions");
+            expect(Countly.check_consent("metrics")).to.equal(true);
+        });
+    });
+
+    it("gives a session start the device metrics when the site gives both consents", () => {
         hp.haltAndClearStorage(() => {
             initWithConsents(["sessions", "metrics"], []);
             Countly.begin_session();
@@ -53,7 +148,7 @@ describe("The metrics consent", () => {
     it("lets a remote config fetch carry the device metrics only with the metrics consent", () => {
         var direct = [];
         hp.haltAndClearStorage(() => {
-            initWithConsents(["sessions", "remote-config"], direct);
+            initWithConsents(["remote-config"], direct);
             cy.wait(1200).then(() => {
                 Countly.fetch_remote_config();
                 Countly.add_consent("metrics");

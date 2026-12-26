@@ -137,6 +137,7 @@ class CountlyClass {
     #shouldSendHC;
     #disableHealthCheck;
     #consents;
+    #metricsConsentNamed = false;
     #generatedRequests;
     #contentEndPoint;
     #inContentZone;
@@ -2610,7 +2611,12 @@ class CountlyClass {
             }
             var consentMessage = {};
             for (var i = 0; i < Countly.features.length; i++) {
-                if (this.#consents[Countly.features[i]].optin === true) {
+                var members = this.#consents[Countly.features[i]].features;
+                if (members) {
+                    // a site can have a group of its own called "metrics"
+                    consentMessage[Countly.features[i]] = members.every(this.#hasConsent);
+                }
+                else if (this.#consents[Countly.features[i]].optin === true) {
                     consentMessage[Countly.features[i]] = true;
                 }
                 else {
@@ -2755,6 +2761,7 @@ class CountlyClass {
         for (var a = 0; a < Countly.features.length; a++) {
             this.#consents[Countly.features[a]] = {};
         }
+        this.#metricsConsentNamed = false;
 
         this.app_key = undefined;
         this.#storageAppKey = undefined;
@@ -2876,16 +2883,20 @@ class CountlyClass {
         this.#log(logLevelEnums.INFO, "group_features, Grouping features");
         if (features) {
             for (var i in features) {
-                if (!this.#consents[i]) {
-                    if (typeof features[i] === "string") {
-                        this.#consents[i] = { features: [features[i]] };
-                    }
-                    else if (features[i] && Array.isArray(features[i]) && features[i].length) {
-                        this.#consents[i] = { features: features[i] };
+                // the name was free for groups before the device metrics had a consent of their own
+                var isFreeName = !this.#consents[i] || (i === featureEnums.METRICS && !this.#metricsConsentNamed && !this.#consents[i].features);
+                if (isFreeName) {
+                    // a group is no part of itself
+                    var members = [].concat(features[i] || []).filter((name) => name !== i);
+                    if ((typeof features[i] === "string" || Array.isArray(features[i])) && members.length) {
+                        this.#consents[i] = { features: members };
                     }
                     else {
                         this.#log(logLevelEnums.WARNING, "group_features, Incorrect feature list for [" + i + "] value: [" + features[i] + "]");
                 this.#HealthCheck.recordLogCode("w700");
+                    }
+                    if (members.indexOf(featureEnums.METRICS) !== -1) {
+                        this.#leaveMetricsToItsGroup();
                     }
                 }
                 else {
@@ -2896,6 +2907,42 @@ class CountlyClass {
         else {
             this.#log(logLevelEnums.WARNING, "group_features, Incorrect features:[" + features + "]");
             this.#HealthCheck.recordLogCode("w700");
+        }
+    };
+
+    /**
+     * Gives or removes the metrics consent together with the sessions consent, until the site names "metrics" itself in a
+     * consent call, a consent init option or a feature group: the device metrics went with the sessions consent before they
+     * had one of their own, and a site that lists its features by name does not know the new name
+     * @param {Boolean} given - the new state of the sessions consent
+     */
+    #letMetricsFollowSessions = (given) => {
+        if (!this.#metricsConsentNamed && !this.#consents[featureEnums.METRICS].features) {
+            this.#consents[featureEnums.METRICS].optin = given;
+        }
+    };
+
+    /**
+     * Whether a consent call names every feature, as one with Countly.features does: such a call says nothing about the
+     * metrics consent on its own
+     * @param {Array<String>} features - the features of the call
+     * @returns {Boolean} true when no feature is missing
+     */
+    #listsEveryFeature = (features) => {
+        return featureList.every((name) => features.indexOf(name) !== -1);
+    };
+
+    /**
+     * Leaves the metrics consent to the feature group that lists it: what the sessions consent gave for it is taken back
+     */
+    #leaveMetricsToItsGroup = () => {
+        if (this.#metricsConsentNamed || this.#consents[featureEnums.METRICS].features) {
+            return;
+        }
+        this.#metricsConsentNamed = true;
+        if (this.#consents[featureEnums.METRICS].optin) {
+            this.#consents[featureEnums.METRICS].optin = false;
+            this.#updateConsent();
         }
     };
 
@@ -2991,8 +3038,12 @@ class CountlyClass {
     #addConsent = (feature) => {
         this.#log(logLevelEnums.INFO, "add_consent, Adding consent for [" + feature + "]");
         if (Array.isArray(feature)) {
+            var metricsNamed = this.#metricsConsentNamed;
             for (var i = 0; i < feature.length; i++) {
                 this.#addConsent(feature[i]);
+            }
+            if (this.#listsEveryFeature(feature)) {
+                this.#metricsConsentNamed = metricsNamed;
             }
         }
         else if (this.#consents[feature]) {
@@ -3003,8 +3054,14 @@ class CountlyClass {
             }
             else {
                 // this is core feature
+                if (feature === featureEnums.METRICS) {
+                    this.#metricsConsentNamed = true;
+                }
                 if (this.#consents[feature].optin !== true) {
                     this.#consents[feature].optin = true;
+                    if (feature === featureEnums.SESSIONS) {
+                        this.#letMetricsFollowSessions(true);
+                    }
                     this.#releaseHeldLogLines();
                     this.#updateConsent();
                     sdkSetTimeout(() => {
@@ -3201,8 +3258,12 @@ class CountlyClass {
         // if true updateConsent will execute when possible
         enforceConsentUpdate = enforceConsentUpdate || false;
         if (Array.isArray(feature)) {
+            var metricsNamed = this.#metricsConsentNamed;
             for (var i = 0; i < feature.length; i++) {
                 this.remove_consent_internal(feature[i], enforceConsentUpdate);
+            }
+            if (this.#listsEveryFeature(feature)) {
+                this.#metricsConsentNamed = metricsNamed;
             }
         }
         else if (this.#consents[feature]) {
@@ -3220,6 +3281,12 @@ class CountlyClass {
                     this.#reportViewDuration();
                 }
                 this.#consents[feature].optin = false;
+                if (feature === featureEnums.SESSIONS) {
+                    this.#letMetricsFollowSessions(false);
+                }
+                else if (feature === featureEnums.METRICS && enforceConsentUpdate) {
+                    this.#metricsConsentNamed = true;
+                }
                 if (wasOptedIn && this.#SCEnableConsentRequired) {
                     this.#reactToRemovedConsent(feature, enforceConsentUpdate);
                 }

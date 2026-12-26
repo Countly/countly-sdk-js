@@ -4,7 +4,6 @@
 * ! Minor Breaking Change ! The npm package now also sets the global `Countly`, as the script tag does, so two copies of the SDK on a page share one `Countly`.
 * ! Minor Breaking Change ! In Angular apps, the SDK now runs outside Angular's zone and no longer triggers change detection. To update the view from an SDK callback, use a signal or `NgZone.run`.
 * ! Minor Breaking Change ! The TypeScript definitions are stricter: they check the `init` options, and say which functions can return `undefined` or `null`, so some code may need a change to compile.
-* ! Minor Breaking Change ! Added the `metrics` consent. With `require_consent`, device details such as the screen size, the language and the browser are now sent only with it.
 * ! Minor Breaking Change ! `rc_automatic_optin_for_ab` now defaults to `false`, so downloading remote config no longer enrolls the visitor in A/B tests.
 * ! Minor Breaking Change ! Without an app key, or with the placeholder `YOUR_APP_KEY`, the SDK now logs an error and does not start.
 * ! Minor Breaking Change ! While the SDK tracks the sessions by itself, after `track_sessions` or by the SDK behavior setting, `begin_session`, `session_duration` and `end_session` are now ignored.
@@ -20,6 +19,7 @@
 * Added `consents` and `give_all_consents` init options for giving consent at init.
 * Added `manual_session_control` init option (default `true`). Set it to `false` to track sessions from `init` without calling `track_sessions`.
 * Added `set_consent`, `add_all_consents`, `remove_all_consents` and `check_all_consents`.
+* Added the `metrics` consent for device details such as the screen size, the language and the browser. Until a site uses it, the `sessions` consent covers them.
 * Added `countly-sdk-web/loader`, a small module that loads the SDK only when `init` is called.
 * Added SDK method usage and log codes to the health check.
 * Added `change_server_url` to change the server URL after init.

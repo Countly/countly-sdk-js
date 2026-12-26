@@ -372,7 +372,9 @@ declare module "countly-sdk-web" {
     function sdk_name(): string;
 
     /**
-     * Add consent for specific feature, meaning, user allowed to track that data (either core feature or from custom feature group)
+     * Add consent for specific feature, meaning, user allowed to track that data (either core feature or from custom feature group).
+     * Until the site names "metrics" (the device metrics) in a consent call, a consent init option or a group, the consent for
+     * "sessions" gives and removes it too
      * @param {string | string[]} feature - name of the feature, possible values: "sessions", "events", "views", "scrolls", "clicks", "forms", "crashes", "attribution", "users", etc. or custom provided through {@link Countly.group_features}
      */
     function add_consent(feature: string | string[]): void;
