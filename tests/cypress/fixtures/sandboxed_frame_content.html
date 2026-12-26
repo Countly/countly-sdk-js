@@ -1,0 +1,29 @@
+<!-- Used in old website tests: the page in the frame of sandboxed_frame.html -->
+<html>
+<head>
+  <script>
+    var report = { fromFrame: true, error: null };
+    window.onerror = function (message) {
+      report.error = message;
+    };
+  </script>
+  <script src="../../../dist/legacy/index.umd.js"></script>
+  <script>
+    Countly.init({
+      app_key: "SANDBOXED_FRAME_APP_KEY",
+      url: "https://your.domain.count.ly",
+      test_mode: true
+    });
+    Countly.add_event({ key: "framed" });
+  </script>
+  <script>
+    setTimeout(function () {
+      var queues = Countly._internals.getLocalQueues();
+      report.deviceId = Countly.get_device_id();
+      report.events = JSON.stringify(queues).indexOf("framed") !== -1;
+      window.parent.postMessage(report, "*");
+    }, 1000);
+  </script>
+</head>
+<body></body>
+</html>

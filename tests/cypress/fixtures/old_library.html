@@ -1,0 +1,30 @@
+<!-- Used in old website tests: a stand-in for an old library, such as MooTools, whose Function.prototype.bind loses the
+     arguments given with it and whose Array.from does not read a Set. The page uses the script-tag bundle after it -->
+<html>
+<head>
+  <script>
+    window.localStorage.clear();
+    Array.from = function (item) {
+      return Array.isArray(item) ? item : [item];
+    };
+    Function.prototype.bind = function (owner, args) {
+      var fn = this;
+      return function () {
+        return fn.apply(owner, args == null ? arguments : [].concat(args));
+      };
+    };
+  </script>
+  <script src="../../../dist/legacy/index.umd.js"></script>
+  <script>
+    Countly.init({
+      app_key: "OLD_LIBRARY_APP_KEY",
+      url: "https://your.domain.count.ly",
+      test_mode: true
+    });
+    Countly.track_sessions();
+    Countly.track_pageview();
+    Countly.add_event({ key: "old_library_page" });
+  </script>
+</head>
+<body>a page with an old library</body>
+</html>

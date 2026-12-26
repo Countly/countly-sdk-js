@@ -8,7 +8,8 @@ import { resolve } from 'node:path';
 import * as acorn from 'acorn';
 
 const BANNED_IDENTIFIERS = new Set(['URLSearchParams', 'structuredClone', 'queueMicrotask', 'WeakRef', 'FinalizationRegistry']);
-const BANNED_STATIC_MEMBERS = new Set(['Object.fromEntries', 'Object.hasOwn', 'Promise.allSettled', 'Promise.any']);
+// Array.from is old enough, but MooTools and Prototype.js replace it with one that does not read a Set or a Map
+const BANNED_STATIC_MEMBERS = new Set(['Object.fromEntries', 'Object.hasOwn', 'Promise.allSettled', 'Promise.any', 'Array.from']);
 const BANNED_METHODS = new Set(['padStart', 'padEnd', 'replaceAll', 'flatMap', 'flat', 'at', 'trimStart', 'trimEnd', 'matchAll']);
 
 const walk = (node, visit, parent = null) => {
@@ -63,6 +64,8 @@ export function checkLegacyBundle(source) {
     if (node.type === 'CallExpression' && node.callee.type === 'MemberExpression') {
       const method = memberName(node.callee);
       if (method && BANNED_METHODS.has(method)) problems.push(`.${method}() used (${at(node)})`);
+      // a bind that an old library replaced loses these arguments
+      if (method === 'bind' && node.arguments.length > 1) problems.push(`.bind() with arguments used (${at(node)})`);
     }
   });
   return { ok: problems.length === 0, problems };

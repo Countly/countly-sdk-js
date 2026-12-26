@@ -32,6 +32,34 @@ const versionInject = () => replace({
   },
 });
 
+/**
+ * Keeps the helpers that Babel adds free of two functions that old libraries
+ * on a site replace, such as MooTools and Prototype.js. Their
+ * Function.prototype.bind loses the arguments given with it, after which an
+ * async function never ends and freezes the page, and their Array.from does
+ * not read a Set or a Map, so a spread of one comes out wrong.
+ * scripts/legacy-bundle-check.mjs refuses a bundle that still has them.
+ */
+const oldLibrarySafeHelpers = () => ({
+  name: 'old-library-safe-helpers',
+  transform(code, id) {
+    if (!id.includes('rollupPluginBabelHelpers')) return null;
+    const safe = code
+      .replace(/\b(\w+)\.bind\(\w+, (\d+)\)/g, 'function (value) { return $1($2, value); }')
+      .replace(/\bArray\.from\(/g, 'listOfIterable(');
+    return {
+      code: `${safe}
+function listOfIterable(iterable) {
+  var list = [];
+  var iterator = iterable[Symbol.iterator]();
+  for (var step = iterator.next(); !step.done; step = iterator.next()) list.push(step.value);
+  return list;
+}`,
+      map: null,
+    };
+  },
+});
+
 const modern = (input, outDir, formats = ['esm', 'cjs']) => formats.map(fmt => ({
   input,
   external: externals,
@@ -59,6 +87,7 @@ const legacyUmd = (input, outFile, { minify = false } = {}) => ({
   output: { file: outFile, format: 'umd', name: 'Countly', sourcemap: true, inlineDynamicImports: true },
   plugins: [
     versionInject(), resolve(),
+    oldLibrarySafeHelpers(),
     babel({
       babelHelpers: 'bundled',
       babelrc: false,
@@ -89,6 +118,7 @@ const ie11 = (input, outFile) => ({
       babelHelpers: 'bundled',
       presets: [['@babel/preset-env', { targets: 'ie 11', useBuiltIns: 'usage', corejs: '3.36' }]],
     }),
+    oldLibrarySafeHelpers(),
     terser({ ecma: 5 }),
   ],
 });

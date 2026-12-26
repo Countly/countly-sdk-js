@@ -20,6 +20,7 @@
 
 import { defaultSerialize, defaultDeserialize } from './legacy-config.js';
 import { encodeLegacyCookieValue, decodeLegacyCookieValue } from './legacy-cookie.js';
+import { canUseCookies } from '../adapters/browser/storage.js';
 
 /**
  * Build the legacy storage accessor surface. State (app key / namespace /
@@ -55,7 +56,7 @@ export function createLegacyStorage() {
   const isDisabled = () => mode === 'none' || typeof window === 'undefined';
 
   const readCookie = (cookieKey) => {
-    if (typeof document === 'undefined') return null;
+    if (!canUseCookies()) return null;
     const cookieID = cookieKey + '=';
     const cookieArray = document.cookie.split(';');
     for (let i = 0, max = cookieArray.length; i < max; i++) {
@@ -69,7 +70,7 @@ export function createLegacyStorage() {
   };
 
   const createCookie = (cookieKey, cookieVal, exp) => {
-    if (typeof document === 'undefined') return;
+    if (!canUseCookies()) return;
     const date = new Date();
     date.setTime(date.getTime() + (exp * 24 * 60 * 60 * 1000));
     const expires = '; expires=' + date.toGMTString();
