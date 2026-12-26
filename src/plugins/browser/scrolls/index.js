@@ -2,8 +2,9 @@
  * Browser scrolls plugin.
  *
  * Tracks the deepest scroll position reached on the current page and emits a
- * single `[CLY]_action` event of type 'scroll' on pagehide (or beforeunload
- * as a fallback). Mirrors `track_scrolls` from countly-sdk-js.
+ * `[CLY]_action` event of type 'scroll' once per view: when the next view
+ * starts, and when the page is left (pagehide or beforeunload). Mirrors
+ * `track_scrolls` from countly-sdk-js.
  *
  * Wire format:
  *   { key: '[CLY]_action', count: 1,
@@ -70,15 +71,17 @@ export function scrolls(opts = {}) {
 
       let maxDepth = 0;
       let page = null;
-      let emitted = false;
+      /** Whether the scroll depth of the current view is still to be recorded. */
+      let open = false;
       let tracking = false;
-      let unloading = false;
 
       /**
        * Start recording for the page shown now, with its address and size, so that its scroll depth is recorded for it
        * also when a single-page app has already moved to the next page when the view ends.
        */
       const openPage = () => {
+        open = true;
+        maxDepth = 0;
         page = { view: resolveViewUrl(), width: getDocWidth(), height: getDocHeight() };
       };
 
@@ -121,31 +124,22 @@ export function scrolls(opts = {}) {
         ));
       };
 
+      /**
+       * Record the scroll depth of the current view, once.
+       * @returns {boolean} whether it was recorded now
+       */
       const emit = () => {
-        if (emitted) return;
-        if (!tracking) return;
-        emitted = true;
-        if (gated()) return;
+        if (!open) return false;
+        open = false;
+        if (gated()) return false;
         pushScroll();
+        return true;
       };
 
-      const flushOnViewChange = () => {
-        if (unloading) return;
-        if (!gated()) pushScroll();
-        maxDepth = 0;
-        openPage();
-      };
+      /** The queues of a page that is left are stored before this listener runs, so what it adds is stored again. */
+      const onPageHide = () => { if (emit()) client._persistQueuesNow?.(); };
 
       const unloadWin = (typeof window !== 'undefined') ? window : target;
-      if (unloadWin && typeof unloadWin.addEventListener === 'function') {
-        const markUnloading = () => { unloading = true; };
-        sdkAddListener(unloadWin, 'pagehide', markUnloading);
-        sdkAddListener(unloadWin, 'beforeunload', markUnloading);
-        ctx.onDestroy(() => {
-          sdkRemoveListener(unloadWin, 'pagehide', markUnloading);
-          sdkRemoveListener(unloadWin, 'beforeunload', markUnloading);
-        });
-      }
 
       const attach = (parent) => {
         const tnode = parent ?? target;
@@ -154,22 +148,27 @@ export function scrolls(opts = {}) {
           return;
         }
         tracking = true;
-        openPage();
+        if (!open) openPage();
         sdkAddListener(tnode, 'scroll', onScroll);
         // an element of the page never hears that the page is left
         const leaving = unloadWin && typeof unloadWin.addEventListener === 'function' ? unloadWin : tnode;
-        sdkAddListener(leaving, 'pagehide', emit);
+        sdkAddListener(leaving, 'pagehide', onPageHide);
         sdkAddListener(leaving, 'beforeunload', emit);
         ctx.onDestroy(() => {
           sdkRemoveListener(tnode, 'scroll', onScroll);
-          sdkRemoveListener(leaving, 'pagehide', emit);
+          sdkRemoveListener(leaving, 'pagehide', onPageHide);
           sdkRemoveListener(leaving, 'beforeunload', emit);
         });
       };
 
-      const onViewEnded = (payload) => { if (tracking && payload && payload.transition) flushOnViewChange(); };
+      const onViewEnded = (payload) => { if (payload && payload.transition) emit(); };
+      const onViewStarted = () => { if (tracking && !open) openPage(); };
       ctx.bus.on(BusEvent.VIEW_ENDED, onViewEnded);
-      ctx.onDestroy(() => { ctx.bus.off(BusEvent.VIEW_ENDED, onViewEnded); });
+      ctx.bus.on(BusEvent.VIEW_STARTED, onViewStarted);
+      ctx.onDestroy(() => {
+        ctx.bus.off(BusEvent.VIEW_ENDED, onViewEnded);
+        ctx.bus.off(BusEvent.VIEW_STARTED, onViewStarted);
+      });
 
       if (opts.autoAttach !== false) attach();
 

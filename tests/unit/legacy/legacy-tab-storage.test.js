@@ -39,4 +39,40 @@ describe('legacy entry request storage across tabs (guide § Request Queue Stora
     expect(inst.snapshotQueues().rq.map((r) => r.payload.probe)).toContain('handed');
     expect(localStorage.getItem(KEY) || '').not.toContain('handed');
   });
+
+  describe('the queue operations reach the requests that wait in the shared list after a failed sending', () => {
+    const waiting = () => JSON.parse(localStorage.getItem(KEY) || '[]').map((r) => `${r.app_key}:${JSON.parse(r.events)[0].key}`);
+    beforeEach(async () => {
+      const inst = Countly.init({
+        app_key: 'TAB_KEY', url: 'https://test.count.ly', manual_session_control: true, disable_sdk_behavior_settings_updates: true, enable_orientation_tracking: false,
+        fake_request_handler: () => ({ status: 503, responseText: 'down' }),
+      });
+      await inst.ready;
+      Countly.add_event({ key: 'for_a' });
+      await vi.advanceTimersByTimeAsync(3000);
+      expect(waiting()).toEqual(['TAB_KEY:for_a']);
+      Countly.change_app_key('KEY_B');
+    });
+
+    it('remove_different_app_keys_from_queue drops them', () => {
+      Countly.remove_different_app_keys_from_queue();
+      expect(waiting()).toEqual([]);
+    });
+
+    it('replace_all_app_keys_in_queue_with_current_app_key gives them the new app key', () => {
+      Countly.replace_all_app_keys_in_queue_with_current_app_key();
+      expect(waiting()).toEqual(['KEY_B:for_a']);
+    });
+
+    it('flush_queues discards them', () => {
+      Countly.flush_queues();
+      expect(waiting()).toEqual([]);
+    });
+
+    it('remove_different_app_keys_from_queue keeps those of the current app', () => {
+      Countly.change_app_key('TAB_KEY');
+      Countly.remove_different_app_keys_from_queue();
+      expect(waiting()).toEqual(['TAB_KEY:for_a']);
+    });
+  });
 });

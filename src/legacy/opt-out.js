@@ -27,6 +27,14 @@ export function optOut() {
 
       Object.defineProperty(client, 'isOptedOut', { get: () => ctx.tracking.isOptedOut() });
 
+      // the tab in which the visitor chose has stored it and told the push worker
+      ctx.bus.on(BusEvent.OTHER_TAB_STORED, ({ name, value }) => {
+        const optedOut = value === true;
+        if (name !== 'optout' || optedOut === ctx.tracking.isOptedOut()) return;
+        ctx.logger.info(`${optedOut ? 'optOut, tracking disabled' : 'optIn, tracking re-enabled'} for this visitor in another tab`);
+        ctx.tracking.setOptedOut(optedOut);
+      });
+
       /** Stop all recording and sending for this visitor and store the choice, until `optIn()`. */
       client.optOut = () => {
         if (!ctx.tracking.isOptedOut()) {

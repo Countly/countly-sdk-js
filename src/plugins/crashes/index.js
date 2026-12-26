@@ -126,7 +126,8 @@ export function crashes(opts = {}) {
        * Firefox and Safari give it, made of the name and message the error
        * has; an error-like object with neither keeps its stack as given, so
        * the server takes the stack's first line as the crash title. A stack
-       * that starts with the line, or with the message alone, stays as it is.
+       * that starts with the line stays as it is, and in the npm client also
+       * one that starts with the message alone.
        * @param {{ name?: string, message?: string }} err
        * @param {string} stack
        * @returns {string}
@@ -135,7 +136,8 @@ export function crashes(opts = {}) {
         const message = typeof err.message === 'string' ? err.message : '';
         const name = typeof err.name === 'string' ? err.name : '';
         const header = name && message ? `${name}: ${message}` : (name || message);
-        if (!header || stack.indexOf(header) === 0 || (message && stack.indexOf(message) === 0)) return stack;
+        if (!header || stack.indexOf(header) === 0) return stack;
+        if (cfg.webSdkRules !== true && message && stack.indexOf(message) === 0) return stack;
         return `${header}\n${stack}`;
       };
 
@@ -394,10 +396,25 @@ export function crashes(opts = {}) {
           try { report(err, segs, { nonfatal: false, automatic: true }); }
           catch (e) { ctx.logger.error('crashes auto-report failed', e); }
         };
+        /**
+         * A rejection with the text of countly-sdk-js: the server groups the
+         * crashes by it.
+         * @param {any} reason
+         * @returns {{ name: string, message: string, stack: string }} what is reported instead of the reason
+         */
+        const webSdkRejection = (reason) => {
+          let text;
+          try { text = reason?.stack ? stackToString(reason) : String(reason); }
+          catch { text = 'unknown'; }
+          const message = `Unhandled rejection (reason: ${text}).`;
+          return { name: 'Error', message, stack: `Error: ${message}` };
+        };
         const onUnhandled = (event) => {
           const reason = event?.reason;
           let err = reason;
-          if (!(reason instanceof Error)) {
+          if (cfg.webSdkRules === true) {
+            err = webSdkRejection(reason);
+          } else if (!(reason instanceof Error)) {
             let text;
             try { text = typeof reason === 'string' ? reason : JSON.stringify(reason); }
             catch { text = String(reason); }

@@ -32,13 +32,18 @@ describe('SDK internal limits (guide § SDK Internal Limits)', () => {
     expect(text).toContain('third');
   });
 
-  it('an internal event recorded by the app is not cut', async () => {
-    const { client, logs } = build({ maxValueSize: 4, maxSegmentationValues: 1 });
+  it('an internal event keeps its key, and only the values that the app gives for one follow the limits', async () => {
+    const { client, logs } = build({ maxKeyLength: 5, maxValueSize: 4, maxSegmentationValues: 1 });
     await client.ready;
-    client.events.track({ key: '[CLY]_orientation', segmentation: { mode: 'landscape', extra: 'kept as given' } });
-    const [event] = queuedEvents(client);
-    expect(event.segmentation).toEqual({ mode: 'landscape', extra: 'kept as given' });
+    const given = { key: '[CLY]_orientation', segmentation: { mode: 'landscape', extra: 'dropped' } };
+    client.events.track(given, { recordedBySdk: true });
     expect(warnings(logs).filter((m) => /cut|dropped/.test(m))).toEqual([]);
+    client.events.track(given);
+    expect(queuedEvents(client).map((event) => [event.key, event.segmentation])).toEqual([
+      ['[CLY]_orientation', { mode: 'landscape', extra: 'dropped' }],
+      ['[CLY]_orientation', { mode: 'land' }],
+    ]);
+    expect(warnings(logs).filter((m) => /cut|dropped/.test(m))).toHaveLength(2);
   });
 
   it('a view name is cut to the key length; the SDK\'s own view keys are not cut and not counted', async () => {

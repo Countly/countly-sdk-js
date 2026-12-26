@@ -33,7 +33,7 @@ function connect(writes, { cfg, client, bus, logger, consent, requestQueue, even
     }
     return true;
   };
-  const { snapshot, clearAll, patchQueuedMetrics, rewriteDeviceId, rewriteAppKey } = requestQueue;
+  const { snapshot, clearAll, patchQueuedMetrics, rewriteDeviceId, rewriteAppKey, removeDifferentAppKeys, hasUnsentMerge } = requestQueue;
   const payloads = () => (kept || []).map((envelope) => envelope.payload);
   Object.assign(requestQueue, {
     snapshot: () => snapshot().concat(kept || []),
@@ -57,6 +57,12 @@ function connect(writes, { cfg, client, bus, logger, consent, requestQueue, even
       rewriteAppKey(appKey);
       for (const payload of payloads()) if (payload.app_key !== undefined && appKey) payload.app_key = appKey;
     },
+    removeDifferentAppKeys(appKey) {
+      const before = payloads().length;
+      if (kept) kept = kept.filter(({ payload }) => payload.app_key === undefined || payload.app_key === appKey);
+      return removeDifferentAppKeys(appKey) + before - payloads().length;
+    },
+    hasUnsentMerge: () => hasUnsentMerge() || payloads().some((payload) => payload.old_device_id),
   });
 
   /**

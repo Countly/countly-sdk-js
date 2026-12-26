@@ -24,7 +24,7 @@ describe('heatmap preview whitelist (security)', () => {
     window.name = previewName({ app_key: 'APP', token: 't1', purpose: 'heatmap', url: 'https://dash.count.ly' });
     const triggered = maybeLoadHeatmapPreview({ appKey: 'APP', url: 'https://app.example.com', whitelist: ['https://dash.count.ly'] });
     expect(triggered).toBe(true);
-    expect(recorderScripts()).toContain('https://dash.count.ly/views/heatmap.js');
+    expect(recorderScripts()).toContain('https://dash.count.ly/views/heatmap.js?v=__SDK_VERSION__');
   });
 
   it('does NOT load the recorder from a NON-whitelisted origin (the security case)', () => {
@@ -38,7 +38,7 @@ describe('heatmap preview whitelist (security)', () => {
     window.name = previewName({ app_key: 'APP', token: 't1', purpose: 'heatmap', url: 'https://app.example.com' });
     const triggered = maybeLoadHeatmapPreview({ appKey: 'APP', url: 'https://app.example.com/', whitelist: [] });
     expect(triggered).toBe(true);
-    expect(recorderScripts()).toContain('https://app.example.com/views/heatmap.js');
+    expect(recorderScripts()).toContain('https://app.example.com/views/heatmap.js?v=__SDK_VERSION__');
   });
 
   it('no-op when window.name lacks the cly: prefix', () => {

@@ -113,16 +113,19 @@ export function events(opts = {}) {
       };
 
       /**
-       * Apply the internal limits to a custom event, with warnings: its key is
-       * cut to the key length, its segmentation to the segmentation limits.
-       * Internal events are recorded as given.
+       * Apply the internal limits to an event, with warnings: its key is cut
+       * to the key length, its segmentation to the segmentation limits. An
+       * internal event keeps its key, and all of its segmentation when the SDK
+       * records it itself (guide § SDK Internal Limits).
        * @param {string} fn - the public method, for the log lines
        * @param {Record<string, any>} event - changed in place
+       * @param {boolean} [bySdk] - the SDK records the event itself
        */
-      const applyLimits = (fn, event) => {
-        if (isInternalEventKey(event.key)) return;
+      const applyLimits = (fn, event, bySdk) => {
+        const isInternal = isInternalEventKey(event.key);
+        if (isInternal && bySdk) return;
         const lim = limits();
-        event.key = limitKey(event.key, lim, ctx.logger, fn, 'event key');
+        if (!isInternal) event.key = limitKey(event.key, lim, ctx.logger, fn, 'event key');
         if (event.segmentation) event.segmentation = limitMap(event.segmentation, lim, ctx.logger, fn);
       };
 
@@ -154,7 +157,7 @@ export function events(opts = {}) {
             return;
           }
           const ev = checkValues('recordEvent', { ...event, segmentation });
-          applyLimits('recordEvent', ev);
+          applyLimits('recordEvent', ev, trackOpts?.recordedBySdk === true || consentFeature !== undefined);
           ctx.events.push(ctx.request.formatEvent(ev, requestCtx), { originalKey: event.key });
         },
         flush(maxBatch) { ctx.events.flush(maxBatch); },

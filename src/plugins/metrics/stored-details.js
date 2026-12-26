@@ -16,7 +16,7 @@ const NAMES = ['platform', 'platformVersion', 'model', 'browserName', 'browserVe
 export function storedBrowserDetails(client, ctx) {
   const key = `countly:${client.storageAppKey}:browser`;
   const { tabStorage, storageMode } = client.config;
-  const usable = typeof ctx.storage?.getSync === 'function' && (!!tabStorage || storageMode === 'custom');
+  const usable = typeof ctx.storage?.getSync === 'function' && storageMode !== 'cookie' && (!!tabStorage || storageMode === 'custom');
   /** @type {string | null} */
   let current = null;
 

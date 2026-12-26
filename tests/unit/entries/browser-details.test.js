@@ -1,6 +1,6 @@
 // The browser gives its version, the version of the operating system and the phone model a moment after the page asks
 // for them. Only the first page of a visitor holds its requests for them: they are stored for the pages after it.
-import { describe, it, expect, beforeEach, afterEach } from 'vitest';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { createClient, metrics, sessions } from '../../../src/entries/browser.js';
 import Countly from '../../../src/legacy/index.js';
 import { fakeTransport } from '../../../src/testing/index.js';
@@ -89,6 +89,24 @@ describe('browser details stored for the next pages', () => {
     await openPage({ storage: 'cookie' });
     await answer();
     expect(document.cookie).not.toContain('browser');
+  });
+
+  it('are not in a cookie of the drop-in build either, also when it uses cookies because localStorage is not available', async () => {
+    for (const refused of [false, true]) {
+      slowBrowser();
+      if (refused) vi.stubGlobal('localStorage', { length: 0, key: () => null, getItem: () => null, setItem: () => { throw new Error('denied'); }, removeItem: () => {} });
+      const instance = Countly.init({
+        app_key: APP, url: 'https://t', disable_sdk_behavior_settings_updates: true, disable_health_check: true, interval: 1_000_000, ...(refused ? {} : { storage: 'cookie' }),
+        fake_request_handler: () => ({ status: 200, responseText: '{"result":"Success"}' }),
+      });
+      await instance.ready;
+      await answer();
+      vi.unstubAllGlobals();
+      expect(document.cookie).toContain(`${APP}/cly_id=`);
+      expect(document.cookie).not.toContain('cly_browser');
+      Countly.halt();
+      for (const cookie of document.cookie.split('; ')) document.cookie = `${cookie.split('=')[0]}=; expires=Thu, 01 Jan 1970 00:00:00 GMT; path=/`;
+    }
   });
 
   it('are shared with countly-sdk-web by the drop-in build', async () => {

@@ -295,6 +295,24 @@ export function createRequestQueue(args) {
   };
 
   /**
+   * Change the requests of the shared list, where those of this tab and of
+   * the other tabs wait that could not be sent.
+   * @param {(list: Array<any>) => Array<any>} change - gives the requests to keep
+   */
+  const changeShared = (change) => {
+    if (!tabStorage || halted) return;
+    const failed = (e) => logger.warn(`changeQueuedRequests, the requests left for other tabs could not be changed:[${e}]`);
+    if (syncCapable) {
+      const list = readListNow(storage);
+      try { if (list.length) writeListNow(storage, change(list)); } catch (e) { failed(e); }
+      return;
+    }
+    readList(storage)
+      .then((list) => (list.length ? storage.set(queueStorageKey, JSON.stringify(change(list))) : undefined))
+      .catch(failed);
+  };
+
+  /**
    * Put the taken requests ahead of this tab's own.
    * @param {Array<any>} shared - the requests taken from the shared list
    * @param {boolean} sendNow
@@ -439,6 +457,16 @@ export function createRequestQueue(args) {
       if (halted || !api.mustWait(waiters[i].id)) waiters.splice(i, 1)[0].resolve();
     }
   };
+
+  const isMerge = (env) => !!(env && env.payload && env.payload.old_device_id);
+
+  /**
+   * Whether one of the requests that wait to be sent, in this tab or left by
+   * it in the shared list, passes a test.
+   * @param {(env: any) => boolean} test
+   * @returns {boolean} true when one passes
+   */
+  const someWaits = (test) => envelopes.some(test) || !!(tabStorage && waitingToRetry && syncCapable && readListNow(storage).some(test));
 
   const ageEvictHead = () => {
     let evicted = 0;
@@ -834,52 +862,62 @@ export function createRequestQueue(args) {
 
     /**
      * Rewrite payload.app_key of every queued envelope that carries one to
-     * the supplied value (replaceAllAppKeysInQueueWithCurrentAppKey).
+     * the supplied value (replaceAllAppKeysInQueueWithCurrentAppKey), also of
+     * those in the shared list.
      *
      * @param {string} newAppKey
      */
     rewriteAppKey(newAppKey) {
       if (typeof newAppKey !== 'string' || !newAppKey) return;
       let touched = 0;
-      for (const env of envelopes) {
+      const rewrite = (env) => {
         if (env && env.payload && env.payload.app_key !== undefined) {
           env.payload.app_key = newAppKey;
           touched++;
         }
-      }
+        return env;
+      };
+      envelopes.forEach(rewrite);
       if (touched > 0) schedulePersist();
+      changeShared((list) => list.map(rewrite));
     },
 
     /**
      * Drop every envelope whose payload.app_key differs from the current
-     * app key (removeDifferentAppKeysFromQueue). An envelope without one gets
-     * the current app key when it is sent, so it is kept.
+     * app key (removeDifferentAppKeysFromQueue), also from the shared list. An
+     * envelope without one gets the current app key when it is sent, so it is
+     * kept.
      *
      * @param {string} currentAppKey
-     * @returns {number} number of envelopes dropped
+     * @returns {number} number of this tab's envelopes dropped
      */
     removeDifferentAppKeys(currentAppKey) {
       if (typeof currentAppKey !== 'string' || !currentAppKey) return 0;
-      const before = envelopes.length;
-      envelopes = envelopes.filter((env) => {
+      const isCurrent = (env) => {
         const ak = env?.payload?.app_key;
         return ak === undefined || ak === currentAppKey;
-      });
+      };
+      const before = envelopes.length;
+      envelopes = envelopes.filter(isCurrent);
       const dropped = before - envelopes.length;
       if (dropped > 0) schedulePersist();
+      changeShared((list) => list.filter(isCurrent));
+      releaseWaiters();
       return dropped;
     },
 
     /**
-     * Discard every queued envelope. The
+     * Discard every queued envelope, also those in the shared list. The
      * companion `flushQueues()` clears both request and event queues; the
      * client routes the event-queue clear separately.
      */
     clearAll() {
-      if (envelopes.length === 0) return;
-      envelopes = [];
-      runtime.clear();
-      schedulePersist();
+      changeShared(() => []);
+      if (envelopes.length) {
+        envelopes = [];
+        runtime.clear();
+        schedulePersist();
+      }
       releaseWaiters();
     },
 
@@ -983,10 +1021,14 @@ export function createRequestQueue(args) {
     mustWait(deviceId) {
       if (cfg.testMode) return false;
       if (Date.now() < pausedUntil) return true;
-      const merging = (env) => !!(env && env.payload && env.payload.old_device_id && env.payload.device_id === deviceId);
-      if (envelopes.some(merging)) return true;
-      return !!(tabStorage && waitingToRetry && syncCapable && readListNow(storage).some(merging));
+      return someWaits((env) => isMerge(env) && env.payload.device_id === deviceId);
     },
+
+    /**
+     * Whether a merge request waits to be sent, for whatever device ID.
+     * @returns {boolean} true while one waits
+     */
+    hasUnsentMerge() { return someWaits(isMerge); },
 
     /**
      * The page went to the background: send everything now, as the browser

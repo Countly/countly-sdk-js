@@ -462,11 +462,15 @@ export function createClient(userConfig) {
     if (hcBootstrapped) client.sendHealthCheck();
   });
 
-  let mergesBeforeSbs = 0;
-  bus.on(BusEvent.REQUEST_SENT, ({ envelope } = {}) => {
-    if (mergesBeforeSbs === 0 || !envelope || !envelope.payload || envelope.payload.old_device_id === undefined) return;
-    mergesBeforeSbs--;
-    if (mergesBeforeSbs === 0) Promise.resolve(behaviorSettings.fetchNow()).catch(() => { /* logged via bus */ });
+  // a merge request can also be dropped, or go out from another tab, so its own sending is not what ends the wait
+  let mergeAwaited = false;
+  bus.on(BusEvent.REQUEST_SENT, () => {
+    if (!mergeAwaited || destroyed || halted || requestQueue.hasUnsentMerge()) return;
+    mergeAwaited = false;
+    bus.emit(BusEvent.MERGE_SENT);
+  });
+  bus.on(BusEvent.MERGE_SENT, () => {
+    if (!cfg.disableSBSUpdates) Promise.resolve(behaviorSettings.fetchNow()).catch(() => { /* logged via bus */ });
   });
 
   bus.on(BusEvent.DEVICE_ID_CHANGED, ({ before, after, merge }) => {
@@ -485,8 +489,8 @@ export function createClient(userConfig) {
       cfg.offlineMode = true;
     } else if (merge === false && !cfg.disableSBSUpdates) {
       Promise.resolve(behaviorSettings.fetchNow()).catch(() => { /* logged via bus */ });
-    } else if (merge === true && !cfg.disableSBSUpdates) {
-      mergesBeforeSbs++;
+    } else if (merge === true) {
+      mergeAwaited = true;
     }
   });
 
@@ -864,6 +868,16 @@ export function createClient(userConfig) {
       const type = typeOfNumeric(numeric);
       if (destroyed || halted || !type || type === deviceIdMgr.current().type) return;
       deviceIdMgr.overrideId(deviceIdMgr.current().id, type);
+    },
+    /**
+     * Another tab stored something that holds for the whole site.
+     * @param {string} name - "sbs" for an answer with behavior settings, "optout" or "remote-config"
+     * @param {any} value - what it stored, or null when it removed it
+     */
+    stored: (name, value) => {
+      if (destroyed || halted) return;
+      if (name === 'sbs') behaviorSettings.follow(value);
+      else bus.emit(BusEvent.OTHER_TAB_STORED, { name, value });
     },
   };
   client.onFlushPendingUserData = registerPendingUserDataFlusher;

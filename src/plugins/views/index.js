@@ -300,6 +300,7 @@ export function views(opts = {}) {
         emitOpen(name, view);
         running.set(view.id, view);
         if (autoStopped) currentAutoStoppedId = view.id;
+        ctx.bus.emit(BusEvent.VIEW_STARTED, { name, viewId: view.id });
         return view.id;
       };
 
