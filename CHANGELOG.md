@@ -18,6 +18,7 @@ New for the users of `countly-sdk-web`:
 * Added `enable_automatic_view_tracking` init option for recording a view for every page of a single-page app, with `automatic_view_tracking_mode` and `automatic_view_tracking_exclusions`.
 * Added `consents` and `give_all_consents` init options for giving consent at init.
 * Added `set_consent`, `add_all_consents`, `remove_all_consents` and `check_all_consents`.
+* Added the `metrics` consent for device details such as the screen size, the language and the browser. Until a site uses it, the `sessions` consent covers them.
 * Added `change_server_url`, `change_app_key`, `flush_queues`, `replace_all_app_keys_in_queue_with_current_app_key` and `remove_different_app_keys_from_queue`.
 * Added `add_custom_network_request_headers` for adding HTTP headers to requests after init.
 * Added `enable_request_compression` init option for sending requests gzip-compressed to servers that support it.
@@ -38,7 +39,6 @@ Changes for the users of `countly-sdk-web`:
 * ! Minor Breaking Change ! The npm package also sets the global `Countly`, as the script tag does, so two copies of the SDK on a page share one `Countly`.
 * ! Minor Breaking Change ! In Angular apps, the SDK runs outside Angular's zone and does not trigger change detection. To update the view from an SDK callback, use a signal or `NgZone.run`.
 * ! Minor Breaking Change ! The TypeScript definitions are stricter: they check the `init` options, and say which functions can return `undefined` or `null`, so some code may need a change to compile.
-* ! Minor Breaking Change ! Added the `metrics` consent. With `require_consent`, device details such as the screen size, the language and the browser are sent only with it.
 * ! Minor Breaking Change ! `track_links` needs only the `clicks` consent and `track_forms` only the `forms` consent. Before, both also needed `events`.
 * ! Minor Breaking Change ! `rc_automatic_optin_for_ab` defaults to `false`, so downloading remote config does not enroll the visitor in A/B tests.
 * ! Minor Breaking Change ! Without an app key or a valid server URL, the SDK logs an error and does not start.

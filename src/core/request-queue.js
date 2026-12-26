@@ -698,7 +698,8 @@ export function createRequestQueue(args) {
       let touched = 0;
       for (const env of envelopes) {
         const p = env && env.payload;
-        if (p && p.begin_session !== undefined && p.metrics && typeof p.metrics === 'object') {
+        // a session that began without the metrics consent carries only the user agent
+        if (p && p.begin_session !== undefined && p.metrics && typeof p.metrics === 'object' && Object.keys(p.metrics).some((key) => key !== '_ua')) {
           Object.assign(p.metrics, fields);
           touched++;
         }

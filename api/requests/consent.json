@@ -39,6 +39,7 @@
       },
       "hour": "<masked>",
       "metrics": {
+        "_app_version": "<masked>",
         "_ua": "<masked>"
       },
       "rr": "<masked>",
@@ -60,6 +61,7 @@
       "hour": "<masked>",
       "location": "",
       "metrics": {
+        "_app_version": "<masked>",
         "_ua": "<masked>"
       },
       "rr": "<masked>",
@@ -116,7 +118,7 @@
         "feedback": false,
         "forms": false,
         "location": false,
-        "metrics": false,
+        "metrics": true,
         "push": false,
         "remote-config": false,
         "scrolls": false,
@@ -175,7 +177,7 @@
         "feedback": false,
         "forms": false,
         "location": false,
-        "metrics": false,
+        "metrics": true,
         "push": false,
         "remote-config": false,
         "scrolls": false,
