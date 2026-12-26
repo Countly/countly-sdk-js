@@ -25,6 +25,7 @@ content.exitContentZone
 content.refreshContentZone
 content.setGlobalContentSegmentation
 content.setTheme
+content.startGuide
 deserialize
 disable_location_tracking
 disable_offline_mode
@@ -123,6 +124,7 @@ user_details
 "countly-sdk-web".Countly.Content.refreshContentZone: refreshContentZone(): void;
 "countly-sdk-web".Countly.Content.setGlobalContentSegmentation: setGlobalContentSegmentation(segmentation: { [key: string]: string | number | boolean | Array<string | number | boolean>; } | null): void;
 "countly-sdk-web".Countly.Content.setTheme: setTheme(theme: "dark" | "light" | false | null): void;
+"countly-sdk-web".Countly.Content.startGuide: startGuide(guideId: string): void;
 "countly-sdk-web".Countly.Content: interface Content { }
 "countly-sdk-web".Countly.CountlyInstance: type CountlyInstance = Omit<typeof Countly, "init" | "q" | "features" | "i" | "loadAPMScriptsAsync" | "customSourceBoomerang" | "customSourceCountlyBoomerang">;
 "countly-sdk-web".Countly.DeviceIdType.DEVELOPER_SUPPLIED: DEVELOPER_SUPPLIED (position 0)
@@ -171,6 +173,7 @@ user_details
 "countly-sdk-web".Countly.InitConfig.getViewUrl: getViewUrl?: () => string;
 "countly-sdk-web".Countly.InitConfig.give_all_consents: give_all_consents?: boolean;
 "countly-sdk-web".Countly.InitConfig.global_content_segmentation: global_content_segmentation?: { [key: string]: string | number | boolean | Array<string | number | boolean>; } | null;
+"countly-sdk-web".Countly.InitConfig.guides: guides?: { navigate?: (page: string) => unknown; };
 "countly-sdk-web".Countly.InitConfig.headers: headers?: Record<string, string>;
 "countly-sdk-web".Countly.InitConfig.heatmap_whitelist: heatmap_whitelist?: string[];
 "countly-sdk-web".Countly.InitConfig.ignore_bots: ignore_bots?: boolean;
