@@ -69,6 +69,19 @@ function changes(recorded, current) {
     return without(was, now).map((line) => "- " + line).concat(without(now, was).map((line) => "+ " + line));
 }
 
+/**
+ * A record as the browser of this run leaves it. The records are those of a browser with user agent client hints; another
+ * browser gives no details that the SDK could store for the next pages.
+ * @param {Object} recorded - the footprint api/page records
+ * @returns {Object} the footprint to expect
+ */
+function inThisBrowser(recorded) {
+    if (navigator.userAgentData) {
+        return recorded;
+    }
+    return Object.assign({}, recorded, { localStorage: recorded.localStorage.filter((key) => key !== "<app_key>/cly_browser") });
+}
+
 describe("Page footprint", () => {
     let baseline = null;
     before(() => {
@@ -88,7 +101,8 @@ describe("Page footprint", () => {
                     cy.writeFile(file, JSON.stringify(current, null, 2) + "\n");
                     return;
                 }
-                cy.readFile(file).then((recorded) => {
+                cy.readFile(file).then((record) => {
+                    const recorded = inThisBrowser(record);
                     const message = "what the SDK leaves on the page in the " + name + " scenario changed; if that is deliberate, run npm run page:update, check the difference in " + file + " and add a CHANGELOG.md line";
                     expect(changes(recorded, current).join("\n"), message).to.equal("");
                     expect(current, message).to.deep.equal(recorded);

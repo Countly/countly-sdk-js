@@ -3,8 +3,7 @@ var Countly = require("../../Countly.js");
 var hp = require("../support/helper");
 
 /**
- * Starts the SDK with the requests and the events kept in their queues, without manual_session_control unless given,
- * and collects the log lines
+ * Starts the SDK with the requests and the events kept in their queues, and collects the log lines
  * @param {Array} lines - collects "level message" lines
  * @param {Object} options - more init options
  */
@@ -22,20 +21,35 @@ function waitingWith(param) {
     return hp.waitingQueues().requestQ.filter((req) => typeof req[param] !== "undefined").length;
 }
 
-describe("Automatic sessions by default", () => {
-    it("tracks the sessions from init without track_sessions", () => {
+describe("Automatic sessions", () => {
+    it("wait for track_sessions, so a site that never calls it sends no session", () => {
         hp.haltAndClearStorage(() => {
             initLogging([], {});
+            Countly.add_event({ key: "without_session" });
+            cy.wait(1500).then(() => {
+                expect(waitingWith("begin_session"), "before the call").to.equal(0);
+                Countly.track_sessions();
+            });
+            cy.wait(1500).then(() => {
+                expect(waitingWith("begin_session"), "after the call").to.equal(1);
+            });
+        });
+    });
+
+    it("start at init with manual_session_control set to false", () => {
+        hp.haltAndClearStorage(() => {
+            initLogging([], { manual_session_control: false });
             cy.wait(1500).then(() => {
                 expect(waitingWith("begin_session")).to.equal(1);
             });
         });
     });
 
-    it("ignores begin_session, session_duration and end_session with a warning while the sessions are automatic", () => {
+    it("ignore begin_session, session_duration and end_session with a warning", () => {
         hp.haltAndClearStorage(() => {
             var lines = [];
             initLogging(lines, {});
+            Countly.track_sessions();
             Countly.begin_session();
             Countly.session_duration(10);
             Countly.end_session(10);
@@ -49,9 +63,9 @@ describe("Automatic sessions by default", () => {
         });
     });
 
-    it("leaves the sessions to the app's calls with manual_session_control", () => {
+    it("leave the sessions to the app's calls until track_sessions is called", () => {
         hp.haltAndClearStorage(() => {
-            initLogging([], { manual_session_control: true });
+            initLogging([], {});
             cy.wait(1500).then(() => {
                 expect(waitingWith("begin_session"), "no session at init").to.equal(0);
                 Countly.begin_session(true);
@@ -66,9 +80,9 @@ describe("Automatic sessions by default", () => {
         });
     });
 
-    it("lets the server's ast turn the automatic sessions off", () => {
+    it("follow the server's ast over the init option", () => {
         hp.haltAndClearStorage(() => {
-            initLogging([], { behavior_settings: { c: { ast: false } } });
+            initLogging([], { manual_session_control: false, behavior_settings: { c: { ast: false } } });
             cy.wait(1500).then(() => {
                 expect(waitingWith("begin_session")).to.equal(0);
             });

@@ -25,13 +25,13 @@ describe("Remaining requests tests ", () => {
                 expect(queues.eventQ.length).to.equal(0);
                 expect(queues.requestQ.length).to.equal(3);
                 expect(queues.requestQ[0]["begin_session"]).to.equal(1);
-                expect(queues.requestQ[1]["end_session"]).to.equal(1);
-                expect(JSON.parse(queues.requestQ[2]["events"])[0].key).to.equal("[CLY]_orientation");
+                expect(JSON.parse(queues.requestQ[1]["events"])[0].key).to.equal("[CLY]_orientation");
+                expect(queues.requestQ[2]["end_session"]).to.equal(1);
                 
                 var requests = Countly._internals.testingGetRequests();
                 expect(requests.length).to.equal(3);
-                expect(requests[0].params["rr"]).to.equal(undefined);
-                expect(requests[1].params["rr"]).to.equal(undefined);
+                expect(requests[0].params["rr"]).to.equal(0);
+                expect(requests[1].params["rr"]).to.equal(0);
                 expect(requests[2].params["rr"]).to.equal(2);
                 expect(requests[2].params["av"]).to.equal(av);
             });

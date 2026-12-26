@@ -141,19 +141,28 @@ describe("Global content segmentation", () => {
         });
     });
 
-    it("is held to the SDK's limits when it is set, and its keys come after the event's own when an event is over the limit", () => {
+    it("is held to the SDK's limits when it is set, and what is left of it goes with an event besides the event's own keys", () => {
         hp.haltAndClearStorage(() => {
-            init({ max_key_length: 11, max_value_size: 4, max_segmentation_values: 4 });
+            init({ max_key_length: 11, max_value_size: 4, max_segmentation_values: 5 });
             // under the 11 character key limit, campaign_id_x would be sent as campaign_id
-            Countly.content.setGlobalContentSegmentation({ campaign_id_x: "c", averylongkeyname: "longer value", g2: "2", g3: "3", g4: ["abcdef", 7], g5: "5" });
+            Countly.content.setGlobalContentSegmentation({ campaign_id_x: "c", averylongkeyname: "longer value", g2: "2", g3: "3", g4: ["abcdef", 7], g5: "5", g6: "6" });
             Countly.present_feedback_widget(npsWidget);
             Countly.recordRatingWidgetWithID({ widget_id: "w", rating: 1 });
             cy.then(() => {
-                expect(presentedSegmentation()).to.deep.equal({ averylongke: "long", g2: "2", g3: "3", g4: ["abcd", 7] });
+                expect(presentedSegmentation()).to.deep.equal({ averylongke: "long", g2: "2", g3: "3", g4: ["abcd", 7], g5: "5" });
                 var segmentation = queued("[CLY]_star_rating")[0];
-                // widget_id, rating and app_version are the event's own
-                expect(Object.keys(segmentation)).to.have.length(4);
                 expect(segmentation).to.include({ widget_id: "w", rating: 1, averylongke: "long" });
+            });
+        });
+    });
+
+    it("goes with a rating as a whole, whatever the number of the event's own keys", () => {
+        hp.haltAndClearStorage(() => {
+            init({ max_segmentation_values: 3 });
+            Countly.content.setGlobalContentSegmentation({ g1: "1", g2: "2", g3: "3" });
+            Countly.recordRatingWidgetWithID({ widget_id: "w", rating: 1 });
+            cy.then(() => {
+                expect(queued("[CLY]_star_rating")[0]).to.include({ widget_id: "w", rating: 1, g1: "1", g2: "2", g3: "3" });
             });
         });
     });

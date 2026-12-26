@@ -1,5 +1,6 @@
 import { isBrowser, Countly } from "./Platform.js";
 import { logLevelEnums, requestCompressionValues, urlParseRE } from "./Constants.js";
+import { sha256 } from "./Sha256.js";
 
 /**
  *  Get selected values from multi select input
@@ -183,6 +184,37 @@ function isWholeNumberFrom(value, min) {
 }
 
 /**
+ * The absolute address of a server, without trailing slashes, which the paths of the requests are added to. An address
+ * without "http://" or "https://" is read as the browser reads a link on the page: "/countly" and "countly" are paths of
+ * the site, or of the page's base element, and "//host" has the page's protocol
+ * @param {*} address - the address as the site gives it, a string or a URL object
+ * @returns {string|null} null when it is not an http or https address
+ */
+function absoluteServerUrl(address) {
+    var url = address === undefined || address === null ? "" : String(address).trim();
+    if (url && !/^https?:\/\//i.test(url)) {
+        var page = typeof document === "undefined" ? (typeof location === "undefined" ? "" : location.href) : document.baseURI;
+        if (url.indexOf("//") === 0 && !/^https?:/i.test(page)) {
+            page = "https:" + url;
+        }
+        try {
+            url = new URL(url, page).href;
+        }
+        catch {
+            return null;
+        }
+    }
+    if (!/^https?:\/\/[^\s/?#]/i.test(url)) {
+        return null;
+    }
+    var end = url.length;
+    while (url.charAt(end - 1) === "/") {
+        end--;
+    }
+    return url.slice(0, end);
+}
+
+/**
  *  Removing trailing slashes
  *  @memberof Countly._internals
  *  @param {String} str - string from which to remove trailing slash
@@ -246,9 +278,10 @@ function addNewProperties(orig, transferOb, props) {
  * @param {*} value - value to copy
  * @param {string} errorLog - prefix for error log
  * @param {function} logCall - internal logging function
+ * @param {string=} name - key of the value, for the log line
  * @returns {*} the value, its copy, or undefined when JSON cannot encode it
  */
-function makeJsonSafe(value, errorLog, logCall) {
+function makeJsonSafe(value, errorLog, logCall, name) {
     if (typeof value === "bigint") {
         return value.toString();
     }
@@ -262,10 +295,26 @@ function makeJsonSafe(value, errorLog, logCall) {
         return typeof json === "undefined" ? undefined : JSON.parse(json);
     }
     catch (ex) {
-        logCall(logLevelEnums.WARNING, errorLog + ", A value JSON cannot encode was left out: [" + ex + "]");
+        logCall(logLevelEnums.WARNING, errorLog + ", A value JSON cannot encode was left out" + (name ? ", key: [" + name + "]" : "") + ": [" + ex + "]");
         recordLogCode(logCall, "w206");
         return undefined;
     }
+}
+
+/**
+ * What segmentation sends of a value. null, functions and numbers that are not finite say nothing, so they are left out,
+ * also from a list. An object is sent as it is: the server keeps it with the event, although the dashboard can not show it
+ * @param {*} value - the value, safe for JSON
+ * @returns {*} the value to send, or undefined for one that is left out
+ */
+function segmentationValue(value) {
+    if (Array.isArray(value)) {
+        return value.filter((item) => typeof segmentationValue(item) !== "undefined");
+    }
+    if (value === null || (typeof value === "number" && !isFinite(value))) {
+        return undefined;
+    }
+    return ["string", "number", "boolean", "object"].indexOf(typeof value) === -1 ? undefined : value;
 }
 
 /**
@@ -276,9 +325,10 @@ function makeJsonSafe(value, errorLog, logCall) {
  * @param {Number} segmentLimit - limit for segments pairs
  * @param {string} errorLog - prefix for error log
  * @param {function} logCall - internal logging function
+ * @param {boolean=} anyValue - keep also the values that say nothing in segmentation, such as null
  * @returns {Object} - the new truncated object
  */
-function truncateObject(obj, keyLimit, valueLimit, segmentLimit, errorLog, logCall) {
+function truncateObject(obj, keyLimit, valueLimit, segmentLimit, errorLog, logCall, anyValue) {
     var ob = {};
     if (obj) {
         if (Object.keys(obj).length > segmentLimit) {
@@ -295,9 +345,23 @@ function truncateObject(obj, keyLimit, valueLimit, segmentLimit, errorLog, logCa
             obj = resizedObj;
         }
         for (var key in obj) {
-            var safeValue = makeJsonSafe(obj[key], errorLog, logCall);
+            var safeValue = makeJsonSafe(obj[key], errorLog, logCall, key);
             if (typeof safeValue === "undefined" && typeof obj[key] !== "undefined") {
                 continue;
+            }
+            if (!anyValue && typeof safeValue !== "undefined") {
+                var sent = segmentationValue(safeValue);
+                if (typeof sent === "undefined" || (Array.isArray(sent) && sent.length < safeValue.length)) {
+                    logCall(logLevelEnums.WARNING, errorLog + ", Left out " + (sent ? "a value in the list of" : "the value of") + " [" + key + "], segmentation accepts strings, numbers, booleans and lists of those");
+                    recordLogCode(logCall, "w206");
+                }
+                if (typeof sent === "undefined") {
+                    continue;
+                }
+                if ([].concat(sent).some((item) => typeof item === "object")) {
+                    logCall(logLevelEnums.WARNING, errorLog + ", The value of [" + key + "] is or has an object, which the dashboard can only show as [object Object]");
+                }
+                safeValue = sent;
             }
             var newKey = truncateSingleValue(key, keyLimit, errorLog, logCall, "w201");
             var newValue = truncateSingleValue(safeValue, valueLimit, errorLog, logCall, "w202");
@@ -308,27 +372,21 @@ function truncateObject(obj, keyLimit, valueLimit, segmentLimit, errorLog, logCa
 }
 
 /**
- * Truncates a single value to a certain length
- * @param {string|number} str - original value to be truncated
+ * Truncates a single string to a certain length, a value of another type stays as it is
+ * @param {*} str - original value to be truncated
  * @param {Number} limit - limit length
  * @param {string} errorLog - prefix for error log
  * @param {function} logCall - internal logging function
  * @param {string=} logCode - health check log code to record when the value is cut, "w201" for a key, "w202" for a value
- * @returns {string|number} - the new truncated value
+ * @returns {*} - the new truncated value
  */
 function truncateSingleValue(str, limit, errorLog, logCall, logCode) {
-    var newStr = str;
-    if (typeof str === "number") {
-        str = str.toString();
+    if (typeof str === "string" && str.length > limit) {
+        logCall(logLevelEnums.WARNING, errorLog + ", Key: [ " + str + " ] is longer than accepted length. It will be truncated.");
+        recordLogCode(logCall, logCode);
+        return str.substring(0, limit);
     }
-    if (typeof str === "string") {
-        if (str.length > limit) {
-            newStr = str.substring(0, limit);
-            logCall(logLevelEnums.WARNING, errorLog + ", Key: [ " + str + " ] is longer than accepted length. It will be truncated.");
-            recordLogCode(logCall, logCode);
-        }
-    }
-    return newStr;
+    return str;
 }
 
 /**
@@ -352,6 +410,9 @@ function recordLogCode(logCall, logCode) {
  * @returns {string} checksum in hex format
  */
 function calculateChecksum(data, salt) {
+    if (typeof crypto === "undefined" || !crypto.subtle || typeof TextEncoder === "undefined") {
+        return Promise.resolve(sha256(data + salt));
+    }
     const msgUint8 = new TextEncoder().encode(data + salt); // encode as (utf-8) Uint8Array
     return crypto.subtle.digest("SHA-256", msgUint8).then((hashBuffer) => { // hash the message
         const hashArray = Array.from(new Uint8Array(hashBuffer)); // convert buffer to byte array
@@ -1247,6 +1308,7 @@ export {
     dispatchErrors,
     prepareParams,
     prepareFormFields,
+    absoluteServerUrl,
     stripTrailingSlash,
     isWholeNumberFrom,
     createNewObjectFromProperties,
