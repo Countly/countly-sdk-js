@@ -2,6 +2,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { createTestClient } from '../../../../src/testing/index.js';
 import { fakeTransport } from '../../../../src/testing/fake-transport.js';
 import { content } from '../../../../src/plugins/browser/content/index.js';
+import { optOut } from '../../../../src/legacy/opt-out.js';
 
 const contentRequests = (transport) => transport.sent.filter(r => typeof r.url === 'string' && r.url.includes('/o/sdk/content'));
 
@@ -31,7 +32,7 @@ describe('content({ consentGated })', () => {
 
   it('consentGated:false still obeys the visitor tracking gate', async () => {
     const transport = fakeTransport({ alwaysOk: true });
-    const client = createTestClient({ transport }).use(content({ consentGated: false }));
+    const client = createTestClient({ transport }).use(optOut()).use(content({ consentGated: false }));
     await client.ready;
     client.optOut();
     client.content.enterContentZone();

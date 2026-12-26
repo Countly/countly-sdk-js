@@ -54,7 +54,6 @@
         client.forms.track(); // track_forms()
         // SDK_GAP: collect_from_forms() — shim-only no-op stub; no modern implementation
         // SDK_GAP: collect_from_facebook() — shim-only no-op stub; no modern implementation
-        client.optIn(); // HIDDEN_LOGIC: opt_in — shim also restarts heartbeat + drains .q + folds buffered events before any following request
         // Window exposure (inspection hooks; mirrors legacy `window.Countly = Countly`).
         window.Countly = client;
         window.__cly = client;
@@ -92,7 +91,6 @@
         client2.forms.track(); // track_forms()
         // SDK_GAP: collect_from_forms() — shim-only no-op stub; no modern implementation
         // SDK_GAP: collect_from_facebook() — shim-only no-op stub; no modern implementation
-        client2.optIn(); // HIDDEN_LOGIC: opt_in — shim also restarts heartbeat + drains .q + folds events
         window['__cly_TEST_APP_KEY2'] = client2;
 
         // ==================================================

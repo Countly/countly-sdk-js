@@ -2,6 +2,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { createTestClient, memoryStorage } from '../../../../src/testing/index.js';
 import { events } from '../../../../src/plugins/events/index.js';
 import { webPush } from '../../../../src/plugins/browser/web-push/index.js';
+import { optOut } from '../../../../src/legacy/opt-out.js';
 
 const keyBytes = Uint8Array.from([4, ...Array.from({ length: 64 }, (_, i) => (i * 7 + 3) % 256)]);
 const toBase64Url = (bytes) => btoa(String.fromCharCode(...bytes)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
@@ -233,7 +234,7 @@ describe('web push (guide § Push Notifications, Browser SDKs)', () => {
   it('opting out unsubscribes and keeps the browser unsubscribed after opting in again', async () => {
     const env = pushEnv();
     const storage = memoryStorage();
-    const client = build({ pushAutoRegister: true, storage });
+    const client = build({ pushAutoRegister: true, storage }).use(optOut());
     await client.ready;
     await vi.advanceTimersByTimeAsync(10);
     client.optOut();

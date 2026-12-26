@@ -407,10 +407,11 @@ export function readOptOutSync(appKey, codec, kv) {
 }
 
 /**
- * Upgrade parity: adopt the legacy web SDK's `cly_ignore` opt-out (written by
- * `opt_out()`) into the modern opt-out key so a visitor who opted out under the
- * previous SDK stays opted out after the upgrade. A legacy `opt_in()` stored
- * `false`, which is not an opt-out. Idempotent; the legacy key is left in place.
+ * Keeps the opt-out of this SDK the same as the one that countly-sdk-web
+ * stored (`cly_ignore`, written by `opt_out()`), so that a visitor who opted
+ * out there stays opted out when a site moves to `createClient()`. The client
+ * itself has no opt-out switch: once the site removed the stored entry, or
+ * `opt_in()` made it `false`, the visitor is tracked again.
  * @param {string} appKey
  * @param {string} [namespace] - legacy `namespace` config (prefixes the key)
  */
@@ -419,12 +420,11 @@ export function seedModernOptOutFromLegacy(appKey, namespace, codec, kv) {
     const store = backendOf(kv);
     if (!store || !appKey) return;
     const modernKey = `countly:${appKey}:optout`;
-    if (store.getItem(modernKey) !== null) return;
     const raw = decodeStored(readLegacy(store, legacyKey(appKey, 'cly_ignore', namespace)), codec);
-    if (raw === null || raw === '') return;
     let legacyValue = raw;
     try { legacyValue = JSON.parse(raw); } catch { /* a bare string is judged as-is */ }
     if (legacyValue === true || legacyValue === 'true') store.setItem(modernKey, encodeStored('true', codec));
+    else if (store.getItem(modernKey) !== null) store.removeItem(modernKey);
   } catch { /* storage unavailable/corrupt — nothing to adopt */ }
 }
 

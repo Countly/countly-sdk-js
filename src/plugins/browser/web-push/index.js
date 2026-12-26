@@ -182,7 +182,7 @@ export function webPush(opts = {}) {
       const errorText = (err) => (err && err.message ? (err.name ? `${err.name}: ${err.message}` : String(err.message)) : String(err));
 
       const queueRequest = (fields, who) => {
-        if (client.isOptedOut || ctx.tracking.blocked() || ctx.behaviorSettings.get('tracking') === false) return false;
+        if (ctx.tracking.isOptedOut() || ctx.tracking.blocked() || ctx.behaviorSettings.get('tracking') === false) return false;
         const forWhom = who || { id: client.deviceId, type: client.deviceIdType };
         const payload = { ...fields };
         const t = typeof forWhom.type === 'number' ? forWhom.type : numericType(forWhom.type);
@@ -192,7 +192,7 @@ export function webPush(opts = {}) {
       };
 
       const reportingConfig = () => {
-        if (client.isOptedOut || ctx.tracking.blocked() || offline() || ctx.behaviorSettings.get('tracking') === false
+        if (ctx.tracking.isOptedOut() || ctx.tracking.blocked() || offline() || ctx.behaviorSettings.get('tracking') === false
             || ctx.behaviorSettings.get('networking') === false || !ctx.consent.has('push') || !cfg().appKey || !client.deviceId) {
           return null;
         }
@@ -212,7 +212,7 @@ export function webPush(opts = {}) {
       };
 
       const clickOwner = () => {
-        if (client.isOptedOut) return null;
+        if (ctx.tracking.isOptedOut()) return null;
         if (ctx.tracking.blocked()) return undefined;
         if (!client.deviceId) return undefined;
         return { device_id: client.deviceId, t: numericType(client.deviceIdType) };
@@ -675,7 +675,7 @@ export function webPush(opts = {}) {
         }).then((hadSubscription) => {
           if (halted) return { unsubscribed: true };
           clearStoredSubscription();
-          if ((hadSubscription || hadToken) && client.isOptedOut) {
+          if ((hadSubscription || hadToken) && ctx.tracking.isOptedOut()) {
             ctx.logger.debug('disable_push_notifications, the visitor opted out, so no request is sent');
           } else if (hadSubscription || hadToken) {
             sendToken(null);

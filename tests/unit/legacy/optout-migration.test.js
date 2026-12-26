@@ -39,11 +39,12 @@ describe('seedModernOptOutFromLegacy', () => {
     expect(localStorage.getItem(modernKey)).toBe('true');
   });
 
-  it('never overrides an existing modern decision and leaves the legacy key in place', () => {
-    localStorage.setItem(modernKey, 'false');
+  it('leaves the legacy key in place, and ends the opt-out once the site removed that key', () => {
     localStorage.setItem(`${APP}/cly_ignore`, 'true');
     seedModernOptOutFromLegacy(APP);
-    expect(localStorage.getItem(modernKey)).toBe('false');
     expect(localStorage.getItem(`${APP}/cly_ignore`)).toBe('true');
+    localStorage.removeItem(`${APP}/cly_ignore`);
+    seedModernOptOutFromLegacy(APP);
+    expect(localStorage.getItem(modernKey)).toBeNull();
   });
 });

@@ -1,6 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import { createTestClient, inspectRequests } from '../../../src/testing/index.js';
 import { fakeTransport } from '../../../src/testing/fake-transport.js';
+import { optOut } from '../../../src/legacy/opt-out.js';
 
 const tap = () => ({
   name: 'tap',
@@ -27,7 +28,7 @@ describe('direct-send gate reasons', () => {
     const bot = createTestClient({ ignoreVisitor: true, requireConsent: true }).use(tap());
     await bot.ready;
     expect(bot.tap.gate(spec)).toBe('ignore-visitor');
-    const client = createTestClient({ requireConsent: true }).use(tap());
+    const client = createTestClient({ requireConsent: true }).use(optOut()).use(tap());
     await client.ready;
     client.optOut();
     expect(client.tap.gate(spec)).toBe('opt-out');
@@ -100,7 +101,7 @@ describe('direct-send send()', () => {
 describe('transport backstop while tracking is blocked', () => {
   it('refuses a raw transport send with a blocked result', async () => {
     const transport = fakeTransport({ alwaysOk: true });
-    const client = createTestClient({ transport }).use(tap());
+    const client = createTestClient({ transport }).use(optOut()).use(tap());
     await client.ready;
     client.optOut();
     const result = await client.tap.rawSend({ url: 'https://test.count.ly/o/sdk', method: 'POST', payload: { method: 'x' } });
@@ -110,7 +111,7 @@ describe('transport backstop while tracking is blocked', () => {
 
   it('skips the health check and the server-config refetch while opted out', async () => {
     const transport = fakeTransport({ alwaysOk: true });
-    const client = createTestClient({ transport, disableSBSUpdates: false, disableHealthCheck: false }).use(tap());
+    const client = createTestClient({ transport, disableSBSUpdates: false, disableHealthCheck: false }).use(optOut()).use(tap());
     await client.ready;
     const before = inspectRequests(transport).sent.length;
     client.optOut();

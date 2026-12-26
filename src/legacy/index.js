@@ -34,6 +34,7 @@ import { clicks }       from '../plugins/browser/clicks/index.js';
 import { scrolls }      from '../plugins/browser/scrolls/index.js';
 import { testUtils }    from '../plugins/test-utils/index.js';
 import { wireLegacyShim, toWireParams } from './shim.js';
+import { optOut }       from './opt-out.js';
 import { isCustomCodec, defaultGetViewName, defaultGetViewUrl } from './legacy-config.js';
 import { createJsStorageLayout } from './js-storage.js';
 import { isOpenersCopy } from '../adapters/browser/tab-coordination.js';
@@ -251,6 +252,7 @@ const createCountly = () => wireLegacyShim({
         useExplicitRcApi: init.useExplicitRcApi,
       }))
       .use(apm()).use(abTesting()).use(feedback())
+      .use(optOut())
       .use(starRating()).use(attribution()).use(location())
       .use(spaViews({
         automatic: !idle && init.enableAutomaticViewTracking === true,
