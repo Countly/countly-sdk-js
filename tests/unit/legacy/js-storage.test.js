@@ -104,6 +104,16 @@ describe('legacy storage in the countly-sdk-js layout', () => {
     expect(localStorage.getItem(`${APP}/cly_handover`)).toBeNull();
   });
 
+  it('keeps the texts of the web push records as they are, and gives them back as the values they were', () => {
+    const { kv } = createJsStorageLayout({ appKey: APP });
+    kv.setItem(core('push:endpoint'), JSON.stringify('https://push.example/1'));
+    expect(localStorage.getItem(`${APP}/cly_push_endpoint`)).toBe('https://push.example/1');
+    localStorage.setItem(`${APP}/cly_push_opt_out`, 'true');
+    localStorage.setItem(`${APP}/cly_push_merged_ids`, '[["a","b"]]');
+    const read = (name) => JSON.parse(kv.getItem(core(`push:${name}`)));
+    expect([read('endpoint'), read('optOut'), read('mergedIds'), read('scope')]).toEqual(['https://push.example/1', true, [['a', 'b']], null]);
+  });
+
   it('puts the namespace in front of the app key', () => {
     const { kv } = createJsStorageLayout({ appKey: APP, namespace: 'shop/' });
     kv.setItem(core('deviceId'), JSON.stringify({ id: 'n1', type: 'sdk-generated' }));
