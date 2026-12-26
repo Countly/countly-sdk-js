@@ -11,6 +11,7 @@
 * ! Minor Breaking Change ! With manual sessions, `end_session` now always ends the session, so the next `begin_session` starts a new one.
 * ! Minor Breaking Change ! `user_details` no longer sends right away. It goes out together with the pending `userData` changes, which the SDK now also saves by itself, for example when the page is left.
 * ! Minor Breaking Change ! The SDK now follows the SDK behavior settings for automatic session tracking, view tracking and crash reporting. They win over `track_sessions`, `track_pageview` and `track_errors`.
+* ! Minor Breaking Change ! Unhandled promise rejections are now reported as fatal crashes, so the crash-free numbers can go down.
 * ! Minor Breaking Change ! The "enter content zone" SDK behavior setting now applies only when the SDK starts.
 
 * Added content triggers. While the content zone is entered, whatever starts a journey or campaign with content, such as an event or a view, now requests that content right away. `disable_auto_content_triggers` turns them off.
@@ -67,6 +68,7 @@
 * Mitigated an issue where some calls, such as `add_event` or `user_details`, threw an error when a value was missing or of the wrong type.
 * Mitigated an issue where crash reports had no error type and no link to the view where the crash happened.
 * Mitigated an issue where an error in `crash_filter_callback` was thrown into the site's code.
+* Mitigated an issue where a crash was sent empty when `crash_filter_callback` returned `true` to drop it.
 * Mitigated an issue where a rating or NPS score out of range was changed and recorded instead of being ignored.
 * Mitigated an issue where `feedback.showNPS`, `showSurvey` and `showRating` could show another widget than the one named.
 * Mitigated an issue where an NPS, survey or rating result was sent late, so an answered widget could be shown again.

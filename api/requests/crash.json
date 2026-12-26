@@ -33,6 +33,7 @@
         "_name": "parity crash",
         "_nonfatal": true,
         "_not_os_specific": true,
+        "_ob": 0,
         "_run": "<masked>",
         "_type": "Error",
         "_view": "web_worker"

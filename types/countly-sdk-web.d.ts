@@ -212,8 +212,11 @@ declare module "countly-sdk-web" {
        */
       disable_auto_content_triggers?: boolean;
 
-      /** Changes a crash report before it is recorded; returning nothing drops it. */
-      crash_filter_callback?: ((crash: Record<string, unknown>) => Record<string, unknown> | null | undefined) | null;
+      /**
+       * Changes a crash report before it is recorded and gives back the one to record. Anything else drops it: nothing,
+       * false, or true as in the filters of the other Countly SDKs.
+       */
+      crash_filter_callback?: ((crash: Record<string, unknown>) => Record<string, unknown> | boolean | null | undefined) | null;
 
       /**
        * Behavior settings to use until the server's arrive, in the form the server sends them, with the settings in c.
