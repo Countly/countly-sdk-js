@@ -1,0 +1,439 @@
+{
+  "ids": {
+    "guide": "6763a1f0c0ffee0000000001",
+    "content": [
+      "6763a1f0c0ffee00000000c1",
+      "6763a1f0c0ffee00000000c2",
+      "6763a1f0c0ffee00000000c3"
+    ]
+  },
+  "cases": {
+    "new-run-shows": {
+      "embed": {
+        "total": 3,
+        "steps": [
+          {
+            "index": 0,
+            "id": "s1",
+            "content": "6763a1f0c0ffee00000000c1"
+          }
+        ],
+        "nextPage": "/checkout",
+        "isNew": true
+      },
+      "actions": [
+        "show"
+      ],
+      "sent": [
+        {
+          "event": [
+            {
+              "count": 1,
+              "key": "[CLY]_guide_started",
+              "segmentation": {
+                "guide_id": "6763a1f0c0ffee0000000001"
+              }
+            }
+          ]
+        },
+        {
+          "event": [
+            {
+              "count": 1,
+              "key": "[CLY]_content_shown",
+              "segmentation": {
+                "content_id": "6763a1f0c0ffee00000000c1",
+                "guide_id": "6763a1f0c0ffee0000000001",
+                "step": 1
+              }
+            }
+          ]
+        }
+      ]
+    },
+    "next-same-page": {
+      "embed": {
+        "total": 3,
+        "steps": [
+          {
+            "index": 0,
+            "id": "s1",
+            "content": "6763a1f0c0ffee00000000c1"
+          },
+          {
+            "index": 1,
+            "id": "s2",
+            "content": "6763a1f0c0ffee00000000c2"
+          }
+        ],
+        "nextPage": "/checkout",
+        "isNew": false,
+        "startedAt": 0
+      },
+      "actions": [
+        "show",
+        "next"
+      ],
+      "sent": [
+        {
+          "event": [
+            {
+              "count": 1,
+              "key": "[CLY]_content_shown",
+              "segmentation": {
+                "content_id": "6763a1f0c0ffee00000000c1",
+                "guide_id": "6763a1f0c0ffee0000000001",
+                "step": 1
+              }
+            }
+          ]
+        },
+        {
+          "event": [
+            {
+              "count": 1,
+              "key": "[CLY]_guide_engaged",
+              "segmentation": {
+                "guide_id": "6763a1f0c0ffee0000000001",
+                "step": 1
+              }
+            }
+          ]
+        },
+        {
+          "guide": "progress",
+          "guide_id": "6763a1f0c0ffee0000000001",
+          "step": "s1"
+        },
+        {
+          "event": [
+            {
+              "count": 1,
+              "key": "[CLY]_content_shown",
+              "segmentation": {
+                "content_id": "6763a1f0c0ffee00000000c2",
+                "guide_id": "6763a1f0c0ffee0000000001",
+                "step": 2
+              }
+            }
+          ]
+        }
+      ]
+    },
+    "next-other-page": {
+      "embed": {
+        "total": 3,
+        "steps": [
+          {
+            "index": 1,
+            "id": "s2",
+            "content": "6763a1f0c0ffee00000000c2"
+          }
+        ],
+        "nextPage": "/checkout",
+        "isNew": false,
+        "startedAt": 0
+      },
+      "actions": [
+        "show",
+        "next"
+      ],
+      "sent": [
+        {
+          "event": [
+            {
+              "count": 1,
+              "key": "[CLY]_content_shown",
+              "segmentation": {
+                "content_id": "6763a1f0c0ffee00000000c2",
+                "guide_id": "6763a1f0c0ffee0000000001",
+                "step": 2
+              }
+            }
+          ]
+        },
+        {
+          "event": [
+            {
+              "count": 1,
+              "key": "[CLY]_guide_engaged",
+              "segmentation": {
+                "guide_id": "6763a1f0c0ffee0000000001",
+                "step": 2
+              }
+            }
+          ]
+        },
+        {
+          "guide": "progress",
+          "guide_id": "6763a1f0c0ffee0000000001",
+          "step": "s2"
+        },
+        {
+          "guide": "move",
+          "guide_id": "6763a1f0c0ffee0000000001",
+          "page": "/checkout"
+        },
+        {
+          "close": 1
+        }
+      ]
+    },
+    "finish": {
+      "embed": {
+        "total": 3,
+        "steps": [
+          {
+            "index": 2,
+            "id": "s3",
+            "content": "6763a1f0c0ffee00000000c3"
+          }
+        ],
+        "isNew": false,
+        "startedAt": -42000
+      },
+      "actions": [
+        "show",
+        "next"
+      ],
+      "sent": [
+        {
+          "event": [
+            {
+              "count": 1,
+              "key": "[CLY]_content_shown",
+              "segmentation": {
+                "content_id": "6763a1f0c0ffee00000000c3",
+                "guide_id": "6763a1f0c0ffee0000000001",
+                "step": 3
+              }
+            }
+          ]
+        },
+        {
+          "event": [
+            {
+              "count": 1,
+              "key": "[CLY]_guide_engaged",
+              "segmentation": {
+                "guide_id": "6763a1f0c0ffee0000000001",
+                "step": 3
+              }
+            }
+          ]
+        },
+        {
+          "guide": "progress",
+          "guide_id": "6763a1f0c0ffee0000000001",
+          "step": "s3"
+        },
+        {
+          "event": [
+            {
+              "count": 1,
+              "key": "[CLY]_guide_completed",
+              "segmentation": {
+                "guide_id": "6763a1f0c0ffee0000000001",
+                "steps": 3,
+                "dur": 42
+              }
+            }
+          ]
+        },
+        {
+          "close": 1
+        }
+      ]
+    },
+    "press-link": {
+      "embed": {
+        "total": 3,
+        "steps": [
+          {
+            "index": 0,
+            "id": "s1",
+            "content": "6763a1f0c0ffee00000000c1"
+          }
+        ],
+        "nextPage": "/checkout",
+        "isNew": false,
+        "startedAt": 0
+      },
+      "actions": [
+        "show",
+        "press-link",
+        "press-link"
+      ],
+      "sent": [
+        {
+          "event": [
+            {
+              "count": 1,
+              "key": "[CLY]_content_shown",
+              "segmentation": {
+                "content_id": "6763a1f0c0ffee00000000c1",
+                "guide_id": "6763a1f0c0ffee0000000001",
+                "step": 1
+              }
+            }
+          ]
+        },
+        {
+          "event": [
+            {
+              "count": 1,
+              "key": "[CLY]_content_interacted",
+              "segmentation": {
+                "content_id": "6763a1f0c0ffee00000000c1",
+                "guide_id": "6763a1f0c0ffee0000000001",
+                "step": 1,
+                "element": "button",
+                "element_id": "help"
+              }
+            }
+          ]
+        },
+        {
+          "event": [
+            {
+              "count": 1,
+              "key": "[CLY]_guide_engaged",
+              "segmentation": {
+                "guide_id": "6763a1f0c0ffee0000000001",
+                "step": 1
+              }
+            }
+          ]
+        },
+        {
+          "link": "https://example.com/help"
+        },
+        {
+          "event": [
+            {
+              "count": 1,
+              "key": "[CLY]_content_interacted",
+              "segmentation": {
+                "content_id": "6763a1f0c0ffee00000000c1",
+                "guide_id": "6763a1f0c0ffee0000000001",
+                "step": 1,
+                "element": "button",
+                "element_id": "help",
+                "repeat": 1
+              }
+            }
+          ]
+        },
+        {
+          "link": "https://example.com/help"
+        }
+      ]
+    },
+    "close": {
+      "embed": {
+        "total": 3,
+        "steps": [
+          {
+            "index": 0,
+            "id": "s1",
+            "content": "6763a1f0c0ffee00000000c1"
+          },
+          {
+            "index": 1,
+            "id": "s2",
+            "content": "6763a1f0c0ffee00000000c2"
+          }
+        ],
+        "nextPage": "/checkout",
+        "isNew": false,
+        "startedAt": 0
+      },
+      "actions": [
+        "show",
+        "next",
+        "close"
+      ],
+      "sent": [
+        {
+          "event": [
+            {
+              "count": 1,
+              "key": "[CLY]_content_shown",
+              "segmentation": {
+                "content_id": "6763a1f0c0ffee00000000c1",
+                "guide_id": "6763a1f0c0ffee0000000001",
+                "step": 1
+              }
+            }
+          ]
+        },
+        {
+          "event": [
+            {
+              "count": 1,
+              "key": "[CLY]_guide_engaged",
+              "segmentation": {
+                "guide_id": "6763a1f0c0ffee0000000001",
+                "step": 1
+              }
+            }
+          ]
+        },
+        {
+          "guide": "progress",
+          "guide_id": "6763a1f0c0ffee0000000001",
+          "step": "s1"
+        },
+        {
+          "event": [
+            {
+              "count": 1,
+              "key": "[CLY]_content_shown",
+              "segmentation": {
+                "content_id": "6763a1f0c0ffee00000000c2",
+                "guide_id": "6763a1f0c0ffee0000000001",
+                "step": 2
+              }
+            }
+          ]
+        },
+        {
+          "event": [
+            {
+              "count": 1,
+              "key": "[CLY]_content_interacted",
+              "segmentation": {
+                "content_id": "6763a1f0c0ffee00000000c2",
+                "guide_id": "6763a1f0c0ffee0000000001",
+                "step": 2,
+                "dismissed": 1
+              },
+              "dur": 0
+            }
+          ]
+        },
+        {
+          "event": [
+            {
+              "count": 1,
+              "key": "[CLY]_guide_closed",
+              "segmentation": {
+                "guide_id": "6763a1f0c0ffee0000000001",
+                "step": 2,
+                "reason": "closed"
+              }
+            }
+          ]
+        },
+        {
+          "guide": "close",
+          "guide_id": "6763a1f0c0ffee0000000001",
+          "reason": "closed"
+        },
+        {
+          "close": 1
+        }
+      ]
+    }
+  }
+}
