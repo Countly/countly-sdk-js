@@ -121,7 +121,9 @@ export function maybeLoadHeatmapPreview({ appKey, url, whitelist, namespace, isG
 
     const allowed = (Array.isArray(whitelist) ? whitelist : []).map(stripTrailingSlash);
     if (url) allowed.push(stripTrailingSlash(url));
-    if (typeof passed.url !== 'string' || !allowed.includes(stripTrailingSlash(passed.url))) return false;
+    const wanted = typeof passed.url === 'string' ? stripTrailingSlash(passed.url) : '';
+    const trusted = allowed.find((address) => address === wanted);
+    if (!trusted) return false;
 
     if (passed.purpose !== 'heatmap') return false;
 
@@ -136,7 +138,8 @@ export function maybeLoadHeatmapPreview({ appKey, url, whitelist, namespace, isG
     const loader = showLoader();
     const script = document.createElement('script');
     script.type = 'text/javascript';
-    script.src = stripTrailingSlash(passed.url) + '/views/heatmap.js';
+    // servers let browsers keep this file for a year, so each SDK version asks for it under its own address
+    script.src = `${trusted}/views/heatmap.js?v=__SDK_VERSION__`;
     script.setAttribute('data-cly-heatmap', '1');
     const hideLoader = () => { if (loader && loader.parentNode) loader.parentNode.removeChild(loader); };
     script.onload = hideLoader;

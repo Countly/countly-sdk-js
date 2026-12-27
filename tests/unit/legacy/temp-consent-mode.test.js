@@ -79,6 +79,19 @@ describe('enable_temp_consent_mode', () => {
     expect(keysSent()).toEqual([]);
   });
 
+  it('drops the kept requests of a previous app key with remove_different_app_keys_from_queue', async () => {
+    const instance = start();
+    visit();
+    await instance.ready;
+    Countly.change_app_key('OTHER_KEY');
+    Countly.add_event({ key: 'for_the_new_app' });
+    Countly.remove_different_app_keys_from_queue();
+    Countly.add_all_consents();
+    await vi.waitFor(() => expect(keysSent()).toContain('for_the_new_app'), { timeout: 3000 });
+    expect(keysSent()).not.toContain('before_decision');
+    expect(sent.filter((p) => p.app_key === APP)).toEqual([]);
+  });
+
   it('keeps the visitor who turns offline mode on before the decision and off on the next page', async () => {
     await start().ready;
     const id = Countly.get_device_id();

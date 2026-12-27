@@ -120,7 +120,8 @@ const fakeableTransport = (inner, box) => ({
 const SILENT_TRANSPORT = /* @__PURE__ */ Object.freeze({ send: () => new Promise(() => {}), beacon: () => false });
 
 /**
- * A storage that is read as it is, while what is written stays in memory.
+ * A storage that is read as it is, while what is written stays in memory, the
+ * request list as text too.
  * @param {{ getItem: Function, setItem: Function, removeItem: Function, keys?: Function }} kv
  * @returns {{ getItem: Function, setItem: Function, removeItem: Function }}
  */
@@ -128,6 +129,8 @@ const keepWritesInMemory = (kv) => {
   const written = new Map();
   return {
     ...kv,
+    getList: undefined,
+    setList: undefined,
     getItem: (key) => (written.has(key) ? written.get(key) : kv.getItem(key)),
     setItem: (key, value) => { written.set(key, value); },
     removeItem: (key) => { written.set(key, null); },
@@ -149,16 +152,17 @@ const createCountly = () => wireLegacyShim({
       ? { serialize: init.serialize, deserialize: init.deserialize }
       : null;
     const startupWarnings = Array.isArray(init.startupWarnings) ? init.startupWarnings.slice() : [];
+    // the client of a page that the visitor may never open only answers the page: it stores and sends nothing, and it
+    // does not use the storage of the tab, which is a copy of what the page that is still open stored
+    const idle = init.waitsForVisitor === true;
     const layout = createJsStorageLayout({
       mode: init.storage,
       namespace: ns,
       appKey: init.appKey,
       codec,
       warn: (message, code) => startupWarnings.push(code ? { message, code } : message),
+      readOnly: idle,
     });
-    // the client of a page that the visitor may never open only answers the page: it stores and sends nothing, and it
-    // does not use the storage of the tab, which is a copy of what the page that is still open stored
-    const idle = init.waitsForVisitor === true;
     if (idle) {
       Object.assign(layout, { kv: keepWritesInMemory(layout.kv), tabKv: null });
       delete init.fakeRequestHandler;
@@ -167,7 +171,7 @@ const createCountly = () => wireLegacyShim({
     if (init.enableTempConsentMode === true) init.tempConsent = enableTempConsentMode(layout.kv);
     const kv = init.tempConsent ? init.tempConsent.backend : layout.kv;
     const tabKv = layout.tabKv;
-    init.storageMode = typeof init.storage === 'string' ? init.storage : (init.storage ? 'custom' : 'default');
+    init.storageMode = layout.inCookies ? 'cookie' : (typeof init.storage === 'string' ? init.storage : (init.storage ? 'custom' : 'default'));
     delete init.storage;
     layout.migrate();
     if (!idle && isOpenersCopy()) layout.dropTabCopy();
@@ -267,6 +271,8 @@ const createCountly = () => wireLegacyShim({
       .use(forms({ autoAttach: false, collectValues: init.trackFormValues !== false }))
       .use(content()).use(connectionTest()).use(testUtils());
     if (idle) return client;
+    const { logger } = client._internals;
+    layout.reportTo((message, code) => { logger.error(message); logger.code(code); });
     client.use(webPush());
 
     if (!init.clearStoredID) {

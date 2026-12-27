@@ -6,6 +6,7 @@
 
     window.localStorage.clear();
     Countly.init({
+      manual_session_control: true,
       app_key: "MAIN_APP_KEY",
       url: "https://your.domain.count.ly",
       debug: true,
@@ -13,6 +14,7 @@
       test_mode_eq: true
     });
     Countly.init({
+      manual_session_control: true,
       app_key: "SECOND_APP_KEY",
       url: "https://your.domain.count.ly",
       debug: true,
@@ -22,8 +24,9 @@
     Countly.q.push(["add_event", { key: "for_main", count: 1 }]);
     Countly.q.push(["SECOND_APP_KEY", "add_event", { key: "for_second", count: 1 }]);
     Countly.q.push(["MAIN_APP_KEY", "add_event", { key: "for_main_by_key", count: 1 }]);
-    // user details make the second instance work through Countly.q before the main instance's heartbeat does
+    // saving user details makes the second instance work through Countly.q before the main instance's heartbeat does
     Countly.i.SECOND_APP_KEY.user_details({ name: "second user" });
+    Countly.i.SECOND_APP_KEY.userData.save();
   </script>
 </head>
 <body>

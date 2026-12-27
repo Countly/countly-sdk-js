@@ -10,15 +10,16 @@ var ROW_ORDER = [
 
 // Deliver the server config through the SDK's own request machinery, armed or not,
 // exactly as a real sc response would arrive.
-function initWithServerConfig(armed) {
+function initWithServerConfig(armed, settings) {
     Countly.init({
+        manual_session_control: true,
         app_key: hp.appKey,
         url: "https://test.count.ly",
         test_mode: true,
         debug: true,
         fake_request_handler: function(req) {
             if (req.functionName === "server_config") {
-                var config = { v: 2, t: 1786273877636, c: {} };
+                var config = { v: 2, t: 1786273877636, c: settings || {} };
                 if (armed) {
                     config.ct = 1;
                 }
@@ -401,6 +402,22 @@ describe("Connection test integration", () => {
         });
     });
 
+    [{ tracking: false }, { networking: false }].forEach((settings) => {
+        it("does not run while the same answer turns " + Object.keys(settings)[0] + " off", () => {
+            var probes = 0;
+            cy.intercept("GET", "https://test.count.ly/o/ping*", (req) => {
+                probes++;
+                req.reply({ statusCode: 200, body: { result: "Success" } });
+            });
+            hp.haltAndClearStorage(() => {
+                initWithServerConfig(true, settings);
+                cy.wait(2000).then(() => {
+                    expect(probes, "probes").to.equal(0);
+                });
+            });
+        });
+    });
+
     it("never persists ct into the cached config", () => {
         hp.haltAndClearStorage(() => {
             initWithServerConfig(true);
@@ -654,6 +671,7 @@ describe("Connection test custom headers", () => {
         });
         hp.haltAndClearStorage(() => {
             Countly.init({
+                manual_session_control: true,
                 app_key: hp.appKey,
                 url: "https://test.count.ly",
                 test_mode: true,

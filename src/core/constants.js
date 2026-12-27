@@ -35,6 +35,12 @@ export const BusEvent = /* @__PURE__ */ Object.freeze({
   SBS_SETTLED:       'sbs:settled',
   OPTED_OUT:         'tracking:opted-out',
   OPTED_IN:          'tracking:opted-in',
+  // Fired after a device ID change with merge, once a request was sent and no merge request waits any more: what had to
+  // reach the server after it can go out.
+  MERGE_SENT:        'deviceId:merge-sent',
+  // Fired when another tab of the site stored something that holds for the whole site: { name, value }, with the name
+  // "optout" or "remote-config" and the value null when the tab removed it.
+  OTHER_TAB_STORED:  'tabs:stored',
   // Payload: { resumed } - true when a live session cookie continued the
   // session without a begin_session request.
   SESSION_BEGAN:     'session:began',
@@ -48,6 +54,8 @@ export const BusEvent = /* @__PURE__ */ Object.freeze({
   // close — preserves [scroll, view-close, view-open] ordering. Payload:
   // { name, viewId, dur }.
   VIEW_ENDED:        'view:ended',
+  // Fired after the start of a view is queued. Payload: { name, viewId }.
+  VIEW_STARTED:      'view:started',
   // Fired by the ab-testing plugin after a successful enrollIntoVariant. The
   // remote-config plugin deletes the stored values and, with automatic
   // triggers, downloads them again.

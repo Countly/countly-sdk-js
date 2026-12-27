@@ -127,6 +127,13 @@ export function remoteConfig(opts = {}) {
         ctx.storage.get(storageKey(storageAppKey)).then(loadStored).catch(() => { /* ignore */ });
       }
 
+      // another tab of the site downloaded the values or deleted them
+      ctx.bus.on(BusEvent.OTHER_TAB_STORED, ({ name, value }) => {
+        if (name !== 'remote-config' || client.appKey !== storageAppKey || (value !== null && !isPlainObject(value))) return;
+        store = {};
+        for (const key of Object.keys(value ?? {})) store[key] = { v: value[key], c: 1 };
+      });
+
       // the values of another app than the init app stay in memory, so that the next init never loads them
       const persist = () => (client.appKey !== storageAppKey
         ? Promise.resolve()
@@ -433,7 +440,7 @@ export function remoteConfig(opts = {}) {
       };
 
       const shouldAutoFetch = typeof opts.autoFetchGate === 'function' ? opts.autoFetchGate : () => triggersEnabled;
-      let mergesBeforeFetch = 0;
+      let fetchesAfterMerge = false;
       const fireAutoFetch = () => { download({}, typeof opts.onAutomaticDownload === 'function' ? opts.onAutomaticDownload : undefined); };
       ctx.onDeviceIdChanged(({ before, after, merge }) => {
         // Init adopting the stored ID over the start-up one keeps the same user.
@@ -441,13 +448,12 @@ export function remoteConfig(opts = {}) {
         releaseValues();
         if (client.deviceId === TEMPORARY_ID_VALUE) return;
         if (!shouldAutoFetch(client)) return;
-        if (merge === true) mergesBeforeFetch++;
+        if (merge === true) fetchesAfterMerge = true;
         else fireAutoFetch();
       });
-      ctx.bus.on(BusEvent.REQUEST_SENT, ({ envelope } = {}) => {
-        if (mergesBeforeFetch === 0 || !envelope || !envelope.payload || envelope.payload.old_device_id === undefined) return;
-        mergesBeforeFetch--;
-        if (mergesBeforeFetch > 0) return;
+      ctx.bus.on(BusEvent.MERGE_SENT, () => {
+        if (!fetchesAfterMerge) return;
+        fetchesAfterMerge = false;
         if (destroyed || client.deviceId === TEMPORARY_ID_VALUE) return;
         fireAutoFetch();
       });

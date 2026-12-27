@@ -174,8 +174,9 @@ function objectBackend(obj) {
  * read as it is (`raw`).
  * @param {ReturnType<typeof memoryBackend>} backend
  * @param {{ serialize: Function, deserialize: Function }} rules
+ * @param {(key: string, error?: any) => void} [written] - hears of every write, with the error of one that failed
  */
-function valueStore(backend, rules) {
+function valueStore(backend, rules, written = () => {}) {
   return {
     get(key, raw) {
       let data;
@@ -185,7 +186,8 @@ function valueStore(backend, rules) {
     },
     set(key, value, raw) {
       if (value === undefined || value === null) return;
-      try { this.put(key, value, raw); } catch { /* the value is not kept */ }
+      try { this.put(key, value, raw); } catch (e) { written(key, e); return; }
+      written(key);
     },
     /** Store a value; throws when it is not kept. */
     put(key, value, raw) { backend.setItem(key, raw ? value : rules.serialize(value)); },
@@ -257,12 +259,17 @@ export function fromJsRequests(requests) {
  * The storage of one legacy instance in the countly-sdk-js layout.
  * @param {{ mode?: any, namespace?: string, appKey: string,
  *   codec?: { serialize: Function, deserialize: Function } | null,
- *   warn?: (message: string, code?: string) => void }} opts
- * @returns {{ kv: object, tabKv: object | null, migrate: () => void }} `kv` for
- *   the core's storage, `tabKv` for its tab storage (null without one), and
- *   `migrate`, which moves values of SDK versions that kept no app key in the key
+ *   warn?: (message: string, code?: string) => void, readOnly?: boolean }} opts -
+ *   `readOnly` for a page that is not open yet: a stored list is not moved, nor
+ *   deleted when it can not be read
+ * @returns {{ kv: object, tabKv: object | null, migrate: () => void, inCookies: boolean, reportTo: (report: (message: string, code: string) => void) => void }}
+ *   `kv` for the core's storage, `tabKv` for its tab storage (null without one),
+ *   `migrate`, which moves values of SDK versions that kept no app key in the
+ *   key, `inCookies` for a storage that is the cookies of the page, and
+ *   `reportTo`, which gives the place where problems of the storage are logged;
+ *   those that came before are reported then
  */
-export function createJsStorageLayout({ mode, namespace, appKey, codec, warn }) {
+export function createJsStorageLayout({ mode, namespace, appKey, codec, warn, readOnly = false }) {
   const ns = typeof namespace === 'string' && namespace.length ? stripTrailingSlash(namespace) : '';
   const prefix = `${ns ? `${ns}/` : ''}${appKey}/`;
   const jsKey = (name) => prefix + name;
@@ -272,8 +279,27 @@ export function createJsStorageLayout({ mode, namespace, appKey, codec, warn }) 
     deserialize: codec && typeof codec.deserialize === 'function' ? codec.deserialize : defaultDeserialize,
   };
 
+  const early = [];
+  let report = (message, code) => { early.push([message, code]); };
+  /**
+   * What hears of the writes to one storage. A run of failed ones is reported
+   * once: a page writes again and again, and would report the same failure
+   * each time.
+   * @returns {(key: string, error?: any) => void} called after a write, with the error of one that failed
+   */
+  const watchWrites = () => {
+    let failing = false;
+    return (key, error) => {
+      const isNew = error !== undefined && !failing;
+      // set before the report, as a listener of the log can store something itself
+      failing = error !== undefined;
+      if (isNew) report(`storage, storing [${key}] failed; the SDK keeps working in memory:[${error}]`, 'e501');
+    };
+  };
+
   const inBrowser = typeof window !== 'undefined';
   let mainBackend;
+  let inCookies = false;
   if (isStorageObject(mode)) {
     mainBackend = objectBackend(mode);
   } else if (mode === 'none' || !inBrowser) {
@@ -284,6 +310,7 @@ export function createJsStorageLayout({ mode, namespace, appKey, codec, warn }) 
     }
     const local = mode === 'cookie' ? null : localBackend();
     mainBackend = local || (mode === 'localstorage' ? null : cookieBackend());
+    inCookies = !local && !!mainBackend;
     if (!local && mainBackend && mode !== 'cookie') warn?.('storage, localStorage is not available; keeping the data in cookies', 'w502');
     if (!mainBackend) {
       warn?.(`storage, the storage of mode:[${typeof mode === 'string' ? mode : 'default'}] is not available; keeping the data in memory`, 'w502');
@@ -291,16 +318,17 @@ export function createJsStorageLayout({ mode, namespace, appKey, codec, warn }) 
     }
   }
   const objectMode = isStorageObject(mode);
-  const main = valueStore(mainBackend, rules);
+  const written = watchWrites();
+  const main = valueStore(mainBackend, rules, written);
 
   // countly-sdk-js keeps each tab's queues in sessionStorage, also in cookie mode, and the shared request list in localStorage
   const tabBackend = inBrowser && mode !== 'none' && !objectMode ? sessionBackend() : null;
-  const tab = tabBackend ? valueStore(tabBackend, rules) : null;
+  const tab = tabBackend ? valueStore(tabBackend, rules, watchWrites()) : null;
   let sharedQueue = main;
   if (!objectMode) {
     // a page that loads while localStorage is full keeps its requests in the tab: the list has to refuse them then
     const local = tab ? localAccess() : (mode === 'none' || !inBrowser ? null : localBackend());
-    sharedQueue = valueStore(local || memoryBackend(), rules);
+    sharedQueue = valueStore(local || memoryBackend(), rules, written);
   }
   const eventStore = tab || main;
   // the tab handover signal is plain JSON in localStorage, whatever the storage mode, as countly-sdk-js writes it
@@ -349,20 +377,37 @@ export function createJsStorageLayout({ mode, namespace, appKey, codec, warn }) 
   };
 
   /**
+   * A stored list. Anything else under its key can not be read; it is reported
+   * and deleted.
+   * @param {ReturnType<typeof valueStore>} store
+   * @param {string} name - its countly-sdk-js name
+   * @returns {Array<any> | null} null without a readable one
+   */
+  const readList = (store, name) => {
+    const list = store.get(jsKey(name));
+    if (Array.isArray(list)) return list;
+    if (list !== null && list !== undefined && list !== '' && !readOnly) {
+      store.remove(jsKey(name));
+      report(`storage, the stored [${name}] can not be read and is deleted`, 'e503');
+    }
+    return null;
+  };
+
+  /**
    * The events this tab keeps. Events that SDK versions sharing one event queue
    * between tabs left in the shared storage are taken over first, once, as
    * countly-sdk-js `#takeHandedOver` does.
    * @returns {string | null}
    */
   const readEvents = () => {
-    const own = eventStore.get(jsKey('cly_event'));
-    if (eventStore === main) return Array.isArray(own) || isPlainObject(own) ? JSON.stringify(own) : (typeof own === 'string' ? own : null);
-    const left = main.get(jsKey('cly_event'));
-    const ownList = Array.isArray(own) ? own : [];
-    if (!Array.isArray(left) || !left.length) return own === null || own === undefined ? null : JSON.stringify(ownList);
-    const merged = left.concat(ownList);
-    eventStore.set(jsKey('cly_event'), merged);
-    main.remove(jsKey('cly_event'));
+    const own = readList(eventStore, 'cly_event');
+    const left = eventStore === main ? null : readList(main, 'cly_event');
+    if (!left || !left.length) return own && JSON.stringify(own);
+    const merged = left.concat(own ?? []);
+    if (!readOnly) {
+      eventStore.set(jsKey('cly_event'), merged);
+      main.remove(jsKey('cly_event'));
+    }
     return JSON.stringify(merged);
   };
 
@@ -434,8 +479,9 @@ export function createJsStorageLayout({ mode, namespace, appKey, codec, warn }) 
    * @returns {Array<object> | null}
    */
   const readRequests = (inTab) => {
-    const list = (inTab ? tab : sharedQueue)?.get(jsKey('cly_queue'));
-    return Array.isArray(list) ? fromJsRequests(list) : null;
+    const store = inTab ? tab : sharedQueue;
+    const list = store && readList(store, 'cly_queue');
+    return list && fromJsRequests(list);
   };
 
   /**
@@ -583,7 +629,12 @@ export function createJsStorageLayout({ mode, namespace, appKey, codec, warn }) 
       else remove(name, inTab);
     },
     getList: () => readRequests(inTab),
-    setList: (key, requests) => { (inTab ? tab : sharedQueue)?.put(jsKey('cly_queue'), toJsRequests(requests)); },
+    setList: (key, requests) => {
+      const list = toJsRequests(requests);
+      // the core keeps the requests in the tab when the list shared by the tabs refuses them
+      if (tab && !inTab) sharedQueue.put(jsKey('cly_queue'), list);
+      else (inTab ? tab : sharedQueue)?.set(jsKey('cly_queue'), list);
+    },
     keys() {
       return inTab ? keysOf([tab]) : keysOf([main, sharedQueue, eventStore].filter((s, i, all) => all.indexOf(s) === i));
     },
@@ -620,5 +671,10 @@ export function createJsStorageLayout({ mode, namespace, appKey, codec, warn }) 
     tab.remove(jsKey('cly_event'));
   };
 
-  return { kv: backendFor(false), tabKv: tab ? backendFor(true) : null, migrate, dropTabCopy, jsKey };
+  const reportTo = (log) => {
+    report = log;
+    for (const [message, code] of early.splice(0)) log(message, code);
+  };
+
+  return { kv: backendFor(false), tabKv: tab ? backendFor(true) : null, migrate, dropTabCopy, jsKey, inCookies, reportTo };
 }

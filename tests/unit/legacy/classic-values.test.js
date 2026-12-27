@@ -166,6 +166,16 @@ describe('the events of AI observability', () => {
   });
 });
 
+describe('an internal event that the site records itself', () => {
+  it('has its segmentation cut to the limits, and never its key', () => {
+    start({ max_key_length: 5, max_value_size: 8, max_segmentation_values: 2 });
+    const given = { name: 'the name of the page', segment: 'Web', third: 1 };
+    Countly.add_event({ key: '[CLY]_view', segmentation: given });
+    expect(recorded().map((event) => [event.key, event.segmentation])).toEqual([['[CLY]_view', { name: 'the name', segme: 'Web' }]]);
+    expect(given.name).toBe('the name of the page');
+  });
+});
+
 describe('starting a timed event that already runs', () => {
   it('keeps the first start and logs a warning', () => {
     vi.useFakeTimers();

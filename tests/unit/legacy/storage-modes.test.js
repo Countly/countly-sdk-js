@@ -95,6 +95,109 @@ describe('storage modes (guide § Platform Specifics, Storage Modes)', () => {
     expect(keysOf('OBJ_KEY')).toEqual([]);
   });
 
+  describe('a storage that fails (guide § Health Checks, log codes e501 and e503)', () => {
+    let health;
+    let lines;
+    const watched = (extra) => {
+      health = [];
+      lines = [];
+      return init({
+        app_key: 'FAILS_KEY', manual_session_control: true, log_listener: (message, level) => { if (level === 'error') lines.push(message); },
+        fake_request_handler: (request) => {
+          if (request.params.hc) health.push(JSON.parse(request.params.hc));
+          return { status: 200, responseText: '{"result":"Success"}' };
+        },
+        ...extra,
+      });
+    };
+
+    it('logs and counts a failing write once, until a write works again', async () => {
+      let refuses = true;
+      const store = {};
+      const inst = watched({ storage: { getItem: (k) => store[k] ?? null, setItem: (k, v) => { if (refuses) throw new Error('quota exceeded'); store[k] = v; }, removeItem: () => {} } });
+      await inst.ready;
+      await vi.waitFor(() => expect(health).toHaveLength(1));
+      expect(health[0].lc).toEqual({ e501: 1 });
+      expect(health[0].el).toBe(1);
+      expect(lines.filter((line) => line.includes('quota exceeded'))).toHaveLength(1);
+      Countly.change_id('second', true);
+      await sleep(250);
+      expect(lines).toHaveLength(1);
+      refuses = false;
+      Countly.change_id('third');
+      refuses = true;
+      Countly.change_id('fourth');
+      Countly.change_id('fifth');
+      expect(lines.filter((line) => line.includes('quota exceeded'))).toHaveLength(2);
+    });
+
+    it('is reported once when the listener of the log records the problem itself', async () => {
+      let refuses = false;
+      let heard = 0;
+      const store = {};
+      const inst = init({
+        app_key: 'FAILS_KEY', manual_session_control: true,
+        storage: { getItem: (k) => store[k] ?? null, setItem: (k, v) => { if (refuses) throw new Error('quota exceeded'); store[k] = v; }, removeItem: () => {} },
+        log_listener: (message, level) => {
+          if (level !== 'error' || !message.includes('quota exceeded')) return;
+          heard += 1;
+          if (heard < 50) Countly.log_error(message);
+        },
+        fake_request_handler: () => ({ status: 200, responseText: '{"result":"Success"}' }),
+      });
+      await inst.ready;
+      refuses = true;
+      Countly.add_event({ key: 'a' });
+      expect(heard).toBe(1);
+    });
+
+    it('counts the full storage of the tab apart from localStorage, which works', async () => {
+      const own = Object.getOwnPropertyDescriptor(window, 'sessionStorage');
+      const real = window.sessionStorage;
+      let refuses = false;
+      Object.defineProperty(window, 'sessionStorage', { configurable: true, value: {
+        get length() { return real.length; }, key: (i) => real.key(i), getItem: (k) => real.getItem(k), removeItem: (k) => real.removeItem(k),
+        setItem: (k, v) => { if (refuses) throw new Error('quota exceeded'); real.setItem(k, v); },
+      } });
+      try {
+        await watched({}).ready;
+        refuses = true;
+        for (const key of ['a', 'b', 'c']) {
+          Countly.add_event({ key });
+          Countly.change_id(`user-${key}`, true);
+          await sleep(60);
+        }
+        expect(lines.filter((line) => line.includes('quota exceeded'))).toHaveLength(1);
+        expect(lines).toHaveLength(1);
+      } finally {
+        if (own) Object.defineProperty(window, 'sessionStorage', own); else delete window.sessionStorage;
+        real.clear();
+      }
+    });
+
+    it.each([
+      ['requests shared by the tabs', 'cly_queue', () => localStorage], ['requests of this tab', 'cly_queue', () => sessionStorage],
+      ['events of an earlier release', 'cly_event', () => localStorage], ['events of this tab', 'cly_event', () => sessionStorage],
+    ])('logs, counts and resets a stored list that can not be read: %s', async (_, list, storageOf) => {
+      storageOf().setItem(`FAILS_KEY/${list}`, 'not a list');
+      const inst = watched({});
+      await inst.ready;
+      await vi.waitFor(() => expect(health).toHaveLength(1));
+      expect(health[0].lc).toEqual({ e503: 1 });
+      expect(lines).toHaveLength(1);
+      expect(storageOf().getItem(`FAILS_KEY/${list}`)).not.toBe('not a list');
+      sessionStorage.clear();
+    });
+
+    it('counts nothing with a storage that works', async () => {
+      localStorage.setItem('FAILS_KEY/cly_queue', '[]');
+      const inst = watched({});
+      await inst.ready;
+      await vi.waitFor(() => expect(health).toHaveLength(1));
+      expect([health[0].lc, lines]).toEqual([{}, []]);
+    });
+  });
+
   it('the default mode falls back to cookies when localStorage cannot be written', async () => {
     vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => { throw new Error('denied'); });
     const inst = init({ app_key: 'FALLBACK_KEY' });

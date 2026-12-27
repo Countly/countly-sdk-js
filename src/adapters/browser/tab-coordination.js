@@ -25,8 +25,9 @@ export function isOpenersCopy() {
  * Pass the page and storage events of a browser tab to the client, so the
  * tabs of a site share their requests as countly-sdk-js tabs do: the page
  * going to the background or to the front, coming back from the back/forward
- * cache, and another tab leaving requests or changing the device ID or the
- * profile.
+ * cache, and another tab leaving requests or changing the device ID, the
+ * profile, the opt-out of the visitor, the behavior settings or the remote
+ * config values.
  * @param {object} client - a client with `_tabs`
  * @param {(name: string) => string} storageKey - the storage key of a
  *   countly-sdk-js name, such as `cly_queue`, with the app key and namespace
@@ -41,7 +42,13 @@ export function coordinateTabs(client, storageKey, opts = {}) {
   const signalKey = storageKey('cly_handover');
   const idKey = storageKey('cly_id');
   const typeKey = storageKey('cly_id_type');
+  const siteKeys = { [storageKey('cly_ignore')]: 'optout', [storageKey('cly_config')]: 'sbs', [storageKey('cly_remote_configs')]: 'remote-config' };
   const decoded = (value) => (typeof value === 'string' && typeof opts.decode === 'function' ? opts.decode(value) : value);
+  const parsed = (text) => {
+    const value = decoded(text);
+    if (typeof value !== 'string') return value;
+    try { return JSON.parse(value); } catch { return value; }
+  };
   const onVisibility = () => (document.hidden ? tabs.hidden() : tabs.visible());
   const onPageShow = (event) => tabs.pageShow(!!(event && event.persisted));
   const onStorage = (event) => {
@@ -71,7 +78,9 @@ export function coordinateTabs(client, storageKey, opts = {}) {
     if (event.key === typeKey) {
       const type = decoded(event.newValue);
       if (/^\d+$/.test(String(type))) tabs.deviceIdTypeStored(Number(type));
+      return;
     }
+    if (siteKeys[event.key]) tabs.stored(siteKeys[event.key], parsed(event.newValue));
   };
   sdkAddListener(document, 'visibilitychange', onVisibility);
   sdkAddListener(window, 'pageshow', onPageShow);

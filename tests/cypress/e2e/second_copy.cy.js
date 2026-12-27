@@ -9,6 +9,7 @@ describe("A second copy of the SDK on the page", () => {
     it("Shares Countly, and a storage change from another tab is handled once", () => {
         hp.haltAndClearStorage(() => {
             Countly.init({
+                manual_session_control: true,
                 app_key: "SECOND_COPY_APP_KEY",
                 url: "https://your.domain.count.ly",
                 test_mode: true,

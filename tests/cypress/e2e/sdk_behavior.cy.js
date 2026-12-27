@@ -5,6 +5,7 @@ import { triggerStorageChange } from "../support/integration_helper";
 
 function initMain(val, disableSync) {
     Countly.init({
+        manual_session_control: true,
         app_key: "spp",
         url: "https://hey.some.ly",
         debug: true,
@@ -86,7 +87,7 @@ describe("SDK Behavior test", () => {
                 cy.fetch_local_request_queue().then((rq) => {
                     cy.log("Request Queue: " + JSON.stringify(rq));
                     sentReqList(10, ["server_config", "[healthCheck]", "enrollUserToAb", "fetch_remote_config_explicit", "send_request_queue", "get_available_feedback_widgets,"]);
-                    queues(0, 15);
+                    queues(0, 14);
                 });
             });
         });
@@ -104,8 +105,7 @@ describe("SDK Behavior test", () => {
                 cy.fetch_local_request_queue().then((rq) => {
                     cy.log("Request Queue: " + JSON.stringify(rq));
                     sentReqList(2, ["server_config"]);
-                    // end_session is ignored while sessions are automatic, so set_id ends the session and begins one for the new ID
-                    queues(0, 15);
+                    queues(0, 14);
                 });
             });
         });
@@ -130,7 +130,7 @@ describe("SDK Behavior test", () => {
     it("Reports a request it could not build instead of stalling silently", () => {
         hp.haltAndClearStorage(() => {
             cy.spy(console, "error").as("consoleError");
-            Countly.init({ app_key: "spp", url: "https://hey.some.ly", debug: true, headers: { "bad header": "1" } });
+            Countly.init({ manual_session_control: true, app_key: "spp", url: "https://hey.some.ly", debug: true, headers: { "bad header": "1" } });
             Countly.add_event({ key: "with_a_bad_header" });
             cy.wait(waitT).then(() => {
                 cy.get("@consoleError").should((spy) => {
@@ -156,7 +156,7 @@ describe("SDK Behavior test", () => {
             }, 50);
         };
         hp.haltAndClearStorage(() => {
-            Countly.init({ app_key: "spp", url: "https://hey.some.ly", test_mode: true, debug: true });
+            Countly.init({ manual_session_control: true, app_key: "spp", url: "https://hey.some.ly", test_mode: true, debug: true });
             var original = window.XMLHttpRequest;
             window.XMLHttpRequest = TimingOutXhr;
             var calls = 0;
@@ -218,7 +218,7 @@ describe("SDK Behavior test", () => {
             cy.wait(waitT).then(() => {
                 cy.fetch_local_request_queue().then((rq) => {
                     cy.log("Request Queue: " + JSON.stringify(rq));
-                    sentReqList(5, ["server_config", "[healthCheck]", "enrollUserToAb", "send_request_queue"]); // device id change sent
+                    sentReqList(4, ["server_config", "[healthCheck]", "send_request_queue"], ["enrollUserToAb"]); // device id change sent
                     queues(0, 2, ["old_device_id", "consent"]);
                 });
             });
@@ -243,7 +243,7 @@ describe("SDK Behavior test", () => {
                 cy.fetch_local_request_queue().then((rq) => {
                     cy.log("Request Queue: " + JSON.stringify(rq));
                     sentReqList(1, ["server_config"]);
-                    queues(0, 2, ["events"], ["test_1", "test_2", "test_3"]); // 1+1
+                    queues(0, 1, ["events"], ["test_1", "test_2", "test_3", "test_4"]);
                 });
             });
         });
@@ -297,6 +297,7 @@ describe("SDK Behavior Sync Disable tests", () => {
     it("Initialization with disable_sdk_behavior_settings_updates enabled - no server config request", () => {
         hp.haltAndClearStorage(() => {
             Countly.init({
+                manual_session_control: true,
                 app_key: "spp",
                 url: "https://hey.some.ly",
                 debug: true,
@@ -316,6 +317,7 @@ describe("SDK Behavior Sync Disable tests", () => {
     it("Initialization with disable_sdk_behavior_settings_updates false - server config request made", () => {
         hp.haltAndClearStorage(() => {
             Countly.init({
+                manual_session_control: true,
                 app_key: "spp", 
                 url: "https://hey.some.ly",
                 debug: true,
@@ -335,6 +337,7 @@ describe("SDK Behavior Sync Disable tests", () => {
     it("Initialization without disable_sdk_behavior_settings_updates - default behavior (server config enabled)", () => {
         hp.haltAndClearStorage(() => {
             Countly.init({
+                manual_session_control: true,
                 app_key: "spp",
                 url: "https://hey.some.ly", 
                 debug: true
@@ -353,6 +356,7 @@ describe("SDK Behavior Sync Disable tests", () => {
     it("disable_sdk_behavior_settings_updates with integration methods - no server config interference", () => {
         hp.haltAndClearStorage(() => {
             Countly.init({
+                manual_session_control: true,
                 app_key: "spp",
                 url: "https://hey.some.ly",
                 debug: true,
@@ -364,7 +368,7 @@ describe("SDK Behavior Sync Disable tests", () => {
                     cy.log("Request Queue: " + JSON.stringify(rq));
                     // Should have integration methods but no server_config
                     sentReqList(8, ["[healthCheck]", "enrollUserToAb", "fetch_remote_config_explicit", "send_request_queue", "get_available_feedback_widgets,"], ["server_config"]);
-                    queues(0, 15);
+                    queues(0, 14);
                 });
             });
         });
@@ -377,6 +381,7 @@ describe("SDK Behavior Sync Disable tests", () => {
                 networking: false
             };
             Countly.init({
+                manual_session_control: true,
                 app_key: "spp",
                 url: "https://hey.some.ly",
                 debug: true,
@@ -389,8 +394,7 @@ describe("SDK Behavior Sync Disable tests", () => {
                     cy.log("Request Queue: " + JSON.stringify(rq));
                     // Should have no server_config even with behavior_settings
                     sentReqList(0, [], ["server_config"]);
-                    // end_session is ignored while sessions are automatic, so set_id ends the session and begins one for the new ID
-                    queues(0, 15);
+                    queues(0, 14);
                 });
             });
         });
@@ -403,6 +407,7 @@ describe("SDK Behavior Sync Disable tests", () => {
                 tracking: false
             };
             Countly.init({
+                manual_session_control: true,
                 app_key: "spp",
                 url: "https://hey.some.ly",
                 debug: true,
@@ -428,6 +433,7 @@ describe("SDK Behavior Sync Disable tests", () => {
                 cr: true
             };
             Countly.init({
+                manual_session_control: true,
                 app_key: "spp",
                 url: "https://hey.some.ly",
                 debug: true,
@@ -439,7 +445,7 @@ describe("SDK Behavior Sync Disable tests", () => {
                 cy.fetch_local_request_queue().then((rq) => {
                     cy.log("Request Queue: " + JSON.stringify(rq));
                     // Should have consent-related requests but no server_config
-                    sentReqList(3, ["[healthCheck]", "enrollUserToAb", "send_request_queue"], ["server_config"]);
+                    sentReqList(2, ["[healthCheck]", "send_request_queue"], ["server_config", "enrollUserToAb"]);
                     queues(0, 2, ["old_device_id", "consent"]);
                 });
             });

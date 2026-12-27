@@ -420,6 +420,19 @@ export function createBehaviorSettings(opts) {
     settle,
 
     /**
+     * Use the answer that another tab of the site stored. Something that is
+     * not an answer is ignored, and so is an answer for the app that this page
+     * started with while it reports to another one.
+     * @param {any} answer
+     */
+    follow(answer) {
+      if (currentAppKey() !== storageAppKey || !isAnswer(answer, true)) return;
+      logger?.debug?.('populateServerConfig, another tab stored new behavior settings; using them');
+      contentTriggers = readContentTriggers(answer.jt);
+      adopt(answer.c);
+    },
+
+    /**
      * True when scui hours have passed since the last fetch, so a page that
      * becomes visible again fetches the settings.
      * @returns {boolean}

@@ -16,13 +16,13 @@ describe('heatmap overlay (guide § Heatmaps, Heatmap Overlay)', () => {
   it('accepts the data after #cly: in the URL hash', () => {
     window.location.hash = `#cly:${encodeURIComponent(JSON.stringify(payload))}`;
     expect(maybeLoadHeatmapPreview({ appKey: 'APP', url: 'https://dash.count.ly' })).toBe(true);
-    expect(recorder().getAttribute('src')).toBe('https://dash.count.ly/views/heatmap.js');
+    expect(recorder().getAttribute('src')).toBe('https://dash.count.ly/views/heatmap.js?v=__SDK_VERSION__');
   });
 
   it('ignores a trailing slash on the dashboard address it was given', () => {
     window.name = `cly:${JSON.stringify({ ...payload, url: 'https://dash.count.ly/' })}`;
     expect(maybeLoadHeatmapPreview({ appKey: 'APP', url: 'https://app.example.com', whitelist: ['https://dash.count.ly'] })).toBe(true);
-    expect(recorder().getAttribute('src')).toBe('https://dash.count.ly/views/heatmap.js');
+    expect(recorder().getAttribute('src')).toBe('https://dash.count.ly/views/heatmap.js?v=__SDK_VERSION__');
   });
 
   it('shows a loading indicator until the overlay script has loaded', () => {

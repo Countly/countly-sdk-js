@@ -51,6 +51,67 @@ describe('a crash_filter_callback that gives back no crash', () => {
   });
 });
 
+describe('an error without an error object, and one that is only a text', () => {
+  it('has the fields of countly-sdk-web, by which the server groups the crashes', async () => {
+    await start({ test_mode: true }).ready;
+    Countly.track_errors({ shop: 'a' });
+    const file = 'https://site.example/app.js';
+    const fire = (fields) => window.dispatchEvent(Object.assign(new Event('error'), { error: null, ...fields }));
+    fire({ message: 'Script error.', filename: '', lineno: 0, colno: 0 });
+    fire({ message: 'ResizeObserver loop', filename: file, lineno: 0, colno: 0 });
+    fire({ message: 'Uncaught Error: x', filename: file, lineno: 12, colno: 34 });
+    fire({ message: 'Uncaught payment declined', filename: file, lineno: 3, colno: 4, error: 'payment declined' });
+    fire({ message: 'Uncaught TypeError: boom', filename: file, lineno: 1, colno: 2, error: Object.assign(new TypeError('boom'), { stack: `TypeError: boom\n    at f (${file}:1:2)` }) });
+    Countly.log_error('checkout failed');
+    Countly.log_error({ name: 'E' });
+    const crashes = queues().requestQ.filter((request) => request.crash).map((request) => JSON.parse(request.crash));
+    const own = { _custom: { shop: 'a' } };
+    expect(crashes.map((crash) => Object.fromEntries(['_error', '_name', '_type', '_custom'].filter((field) => field in crash).map((field) => [field, crash[field]])))).toEqual([
+      { _error: 'Script error.\n\n', ...own },
+      { _error: `ResizeObserver loop\nat ${file}\n`, ...own },
+      { _error: `Uncaught Error: x\nat ${file}:12:34\n`, ...own },
+      { _error: 'payment declined', ...own },
+      { _error: `TypeError: boom\n    at f (${file}:1:2)`, _name: 'boom', _type: 'TypeError', ...own },
+      { _error: 'checkout failed', ...own },
+      { _error: 'E:', _type: 'E', ...own },
+    ]);
+  });
+});
+
+describe('an unhandled promise rejection', () => {
+  it('has the text of countly-sdk-web, by which the server groups the crashes', async () => {
+    await start({ test_mode: true }).ready;
+    Countly.track_errors();
+    const reject = (reason) => {
+      const event = new Event('unhandledrejection');
+      event.reason = reason;
+      window.dispatchEvent(event);
+    };
+    reject({ name: 'TypeError', message: 'rejected failure', stack: 'TypeError: rejected failure\n    at pay (https://site.example/pay.js:42:7)' });
+    reject({ name: 'TypeError', message: 'rejected failure', stack: 'pay@https://site.example/pay.js:42:7' });
+    reject('payment declined');
+    reject(undefined);
+    reject(Symbol('a symbol'));
+    reject({ toString() { throw new Error('no text'); } });
+    // Firefox gives the errors that it makes itself no stack
+    reject(Object.defineProperty(new TypeError('NetworkError when attempting to fetch resource.'), 'stack', { value: '' }));
+    reject({ name: 'ApiError', message: 'declined', stack: 'declined\n    at pay (https://site.example/pay.js:42:7)' });
+    const crashes = queues().requestQ.filter((request) => request.crash).map((request) => JSON.parse(request.crash));
+    expect(crashes.map((crash) => crash._error)).toEqual([
+      'Error: Unhandled rejection (reason: TypeError: rejected failure\n    at pay (https://site.example/pay.js:42:7)).',
+      'Error: Unhandled rejection (reason: TypeError: rejected failure\npay@https://site.example/pay.js:42:7).',
+      'Error: Unhandled rejection (reason: payment declined).',
+      'Error: Unhandled rejection (reason: undefined).',
+      'Error: Unhandled rejection (reason: Symbol(a symbol)).',
+      'Error: Unhandled rejection (reason: unknown).',
+      'Error: Unhandled rejection (reason: TypeError: NetworkError when attempting to fetch resource.).',
+      'Error: Unhandled rejection (reason: ApiError: declined\ndeclined\n    at pay (https://site.example/pay.js:42:7)).',
+    ]);
+    expect(crashes[0]._name).toBe('Unhandled rejection (reason: TypeError: rejected failure\n    at pay (https://site.example/pay.js:42:7)).');
+    for (const crash of crashes) expect(crash).toMatchObject({ _type: 'Error', _nonfatal: false });
+  });
+});
+
 describe('calls of a page', () => {
   it('disable_offline_mode brings the earlier device ID back at once, also on the next page', async () => {
     await start().ready;

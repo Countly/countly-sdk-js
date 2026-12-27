@@ -266,7 +266,7 @@ export function sessions(opts = {}) {
           }
           return;
         }
-        if (consentGated()) { pendingBegin = true; pendingBeginOpts = beginOpts; pendingBeginAuto = auto; return; }
+        if (consentGated() || ctx.tracking?.isOptedOut()) { pendingBegin = true; pendingBeginOpts = beginOpts; pendingBeginAuto = auto; return; }
         if (started) return;
         autoExtend = beginOpts?.autoExtend !== false;
         started = true;
@@ -385,6 +385,13 @@ export function sessions(opts = {}) {
           if (automatic()) beginAutomatic();
           else stopAutomatic();
         }
+      });
+
+      ctx.bus.on(BusEvent.OPTED_IN, () => {
+        if (!pendingBegin || consentGated()) return;
+        pendingBegin = false;
+        beginInternal(pendingBeginOpts, pendingBeginAuto);
+        if (automatic()) automaticSession = started || pendingBegin;
       });
 
       let deferredBeginTimer = null;

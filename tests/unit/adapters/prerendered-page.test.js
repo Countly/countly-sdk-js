@@ -98,6 +98,42 @@ describe('the classic SDK on a page that the browser prepares in advance', () =>
     expect([Countly.get_device_id(), Countly.get_device_id(), instance.get_device_id(), Countly.get_device_id_type()]).toEqual(before);
   });
 
+  it('leaves the requests of the open page alone until the visitor opens it, and takes what is left then', async () => {
+    const timestamp = Date.now();
+    const left = (key) => JSON.stringify([{ app_key: APP, device_id: 'visitor', t: 0, timestamp, events: JSON.stringify([{ key, count: 1, timestamp }]) }]);
+    localStorage.setItem(`${APP}/cly_queue`, left('sent_by_the_open_page'));
+    // the location and the user details go into the queue at init
+    Countly.init({ app_key: APP, url: URL_, country_code: 'KR', user_properties: { plan: 'gold' } });
+    await sleep(50);
+    expect(localStorage.getItem(`${APP}/cly_queue`)).toBe(left('sent_by_the_open_page'));
+    localStorage.setItem(`${APP}/cly_queue`, left('left_by_the_open_page'));
+    open();
+    await vi.waitFor(() => expect(recorded().map((e) => e.key)).toContain('left_by_the_open_page'), { timeout: 3000 });
+    expect(recorded().map((e) => e.key)).not.toContain('sent_by_the_open_page');
+  });
+
+  it('leaves the events of an earlier SDK release where they are until the visitor opens it', async () => {
+    const stored = JSON.stringify([{ key: 'of_an_earlier_release', count: 1, timestamp: Date.now() }]);
+    localStorage.setItem(`${APP}/cly_event`, stored);
+    Countly.init({ app_key: APP, url: URL_ });
+    await sleep(50);
+    expect(localStorage.getItem(`${APP}/cly_event`)).toBe(stored);
+    // the page gets the storage of its tab when it is opened, and loses the copy that it had
+    sessionStorage.clear();
+    open();
+    await vi.waitFor(() => expect(recorded().map((e) => e.key)).toContain('of_an_earlier_release'), { timeout: 3000 });
+  });
+
+  it.each(['cly_queue', 'cly_event'])('leaves a stored list that can not be read to the page that is opened, which reports it: %s', async (list) => {
+    localStorage.setItem(`${APP}/${list}`, 'not a list');
+    Countly.init({ app_key: APP, url: URL_ });
+    await sleep(50);
+    expect(localStorage.getItem(`${APP}/${list}`)).toBe('not a list');
+    open();
+    await vi.waitFor(() => expect(sent.some((params) => params.hc)).toBe(true), { timeout: 3000 });
+    expect(JSON.parse(sent.find((params) => params.hc).hc).lc).toEqual({ e503: 1 });
+  });
+
   it('has everything that a page reads or calls right after init', () => {
     const instance = Countly.init({ app_key: APP, url: URL_ });
     Countly.init({ app_key: 'SECOND', url: URL_ });
