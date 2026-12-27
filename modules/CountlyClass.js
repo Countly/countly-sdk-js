@@ -4148,6 +4148,8 @@ class CountlyClass {
         this.#timedEvents = {};
         // the next user's errors must not have the breadcrumbs of this one, also when no consent is required
         this.#crashLogs = [];
+        // a view that waits for the consent was tracked for this user
+        this.#lastParams.track_pageview = null;
         // clear all consents
         this.remove_consent_internal(Countly.features, false);
         if (this.#tempConsentMode) {

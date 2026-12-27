@@ -98,6 +98,7 @@
 * Mitigated an issue where removing a consent did not end the session, the view or the feedback widget it had allowed, or delete the breadcrumbs and the location.
 * Mitigated an issue where an error report could carry the breadcrumbs of the previous user after a device ID change without merge.
 * Mitigated an issue where a view tracked before the `views` consent started after the next one, whose end was lost.
+* Mitigated an issue where a view that waited for the `views` consent was sent for the next user after a device ID change without merge.
 * Mitigated an issue where `check_consent` still returned `true` for a feature group after its consent was removed.
 * Mitigated an issue where `enrollUserToAb` worked without the `remote-config` consent.
 * Mitigated an issue where `userData.set` and `userData.unset` worked without the `users` consent.
