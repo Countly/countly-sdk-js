@@ -142,6 +142,7 @@ var logLineConsent = Object.freeze({
     begin_session: featureEnums.SESSIONS,
     session_duration: featureEnums.SESSIONS,
     end_session: featureEnums.SESSIONS,
+    recordMetrics: featureEnums.METRICS,
     track_sessions: featureEnums.SESSIONS,
     track_session: featureEnums.SESSIONS,
     set_agent: featureEnums.SESSIONS,
@@ -486,7 +487,7 @@ var preInitQueuedFunctions = [
     "initialize_feedback_popups", "presentRatingWidgetWithID", "show_feedback_popup", "report_conversion", "report_feedback",
     "clear_crash_breadcrumbs", "set_consent", "add_all_consents", "remove_all_consents", "check_all_consents", "set_location",
     "disable_location_tracking", "add_custom_network_request_headers",
-    "set_agent"
+    "set_agent", "recordMetrics"
 ];
 
 /**

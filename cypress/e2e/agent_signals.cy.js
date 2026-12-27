@@ -144,6 +144,18 @@ describe("Agent signals", () => {
         });
     });
 
+    it("Keeps the evidence and the values of recordMetrics while its request waits for the browser's details", () => {
+        hp.haltAndClearStorage(() => {
+            initMain();
+            Countly.recordMetrics({ _store: "call" });
+            queuedMetrics().then((queued) => {
+                expect(queued).to.have.length(1);
+                expect(queued[0].metrics).to.include({ _store: "call", _agent: hp.agentEvidence() });
+                expect(queued[0].metrics).to.include.keys("_resolution", "_locale", "_ua");
+            });
+        });
+    });
+
     it("Sends no evidence with agent_signals off", () => {
         hp.haltAndClearStorage(() => {
             initMain({ agent_signals: false });

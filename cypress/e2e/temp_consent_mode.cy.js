@@ -79,6 +79,22 @@ describe("Temporary consent mode", () => {
         });
     });
 
+    it("keeps the metrics of recordMetrics too, with the values of the call, until the visitor accepts", () => {
+        hp.haltAndClearStorage(() => {
+            init();
+            Countly.recordMetrics({ _store: "before_decision" });
+            cy.wait(1500).then(() => {
+                expect(sent, "sent before the decision").to.deep.equal([]);
+                Countly.add_all_consents();
+            });
+            cy.wait(2000).then(() => {
+                var metrics = sent.filter((p) => p.metrics && !p.hc).map((p) => JSON.parse(p.metrics)).filter((m) => m._store === "before_decision");
+                expect(metrics).to.have.length(1);
+                expect(metrics[0]).to.include.keys("_resolution", "_locale", "_ua");
+            });
+        });
+    });
+
     it("sends all of it when consent is no longer required, as another tab of the site learned from the server", () => {
         hp.haltAndClearStorage(() => {
             // the server gives every tab the same settings
@@ -248,6 +264,49 @@ describe("Temporary consent mode", () => {
             Countly.add_all_consents();
             cy.wait(2500).then(() => {
                 expect(sent).to.deep.equal([]);
+            });
+        });
+    });
+
+    [
+        { name: "flush_queues discards what waits for the decision", change: () => Countly.flush_queues(), apps: [] },
+        {
+            name: "remove_different_app_keys_from_queue drops what waits for the decision and is of another app", apps: [],
+            change: () => {
+                Countly.change_app_key("NEW_APP");
+                Countly.remove_different_app_keys_from_queue();
+            }
+        },
+        {
+            name: "replace_all_app_keys_in_queue_with_current_app_key gives what waits for the decision to the new app", apps: ["NEW_APP"],
+            change: () => {
+                Countly.change_app_key("NEW_APP");
+                Countly.replace_all_app_keys_in_queue_with_current_app_key();
+            }
+        }
+    ].forEach(({ name, change, apps }) => {
+        it(name, () => {
+            hp.haltAndClearStorage(() => {
+                init();
+                visit();
+                var changedAt;
+                cy.wait(1000).then(() => {
+                    changedAt = Date.now();
+                    change();
+                    Countly.add_event({ key: "after_the_call" });
+                    Countly.add_all_consents();
+                });
+                cy.wait(2000).then(() => {
+                    expect(keysSent()).to.include("after_the_call");
+                    var early = sent.filter((p) => p.events && p.events.indexOf("before_decision") !== -1);
+                    expect(early.map((p) => p.app_key), "apps that got the event from before the call").to.deep.equal(apps);
+                    if (apps.length) {
+                        expect(recorded().every((p) => p.app_key === "NEW_APP"), "all of it goes to the new app").to.equal(true);
+                    }
+                    else {
+                        expect(recorded().filter((p) => p.timestamp < changedAt), "recorded before the call").to.deep.equal([]);
+                    }
+                });
             });
         });
     });

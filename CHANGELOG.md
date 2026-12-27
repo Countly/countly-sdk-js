@@ -36,6 +36,7 @@
 * Added `replace_all_app_keys_in_queue_with_current_app_key` to give queued requests the current app key.
 * Added `remove_different_app_keys_from_queue` to drop queued requests with another app key.
 * Added `add_custom_network_request_headers` for adding HTTP headers to requests after init.
+* Added `recordMetrics` for sending the device metrics, such as the language, without starting a session.
 * Added `enable_request_compression` init option for sending requests gzip-compressed to servers that support it.
 * Added `request_timeout_duration` init option for how many seconds the SDK waits for the server's answer (default `30`).
 * Added `request_drop_age_hours` init option for dropping unsent requests older than the given number of hours (default `0`, which keeps them).
