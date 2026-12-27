@@ -36,7 +36,6 @@
       "tz": "<masked>",
       "user_details": {
         "custom": {
-          "broken": null,
           "city": "",
           "colors": {
             "$push": [
@@ -56,7 +55,6 @@
           "lowest": {
             "$min": 2
           },
-          "nothing": null,
           "plan": "pro",
           "sizes": {
             "$pull": [

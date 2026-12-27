@@ -172,6 +172,7 @@ export const SCENARIOS = {
             const features = ["users", "events", "views", "crashes"];
             Countly.add_log("before the consent");
             Countly.userData.set("early", 1);
+            Countly.track_view("Early");
             Countly.start_event("early");
             await settle();
             Countly.add_consent("sessions");
@@ -194,6 +195,9 @@ export const SCENARIOS = {
             Countly.end_event("timed");
             Countly.userData.save();
             Countly.log_error(new Error("after all"));
+            Countly.remove_consent("sessions");
+            Countly.add_consent("sessions");
+            Countly.begin_session();
             Countly.end_session(undefined, true);
         }
     },
