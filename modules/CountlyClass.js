@@ -3787,6 +3787,7 @@ class CountlyClass {
         this.#deviceIdType = DeviceIdTypeInternalEnums.TEMPORARY_ID;
         this.#setDeviceIdInStorage(this.device_id);
         this.#setValueInStorage("cly_id_type", this.#deviceIdType);
+        this.#tellRecorder("onUserChange", false);
         this.#removePushRecord(pushStorageKeys.endpoint);
         this.#forgetPushMerges();
         this.#syncPushWorkerConfig(pushWasInUse);
@@ -3823,6 +3824,7 @@ class CountlyClass {
         this.#setDeviceIdInStorage(this.device_id);
         this.#setValueInStorage("cly_id_type", this.#deviceIdType);
         this.#log(logLevelEnums.INFO, "disable_offline_mode, Changing id to: " + this.device_id);
+        this.#tellRecorder("onUserChange", true);
         this.#announceChange(this.device_id, this.#deviceIdType);
         this.#takeBackWhenSendable(false);
         this.#giveTemporaryIdRequestsToCurrentId();
@@ -4125,11 +4127,11 @@ class CountlyClass {
         this.#setDeviceIdInStorage(this.device_id);
         this.#setValueInStorage("cly_id_type", DeviceIdTypeInternalEnums.DEVELOPER_SUPPLIED);
         this.#log(logLevelEnums.INFO, "change_id, Changing ID from:[" + oldId + "] to [" + newId + "]");
+        this.#tellRecorder("onUserChange", !!merge);
         var mergeQueued = false;
         if (merge) {
             // no consent check here since 21.11.0
             mergeQueued = this.#toRequestQueue({ old_device_id: oldId });
-            this.#tellRecorder("onMerge", oldId, newId);
         }
         else if (this.#autoSessionTracking) {
             // only automatic session tracking starts a session for the new ID, manual sessions are left to the developer
@@ -4905,13 +4907,8 @@ class CountlyClass {
         this.#sendEventsForced();
         this.userData.save(true);
         var sessionEnded = this.#endSession(null, true);
-        if (this.#recordingBridge && typeof this.#recordingBridge.onAppChange === "function") {
-            // what is recorded so far belongs to the app before
-            this.#recordingBridge.onAppChange(() => {
-                this.app_key = appKey;
-            });
-        }
         this.app_key = appKey;
+        this.#tellRecorder("onUserChange", false);
         if (sessionEnded) {
             this.#HealthCheck.recordUsage("sessions", "end:a");
             this.#beginSession(!this.#autoExtend, true, true);
@@ -13130,6 +13127,7 @@ class CountlyClass {
      *  @param {Number} [newType] - the type of that device ID
      */
     #followDeviceIdOfOtherTab = (newId, newType) => {
+        var idBefore = this.device_id;
         if (newId === "[CLY]_temp_id") {
             if (!this.#offlineMode) {
                 this.#offlineMode = true;
@@ -13147,6 +13145,9 @@ class CountlyClass {
         }
         if (newId && !this.#offlineMode) {
             this.#giveTemporaryIdRequestsToCurrentId();
+        }
+        if (newId && newId !== idBefore) {
+            this.#tellRecorder("onUserChange", idBefore === "[CLY]_temp_id");
         }
     };
 
@@ -13519,7 +13520,7 @@ class CountlyClass {
                 }
             },
             enableStudyInteractions: this.#enableStudyInteractions,
-            info: () => ({ url: this.url, app_key: this.app_key, salt: this.salt, device_id: this.device_id, networking: this.#SCNetwork !== false, sdk_name: this.#sdkName, sdk_version: this.#sdkVersion, app_version: this.app_version, isTemporaryId: this.#deviceIdType === DeviceIdTypeInternalEnums.TEMPORARY_ID })
+            info: () => ({ url: this.url, app_key: this.app_key, salt: this.salt, device_id: this.device_id, networking: this.#SCNetwork !== false, sdk_name: this.#sdkName, sdk_version: this.#sdkVersion, app_version: this.app_version, isTemporaryId: this.device_id === "[CLY]_temp_id" })
         }
     };
 

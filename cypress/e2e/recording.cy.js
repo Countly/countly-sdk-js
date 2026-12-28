@@ -396,6 +396,71 @@ describe("Session Replay recording", () => {
         });
     });
 
+    it("a change of user in another tab ends what records: it is sent as the user before, and the next one records on a stream of its own", () => {
+        var uploads = acceptUploads();
+        var before = { device_id: "visitor" };
+        var next = { device_id: "next" };
+        openPage(uploads, { recording: { keyframeInterval: 2 }, device_id: "visitor" }, true);
+        cy.window().its("Countly.recording").invoke("status").its("buffering").should("equal", true);
+        cy.window().then((win) => {
+            before.stream = win.sessionStorage.getItem("cly_rsid");
+            before.rid = win.Countly.recording.send({ after: 60 });
+            // as that tab tells the others of it
+            win.dispatchEvent(new win.StorageEvent("storage", { key: hp.appKey + "/cly_handover", newValue: JSON.stringify({ at: Date.now(), id: "next", t: 0 }) }));
+            next.stream = win.sessionStorage.getItem("cly_rsid");
+            next.rid = win.Countly.recording.send({ after: 1 });
+            expect(next.stream).to.match(/^s[0-9a-f]{24}$/).and.not.equal(before.stream);
+        });
+        [before, next].forEach((user) => {
+            recordingUploads(uploads, () => user.rid).then((chunks) => {
+                chunks.forEach((chunk) => expect(chunk.query).to.include(user));
+            });
+        });
+    });
+
+    it("a change of the app key ends what records: it waits for a page of that app, and the next one records on a stream of its own", () => {
+        var uploads = acceptUploads();
+        var before = { app_key: hp.appKey };
+        var next = { app_key: "ANOTHER_APP_KEY" };
+        openPage(uploads, { recording: { keyframeInterval: 2 } }, true);
+        cy.window().its("Countly.recording").invoke("status").its("buffering").should("equal", true);
+        cy.window().then((win) => {
+            before.stream = win.sessionStorage.getItem("cly_rsid");
+            before.rid = win.Countly.recording.send({ after: 60 });
+            win.Countly.change_app_key(next.app_key);
+            next.stream = win.sessionStorage.getItem("cly_rsid");
+            next.rid = win.Countly.recording.send({ after: 1 });
+            expect(next.stream).to.match(/^s[0-9a-f]{24}$/).and.not.equal(before.stream);
+        });
+        recordingUploads(uploads, () => next.rid).then((chunks) => {
+            expect(uploads.length, "nothing else is sent").to.equal(chunks.length);
+            chunks.forEach((chunk) => expect(chunk.query).to.include(next));
+        });
+        cy.window().then((win) => win.Countly.change_app_key(before.app_key));
+        recordingUploads(uploads, () => before.rid).then((chunks) => {
+            chunks.forEach((chunk) => expect(chunk.query).to.include(before));
+        });
+    });
+
+    it("what is recorded in offline mode waits for the ID that ends it, and goes under it also when another user comes right after", () => {
+        var uploads = acceptUploads();
+        var rid = null;
+        openPage(uploads, { recording: { keyframeInterval: 2 }, device_id: null, offline_mode: true }, true);
+        cy.window().its("Countly.recording").invoke("status").its("buffering").should("equal", true);
+        cy.window().then((win) => {
+            rid = win.Countly.recording.send({ after: 1 });
+        });
+        cy.window().its("Countly.recording").invoke("status").its("pendingUploads").should("be.above", 0);
+        cy.window().then((win) => {
+            expect(uploads).to.have.length(0);
+            win.Countly.disable_offline_mode("signed-in");
+            win.Countly.change_id("next", false);
+        });
+        recordingUploads(uploads, () => rid).then((chunks) => {
+            chunks.forEach((chunk) => expect(chunk.query.device_id).to.equal("signed-in"));
+        });
+    });
+
     it("signs its uploads with the salt, also those a closing page sends, and adds no checksum without one", () => {
         var sent = [];
         // not taken yet: the chunk waits, and goes again as the page closes

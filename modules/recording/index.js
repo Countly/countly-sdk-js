@@ -197,6 +197,13 @@ function createRecordingModule(Countly) {
         }
     });
 
+    /** @returns {Object} whose recordings are made now: {app_key, device_id}, without an ID in offline mode */
+    function readOwner() {
+        var info = bridge.info();
+        return { app_key: info.app_key, device_id: info.isTemporaryId ? undefined : info.device_id };
+    }
+    var owner = readOwner();
+
     /** @returns {Object} the effective settings: server > init > defaults; only the server turns recording on (rec) */
     function settings() {
         var init = bridge.initConfig() || {};
@@ -379,10 +386,8 @@ function createRecordingModule(Countly) {
             v: 1, rid: rec.rid, stream: rec.stream, seq: seq, format: chunk.format, recorder: chunk.recorder,
             t0: chunk.t0, t1: chunk.t1, keyframe: true, screen: chunk.screen, overlay: chunk.overlay, data: chunk.data
         };
-        // whose it is, as it is now: by the time it goes out another user may be here
-        var info = bridge.info();
         var job = {
-            app_key: info.app_key, device_id: info.isTemporaryId ? undefined : info.device_id,
+            app_key: owner.app_key, device_id: owner.device_id,
             rid: rec.rid, stream: rec.stream, seq: seq, final: final, ct0: chunk.t0, ct1: chunk.t1, meta: meta(rec), privacy: chunk.privacy
         };
         if (leaving) {
@@ -968,22 +973,21 @@ function createRecordingModule(Countly) {
             renewStream();
         },
         /**
-         * The page goes on with another app: what is recorded so far is sent to the one before.
-         * @param {Function} change - changes the app key
+         * The device ID or the app key is another one now.
+         * @param {boolean} isSame - true for the same user (a merge, or the end of offline mode), whose recording goes on.
+         * Otherwise what is recorded so far is sent as the one before, and the next one gets a stream of its own
          */
-        onAppChange: function(change) {
+        onUserChange: function(isSame) {
+            if (isSame) {
+                var idBefore = owner.device_id;
+                owner = readOwner();
+                outbox.merged(idBefore, owner.device_id);
+                return;
+            }
             endRecordings();
             renewStream();
-            change();
+            owner = readOwner();
             ensureCapture();
-        },
-        /**
-         * The device ID was changed with merge: the server moves the first one's data to the second.
-         * @param {string} oldId - the ID before
-         * @param {string} newId - the ID now
-         */
-        onMerge: function(oldId, newId) {
-            outbox.merged(oldId, newId);
         },
         onServerConfig: function() {
             ensureCapture();

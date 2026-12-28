@@ -73,6 +73,24 @@ test("a chunk recorded before there was an ID waits for one", async(t) => {
     assert.deepEqual(p.log(), ["ada r1:0"]);
 });
 
+test("a chunk recorded in offline mode goes under the ID that ended it, though another user is here by then", async(t) => {
+    const p = page(t, () => 503);
+    const offline = { ...p.target, device_id: "temporary", isTemporaryId: true };
+    p.target = offline;
+    await p.add("r1", 0, { device_id: undefined });
+    p.target = { ...p.target, device_id: "ada", isTemporaryId: false };
+    p.outbox.merged(undefined, "ada");
+    await p.add("r1", 1, { device_id: undefined });
+    p.target = offline;
+    await p.add("r2", 0, { device_id: undefined });
+    p.target = { ...p.target, device_id: "bob", isTemporaryId: false };
+    p.outbox.merged(undefined, "bob");
+    p.answer = () => 200;
+    p.sent.length = 0;
+    await p.wait(61_000);
+    assert.deepEqual(p.log(), ["ada r1:0", "ada r1:1", "bob r2:0"]);
+});
+
 test("a recording the server puts off waits as long as it says, whole and in order, and the others go on", async(t) => {
     const p = page(t, (q) => (q.rid === "r1" ? [409, { retry_after: 60 }] : 200));
     await p.add("r1", 0);
