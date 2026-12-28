@@ -74,9 +74,11 @@ const GUIDE_SHOW_TIMEOUT_MS = 10000;
 const GUIDE_CLAIM_UNSURE_MS = 60000;
 // how long a page that took the content frame out gets to change its address, as some routers do that after the new body
 const FRAME_TAKEN_WAIT_MS = 100;
-// how often guides and content go on after the page replaced its body on one address: a router does so twice for a page it
-// kept a copy of, and a page that does so without end must not cause requests without end
+// how often guides and content go on after the page replaced its body on one address, each time soon after the frame
+// opened: a router does so twice for a page it kept a copy of, and a page that does so without end must not cause
+// requests without end
 const FRAME_TAKEN_MAX = 10;
+const FRAME_TAKEN_SOON_MS = 5000;
 // how often and for how long a guide waits for a page that says it is loading (aria-busy on its html element), as Turbo
 // does from the new address until the new body is there
 const PAGE_BUSY_CHECK_MS = 100;
@@ -188,10 +190,10 @@ class CountlyClass {
     #contentZoneTimer;
     #contentLoadTimer;
     #contentPolicyListener = null;
-    // the open content frame: { iframe, page, taken } (see #displayContent and #onPageBodyChange), or null
+    // the open content frame: { iframe, page, beside, at, taken } (see #displayContent and #onPageBodyChange), or null
     #contentFrameOpen = null;
     #contentFrameObserver = null;
-    // the page on which the content frame was taken out last, and how often in a row
+    // the page on which the content frame was taken out last, and how often in a row soon after it opened
     #contentFrameTaken = { page: null, times: 0 };
     // since when the page says that it is loading, in ms, or null (see #isPageBusy)
     #pageBusySince = null;
@@ -258,7 +260,7 @@ class CountlyClass {
     // when each content request on its way was sent (ms): a guide waits for their answers, as /o/sdk/content marks an
     // item delivered once it answers, so an item held back for a guide would be lost
     #contentRequestsSent = [];
-    // a content request was skipped while a guide was claimed or shown: it is sent once the guide ends
+    // a content request was skipped while a guide was claimed or shown, or while the page was loading: it is sent after that
     #contentWaitsForGuide = false;
     // the stored progress and close calls were sent again, and none failed since then
     #guideRetriesSent = false;
@@ -9420,7 +9422,11 @@ class CountlyClass {
      */
     #createGuides = () => new Guides({
         log: (level, message) => this.#log(level, message),
-        fetchList: (callback) => this.#fetchGuideList(callback),
+        fetchList: (callback) => this.#fetchGuideList((error, guides) => {
+            callback(error, guides);
+            // a guide that is due shows by now, otherwise it is the turn of the content that waited
+            this.#contentAfterGuide();
+        }),
         listTaken: (guides) => this.#checkGuideRuns(guides),
         currentUrl: () => window.location.href,
         showGuide: (guide, how) => this.#showGuide(guide, how),
@@ -9706,8 +9712,10 @@ class CountlyClass {
         }
         if (this.#isPageBusy()) {
             this.#log(logLevelEnums.DEBUG, "guides, The page is loading, the guide [" + guide.id + "] waits for it");
-            var look = () => this.#isPageBusy() ? sdkSetTimeout(look, PAGE_BUSY_CHECK_MS) : this.#guides.retry();
-            sdkSetTimeout(look, PAGE_BUSY_CHECK_MS);
+            this.#oncePageLoaded(() => {
+                this.#guides.retry();
+                this.#contentAfterGuide();
+            });
             return "wait";
         }
         if (this.#contentRequestsSent.length) {
@@ -9795,6 +9803,14 @@ class CountlyClass {
         }
         this.#pageBusySince = this.#pageBusySince || Date.now();
         return Date.now() - this.#pageBusySince < PAGE_BUSY_MAX_MS;
+    };
+
+    /**
+     * Calls back once the page no longer says that it is loading
+     * @param {Function} callback - gets nothing
+     */
+    #oncePageLoaded = (callback) => {
+        sdkSetTimeout(() => this.#isPageBusy() ? this.#oncePageLoaded(callback) : callback(), PAGE_BUSY_CHECK_MS);
     };
 
     /**
@@ -10160,14 +10176,14 @@ class CountlyClass {
     };
 
     /**
-     * The guide left the screen: a content request skipped while it was claimed or shown is sent now
+     * The guide left the screen, or the page has loaded: a content request skipped because of that is sent now
      */
     #contentAfterGuide = () => {
         if (!this.#contentWaitsForGuide || this.#guideOnScreen !== null || this.#guideMove !== null) {
             return;
         }
         this.#contentWaitsForGuide = false;
-        this.#log(logLevelEnums.DEBUG, "guides, The guide ended, asking for the content that waited");
+        this.#log(logLevelEnums.DEBUG, "guides, No guide and no loading page is in the way, asking for the content that waited");
         this.#sendContentRequest();
     };
 
@@ -10975,6 +10991,13 @@ class CountlyClass {
             finalizeContentRequest(false);
             return;
         }
+        if (this.#isPageBusy()) {
+            this.#log(logLevelEnums.DEBUG, "sendContentRequest, The page is loading, content that opens now would go out with the old page");
+            this.#contentWaitsForGuide = true;
+            this.#oncePageLoaded(() => this.#contentAfterGuide());
+            finalizeContentRequest(false);
+            return;
+        }
         // a guide that waits gets its turn before more content is asked for
         this.#guides.retry();
         if (this.#guideOnScreen !== null || this.#guideMove !== null || this.#guides.isWaiting()) {
@@ -11132,8 +11155,8 @@ class CountlyClass {
             iframe.setAttribute("data-cly-frame", "");
             iframe.__clyOpen = true;
             this.#watchContentLoad(iframe);
+            this.#contentFrameOpen = { iframe: iframe, page: guidePageOf(window.location.href), beside: Array.from(document.body.children), at: Date.now(), taken: false };
             document.body.appendChild(iframe);
-            this.#contentFrameOpen = { iframe: iframe, page: guidePageOf(window.location.href), taken: false };
             this.#watchContentFrame();
         } catch (error) {
             this.#log(logLevelEnums.ERROR, "displayContent, Error while creating iframe for the content: " + error);
@@ -11150,7 +11173,7 @@ class CountlyClass {
             return;
         }
         if (this.#contentFrameObserver === null) {
-            this.#contentFrameObserver = new MutationObserver((records) => this.#onPageBodyChange(records));
+            this.#contentFrameObserver = new MutationObserver(() => this.#onPageBodyChange());
         }
         [document, document.documentElement, document.body].forEach((node) => {
             if (node) {
@@ -11168,9 +11191,8 @@ class CountlyClass {
     /**
      *  The page got or lost elements at its top. Removes copies of the content frame, except when the page wrote its HTML
      *  again: the open content then goes on in the new frame. When the open frame is gone, looks a moment later what to do
-     *  @param {Array<MutationRecord>} records - what changed
      */
-    #onPageBodyChange = (records) => {
+    #onPageBodyChange = () => {
         this.#watchContentFrame();
         var open = this.#contentFrameOpen;
         var gone = open !== null && !this.#isInPage(open.iframe);
@@ -11191,19 +11213,20 @@ class CountlyClass {
         });
         if (gone && !open.taken) {
             open.taken = true;
-            var alone = !records.some((record) => Array.from(record.removedNodes).some((node) => node !== open.iframe && node.nodeType === 1));
-            sdkSetTimeout(() => this.#onContentFrameTaken(open, alone), FRAME_TAKEN_WAIT_MS);
+            var stayed = open.beside.filter((element) => this.#isInPage(element)).length;
+            var onPurpose = stayed * 2 > open.beside.length && !this.#isPageBusy();
+            sdkSetTimeout(() => this.#onContentFrameTaken(open, onPurpose), FRAME_TAKEN_WAIT_MS);
         }
     };
 
     /**
-     *  The page took the content frame out. With the page's body, as a router does, the content zone goes on, and so does a
-     *  guide, whose Step shows again where it belongs. Alone, it was removed on purpose: the guide is not tried again in
-     *  this page load, and the content zone asks for content on a trigger or a refresh, but no more by itself
+     *  The page took the content frame out. When a new page came, as with a router, the content zone goes on, and so does a
+     *  guide, whose Step shows again where it belongs. Otherwise the frame was removed on purpose: the guide is not tried
+     *  again in this page load, and the content zone asks for content on a trigger or a refresh, but no more by itself
      *  @param {Object} open - the frame that was taken out, as #contentFrameOpen held it
-     *  @param {Boolean} alone - whether nothing else was taken out with it
+     *  @param {Boolean} onPurpose - whether most of the page stayed, and the page did not say that it is loading
      */
-    #onContentFrameTaken = (open, alone) => {
+    #onContentFrameTaken = (open, onPurpose) => {
         if (this.#contentFrameOpen !== open) {
             // closed meanwhile, as the address changed
             return;
@@ -11213,15 +11236,16 @@ class CountlyClass {
             return;
         }
         var page = guidePageOf(window.location.href);
-        this.#contentFrameTaken = { page: page, times: this.#contentFrameTaken.page === page ? this.#contentFrameTaken.times + 1 : 1 };
-        var goesOn = !alone && this.#contentFrameTaken.times <= FRAME_TAKEN_MAX;
-        this.#log(logLevelEnums.DEBUG, "displayContent, The page took the content frame out" + (goesOn ? " with its body" : ", so it does not open again by itself"));
+        var again = this.#contentFrameTaken.page === page && Date.now() - open.at < FRAME_TAKEN_SOON_MS;
+        this.#contentFrameTaken = { page: page, times: again ? this.#contentFrameTaken.times + 1 : 1 };
+        var goesOn = !onPurpose && this.#contentFrameTaken.times <= FRAME_TAKEN_MAX;
+        this.#log(logLevelEnums.DEBUG, "displayContent, The page took the content frame out" + (goesOn ? " with its old content" : ", so it does not open again by itself"));
         var guide = this.#guideOnScreen;
         if (guide !== null) {
             guide.left = goesOn;
             guide.failed = !goesOn;
         }
-        this.#closeContentFrame();
+        this.#closeContentFrame(goesOn);
         if (guide === null && !goesOn) {
             sdkClearInterval(this.#contentZoneTimer);
         }
@@ -11431,7 +11455,11 @@ class CountlyClass {
         }
     };
 
-    #closeContentFrame = () => {
+    /**
+     *  Closes the content frame, and lets the guide or the content that waited for it have its turn
+     *  @param {Boolean} [comesBack] - true when the guide in the frame shows again in a moment: content goes on waiting then
+     */
+    #closeContentFrame = (comesBack) => {
         sdkClearTimeout(this.#contentLoadTimer);
         this.#contentLoadTimer = null;
         this.#removeContentPolicyListener();
@@ -11443,6 +11471,7 @@ class CountlyClass {
         this.#contentFrameOpen = null;
         if (iframe) {
             iframe.remove();
+            iframe.__clyOpen = false;
             this.#log(logLevelEnums.DEBUG, "interpretContentMessage, removed iframe");
             var endedGuide = this.#guideOnScreen;
             this.#guideOnScreen = null;
@@ -11454,7 +11483,9 @@ class CountlyClass {
             }
             if (endedGuide) {
                 this.#endGuide(endedGuide);
-                this.#contentAfterGuide();
+                if (!comesBack) {
+                    this.#contentAfterGuide();
+                }
             }
             else {
                 // a guide that waited for this content can show now

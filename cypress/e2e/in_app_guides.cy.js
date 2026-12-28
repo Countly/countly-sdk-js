@@ -1025,7 +1025,7 @@ describe("In-App Guides: guides and content take turns", () => {
             fromEmbed(win, { close: 1 });
         });
         cy.window().should((win) => {
-            expect(win.guidesRun.logs.some((m) => m.indexOf("guides, The guide ended, asking for the content that waited") !== -1)).to.equal(true);
+            expect(win.guidesRun.logs.some((m) => m.indexOf("asking for the content that waited") !== -1)).to.equal(true);
             expect(win.guidesRun.requests.filter((r) => r.params && r.params.method === "queue")).to.have.length.at.least(1);
             expect(frame(win)).to.not.equal(null);
             expect(frame(win).src).to.contain("content-1");
@@ -2191,14 +2191,15 @@ describe("In-App Guides: moving through the Steps", () => {
     describe("a router that replaces the page's body", () => {
         const contentRequests = (win) => win.guidesRun.requests.filter((r) => r.params && r.params.method === "queue").length;
 
-        // brings another page as such a router does, with the address before or after the new body
+        // brings another page as such a router does: with the address some time before the new body, or right after it
         function swapTo(page, addressFirst) {
+            if (addressFirst) {
+                goTo(page);
+                cy.wait(300);
+            }
             cy.window().then((win) => {
                 var body = win.document.createElement("body");
                 body.innerHTML = "<h1>" + page + "</h1>";
-                if (addressFirst) {
-                    win.history.pushState({}, "", page);
-                }
                 win.document.body.replaceWith(body);
                 if (!addressFirst) {
                     win.history.pushState({}, "", page);
@@ -2213,6 +2214,37 @@ describe("In-App Guides: moving through the Steps", () => {
                 body.innerHTML = win.document.querySelector("h1").outerHTML;
                 win.document.body.replaceWith(body);
             });
+        }
+
+        // the page says that it is loading, or that it is there
+        function busy(value) {
+            cy.window().then((win) => win.document.documentElement.setAttribute("aria-busy", value));
+        }
+
+        // the guide and its server, with answers that take their time as over a network
+        function openTourOnNetwork(server) {
+            server.contentAsked = 0;
+            cy.intercept("POST", SERVER + "/**", (req) => {
+                var path = new URL(req.url).pathname;
+                var fields = new URLSearchParams(req.body);
+                var action = path.split("/guides/")[1];
+                var body = { result: "Success" };
+                if (path === "/o/sdk" && fields.get("method") === "sc") {
+                    body = { v: 2, t: 1, c: { eg: true } };
+                }
+                else if (path === "/o/sdk/guides") {
+                    body = server.list();
+                }
+                else if (path === "/o/sdk/content") {
+                    server.contentAsked++;
+                    body = contentAnswer;
+                }
+                else if (action) {
+                    body = server.calls(action, { params: { step: fields.get("step"), reason: fields.get("reason") } });
+                }
+                req.reply({ statusCode: 200, delay: 100, headers: { "access-control-allow-origin": "*" }, body: body });
+            });
+            open({ config: { fake_request_handler: null } });
         }
 
         [["the address first", true], ["the body first", false]].forEach(([name, addressFirst]) => {
@@ -2298,7 +2330,6 @@ describe("In-App Guides: moving through the Steps", () => {
         });
         it("shows the next Step once the page no longer says that it is loading, and not before", () => {
             var server = tour([HERE, "/pricing"]);
-            var busy = (value) => cy.window().then((win) => win.document.documentElement.setAttribute("aria-busy", value));
             openTour(server);
             shows().then((win) => embedShows(win));
             // from the new address until the new page is there, also while the router shows its copy of it
@@ -2320,7 +2351,7 @@ describe("In-App Guides: moving through the Steps", () => {
         it("shows a Step after 10 seconds on a page that never stops saying that it is loading", () => {
             cy.clock();
             openTour(tour(["/pricing", "/checkout"]));
-            cy.window().then((win) => win.document.documentElement.setAttribute("aria-busy", "true"));
+            busy("true");
             goTo("/pricing");
             cy.tick(9000);
             cy.window().then((win) => expect(frame(win), "within the 10 seconds").to.equal(null));
@@ -2367,6 +2398,95 @@ describe("In-App Guides: moving through the Steps", () => {
                 expect(contentRequests(win)).to.be.at.least(2);
             });
         });
+        it("lets content wait until the guide that went with the old body has ended", () => {
+            var server = tour([HERE, null]);
+            openTourOnNetwork(server);
+            shows().then((win) => {
+                embedShows(win);
+                win.Countly.content.enterContentZone();
+            });
+            // the content zone starts 4 seconds after init
+            cy.wait(5000);
+            swapAgain();
+            cy.wait(1000);
+            shows().then((win) => {
+                expect(frame(win).src, "what shows").to.contain("guideId=");
+                expect(server.contentAsked, "content requests").to.equal(0);
+                embedShows(win);
+                fromEmbed(win, { guide: "progress", guide_id: GUIDE_ID, step: "s1" });
+                fromEmbed(win, { guide: "progress", guide_id: GUIDE_ID, step: "s2" });
+                fromEmbed(win, { close: 1 });
+            });
+            cy.window().should((win) => {
+                expect(server.status).to.equal("completed");
+                expect(server.contentAsked, "content requests after the guide").to.equal(1);
+                expect(frame(win)).to.not.equal(null);
+                expect(frame(win).src, "what shows after the guide").to.contain("content-1");
+            });
+        });
+        it("asks for the content that waited once the page the visitor went to is there", () => {
+            var server = tour([HERE, "/checkout"]);
+            openTourOnNetwork(server);
+            shows().then((win) => {
+                embedShows(win);
+                win.Countly.content.enterContentZone();
+            });
+            cy.wait(5000);
+            busy("true");
+            goTo("/help");
+            cy.wait(800);
+            cy.window().then((win) => {
+                expect(frame(win), "while the page loads").to.equal(null);
+                expect(server.contentAsked, "content requests while the page loads").to.equal(0);
+            });
+            swapAgain();
+            busy("false");
+            shows().then((win) => {
+                expect(frame(win).src).to.contain("content-1");
+                expect(server.contentAsked).to.equal(1);
+            });
+        });
+        it("lets content wait for the next Step on a page that takes longer than 5 seconds", () => {
+            cy.clock();
+            var server = tour([HERE, "/pricing"]);
+            // the router changes the address once it has the new page
+            openTour(server, { guides: { navigate: () => {} } }, { settings: { c: { eg: true, czi: 15 } }, content: contentAnswer });
+            cy.window().then((win) => {
+                embedShows(win);
+                win.Countly.content.enterContentZone();
+            });
+            cy.tick(9000);
+            busy("true");
+            next("s1", "/pricing");
+            cy.tick(7000);
+            cy.window().then((win) => {
+                expect(frame(win), "while the page loads").to.equal(null);
+                expect(contentRequests(win), "content requests while the page loads").to.equal(0);
+            });
+            swapTo("/pricing", false);
+            busy("false");
+            // the browser reports the change of the page by itself, not on the test's clock
+            cy.wait(50);
+            cy.tick(1000);
+            cy.window().then((win) => {
+                expect(frame(win)).to.not.equal(null);
+                expect(frame(win).src).to.contain("guideId=");
+                expect(contentRequests(win)).to.equal(0);
+            });
+        });
+        it("lets the content of a trigger wait for the page that is loading, also without a guide", () => {
+            open({ settings: { c: { jte: ["promo"] } }, content: contentAnswer });
+            busy("true");
+            cy.window().then((win) => win.Countly.add_event({ key: "promo" }));
+            cy.wait(800);
+            cy.window().then((win) => expect(contentRequests(win), "content requests while the page loads").to.equal(0));
+            swapAgain();
+            busy("false");
+            shows().then((win) => {
+                expect(frame(win).src).to.contain("content-1");
+                expect(contentRequests(win)).to.equal(1);
+            });
+        });
         it("goes on asking for content after it removed content", () => {
             cy.clock();
             var asked = 0;
@@ -2381,21 +2501,64 @@ describe("In-App Guides: moving through the Steps", () => {
             cy.tick(31000);
             cy.window().then(() => expect(asked).to.be.at.least(3));
         });
-        it("does not bring back a Step that the page removes alone, and lets the next guide show", () => {
+        it("shows a Step again that a refresh of the page took out of a body that stays", () => {
+            openTour(tour([HERE, "/checkout"]));
+            shows();
+            busy("true");
+            // a router that changes only what is different in the new page finds no frame there
+            cy.window().then((win) => frame(win).remove());
+            cy.wait(50);
+            busy("false");
+            shows();
+        });
+        it("brings a Step back each time on a page that gets a new body now and then", () => {
+            cy.clock();
+            openTour(tour([HERE, "/checkout"]));
+            cy.tick(1000);
+            for (let i = 1; i <= 12; i++) {
+                cy.tick(6000);
+                swapAgain();
+                // the browser reports the change of the page by itself, not on the test's clock
+                cy.wait(50);
+                cy.tick(500);
+                cy.window().then((win) => expect(frame(win), "after new body " + i).to.not.equal(null));
+            }
+        });
+        [["alone", false], ["together with a button of its own", true]].forEach(([how, button]) => it("does not bring back a Step that the page removes " + how + ", and lets the next guide show", () => {
             var server = tour([HERE, "/checkout"]);
             var list = server.list;
             server.list = () => ({ guides: list().guides.concat(guideWithEmbed({ id: "6763a1f0c0ffee0000000009", trigger: { type: "event", eventKey: "other" }, step: { index: 0, id: "s1", content: { id: "c1" } } })) });
             openTour(server);
             shows();
             // long after it opened, as a script or a button of the site's own does
+            cy.window().then((win) => {
+                win.closeButton = win.document.createElement("button");
+                win.document.body.appendChild(win.closeButton);
+            });
             cy.wait(2100);
-            cy.window().then((win) => frame(win).remove());
+            cy.window().then((win) => {
+                frame(win).remove();
+                if (button) {
+                    win.closeButton.remove();
+                }
+            });
             cy.wait(500);
             showsNothing().then((win) => {
                 expect(server.sent()).to.deep.equal(["claim"]);
                 win.Countly.add_event({ key: "other" });
             });
             shows().then((win) => expect(calls(win, "claim")).to.have.length(2));
+        }));
+        it("removes a frame that the page puts back later", () => {
+            openTour(tour([HERE, "/checkout"]));
+            shows();
+            cy.window().then((win) => {
+                win.shown = frame(win);
+                win.shown.remove();
+            });
+            cy.wait(400);
+            cy.window().then((win) => win.document.body.appendChild(win.shown));
+            showsNothing();
         });
         it("keeps a frame that the page puts back at once", () => {
             var server = tour([HERE, "/checkout"]);
