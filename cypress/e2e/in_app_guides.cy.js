@@ -1673,6 +1673,48 @@ describe("In-App Guides: moving through the Steps", () => {
                 });
             });
         });
+        [
+            ["an event whitelist", { ew: ["purchase"] }],
+            ["an event blacklist", { eb: ["[CLY]_guide_started"] }],
+            ["a segmentation whitelist", { sw: ["plan"] }],
+            ["a low value limit", { lvs: 5 }],
+        ].forEach(([name, settings]) => {
+            it("records the guide events whole while the behavior settings have " + name, () => {
+                openTour(tour(["/pricing", "/checkout"], "end"), undefined, { settings: { c: Object.assign({ eg: true }, settings) } });
+                goTo("/pricing");
+                stepShows(1, true);
+                press(1);
+                goTo("/help");
+                expectEvents([["started", {}], ["engaged", { step: 1 }], leftPage(1)]);
+            });
+        });
+        it("needs the content consent, and no other, for a guide event that the site records", () => {
+            open({ settings: { c: { cet: false } }, config: { require_consent: true } });
+            cy.window().should((win) => expect(win.guidesRun && win.Countly).to.not.equal(undefined));
+            cy.window().then((win) => {
+                var record = () => win.Countly.add_event({ key: "[CLY]_guide_engaged", segmentation: { guide_id: GUIDE_ID, step: 1 } });
+                win.Countly.add_consent("events");
+                record();
+                expect(recorded(win)).to.deep.equal([]);
+                win.Countly.remove_consent("events");
+                win.Countly.add_consent("content");
+                record();
+                expect(recorded(win)).to.deep.equal([["engaged", { step: 1 }]]);
+            });
+        });
+        it("keeps the guide events out of the chain of the site's own events", () => {
+            openTour(tour(["/pricing"]));
+            goTo("/pricing");
+            cy.window().then((win) => win.Countly.add_event({ key: "first" }));
+            stepShows(1, true);
+            cy.window().then((win) => {
+                win.Countly.add_event({ key: "second" });
+                var events = win.Countly._internals.getEventQueue();
+                var first = events.filter((e) => e.key === "first")[0];
+                expect(events.filter((e) => e.key === "second")[0].peid).to.equal(first.id);
+                expect(allGuideEvents(win)[0]).to.not.have.property("peid");
+            });
+        });
         it("records Closed with the Step on the screen when the visitor leaves the page in a single-page app, once", () => {
             var server = tour(["/pricing", "/pricing", "/checkout"], "end");
             // the Step on the screen comes from the embed, also while the server has not answered the progress

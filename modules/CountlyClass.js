@@ -72,13 +72,6 @@ const GUIDE_RETRIES_MAX = 20;
 const GUIDE_SHOW_TIMEOUT_MS = 10000;
 // a claim without an answer counts as arrived when a list asked for within this time gives the guide as in progress
 const GUIDE_CLAIM_UNSURE_MS = 60000;
-// the guide events the embed records and the SDK forwards; the SDK itself records only what the embed can not know:
-// GUIDE_CLOSED, when the visitor leaves the page of a guide that ends on leaving, and GUIDE_STARTED, when the run was
-// claimed before but nobody saw it yet
-const GUIDE_STARTED = "[CLY]_guide_started";
-const GUIDE_ENGAGED = "[CLY]_guide_engaged";
-const GUIDE_COMPLETED = "[CLY]_guide_completed";
-const GUIDE_CLOSED = "[CLY]_guide_closed";
 
 /** The platform of the widget answers a site records, as the server's widget pages name it for a site */
 var widgetPlatform = "Web";
@@ -4353,6 +4346,12 @@ class CountlyClass {
                 break;
             case internalEventKeyEnums.PUSH_ACTION:
                 respectiveConsent = this.#mayWork(featureEnums.PUSH);
+                break;
+            case internalEventKeyEnums.GUIDE_STARTED:
+            case internalEventKeyEnums.GUIDE_ENGAGED:
+            case internalEventKeyEnums.GUIDE_COMPLETED:
+            case internalEventKeyEnums.GUIDE_CLOSED:
+                respectiveConsent = this.#mayWork(featureEnums.CONTENT);
                 break;
             // internal events, which the switch for custom events does not turn off
             case internalEventKeyEnums.LLM_INTERACTION:
@@ -10184,7 +10183,7 @@ class CountlyClass {
     #recordGuideLeft = (guideId, step, leftAt) => {
         this.#forgetGuideEngaged(guideId);
         this.#add_cly_events({
-            key: GUIDE_CLOSED,
+            key: internalEventKeyEnums.GUIDE_CLOSED,
             count: 1,
             segmentation: this.#withGlobalContentSegmentation({ guide_id: guideId, step: step, reason: "left page" })
         }, undefined, leftAt, leftAt !== undefined);
@@ -10208,7 +10207,7 @@ class CountlyClass {
         if (typeof segmentation.step === "number") {
             shown.stepNumber = segmentation.step;
         }
-        if (event.key === GUIDE_STARTED) {
+        if (event.key === internalEventKeyEnums.GUIDE_STARTED) {
             if (this.#guideRuns().some((r) => r.id === shown.claim && r.started)) {
                 this.#log(logLevelEnums.DEBUG, "guides, Started is recorded already for the guide [" + shown.id + "]");
                 return true;
@@ -10219,13 +10218,13 @@ class CountlyClass {
         if (this.#isGuideUnseen(shown.id)) {
             this.#log(logLevelEnums.INFO, "guides, The run of the guide [" + shown.id + "] shows for the first time, recording Started");
             this.#guideRunStarted(shown.id);
-            this.#add_cly_events({ key: GUIDE_STARTED, count: 1, segmentation: this.#withGlobalContentSegmentation({ guide_id: shown.id }) });
+            this.#add_cly_events({ key: internalEventKeyEnums.GUIDE_STARTED, count: 1, segmentation: this.#withGlobalContentSegmentation({ guide_id: shown.id }) });
         }
-        if (event.key === GUIDE_COMPLETED || event.key === GUIDE_CLOSED) {
+        if (event.key === internalEventKeyEnums.GUIDE_COMPLETED || event.key === internalEventKeyEnums.GUIDE_CLOSED) {
             shown.over = true;
             this.#forgetGuideEngaged(shown.id);
         }
-        else if (event.key === GUIDE_ENGAGED) {
+        else if (event.key === internalEventKeyEnums.GUIDE_ENGAGED) {
             var engaged = this.#storedGuideEngaged();
             var mine = engaged.filter((e) => e.guide_id === shown.id && e.device_id === this.device_id)[0];
             if (!mine) {
