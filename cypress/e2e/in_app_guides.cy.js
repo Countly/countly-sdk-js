@@ -2206,6 +2206,15 @@ describe("In-App Guides: moving through the Steps", () => {
             });
         }
 
+        // the page gets a new body on the same address, as when a router shows its copy of a page first and then the new page
+        function swapAgain() {
+            cy.window().then((win) => {
+                var body = win.document.createElement("body");
+                body.innerHTML = win.document.querySelector("h1").outerHTML;
+                win.document.body.replaceWith(body);
+            });
+        }
+
         [["the address first", true], ["the body first", false]].forEach(([name, addressFirst]) => {
             it("shows a Step without a page again on the new page, and plays the guide to its end, " + name, () => {
                 var server = tour([HERE, null]);
@@ -2271,6 +2280,46 @@ describe("In-App Guides: moving through the Steps", () => {
             });
             showsNothing().then(() => expect(server.sent()).to.deep.equal(["claim", "progress:s1", "progress:s2"]));
         });
+        it("plays a guide over pages that the router shows twice, first its copy of the page and then the new one", () => {
+            var server = tour([HERE, "/pricing", "/checkout", "/help"]);
+            openTour(server);
+            ["/pricing", "/checkout", "/help", null].forEach((page, i) => {
+                shows().then((win) => embedShows(win, i + 1));
+                swapAgain();
+                cy.wait(400);
+                shows().then((win) => embedShows(win, i + 1));
+                next("s" + (i + 1), page);
+            });
+            showsNothing().then((win) => {
+                expect(server.status).to.equal("completed");
+                expect(server.sent()).to.deep.equal(["claim", "progress:s1", "progress:s2", "progress:s3", "progress:s4"]);
+                expect(win.loads).to.equal(1);
+            });
+        });
+        it("stops bringing a Step back when the page replaces its body on the same address without end", () => {
+            var server = tour([HERE, "/checkout"]);
+            openTour(server);
+            shows();
+            var brought = 0;
+            cy.window().then((win) => {
+                var before = null;
+                win.swaps = win.setInterval(() => {
+                    if (frame(win) && frame(win) !== before) {
+                        brought++;
+                    }
+                    before = frame(win);
+                    var body = win.document.createElement("body");
+                    win.document.body.replaceWith(body);
+                }, 250);
+            });
+            cy.wait(6000);
+            cy.window().then((win) => {
+                win.clearInterval(win.swaps);
+                expect(brought, "times the Step was brought back").to.be.within(2, 11);
+                expect(frame(win)).to.equal(null);
+                expect(server.sent()).to.deep.equal(["claim"]);
+            });
+        });
         it("goes back to content after it removed a guide's Step", () => {
             cy.clock();
             openTour(tour([HERE, "/checkout"]), {}, { settings: { c: { eg: true, czi: 15 } }, content: {} });
@@ -2301,25 +2350,78 @@ describe("In-App Guides: moving through the Steps", () => {
             cy.tick(31000);
             cy.window().then(() => expect(asked).to.be.at.least(3));
         });
-        it("does not bring back a Step that something on its page removes each time", () => {
+        it("does not bring back a Step that the page removes alone, and lets the next guide show", () => {
             var server = tour([HERE, "/checkout"]);
-            var removed = 0;
+            var list = server.list;
+            server.list = () => ({ guides: list().guides.concat(guideWithEmbed({ id: "6763a1f0c0ffee0000000009", trigger: { type: "event", eventKey: "other" }, step: { index: 0, id: "s1", content: { id: "c1" } } })) });
             openTour(server);
-            cy.window().then((win) => {
-                var remove = () => {
-                    if (frame(win)) {
-                        removed++;
-                        frame(win).remove();
-                    }
-                };
-                new win.MutationObserver(remove).observe(win.document.body, { childList: true });
-                remove();
-            });
-            cy.wait(2500);
-            showsNothing().then(() => {
-                expect(removed, "times it was removed").to.be.within(1, 2);
+            shows();
+            // long after it opened, as a script or a button of the site's own does
+            cy.wait(2100);
+            cy.window().then((win) => frame(win).remove());
+            cy.wait(500);
+            showsNothing().then((win) => {
                 expect(server.sent()).to.deep.equal(["claim"]);
+                win.Countly.add_event({ key: "other" });
             });
+            shows().then((win) => expect(calls(win, "claim")).to.have.length(2));
+        });
+        it("keeps a frame that the page puts back at once", () => {
+            var server = tour([HERE, "/checkout"]);
+            openTour(server);
+            shows();
+            cy.window().then((win) => {
+                var shown = frame(win);
+                shown.remove();
+                win.setTimeout(() => win.document.body.appendChild(shown), 30);
+                win.shown = shown;
+            });
+            cy.wait(400);
+            cy.window().then((win) => expect(frame(win)).to.equal(win.shown));
+        });
+        it("asks for no content by itself after the page removed content alone, as with a close button of its own", () => {
+            cy.clock();
+            var asked = 0;
+            open({ settings: { c: { czi: 15 } }, content: () => (++asked === 2 ? contentAnswer : {}) });
+            cy.window().then((win) => win.Countly.content.enterContentZone());
+            cy.tick(25000);
+            cy.window().then((win) => frame(win).remove());
+            cy.wait(50);
+            cy.tick(61000);
+            cy.window().then((win) => {
+                expect(asked).to.equal(2);
+                win.Countly.content.refreshContentZone();
+            });
+            cy.tick(2000);
+            cy.window().then(() => expect(asked, "after a refresh").to.equal(3));
+        });
+        it("keeps content in a page that writes its HTML again", () => {
+            open({ settings: { c: {} }, content: contentAnswer, config: { content_whitelist: [SERVER] } });
+            cy.window().then((win) => win.Countly.content.enterContentZone());
+            cy.window({ timeout: 8000 }).should((win) => expect(frame(win)).to.not.equal(null));
+            cy.window().then((win) => {
+                win.document.body.innerHTML += "<p>more</p>";
+            });
+            cy.wait(400);
+            cy.window().then((win) => {
+                expect(win.document.querySelectorAll("#cly-content-iframe")).to.have.length(1);
+                fromEmbed(win, { close: 1 });
+                expect(frame(win)).to.equal(null);
+            });
+        });
+        it("leaves a frame with the same ID alone that an older copy of the SDK opened", () => {
+            openTour(tour([HERE, "/checkout"]));
+            shows().then((win) => {
+                embedShows(win);
+                fromEmbed(win, { guide: "close", guide_id: GUIDE_ID, reason: "closed" });
+                fromEmbed(win, { close: 1 });
+                var older = win.document.createElement("iframe");
+                older.id = "cly-content-iframe";
+                win.document.body.appendChild(older);
+                win.older = older;
+            });
+            cy.wait(300);
+            cy.window().then((win) => expect(frame(win)).to.equal(win.older));
         });
     });
 });
