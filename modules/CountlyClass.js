@@ -13598,7 +13598,7 @@ class CountlyClass {
             readClick: new FrustrationClicks({ view: () => this.getViewUrl(), log: (line) => this.#log(logLevelEnums.DEBUG, "recording, " + line) }).read,
             enableStudyInteractions: this.#enableStudyInteractions,
             sendFile: this.#sendFile,
-            info: () => ({ url: this.url, app_key: this.app_key, salt: this.salt, device_id: this.device_id, id_type: this.#deviceIdType, networking: !this.ignore_visitor && this.#SCNetwork !== false, sdk_name: this.#sdkName, sdk_version: this.#sdkVersion, app_version: this.app_version, isTemporaryId: this.device_id === "[CLY]_temp_id" })
+            info: () => ({ app_key: this.app_key, device_id: this.device_id, id_type: this.#deviceIdType, sdk_name: this.#sdkName, sdk_version: this.#sdkVersion, app_version: this.app_version, isTemporaryId: this.device_id === "[CLY]_temp_id" })
         }
     };
 

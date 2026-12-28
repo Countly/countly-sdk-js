@@ -1,8 +1,7 @@
 <!-- Used in recording tests: the Session Replay recording module (modules/recording) on the page before
      Countly.init, as its docs say, and the page's view tracked right after init.
      ?c=<JSON> is merged into the init config; ?consent=1 gives the session-replay consent right after init;
-     ?sc=late keeps the server's settings back (the test delivers them later); ?keep=1 keeps the storage of
-     the previous page load (the tab's stream and the stored server settings). -->
+     ?keep=1 keeps the storage of the previous page load (the tab's stream and the stored server settings). -->
 <html>
 <head>
   <script type='module'>
@@ -22,15 +21,10 @@
     }
     window.Countly = Countly;
     await import('../../modules/recording/index.js');
-    if (query.sc === "late") {
-      // the server's settings have not arrived when the page's first requests are made
-      conf.fake_request_handler = function(req) {
-        return req.functionName === "server_config" ? false : undefined;
-      };
-    }
     Countly.init(Object.assign({
       app_key: "TEST_APP_KEY",
-      url: "https://your.domain.count.ly",
+      // an address of its own: Cypress holds back the requests of a page whose predecessor sent to the same one as it closed
+      url: "https://your.domain.count.ly/" + Date.now(),
       device_id: "recording-tester",
       test_mode: true
     }, conf));

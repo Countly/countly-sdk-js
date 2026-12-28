@@ -4,11 +4,11 @@ var Utils = require("../../modules/Utils.js");
 
 // The Session Replay recording module (modules/recording) on a page with the SDK
 // (fixtures/recording.html). Uploads go to the server's chunk endpoint, which the tests
-// answer with cy.intercept and read as the server would: the URL's fields and the
-// multipart `meta`. What the SDK queues (the tab's `rsid`, the [CLY]_recording_start
+// answer with cy.intercept and read as the server would: the text fields of the form, and
+// the `meta` in one of them. What the SDK queues (the tab's `rsid`, the [CLY]_recording_start
 // event) is read from its request queue, as test_mode keeps it there.
 
-var CHUNKS = "**/v2/session-replays/chunk*";
+var CHUNKS = "**/i/session-replays/chunk";
 
 /**
  * Server settings with recording turned on and the texts of the page shown
@@ -39,22 +39,23 @@ function openPage(uploads, conf, consent) {
 }
 
 /**
- * An upload as the server sees it: the query fields and the recording's meta
- * @param {Object} req - intercepted request
- * @returns {Object} {query, meta, chunkPart}
+ * An upload as the server sees it: the text fields in their order, the recording's meta, and what follows the fields
+ * @param {Object} req - the request, with its body
+ * @returns {Object} {fields, meta, file: the head of the file's part}
  */
 function readUpload(req) {
-    var params = new URL(req.url).searchParams;
-    var query = {};
-    params.forEach((value, key) => {
-        query[key] = value;
-    });
     var body = typeof req.body === "string" ? req.body : new TextDecoder().decode(req.body);
-    var meta = /name="meta"\r\n\r\n([\s\S]*?)\r\n--/.exec(body);
+    var fields = {};
+    var end = 0;
+    // (a text field has no line but its name before the value)
+    body.replace(/Content-Disposition: form-data; name="([^"]+)"\r\n\r\n([\s\S]*?)\r\n--/g, (part, name, value, at) => {
+        fields[name] = value;
+        end = at + part.length;
+    });
     return {
-        query: query,
-        meta: meta ? JSON.parse(meta[1]) : null,
-        chunkPart: /name="chunk"; filename="chunk\.gz"/.test(body)
+        fields: fields,
+        meta: fields.meta ? JSON.parse(fields.meta) : null,
+        file: body.slice(body.indexOf("\r\n", end) + 2, body.indexOf("\r\n\r\n", end))
     };
 }
 
@@ -67,7 +68,7 @@ function acceptUploads() {
     cy.intercept("POST", CHUNKS, (req) => {
         var upload = readUpload(req);
         // (an upload of the previous test's page can arrive while this one runs)
-        if (!uploads.openedAt || Number(upload.query.t) >= uploads.openedAt) {
+        if (!uploads.openedAt || Number(upload.fields.timestamp) >= uploads.openedAt) {
             uploads.push(upload);
         }
         req.reply({ statusCode: 200, body: { result: "Success" } });
@@ -83,8 +84,8 @@ function acceptUploads() {
  */
 function recordingUploads(uploads, rid) {
     return cy.wrap(null, { timeout: 15000 }).should(() => {
-        expect(uploads.some((u) => u.query.rid === rid() && u.query.final === "1"), "the recording's final chunk").to.equal(true);
-    }).then(() => uploads.filter((u) => u.query.rid === rid()).sort((a, b) => Number(a.query.seq) - Number(b.query.seq)));
+        expect(uploads.some((u) => u.fields.rid === rid() && u.fields.final === "1"), "the recording's final chunk").to.equal(true);
+    }).then(() => uploads.filter((u) => u.fields.rid === rid()).sort((a, b) => Number(a.fields.seq) - Number(b.fields.seq)));
 }
 
 /**
@@ -95,13 +96,13 @@ function recordingUploads(uploads, rid) {
 function checkChunks(chunks, stream) {
     expect(chunks.length).to.be.above(0);
     chunks.forEach((chunk, i) => {
-        expect(chunk.query.seq).to.equal(String(i));
-        expect(chunk.query.final).to.equal(i === chunks.length - 1 ? "1" : "0");
-        expect(chunk.query.stream).to.equal(stream);
-        expect(chunk.query.app_key).to.equal(hp.appKey);
-        expect(chunk.query.device_id).to.equal("recording-tester");
-        expect(Number(chunk.query.ct1)).to.be.at.least(Number(chunk.query.ct0));
-        expect(chunk.chunkPart).to.equal(true);
+        expect(chunk.fields.seq).to.equal(String(i));
+        expect(chunk.fields.final).to.equal(i === chunks.length - 1 ? "1" : "0");
+        expect(chunk.fields.stream).to.equal(stream);
+        expect(chunk.fields.app_key).to.equal(hp.appKey);
+        expect(chunk.fields.device_id).to.equal("recording-tester");
+        expect(Number(chunk.fields.ct1)).to.be.at.least(Number(chunk.fields.ct0));
+        expect(chunk.file).to.equal("Content-Disposition: form-data; name=\"chunk\"; filename=\"chunk.gz\"\r\nContent-Type: application/gzip");
         expect(chunk.meta.format).to.equal("cly-wire/1");
         expect(chunk.meta.recorder.name).to.equal("countly-wire");
         expect(chunk.meta.platform).to.equal("web");
@@ -109,7 +110,7 @@ function checkChunks(chunks, stream) {
     });
     // the chunks follow each other
     for (var i = 1; i < chunks.length; i++) {
-        expect(Number(chunks[i].query.ct0)).to.be.at.least(Number(chunks[i - 1].query.ct0));
+        expect(Number(chunks[i].fields.ct0)).to.be.at.least(Number(chunks[i - 1].fields.ct0));
     }
 }
 
@@ -137,7 +138,11 @@ function queuedEvents() {
  */
 function openBeforeInit(conf, opts) {
     conf = opts.late ? conf : Object.assign({ behavior_settings: { c: turnedOn() } }, conf);
-    var query = "?c=" + encodeURIComponent(JSON.stringify(conf || {})) + (opts.consent ? "&consent=1" : "") + (opts.late ? "&sc=late" : "");
+    var query = "?c=" + encodeURIComponent(JSON.stringify(conf || {})) + (opts.consent ? "&consent=1" : "");
+    if (opts.late) {
+        // the server's settings have not arrived when the page's first requests are made; the test delivers them later
+        cy.intercept("**/o/sdk*", { delay: 60000, body: { v: 2, t: 1, c: {} } });
+    }
     hp.haltAndClearStorage(() => {
         cy.visit("./cypress/fixtures/recording_before_init.html" + query);
     });
@@ -475,7 +480,7 @@ describe("Session Replay recording", () => {
             expect(meta.kind).to.equal("triggered");
             expect(meta.trigger.type).to.equal("api");
             expect(meta.trigger.key).to.equal("tests");
-            expect(meta.t0).to.equal(Number(chunks[0].query.ct0));
+            expect(meta.t0).to.equal(Number(chunks[0].fields.ct0));
             // the buffer: it starts before the trigger
             expect(meta.trigger.ts - meta.t0).to.be.above(1000);
             expect(meta.study).to.equal(undefined);
@@ -495,17 +500,20 @@ describe("Session Replay recording", () => {
     ].forEach(({ merge, name }) => {
         it("a recording that waits to be sent " + name, () => {
             var up = false;
-            var devices = [];
+            var visitor = null;
+            var users = [];
             cy.intercept("POST", CHUNKS, (req) => {
-                var id = new URL(req.url).searchParams.get("device_id");
                 if (up) {
-                    devices.push(id);
+                    var fields = readUpload(req).fields;
+                    users.push(fields.device_id + ", type " + fields.t);
                 }
-                req.reply(up ? { statusCode: 200, body: { ok: true } } : { statusCode: 409, body: { ok: false, retry_after: 4 } });
+                req.reply(up ? { statusCode: 200, body: { result: "Success" } } : { statusCode: 409, body: { result: "User not known yet", retry_after: 4 } });
             });
-            openPage([], { recording: { keyframe_interval: 2, after: 1 }, device_id: "visitor" }, true);
+            // (an ID that the SDK made, which is of another type than that of the sign-in)
+            openPage([], { recording: { keyframe_interval: 2, after: 1 }, device_id: null }, true);
             cy.wait(2500);
             cy.window().then((win) => {
+                visitor = win.Countly.get_device_id();
                 win.Countly.recording.send({ after: 1 });
             });
             cy.wait(2000);
@@ -515,9 +523,9 @@ describe("Session Replay recording", () => {
                 up = true;
             });
             cy.wrap(null, { timeout: 15000 }).should(() => {
-                expect(devices.length, "chunks sent").to.be.above(0);
+                expect(users.length, "chunks sent").to.be.above(0);
             }).then(() => {
-                expect([...new Set(devices)]).to.deep.equal([merge ? "signed-in" : "visitor"]);
+                expect([...new Set(users)]).to.deep.equal([merge ? "signed-in, type 0" : visitor + ", type 1"]);
             });
         });
     });
@@ -539,11 +547,13 @@ describe("Session Replay recording", () => {
     ].forEach(({ name, change, beginsSession }) => {
         it(name + " ends what records: it is sent as the user before, and the next one records on a stream of its own", () => {
             var uploads = acceptUploads();
-            var before = { device_id: "visitor" };
-            var next = { device_id: "next" };
-            openPage(uploads, { recording: { keyframe_interval: 2 }, device_id: "visitor", manual_session_control: false }, false);
+            // (an ID that the SDK made, which is of another type than that of the sign-in)
+            var before = { t: "1" };
+            var next = { device_id: "next", t: "0" };
+            openPage(uploads, { recording: { keyframe_interval: 2 }, device_id: null, manual_session_control: false }, false);
             cy.window().its("Countly.recording").invoke("status").its("buffering").should("equal", true);
             cy.window().then((win) => {
+                before.device_id = win.Countly.get_device_id();
                 before.stream = win.sessionStorage.getItem("cly_rsid");
                 before.rid = win.Countly.recording.send({ after: 60 });
                 change(win);
@@ -553,7 +563,7 @@ describe("Session Replay recording", () => {
             });
             [before, next].forEach((user) => {
                 recordingUploads(uploads, () => user.rid).then((chunks) => {
-                    chunks.forEach((chunk) => expect(chunk.query).to.include(user));
+                    chunks.forEach((chunk) => expect(chunk.fields).to.include(user));
                 });
             });
             cy.fetch_local_request_queue().then((rq) => {
@@ -580,11 +590,11 @@ describe("Session Replay recording", () => {
         });
         recordingUploads(uploads, () => next.rid).then((chunks) => {
             expect(uploads.length, "nothing else is sent").to.equal(chunks.length);
-            chunks.forEach((chunk) => expect(chunk.query).to.include(next));
+            chunks.forEach((chunk) => expect(chunk.fields).to.include(next));
         });
         cy.window().then((win) => win.Countly.change_app_key(before.app_key));
         recordingUploads(uploads, () => before.rid).then((chunks) => {
-            chunks.forEach((chunk) => expect(chunk.query).to.include(before));
+            chunks.forEach((chunk) => expect(chunk.fields).to.include(before));
         });
     });
 
@@ -603,7 +613,7 @@ describe("Session Replay recording", () => {
             win.Countly.change_id("next", false);
         });
         recordingUploads(uploads, () => rid).then((chunks) => {
-            chunks.forEach((chunk) => expect(chunk.query.device_id).to.equal("signed-in"));
+            chunks.forEach((chunk) => expect(chunk.fields).to.include({ device_id: "signed-in", t: "0" }));
         });
     });
 
@@ -612,10 +622,11 @@ describe("Session Replay recording", () => {
         // not taken yet: the chunk waits, and goes again as the page closes
         cy.intercept("POST", CHUNKS, (req) => {
             // (what the page before sent as it closed can arrive while this one is tested)
-            if (Number(new URL(req.url).searchParams.get("t")) >= sent.openedAt) {
-                sent.push(req.url.split("?")[1]);
+            var fields = readUpload(req).fields;
+            if (Number(fields.timestamp) >= sent.openedAt) {
+                sent.push(fields);
             }
-            req.reply({ statusCode: 409, body: { retry_after: 3600 } });
+            req.reply({ statusCode: 409, body: { result: "User not known yet", retry_after: 3600 } });
         });
         var sendWithConf = (conf) => {
             openPage(sent, Object.assign({ recording: { keyframe_interval: 2, after: 1 } }, conf), true);
@@ -632,15 +643,93 @@ describe("Session Replay recording", () => {
         };
 
         sendWithConf({ salt: "secret", device_id: "o'neil & s\u00f6n" });
-        cy.then(() => sent.slice().forEach((query) => {
-            var parts = query.split("&checksum256=");
-            expect(parts.length).to.equal(2);
-            expect(parts[0]).to.contain("device_id=o%27neil%20%26%20s%C3%B6n");
-            cy.wrap(null).then(() => Utils.calculateChecksum(parts[0], "secret")).should("equal", parts[1]);
-        }));
+        cy.then(() => {
+            expect(new Set(sent.map((fields) => fields.timestamp)).size, "each time it is sent has its own time").to.equal(sent.length);
+            sent.slice().forEach((fields) => {
+                expect(fields.device_id).to.equal("o'neil & s\u00f6n");
+                var signed = Object.keys(fields).filter((name) => name !== "checksum256").map((name) => name + "=" + fields[name]).join("&");
+                cy.wrap(null).then(() => Utils.calculateChecksum(signed, "secret")).should("equal", fields.checksum256);
+            });
+        });
 
         sendWithConf({});
-        cy.then(() => expect(sent.join()).to.not.contain("checksum256"));
+        cy.then(() => sent.forEach((fields) => expect(fields).to.not.have.property("checksum256")));
+    });
+
+    describe("on a real server", () => {
+        const SERVER = "http://localhost:9000";
+        beforeEach(() => cy.task("startServer"));
+        afterEach(() => cy.task("stopServer"));
+
+        /**
+         * Waits until the server has the last part of a recording
+         * @param {string} rid - the recording
+         * @param {number} tries - how often to look, twice a second
+         * @returns {Cypress.Chainable<Array>} the requests with its parts, as they arrived
+         */
+        function requestsOf(rid, tries) {
+            return cy.task("getRequests").then((requests) => {
+                var mine = requests.filter((request) => request.url.indexOf("session-replays") !== -1 && readUpload(request).fields.rid === rid);
+                if (!tries || mine.some((request) => readUpload(request).fields.final === "1")) {
+                    return cy.wrap(mine);
+                }
+                cy.wait(500);
+                return requestsOf(rid, tries - 1);
+            });
+        }
+
+        [undefined, "secret"].forEach((salt) => {
+            it("an upload is a request of the SDK, a form with nothing in its address" + (salt ? ", signed over the fields as they arrive" : ""), () => {
+                var stream = null;
+                var openedAt = Date.now();
+                // (a browser sends the line break as CRLF)
+                openPage([], { url: SERVER, salt: salt, device_id: "two\nlines", app_version: "3.1", recording: { keyframe_interval: 2 } }, true);
+                cy.window().its("Countly.recording").invoke("status").its("buffering").should("equal", true);
+                cy.window().then((win) => {
+                    stream = win.sessionStorage.getItem("cly_rsid");
+                    return requestsOf(win.Countly.recording.send({ after: 1 }), 30);
+                }).then((parts) => {
+                    expect(parts.length).to.be.above(0);
+                    parts.forEach((request, i) => {
+                        expect(request.method + " " + request.url).to.equal("POST /i/session-replays/chunk");
+                        expect(request.headers["content-type"]).to.match(/^multipart\/form-data; ?boundary=/);
+                        var { fields, meta, file } = readUpload(request);
+                        expect(Object.keys(fields)).to.deep.equal([
+                            "app_key", "device_id", "timestamp", "hour", "dow", "tz", "sdk_name", "sdk_version", "av", "t", "rr",
+                            "rid", "stream", "seq", "final", "ct0", "ct1", "meta"
+                        ].concat(salt ? ["checksum256"] : []));
+                        expect(file).to.equal("Content-Disposition: form-data; name=\"chunk\"; filename=\"chunk.gz\"\r\nContent-Type: application/gzip");
+                        expect(fields).to.include({
+                            app_key: hp.appKey, device_id: "two\r\nlines", tz: String(-new Date().getTimezoneOffset()), sdk_name: meta.sdk.name, sdk_version: meta.sdk.version,
+                            av: "3.1", t: "0", stream: stream, seq: String(i), final: i === parts.length - 1 ? "1" : "0"
+                        });
+                        expect(Number(fields.timestamp)).to.be.within(openedAt, Date.now());
+                        expect(Number(fields.ct1)).to.be.within(Number(fields.ct0), Number(fields.timestamp));
+                        expect(meta.kind).to.equal("triggered");
+                        if (salt) {
+                            var signed = Object.keys(fields).slice(0, -1).map((name) => name + "=" + fields[name]).join("&");
+                            cy.wrap(null).then(() => Utils.calculateChecksum(signed, salt)).should("equal", fields.checksum256);
+                        }
+                    });
+                });
+            });
+        });
+    });
+
+    it("sends its uploads with the site's headers", () => {
+        var tokens = [];
+        cy.intercept("POST", CHUNKS, (req) => {
+            tokens.push(req.headers["x-token"]);
+            req.reply({ statusCode: 200, body: { result: "Success" } });
+        });
+        openPage([], { headers: { "x-token": "abc" }, recording: { keyframe_interval: 2 } }, true);
+        cy.window().its("Countly.recording").invoke("status").its("buffering").should("equal", true);
+        cy.window().then((win) => {
+            win.Countly.recording.send({ after: 1 });
+        });
+        cy.wrap(tokens, { timeout: 15000 }).should((got) => {
+            expect(got).to.include("abc");
+        });
     });
 
     it("an uncaught error starts a crash recording with the seconds before it", () => {
@@ -711,7 +800,7 @@ describe("Session Replay recording", () => {
             expect(rid).to.match(/^r[0-9a-f]{24}$/);
             recordingUploads(uploads, () => rid).then((chunks) => {
                 expect(chunks[0].meta.trigger).to.include({ type: "event", key: "checkout_failed" });
-                expect(uploads.every((u) => u.query.rid === rid), "the only recording").to.equal(true);
+                expect(uploads.every((u) => u.fields.rid === rid), "the only recording").to.equal(true);
             });
         });
     });
@@ -845,7 +934,7 @@ describe("Session Replay recording", () => {
         });
         // streamed as it records: a chunk arrives before the visit ends
         cy.wrap(null, { timeout: 10000 }).should(() => {
-            expect(uploads.some((u) => u.query.rid === rid && u.query.final === "0")).to.equal(true);
+            expect(uploads.some((u) => u.fields.rid === rid && u.fields.final === "0")).to.equal(true);
         });
         cy.window().then((win) => {
             win.Countly.recording.stop();
@@ -979,10 +1068,10 @@ describe("Session Replay recording", () => {
             var sentByNextPage = 0;
             cy.intercept("POST", CHUNKS, (req) => {
                 // (the first page sends what waits once more as it closes)
-                if (nextPageAt && Number(new URL(req.url).searchParams.get("t")) >= nextPageAt) {
+                if (nextPageAt && Number(readUpload(req).fields.timestamp) >= nextPageAt) {
                     sentByNextPage++;
                 }
-                req.reply(nextPageAt ? { statusCode: 200, body: { ok: true } } : { statusCode: 409, body: { ok: false, retry_after: 60 } });
+                req.reply(nextPageAt ? { statusCode: 200, body: { result: "Success" } } : { statusCode: 409, body: { result: "User not known yet", retry_after: 60 } });
             });
             openPage([], { recording: { keyframe_interval: 2 } }, false);
             cy.window().its("Countly.recording").invoke("status").its("buffering").should("equal", true);
@@ -1016,7 +1105,7 @@ describe("Session Replay recording", () => {
         var followOtherTab = (isIgnored) => cy.window().then((win) => {
             win.dispatchEvent(new win.StorageEvent("storage", { key: hp.appKey + "/cly_ignore", newValue: String(isIgnored) }));
         });
-        cy.intercept("POST", CHUNKS, { statusCode: 409, body: { ok: false, retry_after: 60 } });
+        cy.intercept("POST", CHUNKS, { statusCode: 409, body: { result: "User not known yet", retry_after: 60 } });
         openPage([], { recording: { keyframe_interval: 2 } }, false);
         cy.window().its("Countly.recording").invoke("status").its("buffering").should("equal", true);
         cy.window().then((win) => {
@@ -1459,7 +1548,7 @@ describe("Session Replay recording", () => {
             cy.wrap(null, { timeout: 10000 }).should(() => {
                 var chunk = uploads.find((u) => u.meta && u.meta.study === "study_late");
                 expect(chunk, "a chunk of the study recording").to.exist;
-                expect(chunk.query.stream).to.equal(stream);
+                expect(chunk.fields.stream).to.equal(stream);
             });
             cy.window().then((win) => {
                 win.Countly.add_event({ key: "while_recording" });
@@ -1523,10 +1612,10 @@ describe("Session Replay recording", () => {
             recordingUploads(uploads, () => rid).then((chunks) => {
                 checkChunks(chunks, stream);
                 expect(hiddenAt, "the first page closed").to.be.a("number");
-                var before = chunks.filter((chunk) => Number(chunk.query.ct0) < hiddenAt);
+                var before = chunks.filter((chunk) => Number(chunk.fields.ct0) < hiddenAt);
                 // the timer's chunk, and the one sealed as the page closed, which reaches its last moment
                 expect(before.length, "chunks of the first page").to.be.at.least(2);
-                expect(Number(before[before.length - 1].query.ct1), "the first page's last chunk ends as it closed").to.be.at.least(hiddenAt - 100);
+                expect(Number(before[before.length - 1].fields.ct1), "the first page's last chunk ends as it closed").to.be.at.least(hiddenAt - 100);
             });
         });
 
@@ -1558,8 +1647,8 @@ describe("Session Replay recording", () => {
                 });
                 recordingUploads(uploads, () => next.rid).then((chunks) => {
                     chunks.forEach((chunk) => {
-                        expect(chunk.query).to.include(next);
-                        expect(Number(chunk.query.ct0), "when it starts").to.be.at.least(openedAt);
+                        expect(chunk.fields).to.include(next);
+                        expect(Number(chunk.fields.ct0), "when it starts").to.be.at.least(openedAt);
                     });
                 });
                 cy.fetch_local_request_queue(next.app_key).then((rq) => {

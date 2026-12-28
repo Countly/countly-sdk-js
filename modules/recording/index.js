@@ -134,11 +134,11 @@ function masksAsMuchAs(privacy, wanted) {
 /**
  * gzip a chunk's JSON with the browser's CompressionStream.
  * @param {Object} chunk - envelope
- * @returns {Promise<Blob>} gzip bytes
+ * @returns {Promise<Blob>} gzip bytes, with their type
  */
 function gzip(chunk) {
     var stream = new Blob([JSON.stringify(chunk)]).stream().pipeThrough(new CompressionStream("gzip"));
-    return new Response(stream).blob();
+    return new Response(stream, { headers: { "Content-Type": "application/gzip" } }).blob();
 }
 
 /**
@@ -192,20 +192,22 @@ function createRecordingModule(Countly) {
     var awaitingSettings = true;
     var settingsTimer = zoneFree.setTimer(settingsArrived, SETTINGS_WAIT_MS);
     var mirror = createBufferMirror({ clock: clock, log: log });
-    var outbox = createOutbox({
-        clock: clock,
-        log: log,
-        endpoint: function() {
-            return bridge.info();
-        }
-    });
+    var outbox = createOutbox({ clock: clock, log: log, info: bridge.info, sendFile: bridge.sendFile });
 
-    /** @returns {Object} whose recordings are made now: {app_key, device_id}, without an ID in offline mode */
+    /** @returns {Object} whose recordings are made now: {app_key, device_id, id_type}, without an ID in offline mode */
     function readOwner() {
         var info = bridge.info();
-        return { app_key: info.app_key, device_id: info.isTemporaryId ? undefined : info.device_id };
+        return { app_key: info.app_key, device_id: info.isTemporaryId ? undefined : info.device_id, id_type: info.id_type };
     }
     var owner = readOwner();
+
+    /**
+     * @param {Object} user - from readOwner
+     * @returns {string} the user and the app a stream belongs to, as the tab's storage names them
+     */
+    function markOf(user) {
+        return JSON.stringify([user.app_key, user.device_id]);
+    }
 
     /**
      * @returns {Object} the effective settings: server > init > defaults. Only the server turns recording on: "rec" the
@@ -313,10 +315,10 @@ function createRecordingModule(Countly) {
         try {
             var id = window.sessionStorage.getItem("cly_rsid");
             // (the page before can have been another user's, or another app's)
-            if (!id || window.sessionStorage.getItem("cly_rsid_of") !== JSON.stringify(owner)) {
+            if (!id || window.sessionStorage.getItem("cly_rsid_of") !== markOf(owner)) {
                 id = randomId("s");
                 window.sessionStorage.setItem("cly_rsid", id);
-                window.sessionStorage.setItem("cly_rsid_of", JSON.stringify(owner));
+                window.sessionStorage.setItem("cly_rsid_of", markOf(owner));
             }
             return id;
         }
@@ -331,8 +333,8 @@ function createRecordingModule(Countly) {
      */
     function keepStream(before) {
         try {
-            if (window.sessionStorage.getItem("cly_rsid_of") === JSON.stringify(before)) {
-                window.sessionStorage.setItem("cly_rsid_of", JSON.stringify(owner));
+            if (window.sessionStorage.getItem("cly_rsid_of") === markOf(before)) {
+                window.sessionStorage.setItem("cly_rsid_of", markOf(owner));
             }
         }
         catch {
@@ -403,7 +405,7 @@ function createRecordingModule(Countly) {
             t0: chunk.t0, t1: chunk.t1, keyframe: true, screen: chunk.screen, overlay: chunk.overlay, data: chunk.data
         };
         var job = {
-            app_key: owner.app_key, device_id: owner.device_id,
+            app_key: owner.app_key, device_id: owner.device_id, id_type: owner.id_type,
             rid: rec.rid, stream: rec.stream, seq: seq, final: final, ct0: chunk.t0, ct1: chunk.t1, meta: meta(rec), privacy: chunk.privacy
         };
         if (leaving) {
@@ -1072,7 +1074,7 @@ function createRecordingModule(Countly) {
                 var before = owner;
                 owner = readOwner();
                 keepStream(before);
-                outbox.merged(before.device_id, owner.device_id);
+                outbox.merged(before.device_id, owner);
                 return;
             }
             waiting = [];
