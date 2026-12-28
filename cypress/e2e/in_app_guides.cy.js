@@ -2886,6 +2886,36 @@ describe("In-App Guides: the consent, the user and content while a guide starts"
             });
         });
     });
+    it("asks for no guides and shows none on a visit of an AI agent that the site ignores", () => {
+        // the test browser looks like one
+        open({ settings: switchOn, settingsGuides: [anywhere({ type: "app-start" })], guides: { guides: [anywhere({ type: "app-start" })] }, calls: contractCalls(), config: { ignore_agents: true } });
+        cy.wait(1000);
+        cy.window().then((win) => {
+            expect(win.guidesRun.requests.map((r) => r.url + (r.params.gd ? " with guides" : ""))).to.deep.equal([SERVER + "/o/sdk"]);
+            expect(frame(win)).to.equal(null);
+        });
+    });
+    it("closes the guide once the site labels the visit as an ignored AI agent's, and starts guides again once the label is gone", () => {
+        cy.once("window:before:load", (win) => {
+            Object.defineProperty(win.navigator, "webdriver", { get: () => false, configurable: true });
+            delete win.Cypress;
+        });
+        var server = { guidesOf: () => [anywhere({ type: "app-start" }), anywhere({ type: "screen", screen: "/pricing" }, { id: "6763a1f0c0ffee0000000002" })] };
+        openWithServer(server, { ignore_agents: true });
+        cy.window().should((win) => expect(frame(win)).to.not.equal(null));
+        cy.window().then((win) => {
+            win.Countly.set_agent("bot-manager");
+            expect(frame(win)).to.equal(null);
+            win.history.pushState({}, "", "/pricing");
+        });
+        cy.wait(500);
+        cy.window().then((win) => {
+            expect(server.calls).to.deep.equal(["claim 1 1"]);
+            win.Countly.set_agent(null);
+        });
+        cy.window().should(() => expect(server.calls).to.deep.equal(["claim 1 1", "claim 2 1"]));
+    });
+
     it("asks for content once per interval after a guide that was on the screen when the content zone started", () => {
         cy.clock();
         open({ settings: { c: { eg: true, czi: 15 } }, settingsGuides: [anywhere({ type: "app-start" })], guides: { guides: [] }, calls: contractCalls(), content: {} });

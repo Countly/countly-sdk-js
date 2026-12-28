@@ -1275,7 +1275,7 @@ class CountlyClass {
         }
         // the guides this user may see come with the answer, so they need no request of their own at start. Asked for
         // whenever the content consent allows, as the Guides switch may not be known before this answer
-        var asksGuides = isBrowser && !this.ignore_visitor && this.#contentConsentGiven();
+        var asksGuides = this.#visitAllowsGuides();
         if (asksGuides) {
             params.gd = "tour";
             // what the server needs to add each guide's embed, as the guide list request sends it
@@ -7800,6 +7800,7 @@ class CountlyClass {
         if (!cleaned) {
             this.#agentLabel = null;
             this.#log(logLevelEnums.INFO, "set_agent, Cleared the site's agent label");
+            this.#syncGuides();
             return;
         }
         this.#agentLabel = truncateSingleValue(cleaned, this.#SCLimitValueSize, "set_agent", this.#log, "w202");
@@ -9295,10 +9296,11 @@ class CountlyClass {
     };
 
     /**
-     *  Drops the requests this page queued and has not sent yet, except a device ID merge, once its visit turned out to
-     *  be an ignored agent's
+     *  Drops the requests this page queued and has not sent yet, except a device ID merge, and stops the guides, once its
+     *  visit turned out to be an ignored agent's
      */
     #dropPageRequests = () => {
+        this.#syncGuides();
         this.#changeQueuedRequests((requests) => requests.filter((request) => !request || request.old_device_id || !this.#pageRequests.has(request.timestamp)));
         this.#log(logLevelEnums.DEBUG, "agent_signals, Dropped the requests of this page that were not sent");
     };
@@ -9412,7 +9414,13 @@ class CountlyClass {
      * @returns {Boolean} true while the guides may start in a moment: the visitor allows them, and the Guides switch is on
      *   or the behavior settings answer that may turn it on is on its way
      */
-    #guidesMayStartSoon = () => isBrowser && !this.ignore_visitor && this.#contentConsentGiven() && (this.#SCEnableGuides === true || this.#settingsOnTheWay);
+    #guidesMayStartSoon = () => this.#visitAllowsGuides() && (this.#SCEnableGuides === true || this.#settingsOnTheWay);
+
+    /**
+     * @returns {Boolean} true in a page whose visit may show guides: the visitor is tracked, is no AI agent the site
+     *   ignores, and gave the content consent when it is required
+     */
+    #visitAllowsGuides = () => isBrowser && !this.ignore_visitor && !this.#agentBlocked() && this.#contentConsentGiven();
 
     /**
      * The server has a request of the queue. When it is the one that says that the content consent is given, the guide
@@ -9446,6 +9454,9 @@ class CountlyClass {
         }
         else if (this.ignore_visitor) {
             why = "this visitor is not tracked";
+        }
+        else if (this.#agentBlocked()) {
+            why = "visits with agent evidence are ignored";
         }
         if (why === null) {
             this.#guides.start();
