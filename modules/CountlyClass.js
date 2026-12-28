@@ -190,8 +190,11 @@ class CountlyClass {
     #contentZoneTimer;
     #contentLoadTimer;
     #contentPolicyListener = null;
-    // the open content frame: { iframe, page, beside, at, taken } (see #displayContent and #onPageBodyChange), or null
+    // the content frame this instance opened: { iframe, page, beside, at, taken } (see #displayContent and
+    // #onPageBodyChange), or null. Each instance on the page has one of its own, with the same ID
     #contentFrameOpen = null;
+    // the owner mark on the content frames of this instance, which a copy of a frame has too
+    #contentFrameOwner = secureRandom();
     #contentFrameObserver = null;
     // the page on which the content frame was taken out last, and how often in a row soon after it opened
     #contentFrameTaken = { page: null, times: 0 };
@@ -205,6 +208,10 @@ class CountlyClass {
     #globalContentSegmentation = {};
     #contentTheme = null;
     #contentIframeID;
+    // the content request on its way for the current user: { at: when it was sent, in ms, again: whether content was asked
+    // for meanwhile }, or null. A guide waits for its answer, as /o/sdk/content marks an item delivered once it answers, so
+    // an item held back for a guide would be lost
+    #contentRequest = null;
     #crashFilterCallback;
     #logListener = null;
     #autoViewTracking = false;
@@ -257,9 +264,6 @@ class CountlyClass {
     // the progress and close calls that are not answered yet, for storage "none" (see #guideRetries)
     #guideRetriesKept = [];
     #guidesNavigate = null;
-    // when each content request on its way was sent (ms): a guide waits for their answers, as /o/sdk/content marks an
-    // item delivered once it answers, so an item held back for a guide would be lost
-    #contentRequestsSent = [];
     // a content request was skipped while a guide was claimed or shown, or while the page was loading: it is sent after that
     #contentWaitsForGuide = false;
     // the stored progress and close calls were sent again, and none failed since then
@@ -2928,13 +2932,14 @@ class CountlyClass {
         this.#guideRunsKept = [];
         this.#guideRetriesKept = [];
         this.#contentFrameBlockedFor = null;
-        this.#contentFrameOpen = null;
+        this.#exitContentZoneInternal();
+        this.#closeContentFrame();
+        this.#contentRequest = null;
         this.#contentFrameTaken = { page: null, times: 0 };
         if (this.#contentFrameObserver !== null) {
             this.#contentFrameObserver.disconnect();
             this.#contentFrameObserver = null;
         }
-        this.#contentRequestsSent = [];
         this.#contentWaitsForGuide = false;
         this.#guideRetriesSent = false;
         this.#guideListFresh = { deviceId: null, after: 0 };
@@ -3560,7 +3565,6 @@ class CountlyClass {
                         else if (feature === featureEnums.VIEWS && this.#lastParams.track_pageview) {
                             this.#lastView = null;
                             this.#trackPageview.apply(this, this.#lastParams.track_pageview);
-                            this.#lastParams.track_pageview = null;
                         }
                         else if (feature === featureEnums.CONTENT) {
                             if (this.#contentZoneWanted) {
@@ -4297,6 +4301,10 @@ class CountlyClass {
         this.#removeValueFromStorage("cly_session");
         // clear timed events
         this.#timedEvents = {};
+        // the next user's errors must not have the breadcrumbs of this one, also when no consent is required
+        this.#crashLogs = [];
+        // a view that waits for the consent was tracked for this user
+        this.#lastParams.track_pageview = null;
         // clear all consents
         this.remove_consent_internal(Countly.features, false);
         if (this.#tempConsentMode) {
@@ -4310,6 +4318,7 @@ class CountlyClass {
             this.#contentZoneExited = true;
         }
         this.#contentZoneWanted = false;
+        this.#contentRequest = null;
         this.#exitContentZoneInternal();
         this.#closeContentFrame();
         this.#releasePushTokenOfLeavingUser();
@@ -5748,7 +5757,7 @@ class CountlyClass {
         }
 
         // Skip if content is already being displayed (iframe exists)
-        if (typeof document !== "undefined" && document.getElementById(this.#contentIframeID)) {
+        if (typeof document !== "undefined" && this.#openContentFrame() !== null) {
             this.#log(logLevelEnums.DEBUG, "journeyTrigger, Content is already being displayed, skipping content request");
             return;
         }
@@ -5960,12 +5969,12 @@ class CountlyClass {
             user.custom = truncateObject(user.custom, this.#SCLimitKeyLength, this.#SCLimitValueSize , this.#SCLimitSegmentationValues, "user_details", this.#log, true);
             var props = ["name", "username", "email", "organization", "phone", "picture", "gender", "byear"];
             for (var i = 0; i < props.length; i++) {
-                if (typeof user[props[i]] !== "undefined") {
+                if (typeof user[props[i]] !== "undefined" && !this.#hasNoUserValue(props[i], user[props[i]], "user_details")) {
                     this.#pendingStandard[props[i]] = user[props[i]];
                 }
             }
             for (var customKey in user.custom) {
-                if (Object.prototype.hasOwnProperty.call(user.custom, customKey)) {
+                if (Object.prototype.hasOwnProperty.call(user.custom, customKey) && !this.#hasNoUserValue(customKey, user.custom[customKey], "user_details")) {
                     this.#queueCustomValue(customKey, user.custom[customKey]);
                 }
             }
@@ -5990,6 +5999,9 @@ class CountlyClass {
     #pendingStandard = {};
     #change_custom_property = (key, value, mod) => {
         if (this.#mayWork(featureEnums.USERS)) {
+            if (this.#hasNoUserValue(key, value, "[userData] change_custom_property")) {
+                return;
+            }
             if (!this.#isUserPropertyAllowed(key)) {
                 this.#log(logLevelEnums.DEBUG, "[userData] change_custom_property, User property filtered by behavior settings: [" + key + "]");
                 return;
@@ -6011,6 +6023,23 @@ class CountlyClass {
             this.#customData[key][mod] = mod === "$push" || mod === "$pull" || mod === "$addToSet" ? [value] : value;
             this.#saveFullUserPropertyCache();
         }
+    };
+
+    /**
+     * Whether a value says nothing about the user: null, undefined, NaN and infinity. JSON sends them as null, with which
+     * the server would delete the property
+     * @param {String} key - the property
+     * @param {Varies} value - its value
+     * @param {String} caller - the start of the log line
+     * @returns {Boolean} true when the property has to be ignored
+     */
+    #hasNoUserValue = (key, value, caller) => {
+        if (value !== null && typeof value !== "undefined" && (typeof value !== "number" || isFinite(value))) {
+            return false;
+        }
+        this.#log(logLevelEnums.WARNING, caller + ", The property [" + key + "] has no usable value:[" + value + "], it is ignored. An empty string deletes a property");
+        this.#HealthCheck.recordLogCode("w700");
+        return true;
     };
 
     /**
@@ -6139,7 +6168,7 @@ class CountlyClass {
         * */
         set: (key, value) => {
             this.#log(logLevelEnums.INFO, "[userData] set, Setting user's custom property value: [" + value + "] under the key: [" + key + "]");
-            if (!this.#mayWork(featureEnums.USERS)) {
+            if (!this.#mayWork(featureEnums.USERS) || this.#hasNoUserValue(key, value, "[userData] set")) {
                 return;
             }
             var safeValue = makeJsonSafe(value, "userData set", this.#log);
@@ -6942,6 +6971,20 @@ class CountlyClass {
             this.#log(logLevelEnums.WARNING, "track_pageview, View tracking is disabled by the server config. Not tracking page views.");
             return;
         }
+        if (!this.#mayWork(featureEnums.VIEWS)) {
+            // the view starts when the consent is given, with the name and the address of the page it was tracked on
+            var hasOnlyIgnoreList = Array.isArray(page);
+            this.#log(logLevelEnums.INFO, "track_pageview, No consent for views yet. The view waits for it");
+            this.#lastParams.track_pageview = [
+                (hasOnlyIgnoreList ? null : page) || this.getViewName(),
+                hasOnlyIgnoreList ? page : ignoreList,
+                viewSegments,
+                viewUrl || this.getViewUrl()
+            ];
+            return;
+        }
+        // a view that still waits for the consent is over once another one starts
+        this.#lastParams.track_pageview = null;
         this.#log(logLevelEnums.INFO, "track_pageview, Tracking page views");
         this.#log(logLevelEnums.VERBOSE, "track_pageview, last view is:[" + this.#lastView + "], current view ID is:[" + this.#currentViewId + "], previous view ID is:[" + this.#previousViewId + "]");
         if (this.#lastView && this.#trackingScrolls) {
@@ -7061,19 +7104,14 @@ class CountlyClass {
         }
 
         // track pageview
-        if (this.#mayWork(featureEnums.VIEWS)) {
-            this.#add_cly_events({
-                key: internalEventKeyEnums.VIEW,
-                segmentation: segments
-            }, this.#currentViewId);
-            this.#lastView = page;
-            this.#lastViewTime = this.#callTime();
-            this.#lastViewStoredDuration = 0;
-            this.#log(logLevelEnums.VERBOSE, "track_pageview, last view is assigned:[" + this.#lastView + "]");
-        }
-        else {
-            this.#lastParams.track_pageview = [page, ignoreList, viewSegments, viewUrl];
-        }
+        this.#add_cly_events({
+            key: internalEventKeyEnums.VIEW,
+            segmentation: segments
+        }, this.#currentViewId);
+        this.#lastView = page;
+        this.#lastViewTime = this.#callTime();
+        this.#lastViewStoredDuration = 0;
+        this.#log(logLevelEnums.VERBOSE, "track_pageview, last view is assigned:[" + this.#lastView + "]");
     };
 
     /**
@@ -7783,6 +7821,21 @@ class CountlyClass {
         this.#syncPushWorkerConfig();
         this.#unsubscribePushOnOptOut();
         this.#syncGuides();
+        this.#syncContentWithVisitor();
+    };
+
+    /**
+     * Follows an opt-out and an opt-in with the content: an ignored visitor gets none, and the content zone that the site
+     * entered goes on once they are tracked again
+     */
+    #syncContentWithVisitor = () => {
+        if (this.ignore_visitor) {
+            this.#exitContentZoneInternal();
+            this.#closeContentFrame();
+        }
+        else if (this.#contentZoneWanted) {
+            this.#enterContentZoneInternal();
+        }
     };
 
     /**
@@ -7852,6 +7905,7 @@ class CountlyClass {
         if (!this.ignore_visitor && this.#healthCheckHeld) {
             this.#HealthCheck.sendInstantHCRequest();
         }
+        this.#syncContentWithVisitor();
     };
 
     /**
@@ -9508,7 +9562,7 @@ class CountlyClass {
         }
         this.#log(logLevelEnums.DEBUG, "guides, Taking the guide [" + this.#guideOnScreen.id + "] off the screen");
         this.#guideOnScreen = null;
-        if (isBrowser && document.getElementById(this.#contentIframeID)) {
+        if (this.#openContentFrame() !== null) {
             this.#closeContentFrame();
         }
     };
@@ -9701,7 +9755,7 @@ class CountlyClass {
             this.#log(logLevelEnums.DEBUG, "guides, The page's content security policy blocks the frame, not showing the guide [" + guide.id + "]");
             return false;
         }
-        if (this.#guideOnScreen !== null || document.getElementById(this.#contentIframeID)) {
+        if (this.#guideOnScreen !== null || this.#openContentFrame() !== null) {
             this.#log(logLevelEnums.DEBUG, "guides, Content is on the screen, the guide [" + guide.id + "] waits until it closes");
             return "wait";
         }
@@ -9718,16 +9772,14 @@ class CountlyClass {
             });
             return "wait";
         }
-        if (this.#contentRequestsSent.length) {
-            var left = this.#contentRequestsSent[this.#contentRequestsSent.length - 1] + this.#requestTimeoutDuration + 1000 - Date.now();
-            if (left > 0) {
-                this.#log(logLevelEnums.DEBUG, "guides, A content request is on its way, the guide [" + guide.id + "] waits for its answer");
-                // an answer that never comes (the request was not sent) does not keep the guide waiting for good
-                sdkSetTimeout(() => this.#guides.retry(), left);
-                return "wait";
-            }
-            this.#contentRequestsSent = [];
+        var left = this.#contentRequestTimeLeft();
+        if (left > 0) {
+            this.#log(logLevelEnums.DEBUG, "guides, A content request is on its way, the guide [" + guide.id + "] waits for its answer");
+            // an answer that never comes (the request was not sent) does not keep the guide waiting for good
+            sdkSetTimeout(() => this.#guides.retry(), left);
+            return "wait";
         }
+        this.#contentRequest = null;
         if (this.#guideMove !== null && this.#guideMove.shown.id === guide.id) {
             // the next Step shows: the move is done
             this.#dropGuideMove();
@@ -10863,6 +10915,10 @@ class CountlyClass {
             this.#log(logLevelEnums.DEBUG, "content.enterContentZone, Content consent is not given, the zone is entered once it is");
             return;
         }
+        if (this.ignore_visitor) {
+            this.#log(logLevelEnums.DEBUG, "content.enterContentZone, This visitor is not tracked, the zone is entered once they opt in");
+            return;
+        }
 
         if (!this.#initTimestamp || (getMsTimestamp() - this.#initTimestamp) < 4000 ) {
             // settimeout
@@ -10895,7 +10951,7 @@ class CountlyClass {
             this.#log(logLevelEnums.DEBUG, "content.refreshContentZone, Refresh content zone is disabled");
             return;
         }
-        if (isBrowser && document.getElementById(this.#contentIframeID)) {
+        if (isBrowser && this.#openContentFrame() !== null) {
             this.#log(logLevelEnums.DEBUG, "content.refreshContentZone, Content is already being displayed, so the call is ignored");
             return;
         }
@@ -10959,6 +11015,16 @@ class CountlyClass {
         return params;
     };
 
+    /**
+     * @returns {Number} how long the content request on its way may still take, in ms, or 0 when there is none
+     */
+    #contentRequestTimeLeft = () => {
+        if (this.#contentRequest === null) {
+            return 0;
+        }
+        return Math.max(0, this.#requestTimeoutDuration + 1000 - Math.abs(Date.now() - this.#contentRequest.at));
+    };
+
     #sendContentRequest = (callback) => {
         this.#log(logLevelEnums.DEBUG, "sendContentRequest, sending content request");
         var finalizeContentRequest = (success) => {
@@ -10967,6 +11033,11 @@ class CountlyClass {
             }
         };
         if (!this.#mayWork(featureEnums.CONTENT)) {
+            finalizeContentRequest(false);
+            return;
+        }
+        if (this.ignore_visitor) {
+            this.#log(logLevelEnums.DEBUG, "sendContentRequest, This visitor is not tracked, no content request");
             finalizeContentRequest(false);
             return;
         }
@@ -11007,22 +11078,38 @@ class CountlyClass {
             finalizeContentRequest(false);
             return;
         }
+        // only one content shows at a time, and the server marks an item delivered once it answers
+        if (this.#openContentFrame() !== null) {
+            this.#log(logLevelEnums.DEBUG, "sendContentRequest, Content is on the screen, no content request until it closes");
+            finalizeContentRequest(false);
+            return;
+        }
+        if (this.#contentRequestTimeLeft() > 0) {
+            this.#log(logLevelEnums.DEBUG, "sendContentRequest, A content request is on its way, asking again if it brings nothing");
+            this.#contentRequest.again = true;
+            finalizeContentRequest(false);
+            return;
+        }
         var params = this.#prepareContentRequest();
-        var sentAt = Date.now();
-        this.#contentRequestsSent = this.#contentRequestsSent.filter((at) => at + this.#requestTimeoutDuration + 1000 > sentAt).concat(sentAt);
+        var request = this.#contentRequest = { at: Date.now(), again: false };
         var whenAnswered = finalizeContentRequest;
         finalizeContentRequest = (success) => {
-            var sent = this.#contentRequestsSent.indexOf(sentAt);
-            if (sent !== -1) {
-                this.#contentRequestsSent.splice(sent, 1);
-            }
             whenAnswered(success);
             if (!success) {
                 // a guide that waited for this request can show now
                 this.#guides.retry();
             }
+            if (!success && request.again) {
+                this.#sendContentRequest();
+            }
         };
         this.#makeNetworkRequest("sendContentRequest,", this.url + this.#contentEndPoint, params, (e, param, resp) => {
+            if (this.#contentRequest !== request) {
+                this.#log(logLevelEnums.DEBUG, "sendContentRequest, Ignoring the content of a user who left");
+                whenAnswered(false);
+                return;
+            }
+            this.#contentRequest = null;
             if (e) {
                 finalizeContentRequest(false);
                 return;
@@ -11064,7 +11151,12 @@ class CountlyClass {
                 return;
             }
 
-            // consent can be removed, or the zone exited, while the request is on its way
+            // the visitor can opt out, consent be removed, or the zone exited, while the request is on its way
+            if (this.ignore_visitor) {
+                this.#log(logLevelEnums.DEBUG, "sendContentRequest, The visitor opted out, not showing the content");
+                finalizeContentRequest(false);
+                return;
+            }
             if (!this.#mayWork(featureEnums.CONTENT)) {
                 this.#log(logLevelEnums.DEBUG, "sendContentRequest, Content consent was removed, not showing the content");
                 finalizeContentRequest(false);
@@ -11099,7 +11191,7 @@ class CountlyClass {
             resizeTimeout = sdkSetTimeout(() => {
                 const width = window.innerWidth;
                 const height = window.innerHeight;
-                const iframe = document.getElementById(this.#contentIframeID);
+                const iframe = this.#openContentFrame();
                 if (!iframe) {
                     return;
                 }
@@ -11152,7 +11244,7 @@ class CountlyClass {
             iframe.style.zIndex = "999999";
             iframe.style.visibility = "hidden";
             // a copy that the page makes of the frame has the attribute, but not the mark
-            iframe.setAttribute("data-cly-frame", "");
+            iframe.setAttribute("data-cly-frame", this.#contentFrameOwner);
             iframe.__clyOpen = true;
             this.#watchContentLoad(iframe);
             this.#contentFrameOpen = { iframe: iframe, page: guidePageOf(window.location.href), beside: Array.from(document.body.children), at: Date.now(), taken: false };
@@ -11189,14 +11281,27 @@ class CountlyClass {
     #isInPage = (element) => document.documentElement !== null && document.documentElement.contains(element);
 
     /**
-     *  The page got or lost elements at its top. Removes copies of the content frame, except when the page wrote its HTML
-     *  again: the open content then goes on in the new frame. When the open frame is gone, looks a moment later what to do
+     *  @returns {?HTMLIFrameElement} the content frame this instance has open in the page, or null. When the page wrote its
+     *    HTML again, this is the new frame in the place of the one the SDK opened
+     */
+    #openContentFrame = () => {
+        var open = this.#contentFrameOpen;
+        if (open === null || this.#isInPage(open.iframe)) {
+            return open && open.iframe;
+        }
+        return Array.from(document.querySelectorAll("#" + this.#contentIframeID)).filter((frame) => !frame.__clyOpen && frame.src === open.iframe.src)[0] || null;
+    };
+
+    /**
+     *  The page got or lost elements at its top. Removes copies of this instance's content frame, except when the page wrote
+     *  its HTML again: the open content then goes on in the new frame. When the open frame is gone, looks a moment later
+     *  what to do
      */
     #onPageBodyChange = () => {
         this.#watchContentFrame();
         var open = this.#contentFrameOpen;
         var gone = open !== null && !this.#isInPage(open.iframe);
-        Array.from(document.querySelectorAll("#" + this.#contentIframeID + "[data-cly-frame]")).forEach((frame) => {
+        Array.from(document.querySelectorAll("#" + this.#contentIframeID + "[data-cly-frame='" + this.#contentFrameOwner + "']")).forEach((frame) => {
             if (frame.__clyOpen) {
                 return;
             }
@@ -11261,7 +11366,7 @@ class CountlyClass {
      */
     #watchContentLoad = (iframe) => {
         var guide = this.#guideOnScreen;
-        var isOpen = () => document.getElementById(this.#contentIframeID) === iframe;
+        var isOpen = () => this.#openContentFrame() === iframe;
         var closeAfter = (delay, message) => {
             sdkClearTimeout(this.#contentLoadTimer);
             this.#contentLoadTimer = sdkSetTimeout(() => {
@@ -11361,7 +11466,7 @@ class CountlyClass {
             return;
         }
 
-        const iframe = document.getElementById(this.#contentIframeID);
+        const iframe = this.#openContentFrame();
         if(!iframe || messageEvent.source !== iframe.contentWindow){
             //this.#log(logLevelEnums.WARNING, "interpretContentMessage, Received message from an unknown source, ignoring.");
             //silent ignore
@@ -11467,7 +11572,7 @@ class CountlyClass {
         if (!isBrowser) {
             return;
         }
-        const iframe = document.getElementById(this.#contentIframeID) || (this.#contentFrameOpen && this.#contentFrameOpen.iframe);
+        const iframe = this.#openContentFrame() || (this.#contentFrameOpen && this.#contentFrameOpen.iframe);
         this.#contentFrameOpen = null;
         if (iframe) {
             iframe.remove();
@@ -14792,6 +14897,7 @@ class CountlyClass {
                 this.ignore_visitor = this.deserialize(newValue);
                 this.#ignoredByChoice = !!this.ignore_visitor;
                 this.#syncGuides();
+                this.#syncContentWithVisitor();
                 break;
             case "cly_config":
                 this.#serverConfigCache = this.deserialize(newValue || "{}");

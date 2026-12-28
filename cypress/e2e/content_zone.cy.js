@@ -170,6 +170,254 @@ describe("Device ID change without merge", () => {
     });
 });
 
+describe("Content for a visitor who opts out", () => {
+    afterEach(() => {
+        document.querySelectorAll("#cly-content-iframe").forEach((frame) => frame.remove());
+    });
+
+    function fromOtherTab(optedOut) {
+        window.dispatchEvent(new StorageEvent("storage", { key: "TEST_APP_KEY/cly_ignore", newValue: String(optedOut), storageArea: window.localStorage }));
+    }
+
+    [
+        ["on this page", () => Countly.opt_out(), () => Countly.opt_in()],
+        ["in another tab", () => fromOtherTab(true), () => fromOtherTab(false)]
+    ].forEach(([where, optOut, optIn]) => {
+        it("closes and is not asked for after an opt-out " + where + ", and comes again after an opt-in", () => {
+            hp.haltAndClearStorage(() => {
+                var counts = initWithContent(() => true);
+                Countly.content.enterContentZone();
+                hp.waitForContentZone(() => !!contentFrame(), "content is shown").then(() => {
+                    optOut();
+                    expect(contentFrame(), "content after the opt-out").to.not.exist;
+                    Countly.content.refreshContentZone();
+                });
+                cy.wait(2000).then(() => {
+                    expect(counts.content, "content requests after the opt-out").to.equal(1);
+                    optIn();
+                });
+                hp.waitForContentZone(() => !!contentFrame(), "content after the opt-in").then(() => {
+                    expect(counts.content, "content requests after the opt-in").to.equal(2);
+                    Countly.content.exitContentZone();
+                });
+            });
+        });
+    });
+
+    it("is not asked for after an opt-in when the site had left the content zone", () => {
+        hp.haltAndClearStorage(() => {
+            var counts = initWithContent(() => true);
+            cy.wait(4200).then(() => {
+                Countly.content.enterContentZone();
+                Countly.content.exitContentZone();
+                Countly.opt_out();
+                Countly.opt_in();
+            });
+            cy.wait(500).then(() => {
+                expect(counts.content, "content requests").to.equal(1);
+                expect(contentFrame(), "content").to.not.exist;
+            });
+        });
+    });
+
+    it("is not shown when it arrives after the opt-out", () => {
+        hp.haltAndClearStorage(() => {
+            var counts = initWithContent(() => {
+                Countly.opt_out();
+                return true;
+            });
+            Countly.content.enterContentZone();
+            cy.wait(5500).then(() => {
+                expect(counts.content, "content requests").to.equal(1);
+                expect(contentFrame(), "content that arrives after the opt-out").to.not.exist;
+            });
+        });
+    });
+});
+
+describe("More than one content", () => {
+    const SERVER = "https://your.domain.count.ly";
+    const frames = () => Array.from(document.querySelectorAll("#cly-content-iframe"));
+    const shown = () => frames().map((frame) => new URL(frame.src).searchParams.get("id") + (frame.style.visibility === "hidden" ? " hidden" : ""));
+    const answerFor = (id) => JSON.stringify({ html: SERVER + "/_external/content?id=" + id, geo: { l: { x: 0, y: 0, w: 100, h: 100 }, p: { x: 0, y: 0, w: 100, h: 100 } } });
+
+    beforeEach(() => {
+        cy.intercept(SERVER + "/_external/content*", { statusCode: 200, headers: { "content-type": "text/html" }, body: "<html><body>content</body></html>" });
+    });
+    afterEach(() => {
+        frames().forEach((frame) => frame.remove());
+    });
+
+    [["", false], [", also after the page wrote its HTML again", true]].forEach(([when, rewritten]) => it("shows the content of two instances, and each records and closes its own" + when, () => {
+        hp.haltAndClearStorage(() => {
+            ["app_one", "app_two"].forEach((app) => {
+                Countly.init({
+                    manual_session_control: true,
+                    app_key: app,
+                    url: SERVER,
+                    test_mode: true,
+                    test_mode_eq: true,
+                    fake_request_handler: (req) => ({ status: 200, responseText: req.params && req.params.method === "queue" ? answerFor(app) : "{\"result\":\"Success\"}" })
+                });
+                Countly.i[app].content.enterContentZone();
+            });
+            hp.waitForContentZone(() => shown().join() === "app_one,app_two", "both contents are visible").then(() => {
+                if (rewritten) {
+                    frames().forEach((frame) => frame.replaceWith(frame.cloneNode()));
+                }
+            });
+            // the SDK looks at a change of the page a moment later
+            cy.wait(300).then(() => {
+                var send = (frame, data) => window.dispatchEvent(new MessageEvent("message", { data: data, origin: SERVER, source: frame.contentWindow }));
+                var recorded = (app) => Countly.i[app]._internals.getEventQueue().map((e) => e.key);
+                var [one, two] = frames();
+                send(one, { event: [{ key: "from_one" }] });
+                send(two, { event: [{ key: "from_two" }] });
+                expect(recorded("app_one"), "events of the first").to.deep.equal(["from_one"]);
+                expect(recorded("app_two"), "events of the second").to.deep.equal(["from_two"]);
+                send(two, { close: 1 });
+                expect(shown(), "after the second closed").to.deep.equal(["app_one"]);
+                Countly.i.app_two.content.exitContentZone();
+                expect(shown(), "after the second instance left its zone").to.deep.equal(["app_one"]);
+                Countly.i.app_one.content.exitContentZone();
+                expect(shown(), "after the first instance left its zone").to.deep.equal([]);
+            });
+        });
+    }));
+
+    it("asks for no more content while one is on the screen, also when it came before the content zone started", () => {
+        // the interval of 15 seconds is shortened to 1 second for the test
+        const setIntervalBefore = window.setInterval;
+        cy.stub(window, "setInterval").callsFake((callback, delay, ...rest) => setIntervalBefore(callback, delay === 15000 ? 1000 : delay, ...rest));
+        var asked = 0;
+        hp.haltAndClearStorage(() => {
+            Countly.init({
+                manual_session_control: true,
+                app_key: "TEST_APP_KEY",
+                url: SERVER,
+                behavior_settings: { c: { jte: ["journey_start"], czi: 15 } },
+                disable_sdk_behavior_settings_updates: true,
+                fake_request_handler: (req) => ({ status: 200, responseText: req.params && req.params.method === "queue" ? (++asked === 1 ? answerFor("item1") : "{}") : "{\"result\":\"Success\"}" })
+            });
+            Countly.content.enterContentZone();
+            // the zone starts 4 seconds after init, the journey brings its content before that
+            Countly.add_event({ key: "journey_start" });
+            cy.wait(7000).then(() => {
+                expect(shown(), "the contents on the page").to.deep.equal(["item1"]);
+                expect(asked, "content requests while it is on the screen").to.equal(1);
+                window.dispatchEvent(new MessageEvent("message", { data: { close: 1 }, origin: SERVER, source: frames()[0].contentWindow }));
+                expect(shown(), "after it closed").to.deep.equal([]);
+            });
+            cy.wait(2500).then(() => {
+                // one timer asks, so two or three times by now
+                expect(asked - 1, "content requests after it closed").to.be.within(2, 3);
+                Countly.content.exitContentZone();
+            });
+        });
+    });
+
+    it("asks again for a trigger that came while a request was on its way, when that one brings nothing", () => {
+        var asked = 0;
+        cy.intercept("POST", SERVER + "/i*", { statusCode: 200, headers: { "access-control-allow-origin": "*" }, body: { result: "Success" } });
+        cy.intercept("POST", SERVER + "/o/sdk/content", (req) => {
+            asked++;
+            req.reply({ delay: asked === 1 ? 3500 : 50, statusCode: 200, headers: { "access-control-allow-origin": "*" }, body: asked === 1 ? { result: "No content block found!" } : answerFor("second") });
+        });
+        hp.haltAndClearStorage(() => {
+            Countly.init({
+                manual_session_control: true,
+                app_key: "TEST_APP_KEY",
+                url: SERVER,
+                behavior_settings: { c: { jte: ["first_event", "second_event"] } },
+                disable_sdk_behavior_settings_updates: true
+            });
+            Countly.add_event({ key: "first_event" });
+            hp.waitForContentZone(() => asked === 1, "the first event asks for content").then(() => Countly.add_event({ key: "second_event" }));
+            hp.waitForContentZone(() => shown().join() === "second", "the content of the second event").then(() => {
+                expect(asked, "content requests").to.equal(2);
+                Countly.content.exitContentZone();
+            });
+        });
+    });
+
+    it("asks for one content at a time, so that each one shows", () => {
+        var given = 0;
+        cy.intercept("POST", SERVER + "/i*", { statusCode: 200, headers: { "access-control-allow-origin": "*" }, body: { result: "Success" } });
+        cy.intercept("POST", SERVER + "/o/sdk/content", (req) => req.reply({ delay: 1500, statusCode: 200, headers: { "access-control-allow-origin": "*" }, body: answerFor("item" + (++given)) }));
+        hp.haltAndClearStorage(() => {
+            Countly.init({
+                manual_session_control: true,
+                app_key: "TEST_APP_KEY",
+                url: SERVER,
+                behavior_settings: { c: { jte: ["journey_start"] } },
+                disable_sdk_behavior_settings_updates: true
+            });
+            Countly.content.enterContentZone();
+            // a content trigger while the zone's own request is on its way
+            hp.waitForContentZone(() => given === 1, "the zone asks for content").then(() => Countly.add_event({ key: "journey_start" }));
+            cy.wait(3500).then(() => {
+                expect(shown(), "the contents on the page").to.deep.equal(["item1"]);
+                expect(given, "content items the server gave").to.equal(1);
+                Countly.content.exitContentZone();
+            });
+        });
+    });
+
+    it("is asked for at once for the next user, also while a request for the previous one is on its way", () => {
+        var asked = [];
+        cy.intercept("POST", SERVER + "/i*", { statusCode: 200, headers: { "access-control-allow-origin": "*" }, body: { result: "Success" } });
+        cy.intercept("POST", SERVER + "/o/sdk", { statusCode: 200, headers: { "access-control-allow-origin": "*" }, body: { v: 2, t: 1, c: {} } });
+        cy.intercept("POST", SERVER + "/o/sdk/content", (req) => {
+            asked.push(new URLSearchParams(req.body).get("device_id"));
+            req.reply({ delay: asked.length === 1 ? 3000 : 50, statusCode: 200, headers: { "access-control-allow-origin": "*" }, body: answerFor("for " + asked[asked.length - 1]) });
+        });
+        hp.haltAndClearStorage(() => {
+            Countly.init({ manual_session_control: true, app_key: "TEST_APP_KEY", url: SERVER, device_id: "first" });
+            Countly.content.enterContentZone();
+            hp.waitForContentZone(() => asked.length === 1, "the zone asks for content").then(() => {
+                Countly.change_id("next", false);
+                Countly.content.enterContentZone();
+            });
+            hp.waitForContentZone(() => shown().join() === "for next", "the next user's content").then(() => {
+                expect(asked).to.deep.equal(["first", "next"]);
+            });
+            cy.wait(3000).then(() => {
+                expect(shown(), "after the answer for the first user").to.deep.equal(["for next"]);
+                Countly.content.exitContentZone();
+            });
+        });
+    });
+
+    it("closes content that the page put into a new frame", () => {
+        hp.haltAndClearStorage(() => {
+            initWithContent(() => true);
+            Countly.content.enterContentZone();
+            hp.waitForContentZone(() => !!contentFrame(), "content is shown").then(() => {
+                // as when the page writes its HTML again
+                contentFrame().replaceWith(contentFrame().cloneNode());
+                fromContent({ close: 1 });
+                expect(contentFrame(), "the content").to.not.exist;
+                Countly.content.exitContentZone();
+            });
+        });
+    });
+
+    it("leaves the page when the SDK is reset, and none comes after that", () => {
+        hp.haltAndClearStorage(() => {
+            var counts = initWithContent(() => true);
+            Countly.content.enterContentZone();
+            hp.waitForContentZone(() => !!contentFrame(), "content is shown").then(() => {
+                Countly.halt();
+                expect(contentFrame(), "the content").to.not.exist;
+                cy.wait(1500).then(() => {
+                    expect(counts.content, "content requests").to.equal(1);
+                    expect(contentFrame(), "the content later").to.not.exist;
+                });
+            });
+        });
+    });
+});
+
 describe("Messages from content", () => {
     afterEach(() => {
         document.querySelectorAll("#cly-content-iframe").forEach((frame) => frame.remove());

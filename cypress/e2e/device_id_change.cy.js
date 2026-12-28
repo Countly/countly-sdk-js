@@ -470,6 +470,50 @@ describe("Device ID change details", () => {
         });
     });
 
+    it("keeps a view that waits for the consent when the change merges", () => {
+        hp.haltAndClearStorage(() => {
+            Countly.init({
+                manual_session_control: true,
+                app_key: "TEST_APP_KEY",
+                url: "https://your.domain.count.ly",
+                test_mode: true,
+                debug: true,
+                device_id: "old ID",
+                require_consent: true,
+                getSearchQuery: () => ""
+            });
+            Countly.track_pageview("waits");
+            Countly.change_id("merged ID", true);
+            Countly.add_consent("views");
+            cy.wait(500).then(() => {
+                expect(Countly._internals.getLocalQueues().eventQ.map((e) => e.segmentation.name)).to.deep.equal(["waits"]);
+            });
+        });
+    });
+
+    it("sends no view that waited for the consent of the previous user when the next one gives it", () => {
+        hp.haltAndClearStorage(() => {
+            Countly.init({
+                manual_session_control: true,
+                app_key: "TEST_APP_KEY",
+                url: "https://your.domain.count.ly",
+                test_mode: true,
+                debug: true,
+                device_id: "old ID",
+                require_consent: true,
+                getSearchQuery: () => ""
+            });
+            Countly.track_pageview("of the previous user");
+            Countly.change_id("new ID", false);
+            Countly.add_consent("views");
+            cy.wait(500).then(() => {
+                var queues = Countly._internals.getLocalQueues();
+                expect(queues.eventQ).to.deep.equal([]);
+                expect(queues.requestQ.filter((r) => r.events)).to.deep.equal([]);
+            });
+        });
+    });
+
     it("changes a device ID that came from the page link without merge", () => {
         hp.haltAndClearStorage(() => {
             Countly.init({

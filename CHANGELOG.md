@@ -14,6 +14,7 @@
 * ! Minor Breaking Change ! Unhandled promise rejections are now reported as fatal crashes, so the crash-free numbers can go down.
 * ! Minor Breaking Change ! The "enter content zone" SDK behavior setting now applies only when the SDK starts.
 * ! Minor Breaking Change ! Requests from a page that software drives, such as an end-to-end test run, now carry an `_agent` key in their `metrics`.
+* ! Minor Breaking Change ! A user property with the value `null` or `NaN` is now ignored with a warning, before it was deleted on the server. Use `userData.unset` or an empty string to delete a property.
 
 * Added In-App Guides: the tours you make in the dashboard show on your pages while the Guides switch is on in the SDK behavior settings.
 * Added `content.startGuide` for starting a guide from your code, and the `guides` init option for letting your own router go to the page of its next step.
@@ -59,6 +60,9 @@
 * Mitigated an issue where the TypeScript definitions refused some valid calls, such as `init` without options, and accepted some that could not work.
 * Mitigated an issue where content was shown before its page had loaded, and content that never loaded blocked further content.
 * Mitigated an issue where content could open above the visible part of a scrolled page.
+* Mitigated an issue where content was still requested and shown after `opt_out`.
+* Mitigated an issue where two contents could open on top of each other.
+* Mitigated an issue where two SDK instances on one page recorded and closed each other's content.
 * Mitigated an issue where calling `track_clicks` again for the same element recorded every click twice.
 * Mitigated an issue where a browser could keep using an old heatmap script for up to a year.
 * Mitigated an issue where the heatmap overlay did not open when the dashboard passed its data in the page address.
@@ -99,6 +103,9 @@
 * Mitigated an issue where custom `serialize` and `deserialize` functions did not work with a custom storage object, and could change the device ID on the next page.
 * Mitigated an issue where timed events could start or go on without the `events` consent.
 * Mitigated an issue where removing a consent did not end the session, the view or the feedback widget it had allowed, or delete the breadcrumbs and the location.
+* Mitigated an issue where an error report could carry the breadcrumbs of the previous user after a device ID change without merge.
+* Mitigated an issue where a view tracked before the `views` consent started after the next one, whose end was lost.
+* Mitigated an issue where a view that waited for the `views` consent was sent for the next user after a device ID change without merge.
 * Mitigated an issue where `check_consent` still returned `true` for a feature group after its consent was removed.
 * Mitigated an issue where `enrollUserToAb` worked without the `remote-config` consent.
 * Mitigated an issue where `userData.set` and `userData.unset` worked without the `users` consent.
