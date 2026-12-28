@@ -34,6 +34,7 @@ function openPage(uploads, conf, consent) {
     cy.window().its("Countly.recording.version").should("equal", "0.1.0").then(() => {
         // what the previous test's page sent as it closed (keepalive uploads on pagehide) is not this test's
         uploads.length = 0;
+        uploads.openedAt = Date.now();
     });
 }
 
@@ -64,7 +65,11 @@ function readUpload(req) {
 function acceptUploads() {
     var uploads = [];
     cy.intercept("POST", CHUNKS, (req) => {
-        uploads.push(readUpload(req));
+        var upload = readUpload(req);
+        // (an upload of the previous test's page can arrive while this one runs)
+        if (!uploads.openedAt || Number(upload.query.t) >= uploads.openedAt) {
+            uploads.push(upload);
+        }
         req.reply({ statusCode: 200, body: { result: "Success" } });
     });
     return uploads;
@@ -483,7 +488,10 @@ describe("Session Replay recording", () => {
         var sent = [];
         // not taken yet: the chunk waits, and goes again as the page closes
         cy.intercept("POST", CHUNKS, (req) => {
-            sent.push(req.url.split("?")[1]);
+            // (what the page before sent as it closed can arrive while this one is tested)
+            if (Number(new URL(req.url).searchParams.get("t")) >= sent.openedAt) {
+                sent.push(req.url.split("?")[1]);
+            }
             req.reply({ statusCode: 409, body: { retry_after: 3600 } });
         });
         var sendWithConf = (conf) => {
@@ -2070,7 +2078,9 @@ describe("Session Replay recording", () => {
                 expect([frame.x, frame.y, frame.w, frame.h], "the embedded page, cut").to.deep.equal([20, 100, 200, 120]);
                 cy.window().then((win) => {
                     var veil = all.find((n) => n.style[0] === "rgba(1, 2, 3, 0.5)");
-                    expect([veil.x, veil.y, veil.w, veil.h, veil.flags & 1], "the veil").to.deep.equal([0, 0, win.innerWidth, win.innerHeight, 1]);
+                    // (a scroll bar that takes its own room is not under it)
+                    var seen = win.document.documentElement;
+                    expect([veil.x, veil.y, veil.w, veil.h, veil.flags & 1], "the veil").to.deep.equal([0, 0, seen.clientWidth, seen.clientHeight, 1]);
                 });
                 var dim = all.find((n) => n.style[0] === "rgba(3, 2, 1, 0.4)");
                 expect([dim.x, dim.y, dim.w, dim.h], "a box placed in the page itself").to.deep.equal([0, 167, 700, 900]);
