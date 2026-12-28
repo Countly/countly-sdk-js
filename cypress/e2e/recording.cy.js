@@ -355,7 +355,7 @@ describe("Session Replay recording", () => {
     });
 
     it("while no consent is required, records without a consent call and sends no consent request", () => {
-        openPage([], { recording: { keyframeInterval: 2 } }, false);
+        openPage([], { recording: { keyframe_interval: 2 } }, false);
         cy.window().its("Countly.recording").invoke("status").its("buffering").should("equal", true);
         cy.window().then((win) => {
             win.Countly.add_consent("session-replay");
@@ -371,7 +371,7 @@ describe("Session Replay recording", () => {
 
     it("while consent is required, records nothing and stamps no stream without the session-replay consent", () => {
         var uploads = acceptUploads();
-        openPage(uploads, { require_consent: true, recording: { keyframeInterval: 2, after: 1 } }, false);
+        openPage(uploads, { require_consent: true, recording: { keyframe_interval: 2, after: 1 } }, false);
         cy.window().then((win) => {
             win.Countly.add_consent("events");
             expect(win.Countly.recording.status().buffering).to.equal(false);
@@ -394,7 +394,7 @@ describe("Session Replay recording", () => {
     });
 
     it("in the temporary consent mode, records nothing before the visitor decides", () => {
-        openPage([], { require_consent: true, enable_temp_consent_mode: true, recording: { keyframeInterval: 2 } }, false);
+        openPage([], { require_consent: true, enable_temp_consent_mode: true, recording: { keyframe_interval: 2 } }, false);
         cy.window().then((win) => {
             expect(win.Countly.recording.status().buffering).to.equal(false);
             expect(win.sessionStorage.getItem("cly_rsid")).to.equal(null);
@@ -404,7 +404,7 @@ describe("Session Replay recording", () => {
     });
 
     it("ends what records when the server starts to require consent", () => {
-        openPage([], { recording: { keyframeInterval: 2 } }, false);
+        openPage([], { recording: { keyframe_interval: 2 } }, false);
         cy.window().its("Countly.recording").invoke("status").its("buffering").should("equal", true);
         deliverServerSettings({ cr: true });
         cy.window().its("Countly.recording").invoke("status").its("buffering").should("equal", false);
@@ -412,7 +412,7 @@ describe("Session Replay recording", () => {
 
     it("records nothing until the server turns it on, whatever the page's own options say", () => {
         var uploads = acceptUploads();
-        openPage(uploads, { recording: { enabled: true, keyframeInterval: 2 }, behavior_settings: { c: { rec: undefined } } }, true);
+        openPage(uploads, { recording: { enabled: true, keyframe_interval: 2 }, behavior_settings: { c: { rec: undefined } } }, true);
         cy.wait(2500);
         cy.window().then((win) => {
             expect(win.Countly.recording.status().buffering).to.equal(false);
@@ -425,7 +425,7 @@ describe("Session Replay recording", () => {
     it("ends on an open page when the server turns it off: what records is sent, and later requests carry no stream", () => {
         var uploads = acceptUploads();
         var rid = null;
-        openPage(uploads, { recording: { keyframeInterval: 2 } }, true);
+        openPage(uploads, { recording: { keyframe_interval: 2 } }, true);
         cy.window().its("Countly.recording").invoke("status").its("buffering").should("equal", true);
         cy.window().then((win) => {
             rid = win.Countly.recording.send({ reason: "tests", after: 60 });
@@ -450,7 +450,7 @@ describe("Session Replay recording", () => {
         var uploads = acceptUploads();
         var rid = null;
         var stream = null;
-        openPage(uploads, { recording: { keyframeInterval: 2, after: 1 } }, true);
+        openPage(uploads, { recording: { keyframe_interval: 2, after: 1 } }, true);
         cy.window().its("Countly.recording").invoke("status").its("buffering").should("equal", true);
         cy.window().then((win) => {
             stream = win.sessionStorage.getItem("cly_rsid");
@@ -497,7 +497,7 @@ describe("Session Replay recording", () => {
                 }
                 req.reply(up ? { statusCode: 200, body: { ok: true } } : { statusCode: 409, body: { ok: false, retry_after: 4 } });
             });
-            openPage([], { recording: { keyframeInterval: 2, after: 1 }, device_id: "visitor" }, true);
+            openPage([], { recording: { keyframe_interval: 2, after: 1 }, device_id: "visitor" }, true);
             cy.wait(2500);
             cy.window().then((win) => {
                 win.Countly.recording.send({ after: 1 });
@@ -535,7 +535,7 @@ describe("Session Replay recording", () => {
             var uploads = acceptUploads();
             var before = { device_id: "visitor" };
             var next = { device_id: "next" };
-            openPage(uploads, { recording: { keyframeInterval: 2 }, device_id: "visitor", manual_session_control: false }, false);
+            openPage(uploads, { recording: { keyframe_interval: 2 }, device_id: "visitor", manual_session_control: false }, false);
             cy.window().its("Countly.recording").invoke("status").its("buffering").should("equal", true);
             cy.window().then((win) => {
                 before.stream = win.sessionStorage.getItem("cly_rsid");
@@ -562,7 +562,7 @@ describe("Session Replay recording", () => {
         var uploads = acceptUploads();
         var before = { app_key: hp.appKey };
         var next = { app_key: "ANOTHER_APP_KEY" };
-        openPage(uploads, { recording: { keyframeInterval: 2 } }, true);
+        openPage(uploads, { recording: { keyframe_interval: 2 } }, true);
         cy.window().its("Countly.recording").invoke("status").its("buffering").should("equal", true);
         cy.window().then((win) => {
             before.stream = win.sessionStorage.getItem("cly_rsid");
@@ -585,7 +585,7 @@ describe("Session Replay recording", () => {
     it("what is recorded in offline mode waits for the ID that ends it, and goes under it also when another user comes right after", () => {
         var uploads = acceptUploads();
         var rid = null;
-        openPage(uploads, { recording: { keyframeInterval: 2 }, device_id: null, offline_mode: true }, true);
+        openPage(uploads, { recording: { keyframe_interval: 2 }, device_id: null, offline_mode: true }, true);
         cy.window().its("Countly.recording").invoke("status").its("buffering").should("equal", true);
         cy.window().then((win) => {
             rid = win.Countly.recording.send({ after: 1 });
@@ -612,7 +612,7 @@ describe("Session Replay recording", () => {
             req.reply({ statusCode: 409, body: { retry_after: 3600 } });
         });
         var sendWithConf = (conf) => {
-            openPage(sent, Object.assign({ recording: { keyframeInterval: 2, after: 1 } }, conf), true);
+            openPage(sent, Object.assign({ recording: { keyframe_interval: 2, after: 1 } }, conf), true);
             cy.window().its("Countly.recording").invoke("status").its("buffering").should("equal", true);
             cy.wait(2500);
             cy.window().then((win) => {
@@ -640,7 +640,7 @@ describe("Session Replay recording", () => {
     it("an uncaught error starts a crash recording with the seconds before it", () => {
         var uploads = acceptUploads();
         var stream = null;
-        openPage(uploads, { recording: { keyframeInterval: 2, after: 1 } }, true);
+        openPage(uploads, { recording: { keyframe_interval: 2, after: 1 } }, true);
         cy.window().its("Countly.recording").invoke("status").its("buffering").should("equal", true);
         cy.wait(2500);
         cy.window().then((win) => {
@@ -666,7 +666,7 @@ describe("Session Replay recording", () => {
 
     it("errors thrown in a loop make one recording while it is open, and leave the rest of the day's recordings", () => {
         var uploads = acceptUploads();
-        openPage(uploads, { recording: { keyframeInterval: 2, after: 2 } }, true);
+        openPage(uploads, { recording: { keyframe_interval: 2, after: 2 } }, true);
         cy.window().its("Countly.recording").invoke("status").its("buffering").should("equal", true);
         var throwErrors = "for (var i = 0; i < 12; i++) { setTimeout(function () { throw new Error('looping error'); }, i * 20); }";
         var crashStarts = (count) => queuedEvents().then((events) => {
@@ -689,7 +689,7 @@ describe("Session Replay recording", () => {
     it("an event trigger the server set starts a recording for that event when its segments match, and not for others", () => {
         var uploads = acceptUploads();
         var trigger = { key: "checkout_failed", sg: { amount: { $gt: 100 } } };
-        openPage(uploads, { recording: { keyframeInterval: 2, after: 1 }, behavior_settings: { c: { rec_te: [trigger] } } }, true);
+        openPage(uploads, { recording: { keyframe_interval: 2, after: 1 }, behavior_settings: { c: { rec_te: [trigger] } } }, true);
         cy.window().its("Countly.recording").invoke("status").its("buffering").should("equal", true);
         cy.window().then((win) => {
             win.Countly.add_event({ key: "another_event" });
@@ -712,7 +712,7 @@ describe("Session Replay recording", () => {
 
     it("says with which settings a recording was made: the page's own, and no time while the server gave none", () => {
         var uploads = acceptUploads();
-        var conf = { recording: { keyframeInterval: 2, window: 20, after: 1, sampleRate: 0.995, triggers: { events: ["from_init"] }, privacy: { maskAllText: true } } };
+        var conf = { recording: { keyframe_interval: 2, window: 20, after: 1, sample_rate: 0.995, triggers: { events: ["from_init"] }, privacy: { maskAllText: true } } };
         openPage(uploads, conf, true);
         cy.window().its("Countly.recording").invoke("status").its("buffering").should("equal", true);
         cy.window().then((win) => {
@@ -734,7 +734,7 @@ describe("Session Replay recording", () => {
         var uploads = acceptUploads();
         var first = null;
         var second = null;
-        openPage(uploads, { recording: { keyframeInterval: 2, after: 2 } }, true);
+        openPage(uploads, { recording: { keyframe_interval: 2, after: 2 } }, true);
         deliverServerSettings({ rec_w: 30, rec_te: [{ key: "checkout_failed", sg: { amount: 1 } }] }, 1000);
         cy.window().then((win) => {
             first = win.Countly.recording.send({ after: 2 });
@@ -759,7 +759,7 @@ describe("Session Replay recording", () => {
     [false, true].forEach((open) => {
         it("applies a stricter masking at once, and drops what was recorded without it" + (open ? ", in a recording under way too" : ""), () => {
             var sent = readChunkContents();
-            openPage([], { recording: { keyframeInterval: 2, after: 3 } }, true);
+            openPage([], { recording: { keyframe_interval: 2, after: 3 } }, true);
             cy.window().its("Countly.recording").invoke("status").its("buffering").should("equal", true);
             sent.watch();
             cy.wait(2500).then(() => {
@@ -802,7 +802,7 @@ describe("Session Replay recording", () => {
 
     it("leaves out what the tab's earlier page recorded with less masking", () => {
         var sent = readChunkContents();
-        var conf = { recording: { keyframeInterval: 2, after: 1 } };
+        var conf = { recording: { keyframe_interval: 2, after: 1 } };
         openPage([], conf, true);
         cy.window().its("Countly.recording").invoke("status").its("buffering").should("equal", true);
         cy.wait(2500).then(() => {
@@ -828,7 +828,7 @@ describe("Session Replay recording", () => {
         var stream = null;
         var rid = null;
         // the settings carry no rec, which turns on the recordings of triggers: only the study records
-        openPage(uploads, { recording: { keyframeInterval: 2 }, behavior_settings: { c: { rec: undefined, rec_st: study } } }, true);
+        openPage(uploads, { recording: { keyframe_interval: 2 }, behavior_settings: { c: { rec: undefined, rec_st: study } } }, true);
         cy.window().its("Countly.recording").invoke("status").its("study.id").should("equal", "study_e2e");
         cy.window().then((win) => {
             var status = win.Countly.recording.status();
@@ -862,7 +862,7 @@ describe("Session Replay recording", () => {
     it("a study that collects interactions records the scroll depth of the views it sees, on a site that does not track scrolls", () => {
         acceptUploads();
         var study = { id: "study_scrolls", until: Date.now() + 3600000, md: 600, idle: 300, ia: true, av: false };
-        openPage([], { recording: { keyframeInterval: 2 }, behavior_settings: { c: { rec: false, rec_st: study } } }, true);
+        openPage([], { recording: { keyframe_interval: 2 }, behavior_settings: { c: { rec: false, rec_st: study } } }, true);
         cy.window().its("Countly.recording").invoke("status").its("study.id").should("equal", "study_scrolls");
         var scrollTo = (y) => {
             cy.window().then((win) => win.scrollTo(0, y));
@@ -890,7 +890,7 @@ describe("Session Replay recording", () => {
 
     it("a study that collects interactions gets rage, dead and error clicks while it records, on a site that does not track clicks, and none of what the page hides", () => {
         var study = { id: "study_clicks", until: Date.now() + 3600000, md: 600, idle: 300, ia: true, av: false };
-        openPage([], { recording: { keyframeInterval: 2 }, behavior_settings: { c: { rec: false, rec_st: study } } }, true);
+        openPage([], { recording: { keyframe_interval: 2 }, behavior_settings: { c: { rec: false, rec_st: study } } }, true);
         cy.window().its("Countly.recording").invoke("status").its("study.id").should("equal", "study_clicks");
         cy.window().then((win) => {
             win.document.getElementById("pay").insertAdjacentHTML("afterend", "<button id='breaks'>Breaks</button><div class='cly-mask'><button id='key5'>5</button></div>");
@@ -935,7 +935,7 @@ describe("Session Replay recording", () => {
     it("withdrawing the consent ends what records and sends it, and the tab's later requests carry no stream", () => {
         var uploads = acceptUploads();
         var rid = null;
-        openPage(uploads, { require_consent: true, recording: { keyframeInterval: 2 } }, true);
+        openPage(uploads, { require_consent: true, recording: { keyframe_interval: 2 } }, true);
         cy.window().its("Countly.recording").invoke("status").its("buffering").should("equal", true);
         cy.window().then((win) => {
             win.Countly.add_consent("events");
@@ -977,7 +977,7 @@ describe("Session Replay recording", () => {
                 }
                 req.reply(nextPageAt ? { statusCode: 200, body: { ok: true } } : { statusCode: 409, body: { ok: false, retry_after: 60 } });
             });
-            openPage([], { recording: { keyframeInterval: 2 } }, false);
+            openPage([], { recording: { keyframe_interval: 2 } }, false);
             cy.window().its("Countly.recording").invoke("status").its("buffering").should("equal", true);
             cy.window().then((win) => {
                 rid = win.Countly.recording.send({ after: 1 });
@@ -1010,7 +1010,7 @@ describe("Session Replay recording", () => {
             win.dispatchEvent(new win.StorageEvent("storage", { key: hp.appKey + "/cly_ignore", newValue: String(isIgnored) }));
         });
         cy.intercept("POST", CHUNKS, { statusCode: 409, body: { ok: false, retry_after: 60 } });
-        openPage([], { recording: { keyframeInterval: 2 } }, false);
+        openPage([], { recording: { keyframe_interval: 2 } }, false);
         cy.window().its("Countly.recording").invoke("status").its("buffering").should("equal", true);
         cy.window().then((win) => {
             rid = win.Countly.recording.send({ after: 1 });
@@ -1026,7 +1026,7 @@ describe("Session Replay recording", () => {
 
     it("ends what records and drops what waits of a visit that the site ignores as an agent's", () => {
         var uploads = acceptUploads();
-        openPage(uploads, { recording: { keyframeInterval: 2 } }, false);
+        openPage(uploads, { recording: { keyframe_interval: 2 } }, false);
         cy.window().its("Countly.recording").invoke("status").its("buffering").should("equal", true);
         cy.window().then((win) => {
             win.Countly.recording.send({ after: 1 });
@@ -1053,7 +1053,7 @@ describe("Session Replay recording", () => {
          * @param {boolean} [consent] - the site requires consent and gets only the one of the recording
          */
         function openWith(html, c, recording, consent) {
-            openPage([], { recording: Object.assign({ keyframeInterval: 2 }, recording), device_id: "visitor", behavior_settings: { c: c }, require_consent: !!consent }, !!consent);
+            openPage([], { recording: Object.assign({ keyframe_interval: 2 }, recording), device_id: "visitor", behavior_settings: { c: c }, require_consent: !!consent }, !!consent);
             cy.window().its("Countly.recording").invoke("status").should((status) => {
                 expect(status.buffering || !!status.study).to.equal(true);
             });
@@ -1156,14 +1156,14 @@ describe("Session Replay recording", () => {
         });
 
         // the last click is in the chunk in progress, or in the one sealed just before the address changes
-        [60, 3].forEach((keyframeInterval) => {
-            it("not when the screen they were on turns out to be hidden, with a chunk of " + keyframeInterval + " seconds", () => {
-                openWith("<button id='a'>A</button><button id='b'>B</button>", { rec_scr: [{ v: "/pin", m: "all" }] }, { keyframeInterval: keyframeInterval });
+        [60, 3].forEach((keyframe_interval) => {
+            it("not when the screen they were on turns out to be hidden, with a chunk of " + keyframe_interval + " seconds", () => {
+                openWith("<button id='a'>A</button><button id='b'>B</button>", { rec_scr: [{ v: "/pin", m: "all" }] }, { keyframe_interval: keyframe_interval });
                 visitorClick("#a");
                 // (shortly before the first chunk is sealed: what is older than a second when the address changes stays)
                 cy.wait(2100);
                 visitorClick("#b");
-                if (keyframeInterval === 3) {
+                if (keyframe_interval === 3) {
                     cy.window().its("Countly.recording").invoke("status").its("bufferedMs").should("be.above", 0);
                 }
                 // the page draws the next screen a moment before its address changes
@@ -1327,7 +1327,7 @@ describe("Session Replay recording", () => {
         });
 
         it("at most 50 in a chunk", () => {
-            openWith("<button id='a'>A</button>", { rec_st: study(true) }, { keyframeInterval: 60 });
+            openWith("<button id='a'>A</button>", { rec_st: study(true) }, { keyframe_interval: 60 });
             for (var i = 0; i < 55; i++) {
                 visitorClick("#a");
             }
@@ -1421,7 +1421,7 @@ describe("Session Replay recording", () => {
     describe("loaded before init", () => {
         it("attaches during init, so the page's first view carries the tab's stream", () => {
             var uploads = acceptUploads();
-            openBeforeInit({ recording: { keyframeInterval: 2 } }, { consent: true });
+            openBeforeInit({ recording: { keyframe_interval: 2 } }, { consent: true });
             cy.window().its("Countly.recording").invoke("status").its("buffering").should("equal", true);
             queuedView("landing").then((view) => {
                 cy.window().then((win) => {
@@ -1437,7 +1437,7 @@ describe("Session Replay recording", () => {
             var uploads = acceptUploads();
             var study = { id: "study_late", until: Date.now() + 3600000, md: 600, idle: 300, ia: false, av: false };
             var stream = null;
-            openBeforeInit({ recording: { keyframeInterval: 2 } }, { consent: true, late: true });
+            openBeforeInit({ recording: { keyframe_interval: 2 } }, { consent: true, late: true });
             cy.window().its("Countly.recording").invoke("status").its("buffering").should("equal", false);
             queuedView("landing").then((view) => {
                 cy.window().then((win) => {
@@ -1488,7 +1488,7 @@ describe("Session Replay recording", () => {
     describe("on a multi-page site", () => {
         it("a recording sent on the next page holds the page before it up to the moment it closed", () => {
             var uploads = acceptUploads();
-            var conf = { recording: { keyframeInterval: 2, after: 1 } };
+            var conf = { recording: { keyframe_interval: 2, after: 1 } };
             var rid = null;
             var stream = null;
             var hiddenAt = null;
@@ -1530,13 +1530,13 @@ describe("Session Replay recording", () => {
                 var uploads = acceptUploads();
                 var streamBefore = null;
                 var openedAt = null;
-                openPage(uploads, { recording: { keyframeInterval: 2 } }, false);
+                openPage(uploads, { recording: { keyframe_interval: 2 } }, false);
                 cy.window().its("Countly.recording").invoke("status").its("buffering").should("equal", true);
                 cy.wait(2500);
                 cy.window().then((win) => {
                     streamBefore = win.sessionStorage.getItem("cly_rsid");
                 });
-                conf = Object.assign({ recording: { keyframeInterval: 2 }, behavior_settings: { c: turnedOn() }, manual_session_control: false }, conf);
+                conf = Object.assign({ recording: { keyframe_interval: 2 }, behavior_settings: { c: turnedOn() }, manual_session_control: false }, conf);
                 cy.visit("./cypress/fixtures/recording_before_init.html?keep=1&c=" + encodeURIComponent(JSON.stringify(conf)), {
                     onBeforeLoad: () => {
                         openedAt = Date.now();
@@ -1564,7 +1564,7 @@ describe("Session Replay recording", () => {
 
         it("the stream goes on after a merge, on the next page too", () => {
             var stream = null;
-            openPage([], { recording: { keyframeInterval: 2 } }, false);
+            openPage([], { recording: { keyframe_interval: 2 } }, false);
             cy.window().its("Countly.recording").invoke("status").its("buffering").should("equal", true);
             cy.window().then((win) => {
                 stream = win.sessionStorage.getItem("cly_rsid");
@@ -1582,7 +1582,7 @@ describe("Session Replay recording", () => {
         it("withdrawing the consent on the next page drops what the closing page kept for it", () => {
             var uploads = acceptUploads();
             var kept = () => cy.window().then((win) => Object.keys(win.sessionStorage).filter((key) => key.indexOf("cly_rec_buf:") === 0));
-            openPage(uploads, { require_consent: true, recording: { keyframeInterval: 2 } }, true);
+            openPage(uploads, { require_consent: true, recording: { keyframe_interval: 2 } }, true);
             cy.window().its("Countly.recording").invoke("status").its("buffering").should("equal", true);
             cy.wait(1000);
             // the next page records nothing itself, so what the first one kept stays where it was put
@@ -1634,7 +1634,7 @@ describe("Session Replay recording", () => {
 
         it("draws a closed <details> as its summary only, and what it holds once it opens", () => {
             var uploads = acceptUploads();
-            openPage(uploads, { recording: { keyframeInterval: 2 } }, true);
+            openPage(uploads, { recording: { keyframe_interval: 2 } }, true);
             cy.window().its("Countly.recording").invoke("status").its("buffering").should("equal", true);
             cy.window().then((win) => {
                 var details = win.document.createElement("details");
@@ -1658,7 +1658,7 @@ describe("Session Replay recording", () => {
 
         it("draws a text where it is: past the padding, under a block on its first line, with its line height", () => {
             var uploads = acceptUploads();
-            openPage(uploads, { recording: { keyframeInterval: 2 } }, true);
+            openPage(uploads, { recording: { keyframe_interval: 2 } }, true);
             cy.window().its("Countly.recording").invoke("status").its("buffering").should("equal", true);
             cy.window().then((win) => {
                 var h = win.document.createElement("h1");
@@ -1722,7 +1722,7 @@ describe("Session Replay recording", () => {
 
         it("keeps a paragraph whole, up to 2000 characters", () => {
             var uploads = acceptUploads();
-            openPage(uploads, { recording: { keyframeInterval: 2 } }, true);
+            openPage(uploads, { recording: { keyframe_interval: 2 } }, true);
             cy.window().its("Countly.recording").invoke("status").its("buffering").should("equal", true);
             var long = "Enterprise is priced per deployment. ".repeat(30).trim();
             var longer = "x".repeat(2500);
@@ -1746,7 +1746,7 @@ describe("Session Replay recording", () => {
 
         it("says which way a text runs, where it is cut, what the stylesheet adds, and each border", () => {
             var uploads = acceptUploads();
-            openPage(uploads, { recording: { keyframeInterval: 2 } }, true);
+            openPage(uploads, { recording: { keyframe_interval: 2 } }, true);
             cy.window().its("Countly.recording").invoke("status").its("buffering").should("equal", true);
             cy.window().then((win) => {
                 var css = win.document.createElement("style");
@@ -1775,7 +1775,7 @@ describe("Session Replay recording", () => {
 
         it("masks the copy a page draws of what is typed in a field, and no other text that reads the same", () => {
             var uploads = acceptUploads();
-            openPage(uploads, { recording: { keyframeInterval: 2 } }, true);
+            openPage(uploads, { recording: { keyframe_interval: 2 } }, true);
             cy.window().its("Countly.recording").invoke("status").its("buffering").should("equal", true);
             cy.window().then((win) => {
                 var box = win.document.createElement("div");
@@ -1796,7 +1796,7 @@ describe("Session Replay recording", () => {
 
         it("masks all a page draws over a code field it hides the text of", () => {
             var uploads = acceptUploads();
-            openPage(uploads, { recording: { keyframeInterval: 2 } }, true);
+            openPage(uploads, { recording: { keyframe_interval: 2 } }, true);
             cy.window().its("Countly.recording").invoke("status").its("buffering").should("equal", true);
             cy.window().then((win) => {
                 var box = win.document.createElement("div");
@@ -1814,7 +1814,7 @@ describe("Session Replay recording", () => {
 
         it("draws a web component from its own markup, what the page put in it, and what changes in it later", () => {
             var uploads = acceptUploads();
-            openPage(uploads, { recording: { keyframeInterval: 2 } }, true);
+            openPage(uploads, { recording: { keyframe_interval: 2 } }, true);
             cy.window().its("Countly.recording").invoke("status").its("buffering").should("equal", true);
             cy.window().then((win) => {
                 var host = win.document.createElement("x-card");
@@ -1836,7 +1836,7 @@ describe("Session Replay recording", () => {
 
         it("draws a text beside an element where it is, a list's markers, and code with its indent", () => {
             var uploads = acceptUploads();
-            openPage(uploads, { recording: { keyframeInterval: 2 } }, true);
+            openPage(uploads, { recording: { keyframe_interval: 2 } }, true);
             cy.window().its("Countly.recording").invoke("status").its("buffering").should("equal", true);
             var forkLeft;
             cy.window().then((win) => {
@@ -1859,7 +1859,7 @@ describe("Session Replay recording", () => {
 
         it("says where a later element is painted, the page's own background, and draws an editor's text masked", () => {
             var uploads = acceptUploads();
-            openPage(uploads, { recording: { keyframeInterval: 4 } }, true);
+            openPage(uploads, { recording: { keyframe_interval: 4 } }, true);
             cy.window().its("Countly.recording").invoke("status").its("buffering").should("equal", true);
             cy.window().then((win) => {
                 win.document.documentElement.style.background = "rgb(24, 25, 27)";
@@ -1891,7 +1891,7 @@ describe("Session Replay recording", () => {
 
         it("cuts what a list cuts, placed elements in it too, and not a menu that drops out of a bar", () => {
             var uploads = acceptUploads();
-            openPage(uploads, { recording: { keyframeInterval: 2 } }, true);
+            openPage(uploads, { recording: { keyframe_interval: 2 } }, true);
             cy.window().its("Countly.recording").invoke("status").its("buffering").should("equal", true);
             var listBottom;
             cy.window().then((win) => {
@@ -1920,7 +1920,7 @@ describe("Session Replay recording", () => {
 
         it("paints layers as the page does: an inner z-index counts only in its own context, and a box behind stays behind", () => {
             var uploads = acceptUploads();
-            openPage(uploads, { recording: { keyframeInterval: 2 } }, true);
+            openPage(uploads, { recording: { keyframe_interval: 2 } }, true);
             cy.window().its("Countly.recording").invoke("status").its("buffering").should("equal", true);
             cy.window().then((win) => {
                 var css = win.document.createElement("style");
@@ -1951,7 +1951,7 @@ describe("Session Replay recording", () => {
 
         it("masks a code editor that is typed in through a hidden field, and shows its line numbers and one that is read only", () => {
             var uploads = acceptUploads();
-            openPage(uploads, { recording: { keyframeInterval: 2 } }, true);
+            openPage(uploads, { recording: { keyframe_interval: 2 } }, true);
             cy.window().its("Countly.recording").invoke("status").its("buffering").should("equal", true);
             cy.window().then((win) => {
                 var editor = (text, attr) => "<div class='ace_editor'><textarea style='opacity:0;width:2px;height:1px' " + attr + "></textarea>"
@@ -1971,7 +1971,7 @@ describe("Session Replay recording", () => {
 
         it("draws a picture element's image at the image's own size", () => {
             var uploads = acceptUploads();
-            openPage(uploads, { recording: { keyframeInterval: 2 } }, true);
+            openPage(uploads, { recording: { keyframe_interval: 2 } }, true);
             cy.window().its("Countly.recording").invoke("status").its("buffering").should("equal", true);
             cy.window().then((win) => {
                 var box = win.document.createElement("div");
@@ -1988,7 +1988,7 @@ describe("Session Replay recording", () => {
 
         it("keeps no key from the address, draws a close button's cross, and a slightly padded text where it is", () => {
             var uploads = acceptUploads();
-            openPage(uploads, { recording: { keyframeInterval: 2 } }, true);
+            openPage(uploads, { recording: { keyframe_interval: 2 } }, true);
             cy.window().its("Countly.recording").invoke("status").its("buffering").should("equal", true);
             cy.window().then((win) => {
                 var box = win.document.createElement("div");
@@ -2013,7 +2013,7 @@ describe("Session Replay recording", () => {
 
         it("keeps no place of the pointer over what the page hides, also in a web component", () => {
             var uploads = acceptUploads();
-            openPage(uploads, { recording: { keyframeInterval: 2 } }, true);
+            openPage(uploads, { recording: { keyframe_interval: 2 } }, true);
             cy.window().its("Countly.recording").invoke("status").its("buffering").should("equal", true);
             cy.window().then((win) => {
                 var doc = win.document;
@@ -2039,7 +2039,7 @@ describe("Session Replay recording", () => {
 
         it("hides the screens the project names, also what was drawn just before their address came", () => {
             var uploads = acceptUploads();
-            openPage(uploads, { recording: { keyframeInterval: 2 }, behavior_settings: { c: { rec_scr: [{ v: "/quiet/*", m: "text" }, { v: "/pin", m: "all" }] } } }, true);
+            openPage(uploads, { recording: { keyframe_interval: 2 }, behavior_settings: { c: { rec_scr: [{ v: "/quiet/*", m: "text" }, { v: "/pin", m: "all" }] } } }, true);
             cy.window().its("Countly.recording").invoke("status").its("buffering").should("equal", true);
             var show = (win, text) => {
                 win.document.body.innerHTML = "<h1>" + text + "</h1>";
@@ -2087,7 +2087,7 @@ describe("Session Replay recording", () => {
 
         it("keeps a hidden screen hidden after its address is left, until the page draws the next one", () => {
             var uploads = acceptUploads();
-            openPage(uploads, { recording: { keyframeInterval: 2 }, behavior_settings: { c: { rec_scr: [{ v: "/pin", m: "all" }] } } }, true);
+            openPage(uploads, { recording: { keyframe_interval: 2 }, behavior_settings: { c: { rec_scr: [{ v: "/pin", m: "all" }] } } }, true);
             cy.window().its("Countly.recording").invoke("status").its("buffering").should("equal", true);
             cy.window().then((win) => {
                 win.history.pushState({}, "", "/pin");
@@ -2113,7 +2113,7 @@ describe("Session Replay recording", () => {
 
         it("records what reads as an email, a card, an IBAN or a phone number only as what it is", () => {
             var uploads = acceptUploads();
-            openPage(uploads, { recording: { keyframeInterval: 2 }, behavior_settings: { c: { rec_mask: "sensitive" } } }, true);
+            openPage(uploads, { recording: { keyframe_interval: 2 }, behavior_settings: { c: { rec_mask: "sensitive" } } }, true);
             cy.window().its("Countly.recording").invoke("status").its("buffering").should("equal", true);
             cy.window().then((win) => {
                 win.history.pushState({}, "", "/users/jane@example.com/orders/12345");
@@ -2146,7 +2146,7 @@ describe("Session Replay recording", () => {
 
         it("hides the copies of a card number, an email and a coloured query while they are typed", () => {
             var uploads = acceptUploads();
-            openPage(uploads, { recording: { keyframeInterval: 2 }, behavior_settings: { c: { rec_mask: "sensitive" } } }, true);
+            openPage(uploads, { recording: { keyframe_interval: 2 }, behavior_settings: { c: { rec_mask: "sensitive" } } }, true);
             cy.window().its("Countly.recording").invoke("status").its("buffering").should("equal", true);
             cy.window().then((win) => {
                 win.document.body.innerHTML = "<input id='card' value='41111111111'><p>4111 1111 111\u2022 \u2022\u2022\u2022\u2022</p><p>Card 4111-1111-111</p>" +
@@ -2164,7 +2164,7 @@ describe("Session Replay recording", () => {
 
         it("shows what the page asks to show where all text is masked, and nothing a mask, a rule or the person typing hides", () => {
             var uploads = acceptUploads();
-            openPage(uploads, { recording: { keyframeInterval: 2 }, behavior_settings: { c: { rec_mask: "strict", rec_scr: [{ v: "/quiet", m: "text" }] } } }, true);
+            openPage(uploads, { recording: { keyframe_interval: 2 }, behavior_settings: { c: { rec_mask: "strict", rec_scr: [{ v: "/quiet", m: "text" }] } } }, true);
             cy.window().its("Countly.recording").invoke("status").its("buffering").should("equal", true);
             cy.window().then((win) => {
                 win.document.body.innerHTML = "<style>.after::after { content: 'Added' }</style><p id='before'>Balance 512</p>" +
@@ -2194,7 +2194,7 @@ describe("Session Replay recording", () => {
         ["start", "end"].forEach((side) => {
             it("shows only the " + side + " of a text, and nothing of what is private, typed, sensitive or a number", () => {
                 var uploads = acceptUploads();
-                openPage(uploads, { recording: { keyframeInterval: 2 }, behavior_settings: { c: { rec_mask: "partial", rec_part: side } } }, true);
+                openPage(uploads, { recording: { keyframe_interval: 2 }, behavior_settings: { c: { rec_mask: "partial", rec_part: side } } }, true);
                 cy.window().its("Countly.recording").invoke("status").its("buffering").should("equal", true);
                 cy.window().then((win) => {
                     win.document.body.innerHTML = "<style>.after::after { content: 'Added by the style' }</style><p>Your order is on its way</p><p>Welcome back <b>Jane Smith</b></p>" +
@@ -2220,7 +2220,7 @@ describe("Session Replay recording", () => {
 
         it("tells no hidden key by a box that comes up on it, nor by one made again", () => {
             var uploads = acceptUploads();
-            openPage(uploads, { recording: { keyframeInterval: 2 } }, true);
+            openPage(uploads, { recording: { keyframe_interval: 2 } }, true);
             cy.window().its("Countly.recording").invoke("status").its("buffering").should("equal", true);
             var keys = "display:grid;grid-template-columns:repeat(3,80px);gap:8px";
             cy.window().then((win) => {
@@ -2247,7 +2247,7 @@ describe("Session Replay recording", () => {
 
         it("hides the cells a page shows a code in, whatever field it is typed in", () => {
             var uploads = acceptUploads();
-            openPage(uploads, { recording: { keyframeInterval: 2 } }, true);
+            openPage(uploads, { recording: { keyframe_interval: 2 } }, true);
             cy.window().its("Countly.recording").invoke("status").its("buffering").should("equal", true);
             cy.window().then((win) => {
                 win.document.body.innerHTML = "<div style='opacity:0;height:1px'><input value='4829'></div><div id='cells'>" +
@@ -2263,7 +2263,7 @@ describe("Session Replay recording", () => {
 
         it("masks the whole page from its root, and what is masked from code when the page writes its class again", () => {
             var uploads = acceptUploads();
-            openPage(uploads, { recording: { keyframeInterval: 2 } }, true);
+            openPage(uploads, { recording: { keyframe_interval: 2 } }, true);
             cy.window().its("Countly.recording").invoke("status").its("buffering").should("equal", true);
             cy.window().then((win) => {
                 win.document.body.innerHTML = "<p id='name'>Jane Doe</p><p>Orders</p>";
@@ -2293,7 +2293,7 @@ describe("Session Replay recording", () => {
 
         it("ends with an opt-out, and sends nothing of what waited", () => {
             var uploads = acceptUploads();
-            openPage(uploads, { recording: { keyframeInterval: 2 } }, true);
+            openPage(uploads, { recording: { keyframe_interval: 2 } }, true);
             cy.window().its("Countly.recording").invoke("status").its("buffering").should("equal", true);
             cy.wait(2500);
             cy.window().then((win) => {
@@ -2314,7 +2314,7 @@ describe("Session Replay recording", () => {
 
         it("sends what was recorded for an app to that app, and starts anew for the next one", () => {
             var uploads = acceptUploads();
-            openPage(uploads, { recording: { keyframeInterval: 2 } }, true);
+            openPage(uploads, { recording: { keyframe_interval: 2 } }, true);
             cy.window().its("Countly.recording").invoke("status").its("buffering").should("equal", true);
             cy.wait(2500);
             cy.window().then((win) => {
@@ -2337,7 +2337,7 @@ describe("Session Replay recording", () => {
                 failed++;
                 return false;
             });
-            openPage(uploads, { recording: { keyframeInterval: 2, triggers: { events: ["buy"] } } }, true);
+            openPage(uploads, { recording: { keyframe_interval: 2, triggers: { events: ["buy"] } } }, true);
             cy.window().its("Countly.recording").invoke("status").its("buffering").should("equal", true);
             cy.window().then((win) => {
                 win.document.body.innerHTML = "<p>Shop</p>";
@@ -2352,7 +2352,7 @@ describe("Session Replay recording", () => {
 
         it("masks what was chosen or typed wherever the page draws it, and what it keeps from view", () => {
             var uploads = acceptUploads();
-            openPage(uploads, { recording: { keyframeInterval: 2 } }, true);
+            openPage(uploads, { recording: { keyframe_interval: 2 } }, true);
             cy.window().its("Countly.recording").invoke("status").its("buffering").should("equal", true);
             cy.window().then((win) => {
                 win.document.body.innerHTML = "<div role='combobox'>Chosen one</div><button aria-haspopup='listbox'>Chosen two</button><div class='css-1a select__single-value'>Chosen three</div>" +
@@ -2369,7 +2369,7 @@ describe("Session Replay recording", () => {
 
         it("shows no copy of what is typed where the page asks to show texts", () => {
             var uploads = acceptUploads();
-            openPage(uploads, { recording: { keyframeInterval: 2 }, behavior_settings: { c: { rec_mask: "strict" } } }, true);
+            openPage(uploads, { recording: { keyframe_interval: 2 }, behavior_settings: { c: { rec_mask: "strict" } } }, true);
             cy.window().its("Countly.recording").invoke("status").its("buffering").should("equal", true);
             cy.window().then((win) => {
                 win.document.body.innerHTML = "<input value='Jane Doe'><div class='cly-show'><p>Jane Doe</p><p>Pricing</p></div>";
@@ -2384,7 +2384,7 @@ describe("Session Replay recording", () => {
 
         it("keeps the look of a hidden key as it is pressed, and changes that of others", () => {
             var uploads = acceptUploads();
-            openPage(uploads, { recording: { keyframeInterval: 2 } }, true);
+            openPage(uploads, { recording: { keyframe_interval: 2 } }, true);
             cy.window().its("Countly.recording").invoke("status").its("buffering").should("equal", true);
             cy.window().then((win) => {
                 var doc = win.document;
@@ -2417,7 +2417,7 @@ describe("Session Replay recording", () => {
 
         it("draws what a script animates in once it is there, inside a web component too, and hides a shown password's length", () => {
             var uploads = acceptUploads();
-            openPage(uploads, { recording: { keyframeInterval: 4 } }, true);
+            openPage(uploads, { recording: { keyframe_interval: 4 } }, true);
             cy.window().its("Countly.recording").invoke("status").its("buffering").should("equal", true);
             cy.window().then((win) => {
                 var host = win.document.createElement("x-panel");
@@ -2445,7 +2445,7 @@ describe("Session Replay recording", () => {
 
         it("does not keep reading a page that starts a new animation each time one ends", () => {
             var uploads = acceptUploads();
-            openPage(uploads, { recording: { keyframeInterval: 4 } }, true);
+            openPage(uploads, { recording: { keyframe_interval: 4 } }, true);
             cy.window().its("Countly.recording").invoke("status").its("buffering").should("equal", true);
             cy.window().then((win) => {
                 var box = win.document.createElement("div");
@@ -2465,7 +2465,7 @@ describe("Session Replay recording", () => {
 
         it("leaves out what is clipped away, and draws a stylesheet's box that is moved, or placed in an ancestor", () => {
             var uploads = acceptUploads();
-            openPage(uploads, { recording: { keyframeInterval: 2 } }, true);
+            openPage(uploads, { recording: { keyframe_interval: 2 } }, true);
             cy.window().its("Countly.recording").invoke("status").its("buffering").should("equal", true);
             cy.window().then((win) => {
                 var css = win.document.createElement("style");
@@ -2488,7 +2488,7 @@ describe("Session Replay recording", () => {
 
         it("draws what is visible in a hidden element, not the element, and an icon beside a name for screen readers in its place", () => {
             var uploads = acceptUploads();
-            openPage(uploads, { recording: { keyframeInterval: 2 } }, true);
+            openPage(uploads, { recording: { keyframe_interval: 2 } }, true);
             cy.window().its("Countly.recording").invoke("status").its("buffering").should("equal", true);
             cy.window().then((win) => {
                 var css = win.document.createElement("style");
@@ -2512,7 +2512,7 @@ describe("Session Replay recording", () => {
 
         it("records text as big as it is drawn, a label the stylesheet replaced, and a picture under a box's contents", () => {
             var uploads = acceptUploads();
-            openPage(uploads, { recording: { keyframeInterval: 2 } }, true);
+            openPage(uploads, { recording: { keyframe_interval: 2 } }, true);
             cy.window().its("Countly.recording").invoke("status").its("buffering").should("equal", true);
             cy.window().then((win) => {
                 var css = win.document.createElement("style");
@@ -2536,7 +2536,7 @@ describe("Session Replay recording", () => {
 
         it("keeps a picture placed behind the page over the page's own background", () => {
             var uploads = acceptUploads();
-            openPage(uploads, { recording: { keyframeInterval: 2 } }, true);
+            openPage(uploads, { recording: { keyframe_interval: 2 } }, true);
             cy.window().its("Countly.recording").invoke("status").its("buffering").should("equal", true);
             cy.window().then((win) => {
                 win.document.body.style.background = "rgb(250, 250, 240)";
@@ -2558,7 +2558,7 @@ describe("Session Replay recording", () => {
 
         it("cuts what an inset clip path cuts, leaves out a card's back and a canvas's fallback, and shows a list not chosen from", () => {
             var uploads = acceptUploads();
-            openPage(uploads, { recording: { keyframeInterval: 2 } }, true);
+            openPage(uploads, { recording: { keyframe_interval: 2 } }, true);
             cy.window().its("Countly.recording").invoke("status").its("buffering").should("equal", true);
             cy.window().then((win) => {
                 var box = win.document.createElement("div");
@@ -2584,7 +2584,7 @@ describe("Session Replay recording", () => {
 
         it("cuts an embedded page and a stylesheet's text to their box, and draws a veil fixed to the screen and a picture in its own size", () => {
             var uploads = acceptUploads();
-            openPage(uploads, { recording: { keyframeInterval: 2 } }, true);
+            openPage(uploads, { recording: { keyframe_interval: 2 } }, true);
             cy.window().its("Countly.recording").invoke("status").its("buffering").should("equal", true);
             cy.window().then((win) => {
                 var css = win.document.createElement("style");
@@ -2620,7 +2620,7 @@ describe("Session Replay recording", () => {
 
         it("places what a stylesheet writes: two on a line, a long one over lines, one over the contents, and one on its side", () => {
             var uploads = acceptUploads();
-            openPage(uploads, { recording: { keyframeInterval: 2 } }, true);
+            openPage(uploads, { recording: { keyframe_interval: 2 } }, true);
             cy.window().its("Countly.recording").invoke("status").its("buffering").should("equal", true);
             cy.window().then((win) => {
                 var css = win.document.createElement("style");
@@ -2647,7 +2647,7 @@ describe("Session Replay recording", () => {
 
         it("leaves out a label moved off its box and a fade, cuts a sliding text, and draws the ring of the field in focus over its label", () => {
             var uploads = acceptUploads();
-            openPage(uploads, { recording: { keyframeInterval: 2 } }, true);
+            openPage(uploads, { recording: { keyframe_interval: 2 } }, true);
             cy.window().its("Countly.recording").invoke("status").its("buffering").should("equal", true);
             cy.window().then((win) => {
                 var box = win.document.createElement("div");
@@ -2675,7 +2675,7 @@ describe("Session Replay recording", () => {
 
         it("records that a picture is behind the whole page, and a ring drawn inside a box as thin as it is", () => {
             var uploads = acceptUploads();
-            openPage(uploads, { recording: { keyframeInterval: 2 } }, true);
+            openPage(uploads, { recording: { keyframe_interval: 2 } }, true);
             cy.window().its("Countly.recording").invoke("status").its("buffering").should("equal", true);
             cy.window().then((win) => {
                 win.document.documentElement.style.background = "rgb(2, 90, 14) url(data:image/gif;base64,R0lGODlhAQABAAAAACw=) 50% 0 / cover";
@@ -2694,7 +2694,7 @@ describe("Session Replay recording", () => {
 
         it("draws an open dialog over the whole page with its backdrop under it, wherever it is in the markup", () => {
             var uploads = acceptUploads();
-            openPage(uploads, { recording: { keyframeInterval: 2 } }, true);
+            openPage(uploads, { recording: { keyframe_interval: 2 } }, true);
             cy.window().its("Countly.recording").invoke("status").its("buffering").should("equal", true);
             cy.window().then((win) => {
                 var css = win.document.createElement("style");
@@ -2725,7 +2725,7 @@ describe("Session Replay recording", () => {
 
         it("draws code in a paragraph as a box on each line, a button's text where it is, and says what is a drawing", () => {
             var uploads = acceptUploads();
-            openPage(uploads, { recording: { keyframeInterval: 2 } }, true);
+            openPage(uploads, { recording: { keyframe_interval: 2 } }, true);
             cy.window().its("Countly.recording").invoke("status").its("buffering").should("equal", true);
             cy.window().then((win) => {
                 var box = win.document.createElement("div");
@@ -2753,7 +2753,7 @@ describe("Session Replay recording", () => {
 
         it("records what a script puts beside the body, how much of a text shows through faded parents, and a glow as one", () => {
             var uploads = acceptUploads();
-            openPage(uploads, { recording: { keyframeInterval: 2 } }, true);
+            openPage(uploads, { recording: { keyframe_interval: 2 } }, true);
             cy.window().its("Countly.recording").invoke("status").its("buffering").should("equal", true);
             cy.window().then((win) => {
                 var bar = win.document.createElement("div");
@@ -2780,7 +2780,7 @@ describe("Session Replay recording", () => {
 
         it("reads the lines beside a large first letter, takes an icon's name for an icon, and cuts a fixed picture as its mask does", () => {
             var uploads = acceptUploads();
-            openPage(uploads, { recording: { keyframeInterval: 2 } }, true);
+            openPage(uploads, { recording: { keyframe_interval: 2 } }, true);
             cy.window().its("Countly.recording").invoke("status").its("buffering").should("equal", true);
             cy.window().then((win) => {
                 var css = win.document.createElement("style");
@@ -2809,7 +2809,7 @@ describe("Session Replay recording", () => {
 
         it("records a tilted box as it is before it is turned, with how far, and all that is in it", () => {
             var uploads = acceptUploads();
-            openPage(uploads, { recording: { keyframeInterval: 2 } }, true);
+            openPage(uploads, { recording: { keyframe_interval: 2 } }, true);
             cy.window().its("Countly.recording").invoke("status").its("buffering").should("equal", true);
             cy.window().then((win) => {
                 var css = win.document.createElement("style");
@@ -2849,7 +2849,7 @@ describe("Session Replay recording", () => {
 
         it("reads the page again when a stylesheet arrives late", () => {
             var uploads = acceptUploads();
-            openPage(uploads, { recording: { keyframeInterval: 5 } }, true);
+            openPage(uploads, { recording: { keyframe_interval: 5 } }, true);
             cy.window().its("Countly.recording").invoke("status").its("buffering").should("equal", true);
             cy.intercept("GET", "**/late.css", (req) => req.reply({ delay: 1500, headers: { "content-type": "text/css" }, body: "#late{width:321px;height:45px;background:rgb(9,7,5)}" }));
             cy.window().then((win) => {
@@ -2871,7 +2871,7 @@ describe("Session Replay recording", () => {
 
         it("keeps a text's font stack, so a site's own webfont still replays in its kind of face", () => {
             var uploads = acceptUploads();
-            openPage(uploads, { recording: { keyframeInterval: 2 } }, true);
+            openPage(uploads, { recording: { keyframe_interval: 2 } }, true);
             cy.window().its("Countly.recording").invoke("status").its("buffering").should("equal", true);
             cy.window().then((win) => {
                 var p = win.document.createElement("p");
@@ -2899,7 +2899,7 @@ describe("Session Replay recording", () => {
 
         it("reads the page again when a CSS animation ends, so text it brings in replays when it shows", () => {
             var uploads = acceptUploads();
-            openPage(uploads, { recording: { keyframeInterval: 3 } }, true);
+            openPage(uploads, { recording: { keyframe_interval: 3 } }, true);
             cy.window().its("Countly.recording").invoke("status").its("buffering").should("equal", true);
             cy.window().then((win) => {
                 var style = win.document.createElement("style");

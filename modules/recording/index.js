@@ -27,18 +27,18 @@ var SETTINGS_WAIT_MS = 3000;
 var DEFAULTS = {
     window: 40,
     after: 10,
-    maxDuration: 300,
-    maxBytes: 2000000,
-    maxPerDay: 10,
-    keyframeInterval: 8,
-    sampleRate: 1,
+    max_duration: 300,
+    max_bytes: 2000000,
+    max_per_day: 10,
+    keyframe_interval: 8,
+    sample_rate: 1,
     recorder: "wire",
     triggers: { crash: { fatal: true, nonfatal: true }, events: [], views: [] },
     privacy: { maskAllText: false, maskSensitiveText: false, maskAllInputs: true }
 };
 var SERVER_KEYS = {
-    rec_sr: "sampleRate", rec_w: "window", rec_a: "after", rec_md: "maxDuration",
-    rec_mb: "maxBytes", rec_pd: "maxPerDay"
+    rec_sr: "sample_rate", rec_w: "window", rec_a: "after", rec_md: "max_duration",
+    rec_mb: "max_bytes", rec_pd: "max_per_day"
 };
 
 var recorders = { wire: createWireRecorder };
@@ -284,12 +284,12 @@ function createRecordingModule(Countly) {
             values: {
                 rec: s.enabled,
                 rec_mask: privacy.maskAllText ? "strict" : privacy.maskTextPart ? "partial" : privacy.maskSensitiveText ? "sensitive" : privacy.maskAllInputs ? "inputs" : "none",
-                rec_sr: Math.round(s.sampleRate * 10000) / 100,
+                rec_sr: Math.round(s.sample_rate * 10000) / 100,
                 rec_w: s.window,
                 rec_a: s.after,
-                rec_md: s.maxDuration,
-                rec_mb: s.maxBytes,
-                rec_pd: s.maxPerDay,
+                rec_md: s.max_duration,
+                rec_mb: s.max_bytes,
+                rec_pd: s.max_per_day,
                 rec_tcf: !!crash.fatal,
                 rec_tcn: !!crash.nonfatal,
                 rec_te: names(s.triggers.events),
@@ -343,7 +343,7 @@ function createRecordingModule(Countly) {
         }
     }
 
-    /** Recordings sent today by this device, for maxPerDay. */
+    /** Recordings sent today by this device, for max_per_day. */
     function dailyCount(add) {
         var key = "cly_rec_day";
         var today = new Date().toISOString().slice(0, 10);
@@ -657,7 +657,7 @@ function createRecordingModule(Countly) {
         }
         var s = settings();
         var info = bridge.info();
-        bufferWanted = s.enabled && hashUnit(String(info.device_id || "")) < s.sampleRate;
+        bufferWanted = s.enabled && hashUnit(String(info.device_id || "")) < s.sample_rate;
         study = s.study && (!s.study.scope || s.study.scope.some(function(p) {
             return matchesScope(p, window.location.pathname);
         })) ? s.study : null;
@@ -682,7 +682,7 @@ function createRecordingModule(Countly) {
             capturePrivacy = s.privacy;
             recorder = factory({ privacy: s.privacy, clock: clock, screens: screens });
             ownChunks = new WeakSet();
-            capture = createCapture({ recorder: recorder, keyframeInterval: s.keyframeInterval, clock: clock, onChunk: onChunk, onHide: dropSince, readClick: bridge.readClick, onClick: onClick, screens: screens, textHides: textHides });
+            capture = createCapture({ recorder: recorder, keyframeInterval: s.keyframe_interval, clock: clock, onChunk: onChunk, onHide: dropSince, readClick: bridge.readClick, onClick: onClick, screens: screens, textHides: textHides });
             bridge.setStream(streamId());
             capture.start();
             log("debug", "capture started with " + recorder.format + (study ? " for study " + study.id : ""));
@@ -946,8 +946,8 @@ function createRecordingModule(Countly) {
             return open.rid;
         }
         var s = settings();
-        if (dailyCount(0) >= s.maxPerDay) {
-            log("warning", "maxPerDay (" + s.maxPerDay + ") recordings reached; not recording this " + type);
+        if (dailyCount(0) >= s.max_per_day) {
+            log("warning", "max_per_day (" + s.max_per_day + ") recordings reached; not recording this " + type);
             return null;
         }
         dailyCount(1);
@@ -968,7 +968,7 @@ function createRecordingModule(Countly) {
         bridge.record("[CLY]_recording_start", { rid: rec.rid, kind: "triggered", trigger: type, trigger_key: rec.trigger.key, fmt: recorder.format, rec_v: recorder.name + "@" + recorder.version }, t0);
         openTriggered.push(rec);
         tellKeptClicks(chunks);
-        var seconds = Math.min(typeof after === "number" ? after : s.after, s.maxDuration);
+        var seconds = Math.min(typeof after === "number" ? after : s.after, s.max_duration);
         rec.timer = zoneFree.setTimer(function() {
             finishTriggered(rec);
         }, seconds * 1000);
@@ -990,12 +990,12 @@ function createRecordingModule(Countly) {
         });
         var s = settings();
         var chunks = rec.chunks;
-        // keep the newest chunks within maxBytes (sizes are estimated from the JSON)
+        // keep the newest chunks within max_bytes (sizes are estimated from the JSON)
         var total = 0;
         var kept = [];
         for (var i = chunks.length - 1; i >= 0; i--) {
             total += JSON.stringify(chunks[i].data).length;
-            if (total > s.maxBytes && kept.length) {
+            if (total > s.max_bytes && kept.length) {
                 break;
             }
             kept.unshift(chunks[i]);

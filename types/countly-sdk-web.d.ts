@@ -151,15 +151,15 @@ declare module "countly-sdk-web" {
         /** Seconds after a trigger a triggered recording goes on. (default: 10) */
         after?: number;
         /** Longest recording, in seconds. (default: 300) */
-        maxDuration?: number;
+        max_duration?: number;
         /** Largest recording, in bytes. (default: 2000000) */
-        maxBytes?: number;
+        max_bytes?: number;
         /** Triggered recordings a device sends a day. (default: 10) */
-        maxPerDay?: number;
+        max_per_day?: number;
         /** Seconds between full snapshots of the page. (default: 8) */
-        keyframeInterval?: number;
+        keyframe_interval?: number;
         /** Share of devices that keep the buffer, from 0 to 1. (default: 1) */
-        sampleRate?: number;
+        sample_rate?: number;
         /** The recorder: "wire" (built in) or "rrweb" (plugin/rrweb/countly_rrweb.js). (default: "wire") */
         recorder?: "wire" | "rrweb";
         /** What starts a triggered recording: crashes, events (keys, or keys with segment rules) and views (names). */
