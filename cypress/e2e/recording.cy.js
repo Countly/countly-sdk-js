@@ -158,6 +158,22 @@ function deliverServerSettings(c, t) {
     });
 }
 
+/** @returns {Cypress.Chainable<Array>} the IDs of the recordings that wait in the browser to be sent, one for each part of them */
+function waitingRecordings() {
+    return cy.window().then((win) => new Cypress.Promise((resolve, reject) => {
+        var req = win.indexedDB.open("countly_recordings");
+        req.onerror = reject;
+        req.onsuccess = () => {
+            var all = req.result.transaction("outbox").objectStore("outbox").getAll();
+            all.onerror = reject;
+            all.onsuccess = () => {
+                req.result.close();
+                resolve(all.result.map((job) => job.rid));
+            };
+        };
+    }));
+}
+
 /**
  * Clicks an element of the page as a visitor does with the pointer
  * @param {Window} win - the page
@@ -855,6 +871,7 @@ describe("Session Replay recording", () => {
         }
     ].forEach(({ name, stop, nextPage, isSent, waits }) => {
         it("a recording that waits to be sent " + name, () => {
+            var rid = null;
             var nextPageAt = null;
             var sentByNextPage = 0;
             cy.intercept("POST", CHUNKS, (req) => {
@@ -867,7 +884,7 @@ describe("Session Replay recording", () => {
             openPage([], { recording: { keyframeInterval: 2 } }, false);
             cy.window().its("Countly.recording").invoke("status").its("buffering").should("equal", true);
             cy.window().then((win) => {
-                win.Countly.recording.send({ after: 1 });
+                rid = win.Countly.recording.send({ after: 1 });
             });
             cy.window().its("Countly.recording").invoke("status").its("pendingUploads").should("be.above", 0);
             if (stop) {
@@ -883,14 +900,16 @@ describe("Session Replay recording", () => {
             });
             cy.window().its("Countly.recording.version").should("equal", "0.1.0");
             cy.wait(2000);
-            cy.window().then((win) => {
+            waitingRecordings().then((rids) => {
                 expect(sentByNextPage > 0, "sent").to.equal(isSent);
-                expect(win.Countly.recording.status().pendingUploads > 0, "waiting").to.equal(waits);
+                // (what an earlier test left for another user still waits)
+                expect(rids.includes(rid), "waiting").to.equal(waits);
             });
         });
     });
 
     it("follows the visitor who opts out in another tab, and in again", () => {
+        var rid = null;
         var followOtherTab = (isIgnored) => cy.window().then((win) => {
             win.dispatchEvent(new win.StorageEvent("storage", { key: hp.appKey + "/cly_ignore", newValue: String(isIgnored) }));
         });
@@ -898,13 +917,13 @@ describe("Session Replay recording", () => {
         openPage([], { recording: { keyframeInterval: 2 } }, false);
         cy.window().its("Countly.recording").invoke("status").its("buffering").should("equal", true);
         cy.window().then((win) => {
-            win.Countly.recording.send({ after: 1 });
+            rid = win.Countly.recording.send({ after: 1 });
         });
         cy.window().its("Countly.recording").invoke("status").its("pendingUploads").should("be.above", 0);
         followOtherTab(true);
-        cy.window().then((win) => {
-            expect(win.Countly.recording.status()).to.include({ buffering: false, pendingUploads: 0 });
-        });
+        cy.window().its("Countly.recording").invoke("status").its("buffering").should("equal", false);
+        cy.wait(500);
+        waitingRecordings().then((rids) => expect(rids).to.not.include(rid));
         followOtherTab(false);
         cy.window().its("Countly.recording").invoke("status").its("buffering").should("equal", true);
     });
