@@ -86,6 +86,9 @@ var PRESSED_SIZE = 200;
 var PRESSED_SCALE = 0.25;
 var PRESSED_SHIFT = 4;
 
+// the words on a clicked element have at most this many characters
+var MOST_WORDS = 64;
+
 // a code that is typed has this many characters
 var LEAST_CODE = 4;
 var LONGEST_CODE = 12;
@@ -1624,7 +1627,7 @@ function kindOf(el) {
 /**
  * Creates a cly-wire recorder for one document.
  * @param {Object} options - {privacy: {maskAllText, maskTextPart, showsEnd, maskSensitiveText, maskAllInputs}, clock, screens (from followScreens)}
- * @returns {Object} recorder adapter: start, stop, keyframe, packChunk
+ * @returns {Object} recorder adapter: start, stop, keyframe, recordedIds, wordsOf, packChunk
  */
 function createWireRecorder(options) {
     var privacy = (options && options.privacy) || {};
@@ -1805,6 +1808,25 @@ function createWireRecorder(options) {
             pair[which] = nextId++;
         }
         return pair[which];
+    }
+
+    /**
+     * Goes through what is recorded of a node of the page and of what is in it, in reading order.
+     * @param {Object} node - the node
+     * @param {Function} note - gets each scene id; true when no more are wanted
+     * @param {boolean} [ownOnly] - leaves out the elements in it
+     * @returns {boolean} true when it was
+     */
+    function eachIdOf(node, note, ownOnly) {
+        var made = generatedIds.get(node) || [];
+        var tell = function(id) {
+            return !!id && note(id) === true;
+        };
+        return [made[2], made[0], ids.get(node), textIds.get(node)].concat(lineIds.get(node) || []).some(tell)
+            || (node.nodeType === 1 && Array.prototype.some.call(drawnChildren(node), function(child) {
+                return !(ownOnly && child.nodeType === 1) && eachIdOf(child, note);
+            }))
+            || [made[1]].concat(made.slice(3)).some(tell);
     }
 
     /**
@@ -3024,21 +3046,33 @@ function createWireRecorder(options) {
          */
         recordedIds: function(root) {
             var found = new Set();
-            var note = function(id) {
-                if (id) {
-                    found.add(id);
-                }
-            };
-            var read = function(node) {
-                note(ids.get(node));
-                note(textIds.get(node));
-                (lineIds.get(node) || []).concat(generatedIds.get(node) || []).forEach(note);
-                if (node.nodeType === 1) {
-                    Array.prototype.forEach.call(drawnChildren(node), read);
-                }
-            };
-            read(root);
+            eachIdOf(root, function(id) {
+                found.add(id);
+            });
             return found;
+        },
+
+        /**
+         * The words on an element as the last scene has them, so with all that is hidden there.
+         * @param {Element} el - element
+         * @param {boolean} ownOnly - only its own, not those on the elements in it
+         * @returns {Object} {text, ids}: its texts in reading order, "" when only placeholders are left of them, and the ids
+         * of the nodes that had them
+         */
+        wordsOf: function(el, ownOnly) {
+            var text = "";
+            var from = [];
+            eachIdOf(el, function(id) {
+                var node = previous.get(id);
+                if (node && node[8]) {
+                    text = (text + " " + node[8]).replace(/\s+/g, " ").trim();
+                    from.push(id);
+                }
+                return text.length >= MOST_WORDS;
+            }, ownOnly);
+            // (not half of a character of two parts)
+            text = text.slice(0, MOST_WORDS).replace(/[\uD800-\uDBFF]$/, "").trim();
+            return { text: /[^*\s]/.test(text) ? text : "", ids: from };
         },
 
         /**

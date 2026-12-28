@@ -458,6 +458,22 @@ class FrustrationClicks {
     };
 
     /**
+     * Reads a click for the recorder of Session Replay, which looks at every click itself
+     * @param {MouseEvent} event - the click
+     * @returns {Object|null} { element, isControl, segmentation }: the link or button it landed on, or the clicked element,
+     * and what #describe says of it; null for the click that a label passes on to its field, and for one that can not be read
+     */
+    read = (event) => {
+        var click = null;
+        this.#safely(() => {
+            var path = pathOf(event);
+            var control = this.#lookUp(path).control;
+            click = this.#isFromLabel(path) ? null : { element: control || path[0], isControl: !!control, segmentation: this.#describe(event, control || path[0]) };
+        });
+        return click;
+    };
+
+    /**
      * Forgets the clicks it holds, so nothing more is recorded for them
      */
     stop = () => {
@@ -527,19 +543,7 @@ class FrustrationClicks {
             this.#lastClick = null;
             return;
         }
-        get_page_coord(event);
-        var click = {
-            time: Date.now(),
-            madeAt: event.timeStamp,
-            x: Math.round(event.pageX),
-            y: Math.round(event.pageY),
-            width: getDocWidth(),
-            height: getDocHeight(),
-            view: this.#host.view(),
-            sel: selectorOf(found.control || path[0]),
-            types: found.types,
-            failed: false
-        };
+        var click = Object.assign(this.#describe(event, found.control || path[0]), { time: Date.now(), madeAt: event.timeStamp, types: found.types, failed: false });
         this.#lastClick = click;
         if (this.#recorded.view !== click.view) {
             this.#recorded = { view: click.view };
@@ -550,6 +554,18 @@ class FrustrationClicks {
         if (this.#isCheckable(found) && !event.button && !event.ctrlKey && !event.metaKey && !event.shiftKey && !event.altKey) {
             this.#waitForResponse(click, event, found.control, path);
         }
+    };
+
+    /**
+     * Says where a click was and what it was meant for
+     * @param {MouseEvent} event - the click
+     * @param {Element} element - the link or button it landed on, or the clicked element
+     * @returns {Object} { x, y, width, height, view, sel }: the place in the page, the size the page has now, the page path
+     * and the name of the element
+     */
+    #describe = (event, element) => {
+        get_page_coord(event);
+        return { x: Math.round(event.pageX), y: Math.round(event.pageY), width: getDocWidth(), height: getDocHeight(), view: this.#host.view(), sel: selectorOf(element) };
     };
 
     /**

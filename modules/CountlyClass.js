@@ -4257,6 +4257,7 @@ class CountlyClass {
                 respectiveConsent = this.#mayWork(featureEnums.EVENTS);
                 break;
             case internalEventKeyEnums.RECORDING_START:
+            case internalEventKeyEnums.RECORDING_CLICK:
                 respectiveConsent = this.#mayWork(featureEnums.SESSION_REPLAY);
                 break;
             default:
@@ -13278,6 +13279,7 @@ class CountlyClass {
         add_event_listener(window, "onpagehide" in window ? "pagehide" : "unload", () => {
             this.#processScrollView();
             this.userData.save();
+            this.#tellRecorder("onLeave");
             this.#handOver();
         });
         add_event_listener(window, "pageshow", (event) => {
@@ -13513,12 +13515,14 @@ class CountlyClass {
             // nothing is recorded for an ignored (bot, agent, opted-out) visitor or while the server turned tracking off
             isTracking: () => !this.ignore_visitor && !this.#agentBlocked() && this.#SCTrackingAll !== false,
             isOptedOut: () => this.#ignoredByChoice,
-            // ts = the recording's t0, which for a triggered recording is in the past
-            recordStart: (segmentation, timestamp) => {
+            // records an event of the recorder, "[CLY]_recording_start" or "[CLY]_recording_click", at a time that can be in the past
+            record: (key, segmentation, timestamp) => {
                 if (this.#mayWork(featureEnums.SESSION_REPLAY)) {
-                    this.#add_cly_events({ key: internalEventKeyEnums.RECORDING_START, count: 1, segmentation: segmentation }, undefined, timestamp);
+                    this.#add_cly_events({ key: key, count: 1, segmentation: segmentation }, undefined, timestamp);
                 }
             },
+            // see FrustrationClicks.read
+            readClick: new FrustrationClicks({ view: () => this.getViewUrl(), log: (line) => this.#log(logLevelEnums.DEBUG, "recording, " + line) }).read,
             enableStudyInteractions: this.#enableStudyInteractions,
             info: () => ({ url: this.url, app_key: this.app_key, salt: this.salt, device_id: this.device_id, networking: !this.ignore_visitor && this.#SCNetwork !== false, sdk_name: this.#sdkName, sdk_version: this.#sdkVersion, app_version: this.app_version, isTemporaryId: this.device_id === "[CLY]_temp_id" })
         }

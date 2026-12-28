@@ -56,6 +56,7 @@
 * Added `recording` init option for the settings of Session Replay, which the server's settings override.
 * Added `Countly.recording` for starting, stopping and sending a recording from code, and for masking an element in it.
 * Added the classes `cly-mask`, `cly-block` and `cly-show` for what a recording hides and shows.
+* Added the clicks of a recorded visit to Session Replay, each with the name of the clicked element and its text as the recording shows it.
 * Improved internal logging.
 
 * Mitigated an issue where the TypeScript definitions refused some valid calls, such as `init` without options, and accepted some that could not work.

@@ -28,7 +28,7 @@ function turnedOn(c) {
 function openPage(uploads, conf, consent) {
     conf = Object.assign({}, conf, { behavior_settings: { c: turnedOn(conf.behavior_settings && conf.behavior_settings.c) } });
     hp.haltAndClearStorage(() => {
-        cy.visit("./cypress/fixtures/recording.html?c=" + encodeURIComponent(JSON.stringify(conf)) + (consent ? "&consent=1" : ""));
+        visitPage("recording.html?c=" + encodeURIComponent(JSON.stringify(conf)) + (consent ? "&consent=1" : ""));
     });
     // the module attaches once the SDK is initialized
     cy.window().its("Countly.recording.version").should("equal", "0.1.0").then(() => {
@@ -115,14 +115,14 @@ function checkChunks(chunks, stream) {
 
 /**
  * The events the SDK queued for sending, from every request in its queue
- * @returns {Cypress.Chainable<Array>} [{event, rsid}]
+ * @returns {Cypress.Chainable<Array>} [{event, rsid, device_id}]
  */
 function queuedEvents() {
     return cy.fetch_local_request_queue().then((rq) => {
         var out = [];
         rq.filter((r) => r.events).forEach((r) => {
             JSON.parse(r.events).forEach((event) => {
-                out.push({ event: event, rsid: r.rsid });
+                out.push({ event: event, rsid: r.rsid, device_id: r.device_id });
             });
         });
         return out;
@@ -185,6 +185,102 @@ function clickOn(win, el, times) {
     for (var i = 1; i <= (times || 1); i++) {
         el.dispatchEvent(new win.MouseEvent("click", { bubbles: true, composed: true, cancelable: true, view: win, detail: i, clientX: box.left + 5, clientY: box.top + 5 }));
     }
+}
+
+/**
+ * Clicks as a visitor does: the browser itself makes the events, so they are trusted, unlike those of clickOn
+ * @param {string|Function} from - where the button goes down: a selector, or (document) that gives the element
+ * @param {string|Function} [to] - where it comes up, the same element when absent
+ * @returns {Cypress.Chainable} a chain that goes on once the page got the click
+ */
+function visitorClick(from, to) {
+    var find = (win, what) => typeof what === "string" ? win.document.querySelector(what) : what(win.document);
+    if (Cypress.isBrowser("firefox")) {
+        return cy.window({ log: false }).then((win) => clickAsVisitor(win, find(win, from), find(win, to || from)));
+    }
+    var send = (win, type, el) => {
+        var box = el.getBoundingClientRect();
+        // the page is shown in a frame of the window, scaled
+        var frame = window.top.document.querySelector("iframe.aut-iframe").getBoundingClientRect();
+        var scale = frame.width / win.innerWidth;
+        var point = { x: frame.left + (box.left + box.width / 2) * scale, y: frame.top + (box.top + box.height / 2) * scale };
+        return Cypress.automation("remote:debugger:protocol", { command: "Input.dispatchMouseEvent", params: Object.assign({ type: type, button: "left", clickCount: 1 }, point) });
+    };
+    return cy.window({ log: false }).then((win) => send(win, "mousePressed", find(win, from)).then(() => send(win, "mouseReleased", find(win, to || from))));
+}
+
+/**
+ * The same in Firefox, which Cypress can not make click: the test sends what the browser would, and trustVisitorClicks makes
+ * the page take it for the browser's own
+ * @param {Window} win - the page
+ * @param {Element} from - where the button goes down
+ * @param {Element} to - where it comes up
+ */
+function clickAsVisitor(win, from, to) {
+    // what is under the pointer in the middle of an element, also inside a web component
+    var under = (el) => {
+        var box = el.getBoundingClientRect();
+        var at = { clientX: box.left + box.width / 2, clientY: box.top + box.height / 2 };
+        var found = win.document.elementFromPoint(at.clientX, at.clientY);
+        while (found.shadowRoot && found.shadowRoot.elementFromPoint(at.clientX, at.clientY) !== found) {
+            found = found.shadowRoot.elementFromPoint(at.clientX, at.clientY);
+        }
+        return { el: found, at: at };
+    };
+    var send = (Type, type, el, at) => el.dispatchEvent(new Type(type, Object.assign({ bubbles: true, composed: true, cancelable: true, view: win, detail: 1 }, at)));
+    var down = under(from);
+    var up = under(to);
+    // (a page that cancels the press gets no mouse events, only the click)
+    if (send(win.PointerEvent, "pointerdown", down.el, down.at)) {
+        send(win.MouseEvent, "mousedown", down.el, down.at);
+        send(win.MouseEvent, "mouseup", up.el, up.at);
+    }
+    var both = down.el;
+    while (!both.contains(up.el)) {
+        both = both.parentElement;
+    }
+    win.isVisitorClick = true;
+    send(win.MouseEvent, "click", both, up.at);
+    win.isVisitorClick = false;
+}
+
+/**
+ * Gives the page's listeners the clicks of clickAsVisitor as trusted ones, which no script can make
+ * @param {Window} win - the page, before it loads
+ */
+function trustVisitorClicks(win) {
+    var add = win.addEventListener;
+    var wrapped = new WeakMap();
+    var trusted = new WeakMap();
+    var trust = (event) => {
+        var get = (target, name) => name === "isTrusted" || (typeof target[name] === "function" ? target[name].bind(target) : target[name]);
+        trusted.set(event, trusted.get(event) || new Proxy(event, { get: get }));
+        return trusted.get(event);
+    };
+    win.addEventListener = function(type, listener, options) {
+        if (type === "click" && !wrapped.has(listener)) {
+            wrapped.set(listener, (event) => listener.call(win, win.isVisitorClick ? trust(event) : event));
+        }
+        return add.call(win, type, type === "click" ? wrapped.get(listener) : listener, options);
+    };
+}
+
+/**
+ * Opens a page of the tests
+ * @param {string} address - the fixture and its query
+ * @returns {Cypress.Chainable} as cy.visit
+ */
+function visitPage(address) {
+    return cy.visit("./cypress/fixtures/" + address, Cypress.isBrowser("firefox") ? { onBeforeLoad: trustVisitorClicks } : {});
+}
+
+/**
+ * The [CLY]_recording_click events the SDK queued, once it turned them into requests
+ * @returns {Cypress.Chainable<Array>} [{event, rsid, device_id}], in the order recorded
+ */
+function recordedClicks() {
+    cy.wait(1000);
+    return queuedEvents().then((events) => events.filter((e) => e.event.key === "[CLY]_recording_click"));
 }
 
 /**
@@ -943,6 +1039,382 @@ describe("Session Replay recording", () => {
         });
         cy.wait(2000).then(() => {
             expect(uploads).to.have.length(0);
+        });
+    });
+
+    describe("tells of the clicks of a recording", () => {
+        var study = (ia) => ({ id: "study_clicks", until: Date.now() + 3600000, md: 600, idle: 300, ia: ia, av: false });
+
+        /**
+         * Opens a page with these contents, which the recorder has read
+         * @param {string} html - the contents
+         * @param {Object} c - the server's settings
+         * @param {Object} [recording] - the recording options
+         * @param {boolean} [consent] - the site requires consent and gets only the one of the recording
+         */
+        function openWith(html, c, recording, consent) {
+            openPage([], { recording: Object.assign({ keyframeInterval: 2 }, recording), device_id: "visitor", behavior_settings: { c: c }, require_consent: !!consent }, !!consent);
+            cy.window().its("Countly.recording").invoke("status").should((status) => {
+                expect(status.buffering || !!status.study).to.equal(true);
+            });
+            cy.window().then((win) => {
+                win.document.body.innerHTML = html;
+            });
+            cy.wait(500);
+        }
+        var names = (clicks) => clicks.map((click) => click.event.segmentation.sel);
+        var words = (clicks) => clicks.map((click) => click.event.segmentation.txt);
+
+        it("at once while a study that collects interactions records, before the page handles it: as track_clicks has it, with its element and the words before it", () => {
+            openWith("<div style='height:1500px'></div><p id='bar'><button class='primary' style='margin-left:40px'>Sign <b>out</b></button></p>", { rec: undefined, rec_st: study(true) });
+            var stream = null;
+            cy.window().then((win) => {
+                stream = win.sessionStorage.getItem("cly_rsid");
+                win.Countly.track_clicks();
+                var button = win.document.querySelector("#bar button");
+                button.addEventListener("click", () => {
+                    button.textContent = "Signed out";
+                    win.Countly.change_id("next", false);
+                });
+                win.scrollTo(0, 1200);
+            });
+            cy.wait(500);
+            var from = 0;
+            cy.then(() => {
+                from = Date.now();
+            });
+            visitorClick("#bar button").then(() => {
+                var to = Date.now();
+                recordedClicks().then((clicks) => queuedActions().then((actions) => {
+                    expect(clicks.length).to.equal(1);
+                    expect(clicks[0]).to.include({ device_id: "visitor", rsid: stream });
+                    expect(clicks[0].event.count).to.equal(1);
+                    expect(clicks[0].event.timestamp).to.be.within(from, to);
+                    var plain = actions[0].segmentation;
+                    expect(plain.y, "in the page").to.be.above(1500);
+                    expect(clicks[0].event.segmentation).to.deep.equal({
+                        x: Math.round(plain.x), y: Math.round(plain.y), width: plain.width, height: plain.height, view: plain.view, sel: "p#bar > button.primary", txt: "Sign out"
+                    });
+                }));
+            });
+        });
+
+        it("not while a study records that does not collect interactions, nor while nothing opened a recording", () => {
+            openWith("<button id='a'>A</button>", { rec_st: study(false) });
+            visitorClick("#a");
+            recordedClicks().should("have.length", 0);
+        });
+
+        it("when a trigger opens a recording: those kept in its window, each with its own time, then each until it closes, and each once", () => {
+            openWith("<button id='a'>A</button><button id='b'>B</button><button id='c'>C</button><button id='d'>D</button><button id='e'>E</button>", {});
+            var times = [];
+            var clickAndNote = (selector) => visitorClick(selector).then(() => times.push(Date.now()));
+            clickAndNote("#a");
+            cy.wait(2500);
+            clickAndNote("#b");
+            recordedClicks().should("have.length", 0);
+            cy.window().then((win) => win.Countly.recording.send({ after: 4 }));
+            clickAndNote("#c");
+            // another recording of the same seconds
+            cy.window().then((win) => win.Countly.recording.send({ after: 1 }));
+            clickAndNote("#d");
+            cy.wait(4500);
+            clickAndNote("#e");
+            recordedClicks().then((clicks) => {
+                expect(names(clicks)).to.deep.equal(["button#a", "button#b", "button#c", "button#d"]);
+                clicks.forEach((click, i) => expect(click.event.timestamp, "the time of " + names(clicks)[i]).to.be.within(times[i] - 500, times[i]));
+            });
+        });
+
+        it("once when a study and a triggered recording run together", () => {
+            openWith("<button id='a'>A</button><button id='b'>B</button>", { rec_st: study(true) });
+            visitorClick("#a");
+            cy.window().then((win) => win.Countly.recording.send({ after: 2 }));
+            visitorClick("#b");
+            cy.window().then((win) => win.Countly.recording.stop());
+            visitorClick("#b");
+            recordedClicks().then((clicks) => expect(names(clicks)).to.deep.equal(["button#a", "button#b"]));
+        });
+
+        it("as an event of the SDK itself: with the consent of the recording alone, and whatever is set for the site's events", () => {
+            openWith("<button id='a'>Continue to payment</button>", { rec_st: study(true), cet: false, ew: ["another"], lvs: 5, lkl: 5, lsv: 2 }, {}, true);
+            visitorClick("#a");
+            recordedClicks().then((clicks) => {
+                expect(names(clicks)).to.deep.equal(["button#a"]);
+                expect(words(clicks)).to.deep.equal(["Continue to payment"]);
+                expect(Object.keys(clicks[0].event.segmentation).sort()).to.deep.equal(["height", "sel", "txt", "view", "width", "x", "y"]);
+            });
+        });
+
+        it("not when they left the window before the trigger", () => {
+            openWith("<button id='a'>A</button><button id='b'>B</button>", {}, { window: 2 });
+            visitorClick("#a");
+            cy.wait(6500);
+            visitorClick("#b");
+            cy.window().then((win) => win.Countly.recording.send({ after: 1 }));
+            recordedClicks().then((clicks) => expect(names(clicks)).to.deep.equal(["button#b"]));
+        });
+
+        // the last click is in the chunk in progress, or in the one sealed just before the address changes
+        [60, 3].forEach((keyframeInterval) => {
+            it("not when the screen they were on turns out to be hidden, with a chunk of " + keyframeInterval + " seconds", () => {
+                openWith("<button id='a'>A</button><button id='b'>B</button>", { rec_scr: [{ v: "/pin", m: "all" }] }, { keyframeInterval: keyframeInterval });
+                visitorClick("#a");
+                // (shortly before the first chunk is sealed: what is older than a second when the address changes stays)
+                cy.wait(2100);
+                visitorClick("#b");
+                if (keyframeInterval === 3) {
+                    cy.window().its("Countly.recording").invoke("status").its("bufferedMs").should("be.above", 0);
+                }
+                // the page draws the next screen a moment before its address changes
+                cy.window().then((win) => {
+                    win.history.pushState({}, "", "/pin");
+                    win.document.body.innerHTML = "<button id='one'>1</button>";
+                });
+                cy.wait(500);
+                cy.window().then((win) => win.Countly.recording.send({ after: 1 }));
+                recordedClicks().then((clicks) => expect(names(clicks)).to.deep.equal(["button#a"]));
+            });
+        });
+
+        // while the project hides screens, a click of an open recording waits a second: what can happen until then
+        [
+            { name: "is told of then", told: ["button#a"], words: ["Pay now"] },
+            {
+                name: "not when its screen turns out to be hidden",
+                then: (win) => {
+                    win.history.pushState({}, "", "/pin");
+                    win.document.body.innerHTML = "<button id='one'>1</button>";
+                },
+                told: []
+            },
+            { name: "not when another user goes on", then: (win) => win.Countly.change_id("next", false), told: [] },
+            { name: "not when the masking becomes stricter", then: () => deliverServerSettings({ rec_st: study(true), rec_scr: [{ v: "/pin", m: "all" }], rec_mask: "strict" }), told: [] },
+            {
+                name: "not when the visitor opts out, though they opt in again",
+                then: (win) => {
+                    win.Countly.opt_out();
+                    win.Countly.opt_in();
+                },
+                told: []
+            },
+            { name: "is told of when the recording is stopped", then: (win) => win.Countly.recording.stop(), told: ["button#a"], words: ["Pay now"] },
+            { name: "without its words when the page masks them", then: (win) => win.Countly.recording.mask(win.document.getElementById("a")), told: ["button#a"], words: [undefined] },
+            {
+                name: "at once when the page goes away, before the SDK leaves its events to the next page",
+                then: (win) => {
+                    win.dispatchEvent(new win.Event("pagehide"));
+                    expect(win.localStorage.getItem(hp.appKey + "/cly_queue")).to.include("[CLY]_recording_click");
+                },
+                told: ["button#a"],
+                words: ["Pay now"]
+            }
+        ].forEach(({ name, then, told, words: expected }) => {
+            it("a second later while the project hides screens: " + name, () => {
+                openWith("<button id='a'>Pay now</button>", { rec_st: study(true), rec_scr: [{ v: "/pin", m: "all" }] });
+                var clickedAt = 0;
+                visitorClick("#a");
+                cy.window().then((win) => {
+                    clickedAt = Date.now();
+                    expect(JSON.stringify(win.Countly._internals.getLocalQueues()), "at once").to.not.include("[CLY]_recording_click");
+                    if (then) {
+                        then(win);
+                    }
+                });
+                cy.wait(1300);
+                recordedClicks().then((clicks) => {
+                    expect(names(clicks)).to.deep.equal(told);
+                    expect(words(clicks)).to.deep.equal(expected || []);
+                    clicks.forEach((click) => expect(click.event.timestamp).to.be.within(clickedAt - 500, clickedAt));
+                });
+            });
+        });
+
+        it("at once when the page goes away, also where the SDK keeps its events in a storage of the site", () => {
+            openPage([], { storage: "own", behavior_settings: { c: { rec_st: study(true), rec_scr: [{ v: "/pin", m: "all" }] } } }, false);
+            cy.window().its("Countly.recording").invoke("status").its("buffering").should("equal", true);
+            visitorClick("#pay");
+            cy.window().then((win) => {
+                win.dispatchEvent(new win.Event("pagehide"));
+                expect(win.localStorage.getItem("own " + hp.appKey + "/cly_event")).to.include("[CLY]_recording_click");
+            });
+        });
+
+        it("on a link while the project hides screens, though the page goes away for it", () => {
+            openWith("<a id='next' href='recording.html?keep=1'>Next page</a>", { rec_st: study(true), rec_scr: [{ v: "/pin", m: "all" }] });
+            visitorClick("#next");
+            cy.location("search").should("equal", "?keep=1");
+            cy.window().its("Countly.recording.version").should("equal", "0.1.0");
+            recordedClicks().then((clicks) => {
+                expect(names(clicks)).to.deep.equal(["a#next"]);
+                expect(words(clicks)).to.deep.equal(["Next page"]);
+            });
+        });
+
+        it("of a trigger's window too only when their screen does not turn out to be hidden", () => {
+            openWith("<button id='a'>A</button><button id='b'>B</button>", { rec_scr: [{ v: "/pin", m: "all" }] });
+            visitorClick("#a");
+            cy.wait(1500);
+            visitorClick("#b");
+            cy.window().then((win) => {
+                win.Countly.recording.send({ after: 3 });
+                win.history.pushState({}, "", "/pin");
+                win.document.body.innerHTML = "<button id='one'>1</button>";
+            });
+            cy.wait(1300);
+            recordedClicks().then((clicks) => expect(names(clicks)).to.deep.equal(["button#a"]));
+        });
+
+        it("not when another user goes on before the trigger", () => {
+            openWith("<button id='a'>A</button><button id='b'>B</button>", {});
+            visitorClick("#a");
+            cy.window().then((win) => win.Countly.change_id("next", false));
+            visitorClick("#b");
+            cy.window().then((win) => win.Countly.recording.send({ after: 1 }));
+            recordedClicks().then((clicks) => {
+                expect(names(clicks)).to.deep.equal(["button#b"]);
+                expect(clicks[0].device_id).to.equal("next");
+            });
+        });
+
+        it("of the page before too, when the trigger comes on the next one, and once", () => {
+            openWith("<button id='a'>A</button>", {}, { window: 30 });
+            visitorClick("#a");
+            var clickedAt = 0;
+            cy.then(() => {
+                clickedAt = Date.now();
+            });
+            [1, 2].forEach(() => {
+                cy.wait(500);
+                cy.visit("./cypress/fixtures/recording.html?keep=1");
+                cy.window().its("Countly.recording").invoke("status").its("bufferedMs").should("be.above", 500);
+                cy.window().then((win) => win.Countly.recording.send({ after: 1 }));
+                cy.wait(1500);
+            });
+            recordedClicks().then((clicks) => {
+                expect(names(clicks)).to.deep.equal(["button#a"]);
+                expect(clicks[0].event.timestamp).to.be.within(clickedAt - 500, clickedAt);
+            });
+        });
+
+        it("not on what is hidden or on a hidden screen, nor when the keyboard or a script made them", () => {
+            openWith("<div id='pad'><button id='five' class='cly-mask'>5</button> <button id='six' class='cly-mask'>6</button> <button id='eight' class='cly-mask'>8</button></div><div class='cly-block' id='card'><button id='number'>4111</button></div><div class='cly-mask' id='host'></div><button id='open'>Open</button>",
+                { rec_st: study(true), rec_scr: [{ v: "/pin", m: "all" }] });
+            cy.window().then((win) => {
+                win.document.getElementById("host").attachShadow({ mode: "open" }).innerHTML = "<button>7</button>";
+                win.document.getElementById("open").addEventListener("click", (event) => {
+                    win.clickedWithKey = event.isTrusted && event.detail === 0;
+                });
+                // no mouse events then, only the click
+                win.document.getElementById("eight").addEventListener("pointerdown", (event) => event.preventDefault());
+            });
+            visitorClick("#five");
+            // it ends on another key: a click on the pad, which is not hidden itself
+            visitorClick("#five", "#six");
+            visitorClick("#number");
+            visitorClick("#eight");
+            visitorClick((doc) => doc.getElementById("host").shadowRoot.querySelector("button"));
+            cy.get("#open").focus();
+            cy.press(Cypress.Keyboard.Keys.SPACE);
+            cy.window().its("clickedWithKey").should("equal", true);
+            cy.window().then((win) => {
+                win.document.getElementById("open").click();
+                clickOn(win, win.document.getElementById("open"));
+                win.history.pushState({}, "", "/pin");
+            });
+            visitorClick("#open");
+            recordedClicks().should("have.length", 0);
+        });
+
+        it("at most 50 in a chunk", () => {
+            openWith("<button id='a'>A</button>", { rec_st: study(true) }, { keyframeInterval: 60 });
+            for (var i = 0; i < 55; i++) {
+                visitorClick("#a");
+            }
+            recordedClicks().should("have.length", 50);
+        });
+
+        it("once for a label and its field, and with the name of what holds both places when the button comes up elsewhere", () => {
+            openWith("<p><label id='terms'><input type='checkbox' id='ok'> I agree to all of the terms</label></p><div id='bar'><button id='left'>Left</button> <button id='right'>Right</button></div>", { rec_st: study(true) });
+            visitorClick("#terms");
+            cy.get("#ok").should("be.checked");
+            visitorClick("#left", "#right");
+            recordedClicks().then((clicks) => {
+                expect(names(clicks)).to.deep.equal(["label#terms", "div#bar"]);
+                expect(words(clicks)).to.deep.equal(["I agree to all of the terms", undefined]);
+            });
+            // (a newer Chrome gives the click on the field the look of one of the pointer: only what reads the clicks can tell)
+            cy.window().then((win) => {
+                win.Countly.recording.stop();
+                var read = [];
+                win.addEventListener("click", (event) => read.push(win.Countly._internals.recording.readClick(event)), true);
+                clickOn(win, win.document.getElementById("terms"));
+                expect(read.map((click) => click && click.segmentation.sel)).to.deep.equal(["label#terms", null]);
+            });
+        });
+
+        it("with the name a rage click on the same element has", () => {
+            openWith("<div class='tools'><button class='icon add'><span>Add</span></button></div>", { rec_st: study(true) });
+            cy.window().then((win) => win.Countly.track_clicks(null, { rage: true }));
+            [1, 2, 3, 4].forEach(() => visitorClick(".tools span"));
+            recordedClicks().then((clicks) => queuedActions().then((actions) => {
+                var rage = actions.find((action) => action.segmentation.type === "rage_click");
+                expect(names(clicks)).to.deep.equal([1, 2, 3, 4].map(() => rage.segmentation.sel));
+                expect(words(clicks)[0]).to.equal("Add");
+            }));
+        });
+
+        it("with its words in the order they are read, also in a web component, at most 64 characters of them and no half one", () => {
+            openWith("<style>#mails::before{content:'New'}</style><button id='mails'>mails <b>from</b> Kim</button><p><shop-button>Order</shop-button></p>"
+                + "<button id='long'>" + "x".repeat(63) + "\u{1F600} more</button><input id='search' placeholder='Search here'><input id='typed' value='secret'><button id='bare' style='width:20px;height:20px'></button>", { rec_st: study(true) });
+            cy.window().then((win) => {
+                win.document.querySelector("shop-button").attachShadow({ mode: "open" }).innerHTML = "<button><slot></slot> now</button>";
+            });
+            // nothing on the page says so: the next full picture of it has the component's own markup
+            cy.wait(2500);
+            ["#mails", "shop-button", "#long", "#search", "#typed", "#bare"].forEach((selector) => visitorClick(selector));
+            recordedClicks().then((clicks) => {
+                expect(words(clicks)).to.deep.equal(["New mails from Kim", "Order now", "x".repeat(63), "Search here", undefined, undefined]);
+                expect(clicks[4].event.segmentation).to.not.have.property("txt");
+            });
+        });
+
+        it("with only the words of its own when it is no link and no button: a paragraph has its text, what just holds others has none", () => {
+            openWith("<div id='part' style='height:400px'><p id='text'>Read <b>more</b> about it</p><button id='pay'><span>Pay</span> now</button></div>", { rec_st: study(true) });
+            ["#text", "#part", "#pay"].forEach((selector) => visitorClick(selector));
+            recordedClicks().then((clicks) => {
+                expect(names(clicks)).to.deep.equal(["p#text", "div#part", "button#pay"]);
+                expect(words(clicks)).to.deep.equal(["Read about it", undefined, "Pay now"]);
+            });
+        });
+
+        [
+            { mask: "inputs", expected: ["Write to jane@example.com", "Continue to payment", "Shown in whole"] },
+            { mask: "sensitive", expected: ["Write to [email]", "Continue to payment", "Shown in whole"] },
+            { mask: "partial", expected: ["Write to [email]", "Conti*** ** *******", "Shown in whole"] },
+            { mask: "strict", expected: [undefined, undefined, "Shown in whole"] }
+        ].forEach(({ mask, expected }) => {
+            it("with the words as the recording shows them, with the masking level " + mask, () => {
+                openWith("<p><button id='mail'>Write to jane@example.com</button></p><p><button id='pay'>Continue to payment</button></p><p><button id='shown' class='cly-show'>Shown in whole</button></p>", { rec_mask: mask, rec_st: study(true) });
+                ["#mail", "#pay", "#shown"].forEach((selector) => visitorClick(selector));
+                recordedClicks().then((clicks) => expect(words(clicks)).to.deep.equal(expected));
+            });
+        });
+
+        it("without words that the page masks between the click and the trigger", () => {
+            openWith("<button id='a'>Account 12</button><button id='b'>Close</button>", {});
+            visitorClick("#a");
+            visitorClick("#b");
+            cy.wait(2500);
+            visitorClick("#a");
+            cy.window().then((win) => {
+                win.Countly.recording.mask(win.document.getElementById("a"));
+                win.Countly.recording.send({ after: 1 });
+            });
+            recordedClicks().then((clicks) => {
+                expect(names(clicks)).to.deep.equal(["button#a", "button#b", "button#a"]);
+                expect(words(clicks)).to.deep.equal([undefined, "Close", undefined]);
+            });
         });
     });
 

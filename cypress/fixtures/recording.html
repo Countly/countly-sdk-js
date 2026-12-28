@@ -1,6 +1,7 @@
 <!-- Used in recording tests: the SDK and the Session Replay recording module (modules/recording) on one page.
      ?c=<JSON> is merged into the init config; ?consent=1 gives the session-replay consent right after init;
-     ?keep=1 is the next page of the same visit: the storage the earlier page left stays. -->
+     ?keep=1 is the next page of the same visit: the storage the earlier page left stays. A storage "own" in the config is an
+     object of the site. -->
 <html>
 <head>
   <script type='module'>
@@ -13,6 +14,13 @@
       window.sessionStorage.clear();
     }
     var conf = query.c ? JSON.parse(decodeURIComponent(query.c)) : {};
+    if (conf.storage === "own") {
+      conf.storage = {
+        getItem: (key) => localStorage.getItem("own " + key),
+        setItem: (key, value) => localStorage.setItem("own " + key, value),
+        removeItem: (key) => localStorage.removeItem("own " + key)
+      };
+    }
     // the recording module attaches to the page's Countly, as it does to the SDK's script tag
     window.Countly = Countly;
     Countly.init(Object.assign({

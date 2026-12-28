@@ -9,6 +9,8 @@ import { hideInPath } from "./sensitive.js";
 
 var POINTER_INTERVAL = 50;
 var SCROLL_INTERVAL = 100;
+// in one chunk
+var MOST_CLICKS = 50;
 
 /**
  * A path without the parts that can name a person or a record: an email, a number of three digits or
@@ -42,8 +44,10 @@ function addressOf(location, hides) {
 }
 
 /**
- * @param {Object} options - {recorder, keyframeInterval (s), clock, onChunk(chunk), onHide(since), screens (from followScreens), textHides(): what is hidden of the texts, one of HIDES}
- * @returns {Object} capture: start, stop, seal, isRunning, lastActivity
+ * @param {Object} options - {recorder, keyframeInterval (s), clock, onChunk(chunk), onHide(since), readClick(event): what the SDK
+ * reads of a click, onClick(click, t): the click to keep with the chunk, if any, screens (from followScreens), textHides():
+ * what is hidden of the texts, one of HIDES}
+ * @returns {Object} capture: start, stop, seal, eachFrame, clicks, isRunning, lastActivity
  */
 function createCapture(options) {
     var recorder = options.recorder;
@@ -58,6 +62,10 @@ function createCapture(options) {
     var scrollTimer = null;
     var lastActivity = clock();
     var lastLocation = null;
+    // how many clicks were told of or kept in the chunk in progress
+    var clicked = 0;
+    // the button came up over something hidden: when it went down elsewhere, the click is one on what holds both places
+    var endedOverHidden = false;
     // rrweb carries its own cursor and scroll; the overlay keeps only what it lacks
     var ownPointer = recorder.format !== "rrweb/2";
     /** @returns {number} what the project hides on this screen, one of HIDES */
@@ -65,12 +73,14 @@ function createCapture(options) {
         return options.screens ? options.screens.now() : HIDES.NOTHING;
     };
 
-    /** @returns {Object} an empty chunk starting now */
+    /** @returns {Object} an empty chunk starting now; its clicks stay on the device */
     function newChunk() {
+        clicked = 0;
         return {
             t0: clock(),
             t1: clock(),
             frames: [],
+            clicks: [],
             overlay: { pointer: [], scroll: [], viewport: [], visibility: [], location: [] },
             screen: { w: window.innerWidth, h: window.innerHeight, dpr: window.devicePixelRatio || 1 }
         };
@@ -126,6 +136,9 @@ function createCapture(options) {
             });
             current.overlay.pointer = current.overlay.pointer.filter(function(entry) {
                 return entry[0] <= since;
+            });
+            current.clicks = current.clicks.filter(function(click) {
+                return click.t <= since;
             });
             if (current.frames.length) {
                 finish();
@@ -190,6 +203,9 @@ function createCapture(options) {
     function pointer(kind) {
         return function(event) {
             activity();
+            if (kind === 2) {
+                endedOverHidden = isOverHidden(event);
+            }
             if (!current || !ownPointer || isOverHidden(event) || hides() === HIDES.ALL) {
                 return;
             }
@@ -203,6 +219,28 @@ function createCapture(options) {
             var point = event.touches && event.touches[0] ? event.touches[0] : (event.changedTouches && event.changedTouches[0]) || event;
             current.overlay.pointer.push([t, Math.round(point.clientX || 0), Math.round(point.clientY || 0), kind]);
         };
+    }
+
+    /**
+     * A click of the visitor, before the page gets it. One made with the keyboard or by a script has no place.
+     * @param {MouseEvent} event - the click
+     */
+    function noteClick(event) {
+        if (!event.isTrusted) {
+            return;
+        }
+        // (read also when it is left out: the browser passes a click on a label on to the label's field)
+        var click = options.readClick(event);
+        var isOver = endedOverHidden || isOverHidden(event);
+        endedOverHidden = false;
+        if (!click || !event.detail || !current || clicked >= MOST_CLICKS || isOver || hides() === HIDES.ALL) {
+            return;
+        }
+        clicked++;
+        var kept = options.onClick(click, clock());
+        if (kept) {
+            current.clicks.push(kept);
+        }
     }
 
     return {
@@ -219,6 +257,7 @@ function createCapture(options) {
             listen(document, "touchmove", pointer(4));
             listen(document, "touchend", pointer(5));
             listen(document, "keydown", activity);
+            listen(window, "click", noteClick);
             // the address as soon as it changes; history.pushState is caught by the next frame
             listen(window, "hashchange", noteLocation);
             listen(window, "popstate", noteLocation);
@@ -289,6 +328,10 @@ function createCapture(options) {
                     change(frame.upserts);
                 }
             });
+        },
+        /** @returns {Array} the clicks kept in the chunk in progress */
+        clicks: function() {
+            return current ? current.clicks : [];
         },
         isRunning: function() {
             return running;
