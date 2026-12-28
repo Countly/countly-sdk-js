@@ -86,13 +86,17 @@ describe("The values segmentation accepts", () => {
         });
     });
 
-    it("leaves user properties as they are, where null removes a property", () => {
+    it("leaves out user properties without a value, which the server would delete, and keeps the others as they are", () => {
         hp.haltAndClearStorage(() => {
             init();
-            Countly.user_details({ custom: { gone: null, address: { city: "Seoul" }, color: "red" } });
+            Countly.user_details({ name: null, byear: NaN, email: "", custom: { gone: null, address: { city: "Seoul" }, color: "red" } });
+            Countly.userData.set("broken", NaN);
+            Countly.userData.set("nothing", null);
+            Countly.userData.increment_by("score", Infinity);
+            Countly.userData.unset("deleted");
             Countly.userData.save();
             cy.fetch_local_request_queue().then((rq) => {
-                expect(JSON.parse(rq.filter((r) => r.user_details)[0].user_details).custom).to.deep.equal({ gone: null, address: { city: "Seoul" }, color: "red" });
+                expect(JSON.parse(rq.filter((r) => r.user_details)[0].user_details)).to.deep.equal({ email: "", custom: { address: { city: "Seoul" }, color: "red", deleted: "" } });
             });
         });
     });

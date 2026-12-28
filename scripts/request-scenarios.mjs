@@ -7,7 +7,7 @@ const MASK = "<masked>";
 const MASKED_PARAMS = ["timestamp", "hour", "dow", "tz", "sdk_version", "av", "rr", "checksum", "checksum256", "session_duration"];
 const JSON_PARAMS = ["events", "metrics", "user_details", "crash", "consent", "hc"];
 const MASKED_EVENT_FIELDS = ["timestamp", "hour", "dow", "id", "pvid", "cvid", "peid"];
-const MASKED_CRASH_FIELDS = ["_error", "_run", "_os", "_os_version", "_browser", "_browser_version", "_resolution", "_density", "_locale", "_ua", "_device", "_device_type", "_online", "_background", "_orientation"];
+const MASKED_CRASH_FIELDS = ["_error", "_run", "_os", "_os_version", "_browser", "_browser_version", "_resolution", "_density", "_locale", "_ua", "_device", "_device_type", "_online", "_background", "_orientation", "_cvid"];
 const MAX_INT = 2147483647;
 
 /**
@@ -94,6 +94,126 @@ export const SCENARIOS = {
             Countly.change_id("parity-device-003", false);
             Countly.add_event({ key: "after_new_id" });
             Countly.end_session(undefined, true);
+        }
+    },
+    "user-change": {
+        config: {},
+        run: async(Countly, settle) => {
+            Countly.begin_session();
+            Countly.track_view("Home");
+            Countly.start_event("timed");
+            await settle();
+            Countly.add_log("step of the old user");
+            Countly.userData.set("color", "red");
+            Countly.change_id("parity-device-002", false);
+            Countly.end_event("timed");
+            Countly.add_event({ key: "of_new_user" });
+            Countly.userData.set("size", 1);
+            Countly.userData.save();
+            Countly.log_error(new Error("of the new user"));
+            Countly.end_session(undefined, true);
+        }
+    },
+    "user-properties": {
+        config: {},
+        run: (Countly) => {
+            const user = Countly.userData;
+            user.set("plan", "free");
+            user.set("plan", "pro");
+            user.increment("visits");
+            user.increment_by("visits", 2);
+            user.multiply("factor", 2);
+            user.multiply("factor", 3);
+            [5, 9, 7].forEach((value) => user.max("highest", value));
+            [5, 2, 3].forEach((value) => user.min("lowest", value));
+            user.set_once("first", "a");
+            user.set_once("first", "b");
+            user.push("colors", "red");
+            user.push("colors", "blue");
+            user.push_unique("tags", "new");
+            user.push_unique("tags", "paid");
+            user.pull("sizes", "small");
+            user.pull("sizes", "large");
+            user.set("city", "");
+            user.set("nothing", null);
+            user.set("broken", NaN);
+            user.save();
+            user.save();
+            user.set("score", 1);
+            user.increment("score");
+            user.set("score", 5);
+            user.save();
+        }
+    },
+    "second-session": {
+        config: {},
+        run: (Countly) => {
+            Countly.begin_session();
+            Countly.track_view("First");
+            Countly.end_session(undefined, true);
+            Countly.begin_session();
+            Countly.track_view("Second");
+            Countly.track_view("Third");
+            Countly.end_session(undefined, true);
+        }
+    },
+    "two-crashes": {
+        config: {},
+        run: (Countly) => {
+            Countly.add_log("step one");
+            Countly.log_error(new Error("first crash"), { tier: "gold" });
+            Countly.add_log("step two");
+            Countly.log_error(new Error("second crash"));
+        }
+    },
+    "consent-removed": {
+        config: { require_consent: true },
+        run: async(Countly, settle) => {
+            const features = ["users", "events", "views", "crashes"];
+            Countly.add_log("before the consent");
+            Countly.userData.set("early", 1);
+            Countly.track_view("Early");
+            Countly.start_event("early");
+            await settle();
+            Countly.add_consent("sessions");
+            Countly.add_consent(features);
+            Countly.end_event("early");
+            Countly.begin_session();
+            Countly.track_view("Home");
+            Countly.start_event("timed");
+            Countly.add_log("with the consent");
+            await settle();
+            Countly.userData.set("late", 1);
+            Countly.remove_consent("users");
+            Countly.remove_consent(features);
+            Countly.track_view("After");
+            Countly.end_event("timed");
+            Countly.userData.save();
+            await settle();
+            Countly.add_consent(features);
+            Countly.add_event({ key: "after_all" });
+            Countly.end_event("timed");
+            Countly.userData.save();
+            Countly.log_error(new Error("after all"));
+            Countly.remove_consent("sessions");
+            Countly.add_consent("sessions");
+            Countly.begin_session();
+            Countly.end_session(undefined, true);
+        }
+    },
+    limits: {
+        config: { max_key_length: 10, max_value_size: 20, max_segmentation_values: 5 },
+        run: (Countly) => {
+            Countly.add_event({
+                key: "special",
+                segmentation: { quotes: "a'\"b\\c", signs: "a&b=c+d%20e", lines: "a\nb", time: "2026-01-02T03:04Z", emoji: "\u{1F600}" }
+            });
+            Countly.add_event({ key: "a_long_key_of_an_event", segmentation: { a_long_name_of_a_value: "a text of 20 letters and more" } });
+            Countly.add_event({ key: "many", segmentation: { s1: 1, s2: 2, s3: 3, s4: 4, s5: 5, s6: 6, s7: 7 } });
+            Countly.add_event({ key: "partly", segmentation: { good: "yes", nothing: null, broken: NaN } });
+            Countly.add_event({ key: "negative", count: -2, sum: -1.5, dur: -3 });
+            Countly.add_event({ key: "zero", count: 0 });
+            Countly.add_event({ key: "" });
         }
     }
 };
