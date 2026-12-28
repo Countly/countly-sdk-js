@@ -184,6 +184,8 @@ class CountlyClass {
     #autoViewExclusions = [];
     #autoViewMode = "auto";
     #lastViewUrl = null;
+    /** The arguments of the last page view that track_pageview recorded or that waits for the consent, null when that page was ignored */
+    #pageviewOnDisplay = null;
     #autoViewListener = null;
     #autoViewTimer = null;
     #initialConsents = [];
@@ -379,6 +381,7 @@ class CountlyClass {
         this.#storedDuration = 0;
         this.#lastView = null;
         this.#lastViewUrl = null;
+        this.#pageviewOnDisplay = null;
         this.#lastViewTime = 0;
         this.#lastViewStoredDuration = 0;
         this.#failTimeout = 0;
@@ -2858,6 +2861,7 @@ class CountlyClass {
         this.#storedDuration = 0;
         this.#lastView = null;
         this.#lastViewUrl = null;
+        this.#pageviewOnDisplay = null;
         this.#lastViewTime = 0;
         this.#lastViewStoredDuration = 0;
         this.#failTimeout = 0;
@@ -4107,6 +4111,11 @@ class CountlyClass {
             this.#lastViewUrl = null;
             this.#trackAutomaticView();
         }
+        else if (!merge && this.#pageviewOnDisplay && !this.#sessionsLeftToSite) {
+            // a site with many pages calls track_pageview on each of them, so it works like automatic tracking
+            this.#HealthCheck.recordUsage("views", "start:a");
+            this.#trackPageview.apply(this, this.#pageviewOnDisplay);
+        }
         this.#handlePushOnDeviceIdChange(merge, oldId);
         // the behavior settings and remote config can differ for the new ID. A fetch creates the user of an ID the server has not seen,
         // so after a merge they wait for the merge request to be sent, or the server would merge two users instead of renaming one
@@ -4156,8 +4165,10 @@ class CountlyClass {
         this.#timedEvents = {};
         // the next user's errors must not have the breadcrumbs of this one, also when no consent is required
         this.#crashLogs = [];
-        // a view that waits for the consent was tracked for this user
-        this.#lastParams.track_pageview = null;
+        if (this.#sessionsLeftToSite) {
+            // a site that controls its tracking starts the views of the next user itself, also one that waits for the consent
+            this.#lastParams.track_pageview = null;
+        }
         // clear all consents
         this.remove_consent_internal(Countly.features, false);
         if (this.#tempConsentMode) {
@@ -6821,10 +6832,12 @@ class CountlyClass {
                 viewSegments,
                 viewUrl || this.getViewUrl()
             ];
+            this.#pageviewOnDisplay = isBrowser ? this.#lastParams.track_pageview : null;
             return;
         }
         // a view that still waits for the consent is over once another one starts
         this.#lastParams.track_pageview = null;
+        this.#pageviewOnDisplay = null;
         this.#log(logLevelEnums.INFO, "track_pageview, Tracking page views");
         this.#log(logLevelEnums.VERBOSE, "track_pageview, last view is:[" + this.#lastView + "], current view ID is:[" + this.#currentViewId + "], previous view ID is:[" + this.#previousViewId + "]");
         if (this.#lastView && this.#trackingScrolls) {
@@ -6949,6 +6962,7 @@ class CountlyClass {
             segmentation: segments
         }, this.#currentViewId);
         this.#lastView = page;
+        this.#pageviewOnDisplay = isBrowser ? [page, ignoreList, viewSegments, viewUrl] : null;
         this.#lastViewTime = this.#callTime();
         this.#lastViewStoredDuration = 0;
         this.#log(logLevelEnums.VERBOSE, "track_pageview, last view is assigned:[" + this.#lastView + "]");

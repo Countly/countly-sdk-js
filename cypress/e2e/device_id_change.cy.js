@@ -491,7 +491,88 @@ describe("Device ID change details", () => {
         });
     });
 
-    it("sends no view that waited for the consent of the previous user when the next one gives it", () => {
+    // the requests and events of the new device ID, each view with its name, and "start" when it is the first of a session
+    function ofTheNextUser() {
+        var queues = Countly._internals.getLocalQueues();
+        var events = queues.requestQ.filter((r) => r.device_id === "new ID" && r.events).reduce((all, r) => all.concat(JSON.parse(r.events)), []).concat(queues.eventQ);
+        return {
+            sessions: queues.requestQ.filter((r) => r.device_id === "new ID" && r.begin_session).length,
+            views: events.filter((e) => e.key === "[CLY]_view").map((e) => e.segmentation.name + (e.segmentation.shelf || "") + (e.segmentation.visit ? " visit" : " end") + (e.segmentation.start ? " start" : ""))
+        };
+    }
+
+    function initWithoutManualOption(options) {
+        Countly.init(Object.assign({
+            app_key: "TEST_APP_KEY",
+            url: "https://your.domain.count.ly",
+            test_mode: true,
+            debug: true,
+            device_id: "old ID",
+            getSearchQuery: () => ""
+        }, options || {}));
+    }
+
+    it("starts the page view again for the next user, as the first view of their session", () => {
+        hp.haltAndClearStorage(() => {
+            initWithoutManualOption();
+            Countly.track_sessions();
+            Countly.track_pageview("first page");
+            Countly.track_pageview("page", null, { shelf: " of books" });
+            Countly.change_id("new ID", false);
+            cy.wait(500).then(() => {
+                expect(ofTheNextUser()).to.deep.equal({ sessions: 1, views: ["page of books visit start"] });
+                Countly.track_pageview("next page");
+                expect(ofTheNextUser().views).to.deep.equal(["page of books visit start", "page end", "next page visit"]);
+            });
+        });
+    });
+
+    [true, false].forEach((given) => {
+        it("starts the page view again once the next user gives the consent, after a user " + (given ? "with" : "without") + " it", () => {
+            hp.haltAndClearStorage(() => {
+                initWithoutManualOption({ require_consent: true });
+                if (given) {
+                    Countly.add_consent("views");
+                }
+                Countly.track_pageview("page");
+                Countly.change_id("new ID", false);
+                cy.wait(500).then(() => {
+                    expect(ofTheNextUser().views).to.deep.equal([]);
+                    Countly.add_consent("views");
+                    cy.wait(500).then(() => {
+                        expect(ofTheNextUser().views.map((view) => view.replace(" start", ""))).to.deep.equal(["page visit"]);
+                    });
+                });
+            });
+        });
+    });
+
+    it("starts no page view for the next user when the previous one ended on an ignored page, or before any page view", () => {
+        hp.haltAndClearStorage(() => {
+            initWithoutManualOption();
+            Countly.change_id("another ID", false);
+            Countly.track_pageview("page");
+            Countly.track_pageview("ignored page", ["ignored"]);
+            Countly.change_id("new ID", false);
+            cy.wait(500).then(() => {
+                expect(ofTheNextUser().views).to.deep.equal([]);
+            });
+        });
+    });
+
+    it("leaves the views of the next user to a site that controls its tracking with manual_session_control", () => {
+        hp.haltAndClearStorage(() => {
+            initWithoutManualOption({ manual_session_control: true });
+            Countly.begin_session();
+            Countly.track_pageview("page");
+            Countly.change_id("new ID", false);
+            cy.wait(500).then(() => {
+                expect(ofTheNextUser()).to.deep.equal({ sessions: 0, views: [] });
+            });
+        });
+    });
+
+    it("sends no view that waited for the consent of the previous user when a site with manual_session_control changes the user", () => {
         hp.haltAndClearStorage(() => {
             Countly.init({
                 manual_session_control: true,
