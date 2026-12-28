@@ -72,6 +72,10 @@ const GUIDE_RETRIES_MAX = 20;
 const GUIDE_SHOW_TIMEOUT_MS = 10000;
 // a claim without an answer counts as arrived when a list asked for within this time gives the guide as in progress
 const GUIDE_CLAIM_UNSURE_MS = 60000;
+// how long a page that took the content frame out gets to change its address, as some routers do that after the new body
+const FRAME_TAKEN_WAIT_MS = 100;
+// a content frame taken out of the same page within this time was not taken by a router, but by something that removes it
+const FRAME_TAKEN_SOON_MS = 2000;
 
 /** The platform of the widget answers a site records, as the server's widget pages name it for a site */
 var widgetPlatform = "Web";
@@ -179,7 +183,12 @@ class CountlyClass {
     #contentZoneTimer;
     #contentLoadTimer;
     #contentPolicyListener = null;
-    // the server URL whose frames the page's content security policy blocks, or null
+    // the open content frame: { iframe, page, at, taken } (see #displayContent and #onPageBodyChange), or null
+    #contentFrameOpen = null;
+    #contentFrameObserver = null;
+    // how many times in a row the page took the content frame out right after it opened
+    #contentFrameTakenSoon = 0;
+    // the server URL whose frames the page lets not show (see #isContentFrameBlocked), or null
     #contentFrameBlockedFor = null;
     #contentZoneEntryTimer;
     #contentMessageListener;
@@ -2910,6 +2919,12 @@ class CountlyClass {
         this.#guideRunsKept = [];
         this.#guideRetriesKept = [];
         this.#contentFrameBlockedFor = null;
+        this.#contentFrameOpen = null;
+        this.#contentFrameTakenSoon = 0;
+        if (this.#contentFrameObserver !== null) {
+            this.#contentFrameObserver.disconnect();
+            this.#contentFrameObserver = null;
+        }
         this.#contentRequestsSent = [];
         this.#contentWaitsForGuide = false;
         this.#guideRetriesSent = false;
@@ -9669,7 +9684,7 @@ class CountlyClass {
             return false;
         }
         if (this.#isContentFrameBlocked()) {
-            this.#log(logLevelEnums.DEBUG, "guides, The page's content security policy blocks the frame, not showing the guide [" + guide.id + "]");
+            this.#log(logLevelEnums.DEBUG, "guides, The page does not let the content frame show, not showing the guide [" + guide.id + "]");
             return false;
         }
         if (this.#guideOnScreen !== null || document.getElementById(this.#contentIframeID)) {
@@ -10929,7 +10944,7 @@ class CountlyClass {
         }
         if (this.#isContentFrameBlocked()) {
             // no request at all: an item the page can not show would be marked delivered
-            this.#log(logLevelEnums.DEBUG, "sendContentRequest, The page's content security policy blocks the content frame, asking for no content");
+            this.#log(logLevelEnums.DEBUG, "sendContentRequest, The page does not let the content frame show, asking for no content");
             finalizeContentRequest(false);
             return;
         }
@@ -11088,9 +11103,77 @@ class CountlyClass {
             iframe.style.visibility = "hidden";
             this.#watchContentLoad(iframe);
             document.body.appendChild(iframe);
+            // a copy of the page has the frame without this mark
+            iframe.__clyOpen = true;
+            this.#contentFrameOpen = { iframe: iframe, page: guidePageOf(window.location.href), at: Date.now(), taken: false };
+            this.#watchContentFrame();
         } catch (error) {
             this.#log(logLevelEnums.ERROR, "displayContent, Error while creating iframe for the content: " + error);
         }
+    };
+
+    /**
+     *  Watches the top of the page for routers that replace its body: they take the content frame out with it, and can
+     *  bring a copy of it, which nothing controls, when the visitor goes back. The copy can come after the frame closed, so
+     *  the watch goes on once a frame was open
+     */
+    #watchContentFrame = () => {
+        if (typeof MutationObserver !== "function") {
+            return;
+        }
+        if (this.#contentFrameObserver === null) {
+            this.#contentFrameObserver = new MutationObserver(() => this.#onPageBodyChange());
+        }
+        [document, document.documentElement, document.body].forEach((node) => {
+            if (node) {
+                this.#contentFrameObserver.observe(node, { childList: true });
+            }
+        });
+    };
+
+    /**
+     *  The page got or lost elements at its top: removes copies of the content frame, and when the open one is gone, looks
+     *  a moment later what to do
+     */
+    #onPageBodyChange = () => {
+        this.#watchContentFrame();
+        Array.from(document.querySelectorAll("#" + this.#contentIframeID)).forEach((frame) => {
+            if (!frame.__clyOpen) {
+                this.#log(logLevelEnums.DEBUG, "displayContent, Removing a copy of the content frame that the page brought back");
+                frame.remove();
+            }
+        });
+        var open = this.#contentFrameOpen;
+        if (open !== null && !open.taken && !document.documentElement.contains(open.iframe)) {
+            open.taken = true;
+            sdkSetTimeout(() => this.#onContentFrameTaken(open), FRAME_TAKEN_WAIT_MS);
+        }
+    };
+
+    /**
+     *  The page took the content frame out: the content zone goes on, and so does a guide, whose Step shows again where it
+     *  belongs. When it happens twice in a row right after the frame opened, on the same page, something on the page
+     *  removes the frame each time, and no guide or content is tried again in this page load
+     *  @param {Object} open - the frame that was taken out, as #contentFrameOpen held it
+     */
+    #onContentFrameTaken = (open) => {
+        if (this.#contentFrameOpen !== open) {
+            // closed meanwhile, as the address changed
+            return;
+        }
+        var soon = Date.now() - open.at < FRAME_TAKEN_SOON_MS && sameGuidePage(open.page, window.location.href);
+        this.#contentFrameTakenSoon = soon ? this.#contentFrameTakenSoon + 1 : 0;
+        if (this.#contentFrameTakenSoon > 1) {
+            this.#contentFrameBlockedFor = this.url;
+            this.#log(logLevelEnums.WARNING, "displayContent, Something on this page removes the content frame each time it opens, no guide or content is shown in this page load");
+            this.#closeFailedContentFrame();
+            return;
+        }
+        this.#log(logLevelEnums.DEBUG, "displayContent, The page took the content frame out");
+        if (this.#guideOnScreen !== null) {
+            this.#guideOnScreen.left = true;
+        }
+        this.#closeContentFrame();
     };
 
     /**
@@ -11170,7 +11253,8 @@ class CountlyClass {
     };
 
     /**
-     *  @returns {Boolean} true when the page's content security policy blocked a frame of the server in this page load
+     *  @returns {Boolean} true when the page let no frame of the server show in this page load: its content security policy
+     *    blocks them, or something on it removes them
      */
     #isContentFrameBlocked = () => this.#contentFrameBlockedFor !== null && this.#contentFrameBlockedFor === this.url;
 
@@ -11305,7 +11389,8 @@ class CountlyClass {
         if (!isBrowser) {
             return;
         }
-        const iframe = document.getElementById(this.#contentIframeID);
+        const iframe = document.getElementById(this.#contentIframeID) || (this.#contentFrameOpen && this.#contentFrameOpen.iframe);
+        this.#contentFrameOpen = null;
         if (iframe) {
             iframe.remove();
             this.#log(logLevelEnums.DEBUG, "interpretContentMessage, removed iframe");

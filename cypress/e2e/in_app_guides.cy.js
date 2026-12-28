@@ -2187,6 +2187,141 @@ describe("In-App Guides: moving through the Steps", () => {
             });
         });
     });
+
+    describe("a router that replaces the page's body", () => {
+        const contentRequests = (win) => win.guidesRun.requests.filter((r) => r.params && r.params.method === "queue").length;
+
+        // brings another page as such a router does, with the address before or after the new body
+        function swapTo(page, addressFirst) {
+            cy.window().then((win) => {
+                var body = win.document.createElement("body");
+                body.innerHTML = "<h1>" + page + "</h1>";
+                if (addressFirst) {
+                    win.history.pushState({}, "", page);
+                }
+                win.document.body.replaceWith(body);
+                if (!addressFirst) {
+                    win.history.pushState({}, "", page);
+                }
+            });
+        }
+
+        [["the address first", true], ["the body first", false]].forEach(([name, addressFirst]) => {
+            it("shows a Step without a page again on the new page, and plays the guide to its end, " + name, () => {
+                var server = tour([HERE, null]);
+                openTour(server);
+                shows();
+                cy.window().then((win) => {
+                    embedShows(win);
+                    fromEmbed(win, { guide: "progress", guide_id: GUIDE_ID, step: "s1" });
+                });
+                swapTo("/help", addressFirst);
+                shows().then((win) => {
+                    expect(win.document.querySelector("h1").textContent).to.equal("/help");
+                    embedShows(win, 2);
+                });
+                next("s2");
+                showsNothing().then(() => {
+                    expect(server.sent()).to.deep.equal(["claim", "progress:s1", "progress:s2"]);
+                    expect(server.status).to.equal("completed");
+                });
+            });
+            it("leaves a Step on its page and shows it again when the visitor is back, " + name, () => {
+                var server = tour([HERE, "/checkout"]);
+                openTour(server);
+                shows();
+                cy.window().then((win) => embedShows(win));
+                swapTo("/help", addressFirst);
+                showsNothing();
+                swapTo(HERE, addressFirst);
+                shows().then(() => expect(server.sent()).to.deep.equal(["claim"]));
+            });
+            it("ends a guide that ends on leaving, once, " + name, () => {
+                var server = tour([HERE, "/checkout"], "end");
+                openTour(server);
+                shows();
+                cy.window().then((win) => embedShows(win));
+                swapTo("/help", addressFirst);
+                showsNothing();
+                swapTo(HERE, addressFirst);
+                showsNothing().then(() => {
+                    expect(server.sent()).to.deep.equal(["claim", "close:left page"]);
+                    expect(server.status).to.equal("closed");
+                });
+            });
+        });
+        it("removes the copy of a guide's frame that it kept of an earlier page, also once the guide is completed", () => {
+            var server = tour([HERE, null]);
+            openTour(server);
+            shows();
+            cy.window().then((win) => {
+                embedShows(win);
+                fromEmbed(win, { guide: "progress", guide_id: GUIDE_ID, step: "s1" });
+                // such a router keeps the body for the back button
+                win.keptBody = win.document.body.cloneNode(true);
+            });
+            swapTo("/help", true);
+            shows().then((win) => embedShows(win, 2));
+            next("s2");
+            showsNothing().then(() => expect(server.status).to.equal("completed"));
+            cy.window().then((win) => {
+                win.history.pushState({}, "", HERE);
+                win.document.body.replaceWith(win.keptBody);
+                expect(win.document.querySelectorAll("#cly-content-iframe"), "the copy").to.have.length(1);
+            });
+            showsNothing().then(() => expect(server.sent()).to.deep.equal(["claim", "progress:s1", "progress:s2"]));
+        });
+        it("goes back to content after it removed a guide's Step", () => {
+            cy.clock();
+            openTour(tour([HERE, "/checkout"]), {}, { settings: { c: { eg: true, czi: 15 } }, content: {} });
+            cy.window().then((win) => win.Countly.content.enterContentZone());
+            cy.tick(1000);
+            cy.window().then((win) => embedShows(win));
+            cy.tick(9000);
+            swapTo("/help", false);
+            // the browser reports the change of the page by itself, not on the test's clock
+            cy.wait(50);
+            cy.tick(31000);
+            cy.window().then((win) => {
+                expect(frame(win)).to.equal(null);
+                expect(contentRequests(win)).to.be.at.least(2);
+            });
+        });
+        it("goes on asking for content after it removed content", () => {
+            cy.clock();
+            var asked = 0;
+            // the zone's timer brings it, as the answers of this page come at once and the zone starts its timer after them
+            open({ settings: { c: { czi: 15 } }, content: () => (++asked === 2 ? contentAnswer : {}) });
+            cy.window().then((win) => win.Countly.content.enterContentZone());
+            cy.tick(25000);
+            cy.window().then((win) => expect(frame(win), "the content").to.not.equal(null));
+            swapTo("/help", false);
+            // the browser reports the change of the page by itself, not on the test's clock
+            cy.wait(50);
+            cy.tick(31000);
+            cy.window().then(() => expect(asked).to.be.at.least(3));
+        });
+        it("does not bring back a Step that something on its page removes each time", () => {
+            var server = tour([HERE, "/checkout"]);
+            var removed = 0;
+            openTour(server);
+            cy.window().then((win) => {
+                var remove = () => {
+                    if (frame(win)) {
+                        removed++;
+                        frame(win).remove();
+                    }
+                };
+                new win.MutationObserver(remove).observe(win.document.body, { childList: true });
+                remove();
+            });
+            cy.wait(2500);
+            showsNothing().then(() => {
+                expect(removed, "times it was removed").to.be.within(1, 2);
+                expect(server.sent()).to.deep.equal(["claim"]);
+            });
+        });
+    });
 });
 
 // Every case of the contract, with what the SDK must do for it. What is expected is written here, not read from the case,

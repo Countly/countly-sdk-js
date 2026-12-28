@@ -54,6 +54,7 @@
 * Improved internal logging.
 
 * Mitigated an issue where a content security policy of the page that does not allow frames of the Countly server (`frame-src`) left the browser's error box over the page when content was shown. The SDK now removes the blocked frame at once, logs an error that names `frame-src`, and asks for no more content in that page load, as the server would mark it delivered.
+* Mitigated an issue where content stopped for the rest of the visit when the site's router replaced the body of the page, as Turbo and htmx do.
 * Mitigated an issue where the TypeScript definitions refused some valid calls, such as `init` without options, and accepted some that could not work.
 * Mitigated an issue where content was shown before its page had loaded, and content that never loaded blocked further content.
 * Mitigated an issue where content could open above the visible part of a scrolled page.
