@@ -1,4 +1,4 @@
-// One capture of the page, cut into chunks (PLAN.md 6.1, 8.2): every chunk starts with a
+// One capture of the page, cut into chunks: every chunk starts with a
 // keyframe, so it can be replayed on its own. The recorder adapter serializes the screen;
 // this file owns the chunk timer and the format-independent overlay tracks.
 

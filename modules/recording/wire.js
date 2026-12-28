@@ -472,7 +472,7 @@ function numberOf(item) {
  */
 function isCopyOf(text, value) {
     var plain = function(t) {
-        return t.replace(/[\s!-\/:-@[-`{-~]/g, "").toLowerCase();
+        return t.replace(/[\s!-/:-@[-`{-~]/g, "").toLowerCase();
     };
     var b = plain(value);
     // (what was found to be sensitive in it is marked: the rest says whether it is one)
@@ -888,7 +888,7 @@ function transformText(text, transform, el) {
             });
         }
     }
-    catch (e) {
+    catch {
         // a page can name a language there is none of
     }
     return text;
@@ -928,7 +928,7 @@ function isOnTop(el) {
     try {
         return !!ask && el.matches(ask);
     }
-    catch (e) {
+    catch {
         // an older browser has no such selector, nor popovers; its dialogs are fixed or absolute boxes
         return false;
     }
@@ -2441,9 +2441,9 @@ function createWireRecorder(options) {
                 }
                 // a button's text the page does not draw in the middle of it
                 if (shown && kind === KIND.BUTTON && !pieces && !turn && tag !== "INPUT") {
-                    var label = textBox(el, rect, style, range, ratio);
-                    if (label && !label.cut && Math.abs(label.left + label.right - rect.left - rect.right) > 8) {
-                        textAt = label;
+                    var words = textBox(el, rect, style, range, ratio);
+                    if (words && !words.cut && Math.abs(words.left + words.right - rect.left - rect.right) > 8) {
+                        textAt = words;
                     }
                 }
                 if (shown && kind === KIND.SURFACE && !pieces && !turn) {
@@ -2806,7 +2806,7 @@ function createWireRecorder(options) {
         // (every single character, not only the code's own: which of them is hidden would tell)
         scene.forEach(codes.length ? function(node) {
             var text = node[8] && node[2] !== KIND.FIELD && !(node[9] & FLAG.MASKED) ? node[8].trim() : "";
-            if (/^[\p{L}\p{N}]$/u.test(text) || (text.length >= LEAST_CODE && codes.indexOf(text.replace(/[\s\-]/g, "")) !== -1)) {
+            if (/^[\p{L}\p{N}]$/u.test(text) || (text.length >= LEAST_CODE && codes.indexOf(text.replace(/[\s-]/g, "")) !== -1)) {
                 node[8] = maskText(node[8]);
                 node[9] = node[9] & ~FLAG.PART | FLAG.MASKED;
             }

@@ -18,7 +18,7 @@ var DASHES = "\\-\\u2010-\\u2013";
 
 // (no lookbehind: Safari before 16.4 cannot read it. And no part without an end: a long text must not take long)
 // also one the page cut short ("jane@exam…")
-var EMAIL = /[\p{L}\p{N}._%+*'\-]{0,63}[\p{L}\p{N}_*+\-]@(?:(?:[\p{L}\p{N}\-]{1,63}\.){1,8}\p{L}[\p{L}\p{N}\-]{0,62}|[\p{L}\p{N}][\p{L}\p{N}.\-]{0,63}(?=…|\.\.))/gu;
+var EMAIL = /[\p{L}\p{N}._%+*'-]{0,63}[\p{L}\p{N}_*+-]@(?:(?:[\p{L}\p{N}-]{1,63}\.){1,8}\p{L}[\p{L}\p{N}-]{0,62}|[\p{L}\p{N}][\p{L}\p{N}.-]{0,63}(?=…|\.\.))/gu;
 var IBAN = new RegExp("[a-z]{2}\\d{2}(?:[" + SPACES + DASHES + "\\n]?[a-z\\d]){11,30}", "gi");
 var DIGITS = new RegExp("\\d+(?:[" + SPACES + DASHES + ".\\n]\\d+)*", "g");
 // the numbers a card can start with
@@ -55,7 +55,7 @@ var PHONES = [
 var REST_TO_TYPE = "(?=[\\s\u2022\u25cf\u00b7*_#xX\\-]*$)";
 var TYPED_CARD = new RegExp("(?:\\d{4}(?:[ \\-]\\d{4}){1,2}[ \\-]\\d{1,4}|3[47]\\d{2}[ \\-]\\d{6}(?:[ \\-]\\d{1,4})?)" + REST_TO_TYPE);
 var TYPED_IBAN = new RegExp("[A-Z]{2}\\d{2}(?: [A-Z\\d]{4})+(?: [A-Z\\d]{1,3})?" + REST_TO_TYPE);
-var TYPED_EMAIL = /[\p{L}\p{N}._%+*'\-]{0,63}[\p{L}\p{N}_*+\-]@(?:\p{L}[\p{L}\p{N}.\-]{0,63})?$/u;
+var TYPED_EMAIL = /[\p{L}\p{N}._%+*'-]{0,63}[\p{L}\p{N}_*+-]@(?:\p{L}[\p{L}\p{N}.-]{0,63})?$/u;
 // (the first digits of a card number name its bank, no person)
 var LEAST_TYPED_DIGITS = 9;
 var LONGEST_TYPED = 80;
@@ -73,7 +73,7 @@ var IS_UNSEEN = new RegExp("[" + UNSEEN + "]");
 var IS_SPACE = new RegExp("[" + SPACES + "]");
 // what a number or an IBAN cannot come right after: it would be the end of something longer
 var IN_WORD = /[\p{L}\p{N}]$/u;
-var IN_NUMBER = /(?:[\p{L}\p{N}@#_]|\d[.,:\-])$/u;
+var IN_NUMBER = /(?:[\p{L}\p{N}@#_]|\d[.,:-])$/u;
 // +12.345.678: an amount
 var GROUPED = /^\+?\d{1,3}(?:([.,])\d{3})(?:\1\d{3})*$/;
 
@@ -203,7 +203,7 @@ function findTyped(text) {
         }
         var digits = match[0].replace(/\D/g, "").length;
         var before = text.slice(0, start + match.index);
-        var isOne = one[0] === "card" ? digits >= LEAST_TYPED_DIGITS && digits < 16 && CARD_START.test(match[0]) && !IN_WORD.test(before) && !/\d[ \-]$/.test(before)
+        var isOne = one[0] === "card" ? digits >= LEAST_TYPED_DIGITS && digits < 16 && CARD_START.test(match[0]) && !IN_WORD.test(before) && !/\d[ -]$/.test(before)
             : one[0] === "iban" ? match[0].replace(/ /g, "").length < (IBAN_LENGTHS[match[0].slice(0, 2)] || 0) && !IN_WORD.test(before)
                 : !IN_WORD.test(before);
         if (isOne) {
@@ -415,7 +415,7 @@ function hideInPath(path) {
         try {
             plain = decodeURIComponent(part);
         }
-        catch (e) {
+        catch {
             // not encoded as an address should be: read as it is
         }
         return findSensitive(plain).length ? "*" : part;

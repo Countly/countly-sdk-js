@@ -40,7 +40,7 @@ function openDb() {
                 resolve(null);
             };
         }
-        catch (e) {
+        catch {
             resolve(null);
         }
     });
@@ -61,7 +61,7 @@ function withStore(name, mode, fn) {
         try {
             fn(db.transaction(name, mode).objectStore(name));
         }
-        catch (e) {
+        catch {
             // kept in memory only
         }
     });

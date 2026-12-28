@@ -45,7 +45,7 @@ function plainPath(path) {
     try {
         plain = decodeURI(path);
     }
-    catch (e) {
+    catch {
         // not encoded as an address should be: read as it is
     }
     return plain.length > 1 && plain[plain.length - 1] === "/" ? plain.slice(0, -1) : plain;

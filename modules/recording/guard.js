@@ -32,7 +32,7 @@ function guard(fn, otherwise) {
                         report(e, failures === MOST_FAILURES);
                     }
                 }
-                catch (_e) {
+                catch {
                     // nothing more to do for it
                 }
                 return otherwise;

@@ -9,8 +9,7 @@
 //   streamed as they are recorded.
 //
 // Everything with analytical meaning is sent as ordinary Countly events by the SDK; the
-// recording holds only what is needed to draw the screen. PLAN.md (session-replays plugin)
-// describes the design.
+// recording holds only what is needed to draw the screen.
 import { createWireRecorder, maskRecorded } from "./wire.js";
 import { createCapture, dropOverlaySince } from "./capture.js";
 import { createOutbox } from "./outbox.js";
@@ -318,7 +317,7 @@ function createRecordingModule(Countly) {
             window.sessionStorage.setItem(key, id);
             return id;
         }
-        catch (e) {
+        catch {
             return randomId("s");
         }
     }
@@ -338,7 +337,7 @@ function createRecordingModule(Countly) {
                 window.localStorage.setItem(key, JSON.stringify(state));
             }
         }
-        catch (e) {
+        catch {
             // storage unavailable: no daily cap across page loads
         }
         return state.n;
@@ -537,7 +536,7 @@ function createRecordingModule(Countly) {
     }
 
     /**
-     * The tab's stream on the SDK's requests (PLAN.md 5.4): on while capturing, and while this page
+     * The tab's stream on the SDK's requests: on while capturing, and while this page
      * still waits for its server settings; off otherwise.
      */
     function syncStream() {
@@ -803,7 +802,7 @@ function createRecordingModule(Countly) {
         try {
             window.sessionStorage.removeItem("cly_rsid");
         }
-        catch (e) {
+        catch {
             // no storage: each use makes a new one
         }
     }
@@ -824,7 +823,7 @@ function createRecordingModule(Countly) {
     }
 
     /**
-     * Turn the buffer into a triggered recording (PLAN.md 7.3): the past `window` seconds,
+     * Turn the buffer into a triggered recording: the past `window` seconds,
      * and `after` more seconds; sent once it has ended.
      * While a recording of the same trigger is open, it covers this one too.
      * @param {string} type - crash, event, view or api

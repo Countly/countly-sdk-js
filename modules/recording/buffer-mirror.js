@@ -1,4 +1,4 @@
-// The rolling buffer's mirror in IndexedDB, per tab (PLAN.md 8.2). A multi-page site starts a
+// The rolling buffer's mirror in IndexedDB, per tab. A multi-page site starts a
 // new document on every navigation; the mirror gives the new page the chunks of the last
 // `window` seconds, so a trigger on page two still shows how the user got there. A tab is
 // its recording stream (`cly_rsid` in sessionStorage), which also survives navigations.
@@ -29,7 +29,7 @@ function forgetKept(rows) {
         try {
             window.sessionStorage.removeItem(CLOSING_PREFIX + row.id);
         }
-        catch (e) {
+        catch {
             // storage off: there is nothing of ours in it
         }
     });
@@ -224,7 +224,7 @@ function createBufferMirror(options) {
                             });
                         };
                     }
-                    catch (e) {
+                    catch {
                         resolve(keptOnly());
                     }
                 });

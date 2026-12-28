@@ -1,4 +1,4 @@
-// Chunk uploads (PLAN.md 8.5): one request per chunk to /v2/session-replays/chunk, in order,
+// Chunk uploads: one request per chunk to /v2/session-replays/chunk, in order,
 // with retries. Kept apart from the SDK's request queue so a large chunk never holds back
 // events. Jobs are mirrored to IndexedDB, so chunks a closed tab could not send go up on
 // the next page load of the site.
@@ -46,7 +46,7 @@ function createOutbox(options) {
             try {
                 fn(db.transaction(STORE, mode).objectStore(STORE));
             }
-            catch (e) {
+            catch {
                 // storage full or closed: the job stays in memory only
             }
         });
@@ -304,7 +304,7 @@ function createOutbox(options) {
                 try {
                     fetch(url(job), { method: "POST", body: body(job), keepalive: true, credentials: "omit" });
                 }
-                catch (e) {
+                catch {
                     // the next page load sends it
                 }
             });
