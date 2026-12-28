@@ -872,6 +872,24 @@ describe("Session Replay recording", () => {
         });
     });
 
+    it("ends what records and drops what waits of a visit that the site ignores as an agent's", () => {
+        var uploads = acceptUploads();
+        openPage(uploads, { recording: { keyframeInterval: 2 } }, false);
+        cy.window().its("Countly.recording").invoke("status").its("buffering").should("equal", true);
+        cy.window().then((win) => {
+            win.Countly.recording.send({ after: 1 });
+        });
+        // (the browser of the tests shows that software drives it)
+        deliverServerSettings({ iga: true });
+        cy.window().then((win) => {
+            expect(win.Countly.recording.status().buffering).to.equal(false);
+            expect(win.Countly.recording.send({ after: 1 })).to.equal(null);
+        });
+        cy.wait(2000).then(() => {
+            expect(uploads).to.have.length(0);
+        });
+    });
+
     describe("loaded before init", () => {
         it("attaches during init, so the page's first view carries the tab's stream", () => {
             var uploads = acceptUploads();

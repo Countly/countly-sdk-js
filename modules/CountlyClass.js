@@ -9229,6 +9229,7 @@ class CountlyClass {
      */
     #dropPageRequests = () => {
         this.#changeQueuedRequests((requests) => requests.filter((request) => !request || request.old_device_id || !this.#pageRequests.has(request.timestamp)));
+        this.#tellRecorder("onOptOut");
         this.#log(logLevelEnums.DEBUG, "agent_signals, Dropped the requests of this page that were not sent");
     };
 
@@ -13477,8 +13478,8 @@ class CountlyClass {
             initConfig: () => this.#recordingInit,
             serverConfig: () => this.#recordingSettings,
             hasConsent: () => this.#mayWork(featureEnums.SESSION_REPLAY),
-            // nothing is recorded for an ignored (bot, opted-out) visitor or while the server turned tracking off
-            isTracking: () => !this.ignore_visitor && this.#SCTrackingAll !== false,
+            // nothing is recorded for an ignored (bot, agent, opted-out) visitor or while the server turned tracking off
+            isTracking: () => !this.ignore_visitor && !this.#agentBlocked() && this.#SCTrackingAll !== false,
             isOptedOut: () => this.#ignoredByChoice,
             // ts = the recording's t0, which for a triggered recording is in the past
             recordStart: (segmentation, timestamp) => {

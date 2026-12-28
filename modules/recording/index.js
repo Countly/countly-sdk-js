@@ -958,7 +958,7 @@ function createRecordingModule(Countly) {
             }
             ensureCapture();
         },
-        /** The visitor opted out: what waits to be sent is dropped too. */
+        /** The visitor opted out, or is an agent the site ignores: what waits to be sent is dropped too. */
         onOptOut: function() {
             dropAll(true);
         },
