@@ -111,7 +111,7 @@ describe("The metrics consent", () => {
     });
 
     it("is not named by a call for every feature, so it goes on to follow the sessions consent", () => {
-        var before = ["sessions", "events", "views", "scrolls", "clicks", "forms", "crashes", "attribution", "users", "star-rating", "location", "apm", "feedback", "remote-config", "content", "push"];
+        var before = ["sessions", "events", "views", "scrolls", "clicks", "forms", "crashes", "attribution", "users", "star-rating", "location", "apm", "feedback", "remote-config", "content", "push", "session-replay"];
         hp.haltAndClearStorage(() => {
             initWithConsents([], []);
             Countly.add_consent(Countly.features);
