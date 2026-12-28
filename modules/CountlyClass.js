@@ -77,6 +77,10 @@ const FRAME_TAKEN_WAIT_MS = 100;
 // how often guides and content go on after the page replaced its body on one address: a router does so twice for a page it
 // kept a copy of, and a page that does so without end must not cause requests without end
 const FRAME_TAKEN_MAX = 10;
+// how often and for how long a guide waits for a page that says it is loading (aria-busy on its html element), as Turbo
+// does from the new address until the new body is there
+const PAGE_BUSY_CHECK_MS = 100;
+const PAGE_BUSY_MAX_MS = 10000;
 
 /** The platform of the widget answers a site records, as the server's widget pages name it for a site */
 var widgetPlatform = "Web";
@@ -189,6 +193,8 @@ class CountlyClass {
     #contentFrameObserver = null;
     // the page on which the content frame was taken out last, and how often in a row
     #contentFrameTaken = { page: null, times: 0 };
+    // since when the page says that it is loading, in ms, or null (see #isPageBusy)
+    #pageBusySince = null;
     // the server URL whose frames the page's content security policy blocks, or null
     #contentFrameBlockedFor = null;
     #contentZoneEntryTimer;
@@ -9698,6 +9704,12 @@ class CountlyClass {
             add_event_listener(document, "DOMContentLoaded", () => this.#guides.retry());
             return "wait";
         }
+        if (this.#isPageBusy()) {
+            this.#log(logLevelEnums.DEBUG, "guides, The page is loading, the guide [" + guide.id + "] waits for it");
+            var look = () => this.#isPageBusy() ? sdkSetTimeout(look, PAGE_BUSY_CHECK_MS) : this.#guides.retry();
+            sdkSetTimeout(look, PAGE_BUSY_CHECK_MS);
+            return "wait";
+        }
         if (this.#contentRequestsSent.length) {
             var left = this.#contentRequestsSent[this.#contentRequestsSent.length - 1] + this.#requestTimeoutDuration + 1000 - Date.now();
             if (left > 0) {
@@ -9770,6 +9782,19 @@ class CountlyClass {
             this.#showContentFrame(embed);
         }, (answer) => claimAnswered(answer.claimed === true));
         return true;
+    };
+
+    /**
+     * Whether the page says that it is loading. A page that has said so for too long is not believed
+     * @returns {Boolean} true when a guide has to wait for the page
+     */
+    #isPageBusy = () => {
+        if (document.documentElement.getAttribute("aria-busy") !== "true") {
+            this.#pageBusySince = null;
+            return false;
+        }
+        this.#pageBusySince = this.#pageBusySince || Date.now();
+        return Date.now() - this.#pageBusySince < PAGE_BUSY_MAX_MS;
     };
 
     /**

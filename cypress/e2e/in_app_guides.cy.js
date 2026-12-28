@@ -2296,6 +2296,37 @@ describe("In-App Guides: moving through the Steps", () => {
                 expect(win.loads).to.equal(1);
             });
         });
+        it("shows the next Step once the page no longer says that it is loading, and not before", () => {
+            var server = tour([HERE, "/pricing"]);
+            var busy = (value) => cy.window().then((win) => win.document.documentElement.setAttribute("aria-busy", value));
+            openTour(server);
+            shows().then((win) => embedShows(win));
+            // from the new address until the new page is there, also while the router shows its copy of it
+            busy("true");
+            next("s1", "/pricing");
+            showsNothing();
+            swapAgain();
+            cy.wait(300);
+            showsNothing();
+            swapAgain();
+            busy("false");
+            shows().then((win) => {
+                expect(win.location.pathname).to.equal("/pricing");
+                embedShows(win, 2);
+            });
+            next("s2");
+            showsNothing().then(() => expect(server.status).to.equal("completed"));
+        });
+        it("shows a Step after 10 seconds on a page that never stops saying that it is loading", () => {
+            cy.clock();
+            openTour(tour(["/pricing", "/checkout"]));
+            cy.window().then((win) => win.document.documentElement.setAttribute("aria-busy", "true"));
+            goTo("/pricing");
+            cy.tick(9000);
+            cy.window().then((win) => expect(frame(win), "within the 10 seconds").to.equal(null));
+            cy.tick(2000);
+            cy.window().then((win) => expect(frame(win), "after the 10 seconds").to.not.equal(null));
+        });
         it("stops bringing a Step back when the page replaces its body on the same address without end", () => {
             var server = tour([HERE, "/checkout"]);
             openTour(server);
