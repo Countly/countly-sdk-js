@@ -406,14 +406,6 @@ function besideFound(text) {
 }
 
 /**
- * @param {string} text - a text that is on its own
- * @returns {string} what is sensitive in it as its kind
- */
-function hideSensitive(text) {
-    return labelFound(markAlone(text));
-}
-
-/**
  * @param {string} path - parts between slashes
  * @returns {string} the path, with "*" for the parts that hold something sensitive
  */
@@ -525,4 +517,4 @@ function markTexts(pieces, known, areBeside) {
     return marked;
 }
 
-export { BLOCK, besideFound, hasLabel, labelFound, markTyped, readTyped, markAlone, hideSensitive, hideInPath, markTexts };
+export { BLOCK, besideFound, hasLabel, labelFound, markTyped, readTyped, markAlone, hideInPath, markTexts };

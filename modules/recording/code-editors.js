@@ -25,19 +25,6 @@ function isTypedEditor(el) {
 }
 
 /**
- * @param {Element} el - an element
- * @returns {boolean} true when it is in a code editor that can be typed in, or is one
- */
-function inTypedEditor(el) {
-    for (var root = el && el.closest ? el.closest(EDITORS) : null; root; root = root.parentElement && root.parentElement.closest(EDITORS)) {
-        if (isTypedEditor(root)) {
-            return true;
-        }
-    }
-    return false;
-}
-
-/**
  * @param {Element} el - an element in a code editor
  * @returns {boolean} true for the column with the line numbers, which nobody typed
  */
@@ -47,4 +34,4 @@ function isEditorGutter(el) {
     });
 }
 
-export { isTypedEditor, inTypedEditor, isEditorGutter };
+export { isTypedEditor, isEditorGutter };

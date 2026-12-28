@@ -1,6 +1,6 @@
 // Shows the start or the end of the page's texts and hides the rest, for the projects that ask for it
 // (rec_mask "partial", rec_part "start" or "end").
-import { BLOCK, labelFound, markAlone } from "./sensitive.js";
+import { BLOCK, markAlone } from "./sensitive.js";
 
 /** At most a third of a text shows, and never more than this many characters of it. */
 var MOST_SHOWN = 10;
@@ -51,15 +51,6 @@ function partOfAll(texts, fromEnd) {
 }
 
 /**
- * @param {string} text - a text that is on its own
- * @param {boolean} fromEnd - as partOf's
- * @returns {string} the text as an event may carry it
- */
-function partOfText(text, fromEnd) {
-    return labelFound(partOf(markAlone(text), fromEnd));
-}
-
-/**
  * @param {Array} pieces - the page's text nodes in order, and BLOCK where a text ends
  * @param {Map} marked - text node -> its text with what is sensitive in it marked (markTexts)
  * @param {boolean} fromEnd - as partOf's
@@ -93,4 +84,4 @@ function partTexts(pieces, marked, fromEnd) {
     };
 }
 
-export { partOf, partOfText, partTexts };
+export { partOf, partTexts };

@@ -143,6 +143,28 @@ function deliverServerSettings(c, at) {
 }
 
 /**
+ * Clicks an element of the page as a visitor does with the pointer
+ * @param {Window} win - the page
+ * @param {Element} el - the element
+ * @param {number} [times] - clicks in a row, one when absent
+ */
+function clickOn(win, el, times) {
+    var box = el.getBoundingClientRect();
+    for (var i = 1; i <= (times || 1); i++) {
+        el.dispatchEvent(new win.MouseEvent("click", { bubbles: true, composed: true, cancelable: true, view: win, detail: i, clientX: box.left + 5, clientY: box.top + 5 }));
+    }
+}
+
+/**
+ * The [CLY]_action events the SDK queued, once it turned them into requests
+ * @returns {Cypress.Chainable<Array>} events, in the order recorded
+ */
+function queuedActions() {
+    cy.wait(1000);
+    return queuedEvents().then((events) => events.map((e) => e.event).filter((event) => event.key === "[CLY]_action"));
+}
+
+/**
  * Reads what the page's uploads hold: their settings, and their chunks unpacked
  * @returns {Object} watch() from the current page on, addText(text) to the page, expectAllStrict()
  */
@@ -604,11 +626,48 @@ describe("Session Replay recording", () => {
         nextView("after the recording");
         scrollTo(3000);
         nextView("last");
-        cy.wait(1000);
         cy.window().then((win) => {
-            queuedEvents().then((events) => {
-                var actions = events.filter((e) => e.event.key === "[CLY]_action").map((e) => e.event.segmentation);
-                expect(actions.map((a) => [a.type, a.y - win.innerHeight])).to.deep.equal([["scroll", 1200], ["scroll", 900]]);
+            queuedActions().then((actions) => {
+                expect(actions.map((a) => [a.segmentation.type, a.segmentation.y - win.innerHeight])).to.deep.equal([["scroll", 1200], ["scroll", 900]]);
+            });
+        });
+    });
+
+    it("a study that collects interactions gets rage, dead and error clicks while it records, on a site that does not track clicks, and none of what the page hides", () => {
+        var study = { id: "study_clicks", until: Date.now() + 3600000, md: 600, idle: 300, ia: true, av: false };
+        openPage([], { recording: { keyframeInterval: 2 }, behavior_settings: { c: { rec: false, rec_st: study } } }, true);
+        cy.window().its("Countly.recording").invoke("status").its("study.id").should("equal", "study_clicks");
+        cy.window().then((win) => {
+            win.document.getElementById("pay").insertAdjacentHTML("afterend", "<button id='breaks'>Breaks</button><div class='cly-mask'><button id='key5'>5</button></div>");
+            clickOn(win, win.document.getElementById("key5"), 4);
+            clickOn(win, win.document.getElementById("pay"), 4);
+        });
+        cy.wait(2500);
+        cy.window().then((win) => {
+            clickOn(win, win.document.getElementById("breaks"));
+            win.dispatchEvent(new win.ErrorEvent("error", { message: "failed", error: new win.Error("failed") }));
+        });
+        cy.window().then((win) => {
+            win.Countly.recording.stop();
+            clickOn(win, win.document.getElementById("pay"), 4);
+        });
+        cy.wait(2500);
+        queuedActions().then((actions) => {
+            expect(actions.map((a) => a.segmentation.type + " " + a.segmentation.sel)).to.deep.equal(["rage_click button#pay", "dead_click button#pay", "error_click button#breaks"]);
+        });
+    });
+
+    it("a heatmap gets the same clicks with a recording as without one", () => {
+        [true, false].forEach((isOn) => {
+            openPage([], { behavior_settings: { c: { rec: isOn } } }, true);
+            cy.window().its("Countly.recording").invoke("status").its("buffering").should("equal", isOn);
+            cy.window().then((win) => {
+                win.Countly.track_clicks();
+                [1, 2, 3].forEach(() => clickOn(win, win.document.getElementById("pay")));
+            });
+            queuedActions().then((actions) => {
+                expect(actions.length, "one click a second").to.equal(1);
+                expect(Object.keys(actions[0].segmentation).sort()).to.deep.equal(["domain", "height", "type", "view", "width", "x", "y"]);
             });
         });
     });
@@ -1114,9 +1173,6 @@ describe("Session Replay recording", () => {
                 var box = win.document.createElement("div");
                 box.innerHTML = editor("typed secret", "") + editor("shown code", "readonly");
                 win.document.body.appendChild(box);
-                var line = win.document.querySelector(".ace_line");
-                win.Countly.track_clicks();
-                line.click();
             });
             cy.wait(2500);
             sealedNodes().then((nodes) => {
@@ -1124,10 +1180,6 @@ describe("Session Replay recording", () => {
                 expect(shown).to.include.members(["***** ******", "shown code"]);
                 expect(shown.filter((t) => t === "77").length, "both editors' line numbers").to.equal(2);
                 expect(shown).to.not.include("typed secret");
-            });
-            cy.wait(1000);
-            queuedEvents().then((events) => {
-                expect(JSON.stringify(events), "nor in the click's label").to.not.include("typed secret");
             });
         });
 
@@ -1196,6 +1248,56 @@ describe("Session Replay recording", () => {
                 var across = rows.flatMap((row) => row.chunk.overlay.pointer.map((entry) => entry[1]));
                 expect(across, "the button that is not hidden").to.include(601);
                 expect(across.filter((x) => x > 500 && x < 600), "the hidden ones").to.deep.equal([]);
+            });
+        });
+
+        it("marks each click the SDK records in the picture, on the element it was on", () => {
+            openPage([], { recording: { keyframeInterval: 2 } }, true);
+            cy.window().its("Countly.recording").invoke("status").its("buffering").should("equal", true);
+            cy.window().then((win) => {
+                win.Countly.track_clicks(null, { rage: true });
+                win.document.body.insertAdjacentHTML("beforeend", "<div id='host'></div>");
+                win.document.getElementById("host").attachShadow({ mode: "open" }).innerHTML = "<button>In a component</button>";
+                clickOn(win, win.document.getElementById("pay"), 4);
+            });
+            cy.wait(1200);
+            cy.window().then((win) => clickOn(win, win.document.getElementById("host").shadowRoot.querySelector("button")));
+            cy.wait(2500);
+            sealedRows().then((rows) => sealedNodes().then((nodes) => queuedActions().then((actions) => {
+                var idOf = (text) => [...nodes.values()].find((n) => n.text === text).id;
+                expect(actions.map((a) => a.segmentation.type)).to.deep.equal(["click", "rage_click", "click"]);
+                var on = [idOf("Pay now"), idOf("Pay now"), idOf("In a component")];
+                expect(rows.flatMap((row) => row.chunk.overlay.action)).to.deep.equal(actions.map((a, i) => [a.timestamp, a.segmentation.type, a.segmentation.x, a.segmentation.y, on[i]]));
+            })));
+        });
+
+        it("marks no click on what the page or the project hides, and its event is the one there is without a recording", () => {
+            openPage([], { recording: { keyframeInterval: 2 }, behavior_settings: { c: { rec_scr: [{ v: "/pin", m: "all" }] } } }, true);
+            cy.window().its("Countly.recording").invoke("status").its("buffering").should("equal", true);
+            cy.window().then((win) => {
+                win.Countly.track_clicks();
+                win.document.body.insertAdjacentHTML("beforeend", "<button id='masked' class='cly-mask'>5</button><div class='cly-block'><button id='blocked'>6</button></div><div class='cly-mask' id='host'></div>");
+                win.document.getElementById("host").attachShadow({ mode: "open" }).innerHTML = "<button>7</button>";
+            });
+            [(doc) => doc.getElementById("masked"), (doc) => doc.getElementById("blocked"), (doc) => doc.getElementById("host").shadowRoot.querySelector("button"), (doc) => doc.getElementById("pay")].forEach((find) => {
+                cy.window().then((win) => clickOn(win, find(win.document)));
+                // the SDK records a click a second
+                cy.wait(1100);
+            });
+            cy.wait(2000);
+            sealedRows().then((rows) => {
+                expect(rows.flatMap((row) => row.chunk.overlay.action).length, "the button that is not hidden").to.equal(1);
+            });
+            cy.window().then((win) => {
+                win.history.pushState({}, "", "/pin");
+                clickOn(win, win.document.getElementById("pay"));
+            });
+            cy.wait(2500);
+            sealedRows().then((rows) => {
+                expect(rows.flatMap((row) => row.chunk.overlay.action).length, "nothing on a screen that is not recorded").to.be.at.most(1);
+            });
+            queuedActions().then((actions) => {
+                expect(actions.length).to.equal(5);
             });
         });
 
@@ -1289,16 +1391,8 @@ describe("Session Replay recording", () => {
             cy.wait(2500);
             cy.window().then((win) => {
                 win.document.querySelector("b").textContent = "someone.else";
-                win.Countly.track_clicks();
-                win.document.querySelector("button").click();
             });
-            cy.wait(500);
-            cy.fetch_local_request_queue().then((requests) => cy.fetch_local_event_queue().then((events) => {
-                var sent = JSON.stringify([requests, events]);
-                expect(sent, "the clicked button's label").to.include("Call [phone]");
-                expect(sent).not.to.include("Call +90");
-            }));
-            cy.wait(2500);
+            cy.wait(3000);
             sealedRows().then((rows) => {
                 var kept = JSON.stringify(rows.map((row) => row.chunk));
                 ["@", "jane", "someone", "joe", "kim"].forEach((text) => expect(kept, text).not.to.include(text));
@@ -1347,19 +1441,8 @@ describe("Session Replay recording", () => {
             cy.wait(2500);
             cy.window().then((win) => {
                 win.Countly.recording.show(win.document.getElementById("later"));
-                win.Countly.track_clicks();
-                win.document.getElementById("buy").click();
             });
-            cy.wait(1200);
-            cy.window().then((win) => win.document.getElementById("mixed").click());
-            cy.wait(1200);
-            cy.window().then((win) => win.document.getElementById("other").click());
-            cy.wait(500);
-            cy.fetch_local_request_queue().then((requests) => cy.fetch_local_event_queue().then((events) => {
-                var sent = JSON.stringify([requests, events]);
-                expect(sent).to.include("Buy now");
-                ["Hidden button", "Kim"].forEach((text) => expect(sent, text).not.to.include(text));
-            }));
+            cy.wait(2500);
             cy.window().then((win) => {
                 win.history.pushState({}, "", "/quiet");
                 win.document.body.innerHTML = "<p class='cly-show'>Ruled out</p>";
@@ -1385,21 +1468,12 @@ describe("Session Replay recording", () => {
                         "<button id='pay'>Continue to payment</button>";
                 });
                 cy.wait(2500);
-                cy.window().then((win) => {
-                    win.Countly.track_clicks();
-                    win.document.getElementById("pay").click();
-                });
-                cy.wait(500);
-                cy.fetch_local_request_queue().then((requests) => cy.fetch_local_event_queue().then((events) => {
-                    expect(JSON.stringify([requests, events])).to.include(side === "start" ? "Conti*** ** *******" : "******** ** **yment");
-                }));
-                cy.wait(2500);
                 sealedRows().then((rows) => {
                     var nodes = rows.flatMap((row) => row.chunk.data.frames).flatMap((frame) => frame[4]);
                     var shown = nodes.map((node) => node[8]).filter(Boolean);
                     var expected = side === "start"
-                        ? ["Your or*** ** ** *** ***", "Our ********", "Ship**** *****", "FREE ********", "Bala*** *****", "Write to [email]", "Added ** *** *****", "Sear** *** ****", "Shown in whole"]
-                        : ["**** ***** ** ** its way", "*** *****cts", "******** *ates", "**** ****VERY", "******* *****", "***** ** [email]", "***** ** *** style", "****** *** shop", "Shown in whole"];
+                        ? ["Conti*** ** *******", "Your or*** ** ** *** ***", "Our ********", "Ship**** *****", "FREE ********", "Bala*** *****", "Write to [email]", "Added ** *** *****", "Sear** *** ****", "Shown in whole"]
+                        : ["******** ** **yment", "**** ***** ** ** its way", "*** *****cts", "******** *ates", "**** ****VERY", "******* *****", "***** ** [email]", "***** ** *** style", "****** *** shop", "Shown in whole"];
                     expected.forEach((text) => expect(shown, text).to.include(text));
                     var kept = shown.join("|");
                     ["98765", "jane", "Jane", "Private", "Blocked", "words", "here", "Typed"].concat(side === "start" ? ["Smith", "Jan"] : ["order", "Balance"]).forEach((text) => expect(kept, text).not.to.include(text));

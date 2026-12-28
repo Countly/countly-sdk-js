@@ -411,6 +411,7 @@ class ResponseWatch {
 class FrustrationClicks {
     #host;
     #types = new WeakMap();
+    #sometimes = new WeakMap();
     #seen = new WeakSet();
     #burst = null;
     #press = null;
@@ -424,7 +425,7 @@ class FrustrationClicks {
      * @param {Object} host - what the detector needs of the SDK
      * @param {Function} host.isAllowed - tells whether clicks may be looked at and recorded now
      * @param {Function} host.view - gives the page path a click belongs to
-     * @param {Function} host.record - gets the type of a frustration click and the click it is about: { time, x, y, width, height, view, sel }
+     * @param {Function} host.record - gets the type of a frustration click and the click it is about: { time, x, y, width, height, view, sel, element }
      * @param {Function} host.log - gets a line for the debug log
      */
     constructor(host) {
@@ -435,9 +436,16 @@ class FrustrationClicks {
      * Starts looking at the clicks under an element. Another call for it adds types
      * @param {EventTarget} root - the element, or the window for the whole page
      * @param {Object} types - { rage, dead, error }, true for each type to look for
+     * @param {Function} [isOn] - gets the clicked element and everything above it and tells whether to look for these types
+     * now, next to those that are always looked for; always when it is left out
      */
-    watch = (root, types) => {
-        this.#types.set(root, Object.assign(this.#types.get(root) || {}, types));
+    watch = (root, types, isOn) => {
+        if (isOn) {
+            this.#sometimes.set(root, { types: types, isOn: isOn });
+        }
+        else {
+            this.#types.set(root, Object.assign(this.#types.get(root) || {}, types));
+        }
         add_event_listener(root, "click", this.#onClick, true);
         if (types.dead) {
             add_event_listener(root, "pointerdown", this.#onPress, true);
@@ -529,6 +537,7 @@ class FrustrationClicks {
             height: getDocHeight(),
             view: this.#host.view(),
             sel: selectorOf(found.control || path[0]),
+            element: path[0],
             types: found.types,
             failed: false
         };
@@ -573,6 +582,10 @@ class FrustrationClicks {
         var found = { types: {}, control: null, ignored: false };
         path.forEach((node) => {
             Object.assign(found.types, this.#types.get(node));
+            var sometimes = this.#sometimes.get(node);
+            if (sometimes && sometimes.isOn(path)) {
+                Object.assign(found.types, sometimes.types);
+            }
             if (node.nodeType === 1) {
                 found.control = found.control || (isControl(node) ? node : null);
                 found.ignored = found.ignored || classesOf(node).indexOf(frustrationClickRules.IGNORE_CLASS) !== -1;
@@ -694,4 +707,4 @@ class FrustrationClicks {
     };
 }
 
-export { FrustrationClicks };
+export { FrustrationClicks, pathOf };

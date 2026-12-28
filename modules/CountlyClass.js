@@ -1,8 +1,6 @@
-import { actionTarget, createClickOutcomeWatcher, createRageDetector, describeElement, isIgnored } from "./Interactions.js";
-import { HIDING, isOverHidden } from "./HiddenPlaces.js";
 import { DeviceIdTypeInternalEnums, SDK_NAME, SDK_VERSION, agentEvidenceEnums, configurationDefaultValues, contentReservedSegmentationKeys, contentReservedSegmentationPrefix, contentTriggerGaps, contentTriggerKeys, featureEnums, featureList, healthCheckCounterEnum, internalEventKeyEnums, internalEventKeyEnumsArray, keepaliveBytes, leavingPageTime, logGatheringDefaultValues, logLevelEnums, logLevelToListenerName, logLevelToWireChar, logLineConsent, pushConstants, pushMessageTypes, pushStorageKeys, pushWorkerParams, requestCompressionValues, tabHandoverTimes, urlParseRE } from "./Constants.js";
 import { runConnectionTest, probeViaFetch, capReport } from "./ConnectionTest.js";
-import { FrustrationClicks } from "./FrustrationClicks.js";
+import { FrustrationClicks, pathOf } from "./FrustrationClicks.js";
 import { isPrerendered } from "./Prerender.js";
 import {
     isSafeActionUrl,
@@ -159,9 +157,6 @@ class CountlyClass {
     #SCRecordingAt = undefined;
     #recordingStream = null;
     #recordingInit = null;
-    // Click capture shared by track_clicks and Behaviour studies: it is listened to once; "public"
-    // means the app asked for it.
-    #interactions = { clicks: null };
     // tells whether a Behaviour study that collects interactions records now
     #isStudyRecording = () => false;
     #previousCustomEventId;
@@ -5039,7 +5034,7 @@ class CountlyClass {
     /**
      *  Add events to event queue
      *  @memberof Countly._internals
-     *  @param {Event} event - countly event
+     *  @param {Event} event - countly event. Its "element", what was clicked, is for the recorder of Session Replay and is not sent
      *  @param {String} eventIdOverride - countly event ID
      *  @param {Number} [timestampOverride] - when the event happened, in ms since epoch; the current time when absent
      *  @param {Boolean} [outsideViews] - true when the event belongs to none of this page's views
@@ -5145,8 +5140,8 @@ class CountlyClass {
             this.#handleJourneyTrigger(initialKey, e.id, initialViewName, undefined, e.segmentation.visit !== 1);
         }
         if (this.#recordingBridge && typeof this.#recordingBridge.onEvent === "function") {
-            // event and view triggers of Session Replay
-            this.#recordingBridge.onEvent(e);
+            // event and view triggers of Session Replay, and where in the recording a click was
+            this.#recordingBridge.onEvent(e, event.element);
         }
     }
 
@@ -7024,7 +7019,6 @@ class CountlyClass {
             return;
         }
         this.#clickParents.set(parent, true);
-        this.#interactions.clicks = "public";
         var shouldProcess = true;
         /**
          *  Process click information
@@ -7055,7 +7049,8 @@ class CountlyClass {
                         }
                         this.#add_cly_events({
                             key: internalEventKeyEnums.ACTION,
-                            segmentation: segments
+                            segmentation: segments,
+                            element: pathOf(event)[0]
                         });
                     }
                 }
@@ -7069,139 +7064,14 @@ class CountlyClass {
     };
 
     /**
-     * Listen to clicks under parent and record [CLY]_action clicks and frustration signals.
-     * @param {Object} parent - DOM node to listen on
-     * @param {Object} options - {rage, dead, error}: each frustration signal, on unless false
-     * @param {function|null} gate - when given, events are recorded only while it returns true
-     *   (Behaviour studies collecting interactions for an app that does not track clicks itself)
-     */
-    #startClickTracking = (parent, options, gate) => {
-        var frustration = {
-            rage: options.rage !== false,
-            dead: options.dead !== false,
-            error: options.error !== false
-        };
-        var isOn = () => !gate || gate();
-        var shouldProcess = true;
-        var isRage = createRageDetector();
-        var watchOutcome = createClickOutcomeWatcher((type, target) => {
-            if (isOn() && frustration[type === "dead_click" ? "dead" : "error"]) {
-                this.#recordInteraction(type, target, null);
-            }
-        });
-        /**
-         *  Process click information
-         *  @param {Event} event - click event
-         */
-        var processClick = (event) => {
-            if (!isOn() || !this.check_consent(featureEnums.CLICKS)) {
-                return;
-            }
-            var target = actionTarget(get_event_target(event));
-            var bridge = this.#recordingBridge;
-            if (isIgnored(target) || isOverHidden(event) || (bridge && bridge.hidesScreen && bridge.hidesScreen())) {
-                return;
-            }
-            get_page_coord(event);
-            if (frustration.rage && isRage(Date.now(), event.clientX || 0, event.clientY || 0)) {
-                this.#recordInteraction("rage_click", target, event);
-            }
-            if (frustration.dead || frustration.error) {
-                watchOutcome(target);
-            }
-            // a click a second, unless a recording is running: then every click is a marker on its timeline
-            var recording = this.#recordingBridge && this.#recordingBridge.isRecording && this.#recordingBridge.isRecording();
-            if (!shouldProcess && !recording) {
-                return;
-            }
-            shouldProcess = false;
-            sdkSetTimeout(() => {
-                shouldProcess = true;
-            }, 1000);
-            if (typeof event.pageX !== "undefined" && typeof event.pageY !== "undefined") {
-                this.#recordInteraction("click", target, event);
-            }
-        };
-        add_event_listener(parent, "click", processClick);
-    };
-
-    /**
-     * Does the page mask or block an element in recordings, or is the screen one the project does not record?
-     * @param {Element} [el] - element
-     * @returns {boolean} true when nothing done there may be told
-     */
-    #isHiddenFromRecordings = (el) => {
-        var bridge = this.#recordingBridge;
-        return !!(bridge && bridge.hidesScreen && bridge.hidesScreen()) || !!(el && el.closest && el.closest(HIDING));
-    };
-
-    /**
-     * Record one [CLY]_action interaction: where it happened on the page and in the viewport,
-     * and which element it was (with its node id in the screen recording, while recording).
-     * @param {string} type - click, rage_click, dead_click or error_click
-     * @param {Element} target - the element
-     * @param {Event|null} event - the pointer event, when there is one
-     */
-    #recordInteraction = (type, target, event) => {
-        // (one reported a moment after its click can find another screen)
-        if (this.#isHiddenFromRecordings(target)) {
-            return;
-        }
-        var segments = {
-            type: type,
-            width: getDocWidth(),
-            height: getDocHeight(),
-            vw: window.innerWidth,
-            vh: window.innerHeight,
-            sx: Math.round(window.scrollX || 0),
-            sy: Math.round(window.scrollY || 0),
-            view: this.getViewUrl()
-        };
-        if (event && typeof event.pageX !== "undefined") {
-            segments.x = Math.round(event.pageX);
-            segments.y = Math.round(event.pageY);
-        }
-        else if (target && target.getBoundingClientRect) {
-            var box = target.getBoundingClientRect();
-            segments.x = Math.round(box.left + box.width / 2 + segments.sx);
-            segments.y = Math.round(box.top + box.height / 2 + segments.sy);
-        }
-        if (target) {
-            var bridge = this.#recordingBridge;
-            var described = describeElement(target, {
-                maskAllText: !!(bridge && bridge.maskAllText && bridge.maskAllText(target)),
-                shownText: bridge && bridge.shownText,
-                shownLabel: bridge && bridge.shownLabel && ((text) => bridge.shownLabel(text, target)),
-                nodeId: bridge && bridge.nodeId
-            });
-            for (var key in described) {
-                segments[key] = described[key];
-            }
-        }
-        segments = truncateObject(segments, this.#SCLimitKeyLength, this.#SCLimitValueSize, this.#SCLimitSegmentationValues, "recordInteraction", this.#log);
-        if (this.track_domains) {
-            segments.domain = window.location.hostname;
-        }
-        this.#add_cly_events({
-            key: internalEventKeyEnums.ACTION,
-            segmentation: segments
-        });
-    };
-
-    /**
-     * Behaviour studies with "Collect interaction events" capture clicks and the scroll depth of each
-     * view while a study recording runs, also when the app never called the track_* functions. Each kind
-     * the app already tracks itself is left to its own listener, so nothing is recorded twice.
-     * @param {function} whileRecording - true while a study recording runs
+     * Behaviour studies with "Collect interaction events" get rage, dead and error clicks and the scroll
+     * depth of each view while a study recording runs, also when the app never called the track_*
+     * functions. What the app already tracks itself is not recorded twice.
+     * @param {function} whileRecording - true while a study recording runs; for a click it gets the clicked element and
+     * everything above it, and says whether it may be told
      */
     #enableStudyInteractions = (whileRecording) => {
-        if (!isBrowser) {
-            return;
-        }
-        if (!this.#interactions.clicks) {
-            this.#interactions.clicks = "study";
-            this.#startClickTracking(document, {}, () => this.#interactions.clicks === "study" && whileRecording());
-        }
+        this.#trackFrustrationClicks(document, { rage: true, dead: true, error: true }, whileRecording);
         this.#isStudyRecording = whileRecording;
         if (!this.#trackingScrolls) {
             this.#listenToScrolls(window);
@@ -7212,8 +7082,9 @@ class CountlyClass {
      * Starts to look for the frustration clicks a track_clicks call asks for
      * @param {Object} parent - DOM object whose clicks to look at
      * @param {Object=} options - { rage, dead, error }, true for each type to record; an option that is not a boolean or has another name is ignored
+     * @param {Function=} isOn - see FrustrationClicks.watch
      */
-    #trackFrustrationClicks = (parent, options) => {
+    #trackFrustrationClicks = (parent, options, isOn) => {
         if (typeof options === "undefined" || options === null) {
             return;
         }
@@ -7246,13 +7117,13 @@ class CountlyClass {
             });
         }
         // the window gets a click before any element of the page can stop it
-        this.#frustrationClicks.watch(parent === document ? window : parent, types);
+        this.#frustrationClicks.watch(parent === document ? window : parent, types, isOn);
     };
 
     /**
      * Records a frustration click as a "[CLY]_action" event of its own type, with the time of the click
      * @param {String} type - "rage_click", "dead_click" or "error_click"
-     * @param {Object} click - { time, x, y, width, height, view, sel }: the click, and the size the page had then
+     * @param {Object} click - { time, x, y, width, height, view, sel, element }: the click, and the size the page had then
      */
     #recordFrustrationClick = (type, click) => {
         this.#log(logLevelEnums.INFO, "track_clicks, Recording a [" + type + "] on [" + click.sel + "]");
@@ -7268,7 +7139,7 @@ class CountlyClass {
         if (this.track_domains) {
             segments.domain = window.location.hostname;
         }
-        this.#add_cly_events({ key: internalEventKeyEnums.ACTION, segmentation: segments }, undefined, click.time);
+        this.#add_cly_events({ key: internalEventKeyEnums.ACTION, segmentation: segments, element: click.element }, undefined, click.time);
     };
 
     /**

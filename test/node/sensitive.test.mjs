@@ -2,7 +2,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { BLOCK, hideInPath, hideSensitive, labelFound, markTexts, markTyped, readTyped } from "../../modules/recording/sensitive.js";
+import { BLOCK, hideInPath, labelFound, markAlone, markTexts, markTyped, readTyped } from "../../modules/recording/sensitive.js";
 
 const { texts } = JSON.parse(readFileSync(new URL("../fixtures/sensitive-texts.json", import.meta.url), "utf8"));
 
@@ -21,7 +21,7 @@ function shown(pieces, areBeside = () => false) {
 
 for (const { text, shown: expected } of texts) {
     test(`"${text}"`, () => {
-        assert.equal(hideSensitive(text), expected);
+        assert.equal(labelFound(markAlone(text)), expected);
         assert.deepEqual(shown(page(text)), [expected]);
     });
 }
@@ -61,7 +61,7 @@ test("an address keeps the parts that name nobody", () => {
 test("a long text does not take long", () => {
     const started = Date.now();
     for (const part of ["a", "1", "1 ", "a.", "0 ", "+1", "4111 ", "a@", "@a.", "AB12 ", "4111 1111 1111 1111 ", "jane@example.com "]) {
-        hideSensitive(part.repeat(200000 / part.length) + " @");
+        markAlone(part.repeat(200000 / part.length) + " @");
     }
     assert.ok(Date.now() - started < 3000, `${Date.now() - started} ms`);
 });

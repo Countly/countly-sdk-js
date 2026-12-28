@@ -2,7 +2,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { partOf, partOfText, partTexts } from "../../modules/recording/partial.js";
+import { partOf, partTexts } from "../../modules/recording/partial.js";
 import { BLOCK, labelFound, markAlone } from "../../modules/recording/sensitive.js";
 import { HIDES, hiddenOfText } from "../../modules/recording/screens.js";
 
@@ -10,8 +10,8 @@ const { texts } = JSON.parse(readFileSync(new URL("../fixtures/partial-texts.jso
 
 for (const { text, start, end } of texts) {
     test(`"${text}"`, () => {
-        assert.equal(partOfText(text, false), start);
-        assert.equal(partOfText(text, true), end);
+        assert.equal(labelFound(partOf(markAlone(text), false)), start);
+        assert.equal(labelFound(partOf(markAlone(text), true)), end);
         assert.equal(partOf(markAlone(text), false).length, text.length);
     });
 }

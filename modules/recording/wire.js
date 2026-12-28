@@ -60,8 +60,8 @@ import { partOf, partTexts } from "./partial.js";
 import { BLOCK, besideFound, hasLabel, labelFound, markAlone, markTexts, markTyped, readTyped } from "./sensitive.js";
 import * as zoneFree from "./zone-free.js";
 import { guard } from "./guard.js";
-import { isTypedEditor, isEditorGutter } from "../CodeEditors.js";
-import { isHiding, isMasked as isMaskedByPage } from "../HiddenPlaces.js";
+import { isTypedEditor, isEditorGutter } from "./code-editors.js";
+import { isHiding, isMasked as isMaskedByPage } from "./hidden-places.js";
 
 var VERSION = "0.1.0";
 // a page of text is a node per line: a long article in the band is over a thousand of them
@@ -3016,12 +3016,13 @@ function createWireRecorder(options) {
         },
 
         /**
-         * The scene id of an element (or of its nearest recorded ancestor), for sg.nid on events.
+         * The scene id of an element (or of its nearest recorded ancestor, also around a web component), for the
+         * marks of clicks.
          * @param {Element} el - element
          * @returns {number|undefined} id
          */
         nodeId: function(el) {
-            for (var node = el; node && node.nodeType === 1; node = node.parentElement) {
+            for (var node = el; node && node.nodeType === 1; node = node.parentElement || node.getRootNode().host) {
                 var id = ids.get(node);
                 if (id && previous.has(id)) {
                     return id;

@@ -12,16 +12,14 @@
 // recording holds only what is needed to draw the screen. PLAN.md (session-replays plugin)
 // describes the design.
 import { createWireRecorder, maskRecorded } from "./wire.js";
-import { createCapture } from "./capture.js";
+import { createCapture, dropOverlaySince } from "./capture.js";
 import { createOutbox } from "./outbox.js";
 import { createBufferMirror } from "./buffer-mirror.js";
 import { HIDES, followScreens, hiddenOfText, hidesAsMuchAs, matchesScope, readRules } from "./screens.js";
 import { createLeftovers } from "./leftovers.js";
-import { partOfText } from "./partial.js";
-import { hideSensitive } from "./sensitive.js";
-import { MASKED, isShown } from "../HiddenPlaces.js";
+import { MASKED, isHiding } from "./hidden-places.js";
 import * as zoneFree from "./zone-free.js";
-import { guardAll, onFailure } from "./guard.js";
+import { guard, guardAll, onFailure } from "./guard.js";
 
 var VERSION = "0.1.0";
 // how long a page waits for its server settings before deciding that nothing records (see syncStream)
@@ -248,12 +246,9 @@ function createRecordingModule(Countly) {
         return s;
     }
 
-    /**
-     * @param {Element} [el] - an element of the page, for what is hidden of its text
-     * @returns {number} what is hidden of the texts of the screen the page is on, one of HIDES
-     */
-    function textHides(el) {
-        return hiddenOfText(settings().privacy, screens.now(), !!el && isShown(el));
+    /** @returns {number} what is hidden of the texts of the screen the page is on, one of HIDES */
+    function textHides() {
+        return hiddenOfText(settings().privacy, screens.now());
     }
 
     /**
@@ -609,9 +604,10 @@ function createRecordingModule(Countly) {
         if (study && !studyRecording) {
             startStudyRecording();
             if (study.ia) {
-                bridge.enableStudyInteractions(function() {
-                    return !!studyRecording;
-                });
+                bridge.enableStudyInteractions(guard(function(path) {
+                    // (the name of a hidden key would tell what is entered)
+                    return !!studyRecording && screens.now() !== HIDES.ALL && !(path || []).some(isHiding);
+                }, false));
             }
             if (study.av) {
                 watchNavigation();
@@ -655,9 +651,7 @@ function createRecordingModule(Countly) {
                 chunk.data.frames = chunk.data.frames.filter(function(frame) {
                     return frame[0] <= since;
                 });
-                chunk.overlay.pointer = chunk.overlay.pointer.filter(function(entry) {
-                    return entry[0] <= since;
-                });
+                dropOverlaySince(chunk.overlay, since);
             }
             return chunk.data.frames.length > 0;
         };
@@ -898,10 +892,6 @@ function createRecordingModule(Countly) {
     }
 
     // --- SDK notifications ---------------------------------------------------------------------
-    var FAILED = {
-        // (an answer that says nothing is hidden may not be given when it is not known)
-        maskAllText: true, hidesScreen: true, shownText: "", shownLabel: "", isRecording: false
-    };
     onFailure(function(e, isLast) {
         log("error", "the recorder failed: " + e);
         if (isLast) {
@@ -910,33 +900,16 @@ function createRecordingModule(Countly) {
         }
     });
     bridge.attach(guardAll({
-        isRecording: function() {
-            return !!capture;
-        },
-        /** @returns {boolean} whether an element's text is masked as all text is */
-        maskAllText: function(el) {
-            return textHides(el) >= HIDES.TEXT;
-        },
-        /** @returns {string} a text of the page, or a name in it, as an event may carry it */
-        shownText: function(text) {
-            return textHides() === HIDES.NOTHING ? text : hideSensitive(text);
-        },
-        /** @returns {string} the text of an element as an event may carry it */
-        shownLabel: function(text, el) {
-            var hides = textHides(el);
-            return hides === HIDES.NOTHING ? text : hides === HIDES.SENSITIVE ? hideSensitive(text) : text.split("\n").map(function(line) {
-                return partOfText(line, settings().privacy.showsEnd);
-            }).join("\n");
-        },
-        hidesScreen: function() {
-            return screens.now() === HIDES.ALL;
-        },
-        nodeId: function(el) {
-            return recorder && capture ? recorder.nodeId(el) : undefined;
-        },
-        onEvent: function(event) {
+        /**
+         * @param {Object} event - what the SDK recorded
+         * @param {Element} [el] - what was clicked, for a click
+         */
+        onEvent: function(event, el) {
             if (!capture) {
                 return;
+            }
+            if (el && event.key === "[CLY]_action") {
+                capture.mark(event, el);
             }
             var t = settings().triggers;
             if (event.key === "[CLY]_view" && event.segmentation && event.segmentation.visit) {
@@ -1013,7 +986,7 @@ function createRecordingModule(Countly) {
             ensureCapture();
             settingsArrived();
         }
-    }, FAILED));
+    }));
 
     zoneFree.listen(window, "pagehide", function() {
         // the tab is going away: end what is open, keep what is not compressed yet for the
