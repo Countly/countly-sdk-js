@@ -2656,6 +2656,7 @@ describe("In-App Guides: the consent, the user and content while a guide starts"
                 body = { v: 2, t: 1, c: Object.assign({ eg: true }, server.settings), guides: server.guidesOf(user) };
             }
             else if (path === "/o/sdk/guides") {
+                server.lists = (server.lists || 0) + 1;
                 body = { guides: server.guidesOf(user) };
             }
             else if (path === "/o/sdk/content") {
@@ -3027,6 +3028,21 @@ describe("In-App Guides: the consent, the user and content while a guide starts"
         cy.wait(1000);
         cy.window().then((win) => {
             expect(win.guidesRun.requests.map((r) => r.url + (r.params.gd ? " with guides" : ""))).to.deep.equal([SERVER + "/o/sdk"]);
+            expect(frame(win)).to.equal(null);
+        });
+    });
+    it("asks for no guide list when the site labels the visit right after init on a later page", () => {
+        cy.once("window:before:load", (win) => {
+            Object.defineProperty(win.navigator, "webdriver", { get: () => false, configurable: true });
+            delete win.Cypress;
+        });
+        var server = { delay: { settings: 300 }, guidesOf: () => [anywhere({ type: "app-start" })] };
+        openWithServer(server, { ignore_agents: true, behavior_settings: switchOn }, (Countly) => Countly.set_agent("bot-manager"));
+        cy.wait(1200);
+        cy.window().then((win) => {
+            expect(server.asked, "settings requests").to.equal(1);
+            expect(server.lists || 0, "guide list requests").to.equal(0);
+            expect(server.calls).to.deep.equal([]);
             expect(frame(win)).to.equal(null);
         });
     });

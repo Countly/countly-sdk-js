@@ -9480,8 +9480,9 @@ class CountlyClass {
             this.#dropGuideMove();
             this.#takeGuideOffScreen();
             this.#contentAfterGuide();
-            // a list kept for the start is for this moment only
+            // a list kept for the start is for this moment only, and so is a request that waits for one
             this.#settingsGuides = null;
+            this.#waitingGuideList = null;
         }
     };
 
