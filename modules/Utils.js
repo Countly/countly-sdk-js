@@ -1,5 +1,6 @@
 import { isBrowser, Countly } from "./Platform.js";
-import { logLevelEnums, requestCompressionValues, urlParseRE } from "./Constants.js";
+import { agentBehaviorRule, agentEvidenceEnums, automationGlobals, logLevelEnums, requestCompressionValues, urlParseRE } from "./Constants.js";
+import { sha256 } from "./Sha256.js";
 
 /**
  *  Get selected values from multi select input
@@ -183,6 +184,37 @@ function isWholeNumberFrom(value, min) {
 }
 
 /**
+ * The absolute address of a server, without trailing slashes, which the paths of the requests are added to. An address
+ * without "http://" or "https://" is read as the browser reads a link on the page: "/countly" and "countly" are paths of
+ * the site, or of the page's base element, and "//host" has the page's protocol
+ * @param {*} address - the address as the site gives it, a string or a URL object
+ * @returns {string|null} null when it is not an http or https address
+ */
+function absoluteServerUrl(address) {
+    var url = address === undefined || address === null ? "" : String(address).trim();
+    if (url && !/^https?:\/\//i.test(url)) {
+        var page = typeof document === "undefined" ? (typeof location === "undefined" ? "" : location.href) : document.baseURI;
+        if (url.indexOf("//") === 0 && !/^https?:/i.test(page)) {
+            page = "https:" + url;
+        }
+        try {
+            url = new URL(url, page).href;
+        }
+        catch {
+            return null;
+        }
+    }
+    if (!/^https?:\/\/[^\s/?#]/i.test(url)) {
+        return null;
+    }
+    var end = url.length;
+    while (url.charAt(end - 1) === "/") {
+        end--;
+    }
+    return url.slice(0, end);
+}
+
+/**
  *  Removing trailing slashes
  *  @memberof Countly._internals
  *  @param {String} str - string from which to remove trailing slash
@@ -246,9 +278,10 @@ function addNewProperties(orig, transferOb, props) {
  * @param {*} value - value to copy
  * @param {string} errorLog - prefix for error log
  * @param {function} logCall - internal logging function
+ * @param {string=} name - key of the value, for the log line
  * @returns {*} the value, its copy, or undefined when JSON cannot encode it
  */
-function makeJsonSafe(value, errorLog, logCall) {
+function makeJsonSafe(value, errorLog, logCall, name) {
     if (typeof value === "bigint") {
         return value.toString();
     }
@@ -262,10 +295,26 @@ function makeJsonSafe(value, errorLog, logCall) {
         return typeof json === "undefined" ? undefined : JSON.parse(json);
     }
     catch (ex) {
-        logCall(logLevelEnums.WARNING, errorLog + ", A value JSON cannot encode was left out: [" + ex + "]");
+        logCall(logLevelEnums.WARNING, errorLog + ", A value JSON cannot encode was left out" + (name ? ", key: [" + name + "]" : "") + ": [" + ex + "]");
         recordLogCode(logCall, "w206");
         return undefined;
     }
+}
+
+/**
+ * What segmentation sends of a value. null, functions and numbers that are not finite say nothing, so they are left out,
+ * also from a list. An object is sent as it is: the server keeps it with the event, although the dashboard can not show it
+ * @param {*} value - the value, safe for JSON
+ * @returns {*} the value to send, or undefined for one that is left out
+ */
+function segmentationValue(value) {
+    if (Array.isArray(value)) {
+        return value.filter((item) => typeof segmentationValue(item) !== "undefined");
+    }
+    if (value === null || (typeof value === "number" && !isFinite(value))) {
+        return undefined;
+    }
+    return ["string", "number", "boolean", "object"].indexOf(typeof value) === -1 ? undefined : value;
 }
 
 /**
@@ -276,9 +325,10 @@ function makeJsonSafe(value, errorLog, logCall) {
  * @param {Number} segmentLimit - limit for segments pairs
  * @param {string} errorLog - prefix for error log
  * @param {function} logCall - internal logging function
+ * @param {boolean=} anyValue - keep also the values that say nothing in segmentation, such as null
  * @returns {Object} - the new truncated object
  */
-function truncateObject(obj, keyLimit, valueLimit, segmentLimit, errorLog, logCall) {
+function truncateObject(obj, keyLimit, valueLimit, segmentLimit, errorLog, logCall, anyValue) {
     var ob = {};
     if (obj) {
         if (Object.keys(obj).length > segmentLimit) {
@@ -295,9 +345,23 @@ function truncateObject(obj, keyLimit, valueLimit, segmentLimit, errorLog, logCa
             obj = resizedObj;
         }
         for (var key in obj) {
-            var safeValue = makeJsonSafe(obj[key], errorLog, logCall);
+            var safeValue = makeJsonSafe(obj[key], errorLog, logCall, key);
             if (typeof safeValue === "undefined" && typeof obj[key] !== "undefined") {
                 continue;
+            }
+            if (!anyValue && typeof safeValue !== "undefined") {
+                var sent = segmentationValue(safeValue);
+                if (typeof sent === "undefined" || (Array.isArray(sent) && sent.length < safeValue.length)) {
+                    logCall(logLevelEnums.WARNING, errorLog + ", Left out " + (sent ? "a value in the list of" : "the value of") + " [" + key + "], segmentation accepts strings, numbers, booleans and lists of those");
+                    recordLogCode(logCall, "w206");
+                }
+                if (typeof sent === "undefined") {
+                    continue;
+                }
+                if ([].concat(sent).some((item) => typeof item === "object")) {
+                    logCall(logLevelEnums.WARNING, errorLog + ", The value of [" + key + "] is or has an object, which the dashboard can only show as [object Object]");
+                }
+                safeValue = sent;
             }
             var newKey = truncateSingleValue(key, keyLimit, errorLog, logCall, "w201");
             var newValue = truncateSingleValue(safeValue, valueLimit, errorLog, logCall, "w202");
@@ -308,27 +372,21 @@ function truncateObject(obj, keyLimit, valueLimit, segmentLimit, errorLog, logCa
 }
 
 /**
- * Truncates a single value to a certain length
- * @param {string|number} str - original value to be truncated
+ * Truncates a single string to a certain length, a value of another type stays as it is
+ * @param {*} str - original value to be truncated
  * @param {Number} limit - limit length
  * @param {string} errorLog - prefix for error log
  * @param {function} logCall - internal logging function
  * @param {string=} logCode - health check log code to record when the value is cut, "w201" for a key, "w202" for a value
- * @returns {string|number} - the new truncated value
+ * @returns {*} - the new truncated value
  */
 function truncateSingleValue(str, limit, errorLog, logCall, logCode) {
-    var newStr = str;
-    if (typeof str === "number") {
-        str = str.toString();
+    if (typeof str === "string" && str.length > limit) {
+        logCall(logLevelEnums.WARNING, errorLog + ", Key: [ " + str + " ] is longer than accepted length. It will be truncated.");
+        recordLogCode(logCall, logCode);
+        return str.substring(0, limit);
     }
-    if (typeof str === "string") {
-        if (str.length > limit) {
-            newStr = str.substring(0, limit);
-            logCall(logLevelEnums.WARNING, errorLog + ", Key: [ " + str + " ] is longer than accepted length. It will be truncated.");
-            recordLogCode(logCall, logCode);
-        }
-    }
-    return newStr;
+    return str;
 }
 
 /**
@@ -352,6 +410,9 @@ function recordLogCode(logCall, logCode) {
  * @returns {string} checksum in hex format
  */
 function calculateChecksum(data, salt) {
+    if (typeof crypto === "undefined" || !crypto.subtle || typeof TextEncoder === "undefined") {
+        return Promise.resolve(sha256(data + salt));
+    }
     const msgUint8 = new TextEncoder().encode(data + salt); // encode as (utf-8) Uint8Array
     return crypto.subtle.digest("SHA-256", msgUint8).then((hashBuffer) => { // hash the message
         const hashArray = Array.from(new Uint8Array(hashBuffer)); // convert buffer to byte array
@@ -488,8 +549,9 @@ function sdkClearInterval(id) {
  *  @param {HTMLElement} element - HTML element that should listen to event
  *  @param {String} type - event name or action
  *  @param {Function} listener - callback when event is fired
+ *  @param {Boolean|Object} [options] - true to listen in the capture phase, before the page's own listeners, or addEventListener options such as capture and passive
  */
-function add_event_listener(element, type, listener) {
+function add_event_listener(element, type, listener, options) {
     if (!isBrowser) {
         return;
     }
@@ -501,7 +563,7 @@ function add_event_listener(element, type, listener) {
         return;
     }
     if (typeof element.addEventListener !== "undefined") {
-        getZoneJsOriginal(element, "addEventListener").call(element, type, listener, false);
+        getZoneJsOriginal(element, "addEventListener").call(element, type, listener, options || false);
     }
     // for old browser use attachEvent instead
     else {
@@ -553,13 +615,14 @@ function watchHistory() {
  *  @param {HTMLElement} element - HTML element the listener was added to
  *  @param {String} type - event name or action
  *  @param {Function} listener - the listener that was added
+ *  @param {Boolean|Object} [options] - what it was added with, of which capture must match
  */
-function remove_event_listener(element, type, listener) {
+function remove_event_listener(element, type, listener, options) {
     if (!isBrowser || element === null || typeof element === "undefined") {
         return;
     }
     if (typeof element.removeEventListener !== "undefined") {
-        getZoneJsOriginal(element, "removeEventListener").call(element, type, listener, false);
+        getZoneJsOriginal(element, "removeEventListener").call(element, type, listener, options || false);
     }
     else if (typeof element.detachEvent !== "undefined") {
         element.detachEvent("on" + type, listener);
@@ -816,6 +879,197 @@ function userAgentSearchBotDetection(uaOverride) {
 }
 
 /**
+ *  Reads what the page alone can tell about software driving it: the WebDriver flag, a headless browser's user agent
+ *  or brands, and globals that automation tools add to the page
+ *  @memberof Countly._internals
+ *  @param {Navigator} nav - the navigator to read
+ *  @param {Window} win - the window to read
+ *  @returns {Array<string>} evidence tokens from agentEvidenceEnums, empty when nothing shows
+ */
+function detectAutomationEvidence(nav, win) {
+    var tokens = [];
+    if (!nav || !win) {
+        return tokens;
+    }
+    try {
+        if (nav.webdriver === true) {
+            tokens.push(agentEvidenceEnums.WEBDRIVER);
+        }
+        var brands = nav.userAgentData && Array.isArray(nav.userAgentData.brands) ? nav.userAgentData.brands : [];
+        var headlessBrand = false;
+        for (var i = 0; i < brands.length; i++) {
+            if (brands[i] && brands[i].brand === "HeadlessChrome") {
+                headlessBrand = true;
+            }
+        }
+        if (headlessBrand || /HeadlessChrome/.test(nav.userAgent || "")) {
+            tokens.push(agentEvidenceEnums.HEADLESS);
+        }
+        for (var j = 0; j < automationGlobals.length; j++) {
+            // an element's id or name is readable on window too, but not as the window's own property
+            if (Object.prototype.hasOwnProperty.call(win, automationGlobals[j]) && typeof win[automationGlobals[j]] !== "undefined") {
+                tokens.push(agentEvidenceEnums.AUTOMATION);
+                break;
+            }
+        }
+    }
+    catch {
+        // a page can redefine these properties with getters that throw; what was read so far still counts
+    }
+    return tokens;
+}
+
+/**
+ *  Watches the page's input for what only software makes, as an AI agent that drives the browser through its debugging
+ *  interface does: mouse clicks at several places while the pointer never moved, and text that arrived in one piece
+ *  without a key (agentBehaviorRule). Only events the browser itself made count. Pointer movement, a key, a touch, a
+ *  pen and text composition end the watch for good, and pages in a frame or on a touch device are not watched.
+ *  @memberof Countly._internals
+ *  @param {Window} win - the page's window
+ *  @param {Function} found - called once, when the input matches the rule
+ *  @param {Function=} ended - called once, when the page's input showed a person and the watch ended for good
+ *  @returns {Function|null} stops the watch; null when this page is not watched
+ */
+function watchAgentBehavior(win, found, ended) {
+    var doc;
+    try {
+        doc = win && win.document;
+        var nav = win && win.navigator;
+        // window.parent is the window itself only at the top level
+        if (!doc || win.parent !== win || typeof win.PointerEvent !== "function" || !nav || nav.maxTouchPoints > 0
+            || (typeof win.matchMedia === "function" && win.matchMedia("(any-pointer: coarse)").matches)) {
+            return null;
+        }
+    }
+    catch {
+        return null;
+    }
+    var options = { capture: true, passive: true };
+    var personEvents = ["mousemove", "pointermove", "keydown", "touchstart", "compositionstart"];
+    var clicks = 0;
+    var lastX = 0;
+    var lastY = 0;
+    var typed = false;
+    var stopped = false;
+
+    /**
+     *  Removes the watch's listeners, once
+     */
+    function stop() {
+        if (stopped) {
+            return;
+        }
+        stopped = true;
+        for (var i = 0; i < personEvents.length; i++) {
+            remove_event_listener(doc, personEvents[i], onPerson, options);
+        }
+        remove_event_listener(doc, "pointerdown", onPointerDown, options);
+        remove_event_listener(doc, "click", onClick, options);
+        remove_event_listener(doc, "input", onInput, options);
+    }
+
+    /**
+     *  Ends the watch for good, because the page's input showed a person or could not be read
+     */
+    function end() {
+        if (stopped) {
+            return;
+        }
+        stop();
+        if (typeof ended === "function") {
+            ended();
+        }
+    }
+
+    /**
+     *  Whether an event can count toward the rule: the browser made it while the page was shown
+     *  @param {Event} event - the event
+     *  @returns {boolean} true when it counts
+     */
+    function counts(event) {
+        return !!event && event.isTrusted === true && doc.visibilityState !== "hidden";
+    }
+
+    /**
+     *  Reports the match once both the clicks and the text are there
+     */
+    function check() {
+        if (clicks >= agentBehaviorRule.MOUSE_CLICKS && typed) {
+            stop();
+            found();
+        }
+    }
+
+    /**
+     *  Ends the watch on input only a person's devices make
+     *  @param {Event} event - pointer movement, a key, a touch or a composition
+     */
+    function onPerson(event) {
+        if (event && event.isTrusted === true) {
+            end();
+        }
+    }
+
+    /**
+     *  Ends the watch when a touch screen or a pen is used
+     *  @param {PointerEvent} event - the pointerdown event
+     */
+    function onPointerDown(event) {
+        if (event && event.isTrusted === true && event.pointerType !== "mouse") {
+            end();
+        }
+    }
+
+    /**
+     *  Counts a mouse click away from the one before; keyboard and assistive technology clicks have no pointer type
+     *  @param {PointerEvent} event - the click event
+     */
+    function onClick(event) {
+        try {
+            if (!counts(event) || event.pointerType !== "mouse" || !(event.detail >= 1)) {
+                return;
+            }
+            var x = Number(event.clientX) || 0;
+            var y = Number(event.clientY) || 0;
+            if (clicks > 0 && Math.sqrt((x - lastX) * (x - lastX) + (y - lastY) * (y - lastY)) < agentBehaviorRule.CLICK_DISTANCE_PX) {
+                return;
+            }
+            clicks++;
+            lastX = x;
+            lastY = y;
+            check();
+        }
+        catch {
+            end();
+        }
+    }
+
+    /**
+     *  Notes text typed in one insertion; paste, drop, autofill and composition come with other input types
+     *  @param {InputEvent} event - the input event
+     */
+    function onInput(event) {
+        try {
+            if (counts(event) && event.inputType === "insertText" && !event.isComposing && typeof event.data === "string" && event.data.length >= agentBehaviorRule.TEXT_LENGTH) {
+                typed = true;
+                check();
+            }
+        }
+        catch {
+            end();
+        }
+    }
+
+    for (var i = 0; i < personEvents.length; i++) {
+        add_event_listener(doc, personEvents[i], onPerson, options);
+    }
+    add_event_listener(doc, "pointerdown", onPointerDown, options);
+    add_event_listener(doc, "click", onClick, options);
+    add_event_listener(doc, "input", onInput, options);
+    return stop;
+}
+
+/**
  *  Modify event to set standard coordinate properties if they are not available
  *  @memberof Countly._internals
  *  @param {Event} e - event object
@@ -835,16 +1089,26 @@ function get_page_coord(e) {
 }
 
 /**
+ *  The element whose size counts next to the root element's: the body, or the root element itself while the page has no
+ *  body yet, as when a script in the head measures it
+ *  @returns {HTMLElement} the body or the root element
+ */
+function getSizedElement() {
+    return document.body || document.documentElement;
+}
+
+/**
  *  Get height of whole document
  *  @memberof Countly._internals
  *  @returns {Number} height in pixels
  */
 function getDocHeight() {
     var D = document;
+    var sized = getSizedElement();
     return Math.max(
-        Math.max(D.body.scrollHeight, D.documentElement.scrollHeight),
-        Math.max(D.body.offsetHeight, D.documentElement.offsetHeight),
-        Math.max(D.body.clientHeight, D.documentElement.clientHeight)
+        Math.max(sized.scrollHeight, D.documentElement.scrollHeight),
+        Math.max(sized.offsetHeight, D.documentElement.offsetHeight),
+        Math.max(sized.clientHeight, D.documentElement.clientHeight)
     );
 }
 
@@ -855,10 +1119,11 @@ function getDocHeight() {
  */
 function getDocWidth() {
     var D = document;
+    var sized = getSizedElement();
     return Math.max(
-        Math.max(D.body.scrollWidth, D.documentElement.scrollWidth),
-        Math.max(D.body.offsetWidth, D.documentElement.offsetWidth),
-        Math.max(D.body.clientWidth, D.documentElement.clientWidth)
+        Math.max(sized.scrollWidth, D.documentElement.scrollWidth),
+        Math.max(sized.offsetWidth, D.documentElement.offsetWidth),
+        Math.max(sized.clientWidth, D.documentElement.clientWidth)
     );
 }
 
@@ -869,9 +1134,10 @@ function getDocWidth() {
  */
 function getViewportHeight() {
     var D = document;
+    var sized = getSizedElement();
     return Math.min(
-        Math.min(D.body.clientHeight, D.documentElement.clientHeight),
-        Math.min(D.body.offsetHeight, D.documentElement.offsetHeight),
+        Math.min(sized.clientHeight, D.documentElement.clientHeight),
+        Math.min(sized.offsetHeight, D.documentElement.offsetHeight),
         window.innerHeight
     );
 }
@@ -1233,6 +1499,7 @@ export {
     dispatchErrors,
     prepareParams,
     prepareFormFields,
+    absoluteServerUrl,
     stripTrailingSlash,
     isWholeNumberFrom,
     createNewObjectFromProperties,
@@ -1254,6 +1521,8 @@ export {
     currentUserAgentString,
     userAgentDeviceDetection,
     userAgentSearchBotDetection,
+    detectAutomationEvidence,
+    watchAgentBehavior,
     get_page_coord,
     getDocHeight,
     getDocWidth,

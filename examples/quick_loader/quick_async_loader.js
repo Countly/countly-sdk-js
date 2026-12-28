@@ -91,6 +91,7 @@
         "recordError",
         "change_id",
         "set_id",
+        "set_agent",
         "uploadUserProfilePicture",
         "add_consent",
         "remove_consent",
@@ -160,6 +161,7 @@
         "set_location",
         "disable_location_tracking",
         "add_custom_network_request_headers",
+        "recordMetrics",
         // web push. Queue disable/record freely; enable_push_notifications should be called
         // directly from the click handler once the SDK is loaded, a queued call loses the gesture
         "enable_push_notifications",

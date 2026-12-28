@@ -45,6 +45,9 @@ Countly.enrollUserToAb();
 // @ts-expect-error a selector text is not an element, the SDK would throw
 Countly.track_clicks("#main");
 Countly.track_clicks(document.body);
+Countly.track_clicks(null, { rage: true, dead: true, error: true });
+// @ts-expect-error each kind of frustration click is on or off, its rule has no settings
+Countly.track_clicks(null, { rage: 4 });
 Countly.track_forms(document);
 
 // values the SDK records
@@ -64,6 +67,11 @@ catch (err) {
 Countly.report_trace({ type: "device", name: "home", stz: 1, etz: 2, apm_metrics: { duration: 1 } });
 // @ts-expect-error a trace without apm_metrics is dropped
 Countly.report_trace({ type: "device", name: "home", stz: 1, etz: 2, app_metrics: { duration: 1 } });
+
+Countly.recordMetrics();
+Countly.recordMetrics({ _locale: "de", _density: 2 });
+// @ts-expect-error a metric is a text or a number
+Countly.recordMetrics({ _store: { own: "shop" } });
 
 // values that are missing before init, or in some states
 if (Countly.get_remote_config("flag") === true) { }

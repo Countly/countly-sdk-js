@@ -87,13 +87,16 @@ describe("Session time when the page is left", () => {
         });
     });
 
-    it("is not sent when the page goes into the back-forward cache, and the session goes on", () => {
+    it("is left to the next page when the browser keeps the page for the back button, as phones do without beforeunload", () => {
         hp.haltAndClearStorage(() => {
-            initMain();
+            Countly.init({ app_key: "TEST_APP_KEY", url: "https://your.domain.count.ly", test_mode: true, manual_session_control: true });
             Countly.track_sessions();
-            cy.wait(1500).then(() => {
+            cy.wait(2500).then(() => {
                 window.dispatchEvent(new PageTransitionEvent("pagehide", { persisted: true }));
-                expect(hp.waitingQueues().requestQ.filter((r) => r.end_session || typeof r.session_duration !== "undefined")).to.have.length(0);
+                var times = (JSON.parse(localStorage.getItem("TEST_APP_KEY/cly_queue")) || []).filter((r) => typeof r.session_duration !== "undefined");
+                expect(times).to.have.length(1);
+                expect(times[0].session_duration).to.be.within(2, 4);
+                expect(times[0], "the visit goes on").not.to.have.property("end_session");
             });
         });
     });

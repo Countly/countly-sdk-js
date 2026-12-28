@@ -9,10 +9,12 @@
       "hour": "<masked>",
       "jt": 1,
       "method": "sc",
+      "rr": "<masked>",
       "sdk_name": "javascript_native_web",
       "sdk_version": "<masked>",
       "t": 0,
-      "timestamp": "<masked>"
+      "timestamp": "<masked>",
+      "tz": "<masked>"
     }
   },
   {
@@ -35,8 +37,10 @@
       "hour": "<masked>",
       "location": "",
       "metrics": {
+        "_app_version": "<masked>",
         "_ua": "<masked>"
       },
+      "rr": "<masked>",
       "sdk_name": "javascript_native_web",
       "sdk_version": "<masked>",
       "t": 0,
@@ -55,6 +59,11 @@
       "hour": "<masked>",
       "location": "",
       "metrics": {
+        "_app_version": "<masked>",
+        "_browser": "<masked>",
+        "_browser_version": "<masked>",
+        "_device_type": "<masked>",
+        "_locale": "<masked>",
         "_ua": "<masked>"
       },
       "rr": "<masked>",
@@ -113,7 +122,7 @@
         "feedback": false,
         "forms": false,
         "location": false,
-        "metrics": false,
+        "metrics": true,
         "push": false,
         "remote-config": false,
         "scrolls": false,
@@ -174,7 +183,7 @@
         "feedback": false,
         "forms": false,
         "location": false,
-        "metrics": false,
+        "metrics": true,
         "push": false,
         "remote-config": false,
         "scrolls": false,

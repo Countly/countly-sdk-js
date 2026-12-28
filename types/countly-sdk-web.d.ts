@@ -6,7 +6,11 @@ declare module "countly-sdk-web" {
     interface InitConfig {
       /** App key of your app, from the Countly dashboard. */
       app_key: string;
-      /** Address of your Countly server, such as "https://example.count.ly". */
+      /**
+       * Address of your Countly server, such as "https://example.count.ly". A server that the site reaches through its
+       * own domain can be given as a path that starts with "/". With an address that no page can reach, such as
+       * "localhost:3000" without "http://", the SDK does not start.
+       */
       url: string;
 
       /**
@@ -66,12 +70,24 @@ declare module "countly-sdk-web" {
       consents?: string[];
       /** Gives consent for every feature at init while consent is required, as consents does for a list. (default: false) */
       give_all_consents?: boolean;
+      /**
+       * With require_consent: records from the start, but keeps everything in memory and sends nothing until the visitor
+       * decides. add_all_consents stores and sends it, remove_all_consents deletes it. With this option consent is given
+       * and removed for all features at once only. (default: false)
+       */
+      enable_temp_consent_mode?: boolean;
       /** Records nothing for this visitor. (default: false) */
       ignore_visitor?: boolean;
       /** Records nothing for known bots and crawlers. (default: true) */
       ignore_bots?: boolean;
       /** Records nothing while the browser only prefetches or prerenders the page. (default: true) */
       ignore_prefetch?: boolean;
+      /** Records nothing from a visit that shows automation or an AI agent driving it. Only the request for the SDK behavior settings and a device ID merge are still sent. The server's behavior settings ("iga") can turn it on or off. (default: false) */
+      ignore_agents?: boolean;
+      /** Sends what the page shows about automation or an AI agent driving it, and the label given with set_agent, in each request's "_agent" metric. The server's behavior settings ("ags") can turn it on or off. (default: true) */
+      agent_signals?: boolean;
+      /** Adds "sb" to the "_agent" metric once the page's input shows what only software makes: mouse clicks at three places with no pointer movement, and text that arrived in one piece without a key. A key press, pointer movement, a touch, a pen or an input method ends the check, and pages in a frame or on a touch device are never checked. Sent only while agent_signals is on; ignore_agents does not act on it. (default: false) */
+      agent_behavior?: boolean;
       /** A referrer that contains any of these texts is not recorded as where the visitor came from. (default: []) */
       ignore_referrers?: string[];
       /** Records the values entered in the forms track_forms records; false records the submissions without them. (default: true) */
@@ -88,10 +104,10 @@ declare module "countly-sdk-web" {
       /** Minutes without the visitor's activity after which the session pauses. (default: 20) */
       inactivity_time?: number;
       /**
-       * Leaves the sessions to begin_session, session_duration and end_session instead of tracking them automatically
-       * from init; track_sessions still turns automatic tracking on. While the sessions are automatic, those three calls
-       * are ignored with a warning, and the session begins at the end of init, before the calls made before init run.
-       * (default: false)
+       * With false, the SDK tracks the sessions by itself from init, without a track_sessions call; the session then begins
+       * at the end of init, before the calls made before init run. Otherwise the sessions follow begin_session,
+       * session_duration and end_session until track_sessions is called. While the sessions are automatic, those three
+       * calls are ignored with a warning. (default: true)
        */
       manual_session_control?: boolean;
       /** Milliseconds between the SDK's checks for what to send. (default: 500) */
@@ -216,8 +232,11 @@ declare module "countly-sdk-web" {
        */
       disable_auto_content_triggers?: boolean;
 
-      /** Changes a crash report before it is recorded; returning nothing drops it. */
-      crash_filter_callback?: ((crash: Record<string, unknown>) => Record<string, unknown> | null | undefined) | null;
+      /**
+       * Changes a crash report before it is recorded and gives back the one to record. Anything else drops it: nothing,
+       * false, or true as in the filters of the other Countly SDKs.
+       */
+      crash_filter_callback?: ((crash: Record<string, unknown>) => Record<string, unknown> | boolean | null | undefined) | null;
 
       /**
        * Behavior settings to use until the server's arrive, in the form the server sends them, with the settings in c.
@@ -317,6 +336,8 @@ declare module "countly-sdk-web" {
       DEVELOPER_SUPPLIED,
       SDK_GENERATED,
       TEMPORARY_ID,
+      /** The ID came with the page address, in its cly_device_id parameter. */
+      URL_PROVIDED,
     }
 
     /**
@@ -380,7 +401,9 @@ declare module "countly-sdk-web" {
     function sdk_name(): string;
 
     /**
-     * Add consent for specific feature, meaning, user allowed to track that data (either core feature or from custom feature group)
+     * Add consent for specific feature, meaning, user allowed to track that data (either core feature or from custom feature group).
+     * Until the site names "metrics" (the device metrics) in a consent call, a consent init option or a group, the consent for
+     * "sessions" gives and removes it too
      * @param {string | string[]} feature - name of the feature, possible values: "sessions", "events", "views", "scrolls", "clicks", "forms", "crashes", "attribution", "users", etc. or custom provided through {@link Countly.group_features}
      */
     function add_consent(feature: string | string[]): void;
@@ -418,9 +441,9 @@ declare module "countly-sdk-web" {
      * Replaces the location values: a value that is not given clears the stored one, and a call with at least one value
      * turns location back on after disable_location_tracking. While a session runs, or no session can begin, the values
      * go in a request of their own right away; otherwise they go with the next begin_session. A value in a wrong form is
-     * not used, with a warning. Ignored while the server's behavior settings turn location tracking off. Called before
-     * init, it runs after the automatic session began, so the first begin_session does not carry the values; the
-     * country_code, city, location and ip_address init options do.
+     * not used, with a warning. Ignored while the server's behavior settings turn location tracking off. A session
+     * that begins at init does not carry the values of a call made before init; the country_code, city, location and
+     * ip_address init options are there for it.
      * @param {string | null} [country_code] - country of the user, a two-letter ISO 3166-1 code in upper case, for example "DE"
      * @param {string | null} [city] - city of the user, given together with its country
      * @param {string | null} [gps_coordinates] - latitude and longitude in decimal degrees, separated by a comma, for example "52.52,13.40"
@@ -432,8 +455,8 @@ declare module "countly-sdk-web" {
      * Turns location off until set_location is called with a value: clears the location values and sends a location erase
      * request (location=), unless the server's behavior settings keep location tracking on (lt). Applies whether or not the
      * location consent is given. Kept for this page only; the disable_location init option turns location off from init.
-     * Called before init, it runs after the automatic session began, and the server ignores a separate erase request for
-     * that session, so use the disable_location init option to keep the location out of the first begin_session.
+     * For a session that begins at init, a call made before init comes too late, and the server ignores a separate erase
+     * request for that session, so use the disable_location init option to keep the location out of it.
      */
     function disable_location_tracking(): void;
 
@@ -472,7 +495,8 @@ declare module "countly-sdk-web" {
      * previous one; the app key, salt and headers stay. The new server gets the push token and, while consent is required,
      * the consent state, and the behavior settings and, with automatic remote config, remote config are fetched from it.
      * An invalid URL is ignored with an error log. Kept in memory only: on each page, call it before track_sessions.
-     * @param {string} url - absolute http or https URL of the server, trailing "/" characters are removed
+     * @param {string} url - http or https URL of the server, or a path of the site that starts with "/"; trailing "/"
+     * characters are removed
      */
     function change_server_url(url: string): void;
 
@@ -485,6 +509,15 @@ declare module "countly-sdk-web" {
      * @param {Record<string, string>} headers - header names and their text values
      */
     function add_custom_network_request_headers(headers: Record<string, string>): void;
+
+    /**
+     * Send the device metrics without starting a session, for example after the visitor changed the language, so that the
+     * user profile gets the new values. While consent is required, it needs the "metrics" consent.
+     * @param {Record<string, string | number>} metricOverride - metrics that win over the ones of the browser and of the
+     * metrics init option, in this call only, for example `{ _locale: "de" }`. One without a name or a value is left out
+     * with a warning.
+     */
+    function recordMetrics(metricOverride?: Record<string, string | number> | null): void;
 
     /**
      * Change the app key. First the running view and session are ended and the pending events and user profile changes
@@ -584,26 +617,28 @@ declare module "countly-sdk-web" {
     function set_push_notification_listener(listener: ((event: PushNotificationEvent) => void) | null): void;
 
     /**
-     * Start session. Ignored with a warning while the sessions are tracked automatically, which is the default; the
-     * manual_session_control init option leaves the sessions to this call, session_duration and end_session
+     * Start session. Ignored with a warning while the sessions are tracked automatically: after track_sessions, with the
+     * manual_session_control init option set to false, or with the server's ast
      * @param {boolean} [noHeartBeat] - true if you don't want to use internal heartbeat to manage session
      * @param {boolean} [force] - force begin session request even if session cookie is enabled
      */
     function begin_session(noHeartBeat?: boolean, force?: boolean): void;
 
     /**
-     * Report session duration. Ignored with a warning while the sessions are tracked automatically, which is the
-     * default; see manual_session_control
+     * Report session duration. Ignored with a warning while the sessions are tracked automatically; see begin_session.
+     * Also ignored with a warning for a session begun without noHeartBeat, as the SDK then sends the session updates
+     * itself
      * @param {number} sec - amount of seconds to report for current session
      */
     function session_duration(sec: number): void;
 
     /**
-     * End current session. Ignored with a warning while the sessions are tracked automatically, which is the default;
-     * see manual_session_control. A device ID change without merge ends the automatic session, for example on logout
+     * End current session with an end_session request and clear the stored session, so the next begin_session begins a
+     * new session. Ignored with a warning while the sessions are tracked automatically; see begin_session. A device ID
+     * change without merge ends the automatic session, for example on logout
      * @param {number|null} [sec] - amount of seconds to report for current session, before ending it; by default the
      * seconds since the last session update
-     * @param {boolean} [force] - force end session request even if session cookie is enabled
+     * @param {boolean} [force] - no longer needed, as the call always ends the session
      */
     function end_session(sec?: number | null, force?: boolean): void;
 
@@ -614,6 +649,12 @@ declare module "countly-sdk-web" {
      * @param {boolean} [merge] - move data from old ID to new ID on server (default: false)
      */
     function change_id(newId: string, merge?: boolean): void;
+
+    /**
+     * Reports the site's own verdict that an AI agent drives this visit, such as the label its bot manager gives. It is sent in the "_agent" metric of the following requests and, when called before init or right after it, with the start of the automatic session.
+     * @param {string|null} label - the agent or its operator, such as "chatgpt-agent"; null clears it
+     */
+    function set_agent(label: string | null): void;
 
     /**
      * Changes the current device ID according to the device ID type (the preffered method)
@@ -891,8 +932,8 @@ declare module "countly-sdk-web" {
     function get_remote_config(key: string): unknown;
 
     /**
-     * Track user sessions automatically, including time user spent on your website. The SDK does this from init unless
-     * the manual_session_control init option is set; this call turns it on then.
+     * Track user sessions automatically, including time user spent on your website. With the manual_session_control init
+     * option set to false, the SDK does this from init without the call.
      * While the server's behavior settings contain `ast`, they turn automatic session tracking on or off over this call:
      * on, sessions are tracked also without the call; off, the automatic session ends, this call is ignored with a
      * warning, and sessions follow begin_session and end_session.
@@ -926,10 +967,14 @@ declare module "countly-sdk-web" {
     function track_view(ignoreList: (string | RegExp)[]): void;
 
     /**
-     * Track all clicks on this page
+     * Track all clicks on this page. A second call for the same parent adds its options and records no click twice.
      * @param {EventTarget} [parent] - DOM object whose children to track, by default it is the document
+     * @param {Object} [options] - frustration clicks to record too, each one off by default. Clicks inside an element with the cly_frustration_ignore class are never one
+     * @param {boolean} [options.rage] - record a rage click: 4 clicks in a row within 1 second and 30 pixels
+     * @param {boolean} [options.dead] - record a dead click: a click on a link or a button after which the page does not respond for 2 seconds. It is a hint and not a proof. The SDK can not see a sound, text copied to the clipboard, a response in an embedded page or one the browser itself shows, such as a date picker, so give such a control the class. On a page that changes all the time it finds none, and while a canvas is in view it checks no click
+     * @param {boolean} [options.error] - record an error click: a click that an uncaught error or an unhandled promise rejection follows within 2 seconds. An error that a framework handles itself, as Angular and Vue do, is not seen, and most browsers do not tell a page about an error in a script from another domain
      */
-    function track_clicks(parent?: EventTarget | null): void;
+    function track_clicks(parent?: EventTarget | null, options?: { rage?: boolean; dead?: boolean; error?: boolean } | null): void;
 
     /**
      * Track all scrolls on this page

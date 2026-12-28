@@ -48,7 +48,8 @@ Cypress.Commands.add("check_crash", (testObject, appKey) => {
     cy.check_request_commons(testObject, appKey);
     cy.check_commons(testObject);
     expect(metrics._ua).to.be.exist;
-    expect(metricKeys.length).to.equal(1);
+    expect(metricKeys).to.have.members(["_ua", "_agent"]);
+    expect(metrics._agent).to.equal(hp.agentEvidence());
     expect(crash._app_version).to.be.exist;
     expect(crash._background).to.be.exist;
     expect(crash._error).to.be.exist;
@@ -274,7 +275,7 @@ Cypress.Commands.add("check_view_event_limit", (queueObject, viewName, limits) =
     expect(obj.key).to.equal("[CLY]_view");
     expect(obj.segmentation.name).to.equal(viewName.substring(0, limits.value));
     expect(obj.segmentation.visit).to.equal(1);
-    expect(obj.segmentation.view.length).to.be.within(0, limits.value);
+    expect(obj.segmentation.view, "the page address, which no limit cuts").to.equal(window.location.pathname);
 });
 
 /**
@@ -326,10 +327,10 @@ Cypress.Commands.add("check_custom_properties_limit", (propertiesObject, customP
     const queue = JSON.parse(obj.user_details).custom;
     expect(queue[customProperties.set[0].substring(0, limits.key)]).to.equal(customProperties.set[1].substring(0, limits.value));
     expect(queue[customProperties.set_once[0].substring(0, limits.key)].$setOnce).to.equal(customProperties.set_once[1].substring(0, limits.value));
-    expect(queue[customProperties.increment_by[0].substring(0, limits.key)].$inc).to.equal(customProperties.increment_by[1].toString().substring(0, limits.value));
-    expect(queue[customProperties.multiply[0].substring(0, limits.key)].$mul).to.equal(customProperties.multiply[1].toString().substring(0, limits.value));
-    expect(queue[customProperties.max[0].substring(0, limits.key)].$max).to.equal(customProperties.max[1].toString().substring(0, limits.value));
-    expect(queue[customProperties.min[0].substring(0, limits.key)].$min).to.equal(customProperties.min[1].toString().substring(0, limits.value));
+    expect(queue[customProperties.increment_by[0].substring(0, limits.key)].$inc).to.equal(customProperties.increment_by[1]);
+    expect(queue[customProperties.multiply[0].substring(0, limits.key)].$mul).to.equal(customProperties.multiply[1]);
+    expect(queue[customProperties.max[0].substring(0, limits.key)].$max).to.equal(customProperties.max[1]);
+    expect(queue[customProperties.min[0].substring(0, limits.key)].$min).to.equal(customProperties.min[1]);
     expect(queue[customProperties.push[0].substring(0, limits.key)].$push[0]).to.equal(customProperties.push[1].substring(0, limits.value));
     expect(queue[customProperties.push_unique[0].substring(0, limits.key)].$addToSet[0]).to.equal(customProperties.push_unique[1].substring(0, limits.value));
     expect(queue[customProperties.pull[0].substring(0, limits.key)].$pull[0]).to.equal(customProperties.pull[1]);

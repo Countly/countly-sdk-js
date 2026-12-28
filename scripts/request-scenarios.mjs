@@ -18,7 +18,8 @@ export const SCENARIOS = {
     parity: {
         config: {},
         run: (Countly) => {
-            Countly.begin_session();
+            // without heartbeat updates, so that the scenario sends its own session_duration
+            Countly.begin_session(true);
             Countly.add_event({
                 key: "purchase",
                 count: 2,

@@ -512,6 +512,55 @@ describe("Web push tests", () => {
         });
     });
 
+    it("Drops the subscription of an earlier visit when an undecided visitor refuses the consent", () => {
+        hp.haltAndClearStorage(() => {
+            initMain({ push_vapid_public_key: VAPID_KEY });
+            enablePush();
+            // the next visit, after the site added a consent banner
+            cy.then(() => reloadWithPushRecord({ require_consent: true, enable_temp_consent_mode: true, push_vapid_public_key: VAPID_KEY }));
+            expectTokenRequestCount(1);
+            cy.wait(hp.sWait).then(() => {
+                expect(push.unsubscribeCalls).to.equal(0);
+                Countly.remove_all_consents();
+            });
+            cy.wait(hp.sWait).then(() => {
+                expect(push.unsubscribeCalls).to.equal(1);
+            });
+            tokenRequests((requests) => {
+                expect(requests.length).to.equal(2);
+                expect(requests[1].web_token).to.equal("BLACKLISTED");
+            });
+            pushStorage("cly_push_endpoint").should("equal", null);
+        });
+    });
+
+    it("Keeps the subscription of an earlier visit when an undecided visitor accepts the consent", () => {
+        hp.haltAndClearStorage(() => {
+            initMain({ push_vapid_public_key: VAPID_KEY });
+            enablePush();
+            cy.then(() => reloadWithPushRecord({ require_consent: true, enable_temp_consent_mode: true, push_vapid_public_key: VAPID_KEY }));
+            cy.wait(hp.sWait).then(() => Countly.add_all_consents());
+            cy.wait(hp.sWait).then(() => {
+                expect(push.unsubscribeCalls).to.equal(0);
+            });
+            pushStorage("cly_push_endpoint").should("not.equal", null);
+        });
+    });
+
+    it("Leaves push alone when an undecided visitor without a subscription refuses the consent", () => {
+        hp.haltAndClearStorage(() => {
+            initMain({ require_consent: true, enable_temp_consent_mode: true });
+            cy.wait(hp.sWait).then(() => {
+                push.getRegistrationScopes = [];
+                Countly.remove_all_consents();
+            });
+            cy.wait(hp.sWait).then(() => {
+                expect(push.getRegistrationScopes).to.deep.equal([]);
+            });
+            expectTokenRequestCount(0);
+        });
+    });
+
     it("Records [CLY]_push_action with mobile SDK compatible segmentation", () => {
         hp.haltAndClearStorage(() => {
             initMain({ push_vapid_public_key: VAPID_KEY });
@@ -3403,7 +3452,7 @@ describe("Web push tests", () => {
         Countly.opt_out();
         Countly.opt_in();
     }]].forEach(([also, beforeConsent]) => {
-        it("Does not mark later clicks as never to be recorded when push consent is given on a visit that is ignored only because it is prerendered" + also, () => {
+        it("Tells the worker nothing when push consent is given on a page that is only prerendered" + also, () => {
             hp.haltAndClearStorage(() => {
                 Object.defineProperty(document, "visibilityState", { value: "prerender", configurable: true });
                 push.restore.push(() => delete document.visibilityState);
@@ -3414,9 +3463,7 @@ describe("Web push tests", () => {
                     Countly.add_consent(["push"]);
                 });
                 cy.wait(hp.sWait).then(() => {
-                    var ready = workerMessages("countly_push_ready");
-                    expect(ready.length).to.equal(1);
-                    expect(ready[0].owner).to.equal(undefined);
+                    expect(push.controllerMessages).to.deep.equal([]);
                 });
             });
         });

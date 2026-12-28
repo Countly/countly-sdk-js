@@ -21,14 +21,14 @@ describe("Web Worker Local Queue Tests", () => {
         };
         cy.wait(3000).then(() => {
             // verify event queue
-            expect(eventQueue.length).to.equal(2);
-            cy.check_event(eventQueue[0], { key: "key" }, undefined, false);
-            cy.check_view_event(eventQueue[1], "home_page", undefined, false);
+            expect(eventQueue.length).to.equal(1);
+            cy.check_view_event(eventQueue[0], "home_page", undefined, false);
     
-            // verify request queue
-            expect(requestQueue.length).to.equal(2);
+            // verify request queue, where the events recorded before the end of the session go out before it
+            expect(requestQueue.length).to.equal(3);
             cy.check_session(requestQueue[0], undefined, false, false, true);
-            cy.check_session(requestQueue[1], 0, false, false, false);
+            cy.check_event(JSON.parse(requestQueue[1].events)[0], { key: "key" }, undefined, false);
+            cy.check_session(requestQueue[2], 0, false, false, false);
         });
     });
     it("Does not record a failed immediate request for the health check", () => {
