@@ -15,7 +15,7 @@
     await import('../../modules/recording/index.js');
     const { default: Countly } = await import('../../loader.js');
     window.sameObject = Countly === window.Countly;
-    Countly.add_consent(["session_replay"]);
+    Countly.add_consent(["session-replay"]);
     Countly.track_pageview("landing");
     Countly.init({
       app_key: "TEST_APP_KEY",

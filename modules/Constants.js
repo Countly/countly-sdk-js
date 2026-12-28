@@ -18,8 +18,7 @@ var featureEnums = {
     PUSH: "push",
     CONTENT: "content",
     METRICS: "metrics",
-    // Session Replay. Always needs an explicit add_consent, even when require_consent is off.
-    SESSION_REPLAY: "session_replay",
+    SESSION_REPLAY: "session-replay",
 };
 
 // every feature in featureEnums, alphabetically, the order Countly.features lists them in
@@ -39,7 +38,7 @@ var featureList = Object.keys(featureEnums).map(function (key) {
     [CLY]_content_shown, [CLY]_content_interacted - sent by the content the SDK shows, "content" consent
     [CLY]_llm_interaction, [CLY]_llm_tool_used, [CLY]_llm_tool_usage_parameter, [CLY]_llm_interaction_feedback - recorded
     by a site or a library that observes AI models, "events" consent
-    [CLY]_recording_start - "session_replay" consent
+    [CLY]_recording_start - "session-replay" consent
  */
 var internalEventKeyEnums = {
     NPS: "[CLY]_nps",

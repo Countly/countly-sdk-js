@@ -142,7 +142,7 @@ declare module "countly-sdk-web" {
       enable_request_compression?: boolean;
       /**
        * Settings of the Session Replay recording module (countly_recording.js), which the server's SDK behavior
-       * settings (rec_*) override. Nothing records until the server turns it on, or without the "session_replay" consent.
+       * settings (rec_*) override. Nothing records until the server turns it on. Needs the "session-replay" consent.
        * (default: null, the module's defaults)
        */
       recording?: {
@@ -347,7 +347,7 @@ declare module "countly-sdk-web" {
 
     /**
      * Check if consent is given for specific feature (either core feature of from custom feature group)
-     * @param {string} feature - name of the feature: "sessions", "events", "views", "scrolls", "clicks", "forms", "crashes", "attribution", "users", "star-rating", "location", "apm", "feedback", "remote-config", "push", "content" or "metrics", or a group made with {@link Countly.group_features}
+     * @param {string} feature - name of the feature: "sessions", "events", "views", "scrolls", "clicks", "forms", "crashes", "attribution", "users", "star-rating", "location", "apm", "feedback", "remote-config", "push", "content", "metrics" or "session-replay", or a group made with {@link Countly.group_features}
      * @returns {Boolean} true if consent was given for the feature or false if it was not
      */
     function check_consent(feature: string): boolean;

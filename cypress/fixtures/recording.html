@@ -1,5 +1,5 @@
 <!-- Used in recording tests: the SDK and the Session Replay recording module (modules/recording) on one page.
-     ?c=<JSON> is merged into the init config; ?consent=1 gives the session_replay consent right after init;
+     ?c=<JSON> is merged into the init config; ?consent=1 gives the session-replay consent right after init;
      ?keep=1 is the next page of the same visit: the storage the earlier page left stays. -->
 <html>
 <head>
@@ -22,7 +22,7 @@
       test_mode: true
     }, conf));
     if (query.consent === "1") {
-      Countly.add_consent(["session_replay"]);
+      Countly.add_consent(["session-replay"]);
     }
     Countly.track_errors();
     // a page of its own: no upload or buffered chunk an earlier test's page left in IndexedDB

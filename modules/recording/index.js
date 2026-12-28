@@ -565,7 +565,10 @@ function createRecordingModule(Countly) {
     function startCapture() {
         if (stopped || !bridge.hasConsent() || !bridge.isTracking()) {
             if (capture && !bridge.isTracking()) {
-                dropAll(true);
+                dropAll(false);
+            }
+            else if (capture) {
+                endRecordings();
             }
             return;
         }
@@ -949,19 +952,14 @@ function createRecordingModule(Countly) {
                 trigger("crash", crash.nonfatal ? "nonfatal" : "fatal");
             }
         },
-        onConsent: function(given, byUser) {
-            if (given) {
-                ensureCapture();
+        /** The consent was given or withdrawn: a withdrawal ends what records, and what was recorded before is still sent. */
+        onConsent: function() {
+            if (!bridge.hasConsent()) {
+                endRecordings();
             }
-            else {
-                // consent withdrawn: drop what is buffered and stop; stored recordings stay (PLAN.md 13.2)
-                dropAll(byUser);
-                if (!byUser) {
-                    renewStream();
-                }
-            }
+            ensureCapture();
         },
-        /** The visitor opted out: as a withdrawn consent. */
+        /** The visitor opted out: what waits to be sent is dropped too. */
         onOptOut: function() {
             dropAll(true);
         },
@@ -1020,9 +1018,9 @@ function createRecordingModule(Countly) {
     });
 
     // (an earlier page can have left what may not be sent any more)
-    dropWaiting(bridge.isTracking() ? maskedEnough : isOfOthers);
+    dropWaiting(bridge.isOptedOut() ? isOfOthers : maskedEnough);
     outbox.restore();
-    sendKeptChunks(bridge.isTracking() ? maskedEnough : isOfOthers);
+    sendKeptChunks(bridge.isOptedOut() ? isOfOthers : maskedEnough);
     ensureCapture();
 
     return guardAll({

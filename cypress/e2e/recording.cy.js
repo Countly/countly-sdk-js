@@ -23,7 +23,7 @@ function turnedOn(c) {
  * Opens the fixture page, on a server that has recording turned on
  * @param {Array} uploads - from acceptUploads: emptied once this page's module is there, so it holds this page's uploads
  * @param {Object} conf - merged into the init config
- * @param {boolean} consent - give the session_replay consent right after init
+ * @param {boolean} consent - give the session-replay consent right after init
  */
 function openPage(uploads, conf, consent) {
     conf = Object.assign({}, conf, { behavior_settings: { c: turnedOn(conf.behavior_settings && conf.behavior_settings.c) } });
@@ -128,7 +128,7 @@ function queuedEvents() {
  * Opens the page that loads the module before init and tracks its view right after init
  * (fixtures/recording_before_init.html), from a clean storage
  * @param {Object} conf - merged into the init config
- * @param {Object} opts - {consent: give the session_replay consent, late: keep the server's settings back, which turn recording on otherwise}
+ * @param {Object} opts - {consent: give the session-replay consent, late: keep the server's settings back, which turn recording on otherwise}
  */
 function openBeforeInit(conf, opts) {
     conf = opts.late ? conf : Object.assign({ behavior_settings: { c: turnedOn() } }, conf);
@@ -237,10 +237,26 @@ describe("Session Replay recording", () => {
         cy.on("uncaught:exception", () => false);
     });
 
-    it("records nothing and stamps no stream without the session_replay consent, even with require_consent off", () => {
-        var uploads = acceptUploads();
-        openPage(uploads, { recording: { keyframeInterval: 2, after: 1 } }, false);
+    it("while no consent is required, records without a consent call and sends no consent request", () => {
+        openPage([], { recording: { keyframeInterval: 2 } }, false);
+        cy.window().its("Countly.recording").invoke("status").its("buffering").should("equal", true);
         cy.window().then((win) => {
+            win.Countly.add_consent("session-replay");
+            win.Countly.remove_consent("session-replay");
+        });
+        // consent changes are sent a second after the last one
+        cy.wait(1500);
+        cy.fetch_local_request_queue().then((rq) => {
+            expect(rq.filter((r) => r.consent)).to.have.length(0);
+        });
+        cy.window().its("Countly.recording").invoke("status").its("buffering").should("equal", true);
+    });
+
+    it("while consent is required, records nothing and stamps no stream without the session-replay consent", () => {
+        var uploads = acceptUploads();
+        openPage(uploads, { require_consent: true, recording: { keyframeInterval: 2, after: 1 } }, false);
+        cy.window().then((win) => {
+            win.Countly.add_consent("events");
             expect(win.Countly.recording.status().buffering).to.equal(false);
             expect(win.Countly.recording.send({ reason: "tests", after: 1 })).to.equal(null);
             win.Countly.add_event({ key: "without_consent" });
@@ -254,6 +270,27 @@ describe("Session Replay recording", () => {
             expect(sent.rsid).to.equal(undefined);
             expect(events.some((e) => e.event.key === "[CLY]_recording_start")).to.equal(false);
         });
+        cy.window().then((win) => {
+            win.Countly.add_consent("session-replay");
+            expect(win.Countly.recording.status().buffering).to.equal(true);
+        });
+    });
+
+    it("in the temporary consent mode, records nothing before the visitor decides", () => {
+        openPage([], { require_consent: true, enable_temp_consent_mode: true, recording: { keyframeInterval: 2 } }, false);
+        cy.window().then((win) => {
+            expect(win.Countly.recording.status().buffering).to.equal(false);
+            expect(win.sessionStorage.getItem("cly_rsid")).to.equal(null);
+            win.Countly.add_all_consents();
+            expect(win.Countly.recording.status().buffering).to.equal(true);
+        });
+    });
+
+    it("ends what records when the server starts to require consent", () => {
+        openPage([], { recording: { keyframeInterval: 2 } }, false);
+        cy.window().its("Countly.recording").invoke("status").its("buffering").should("equal", true);
+        deliverServerSettings({ cr: true });
+        cy.window().its("Countly.recording").invoke("status").its("buffering").should("equal", false);
     });
 
     it("records nothing until the server turns it on, whatever the page's own options say", () => {
@@ -290,40 +327,6 @@ describe("Session Replay recording", () => {
         queuedEvents().then((events) => {
             expect(events.find((e) => e.event.key === "after_the_end").rsid).to.equal(undefined);
         });
-    });
-
-    it("with require_consent off, tells the server the session_replay consent and that the other features are on", () => {
-        var uploads = acceptUploads();
-        openPage(uploads, { recording: { keyframeInterval: 2 } }, true);
-        cy.wait(1500);
-        cy.fetch_local_request_queue().then((rq) => {
-            var consents = rq.filter((r) => r.consent).map((r) => JSON.parse(r.consent));
-            expect(consents, "a consent request").to.have.length.of.at.least(1);
-            var last = consents[consents.length - 1];
-            expect(last.session_replay, "session_replay").to.equal(true);
-            // consent is not required: the SDK tracks these, and the server is told so
-            ["sessions", "events", "views", "clicks", "scrolls", "forms", "crashes", "users"].forEach((f) => {
-                expect(last[f], f).to.equal(true);
-            });
-        });
-    });
-
-    it("tells the server of the session_replay consent even when another copy of the SDK on the page replaced Countly.features", () => {
-        var uploads = acceptUploads();
-        openPage(uploads, { recording: { keyframeInterval: 2 } }, false);
-        cy.window().then((win) => {
-            // a site's own, older SDK on the same page writes its feature list over the shared object
-            win.Countly.features = win.Countly.features.filter((f) => f !== "session_replay");
-            win.Countly.add_consent("session_replay");
-        });
-        // consent changes are sent a second after the last one
-        cy.wait(1500);
-        cy.fetch_local_request_queue().then((rq) => {
-            var consents = rq.filter((r) => r.consent).map((r) => JSON.parse(r.consent));
-            expect(consents, "a consent request").to.have.length.of.at.least(1);
-            expect(consents[consents.length - 1].session_replay, "the session_replay consent").to.equal(true);
-        });
-        cy.window().its("Countly.recording").invoke("status").its("buffering").should("equal", true);
     });
 
     it("with the consent, stamps the tab's stream on its requests, and send() uploads the seconds before it and after", () => {
@@ -396,24 +399,39 @@ describe("Session Replay recording", () => {
         });
     });
 
-    it("a change of user in another tab ends what records: it is sent as the user before, and the next one records on a stream of its own", () => {
-        var uploads = acceptUploads();
-        var before = { device_id: "visitor" };
-        var next = { device_id: "next" };
-        openPage(uploads, { recording: { keyframeInterval: 2 }, device_id: "visitor" }, true);
-        cy.window().its("Countly.recording").invoke("status").its("buffering").should("equal", true);
-        cy.window().then((win) => {
-            before.stream = win.sessionStorage.getItem("cly_rsid");
-            before.rid = win.Countly.recording.send({ after: 60 });
+    [
+        { name: "a change of user", change: (win) => win.Countly.change_id("next", false) },
+        {
+            name: "a change of user in another tab",
             // as that tab tells the others of it
-            win.dispatchEvent(new win.StorageEvent("storage", { key: hp.appKey + "/cly_handover", newValue: JSON.stringify({ at: Date.now(), id: "next", t: 0 }) }));
-            next.stream = win.sessionStorage.getItem("cly_rsid");
-            next.rid = win.Countly.recording.send({ after: 1 });
-            expect(next.stream).to.match(/^s[0-9a-f]{24}$/).and.not.equal(before.stream);
-        });
-        [before, next].forEach((user) => {
-            recordingUploads(uploads, () => user.rid).then((chunks) => {
-                chunks.forEach((chunk) => expect(chunk.query).to.include(user));
+            change: (win) => win.dispatchEvent(new win.StorageEvent("storage", { key: hp.appKey + "/cly_handover", newValue: JSON.stringify({ at: Date.now(), id: "next", t: 0 }) }))
+        },
+        {
+            name: "a change of user with offline mode in between",
+            change: (win) => {
+                win.Countly.enable_offline_mode();
+                win.Countly.disable_offline_mode("next");
+            }
+        }
+    ].forEach(({ name, change }) => {
+        it(name + " ends what records: it is sent as the user before, and the next one records on a stream of its own", () => {
+            var uploads = acceptUploads();
+            var before = { device_id: "visitor" };
+            var next = { device_id: "next" };
+            openPage(uploads, { recording: { keyframeInterval: 2 }, device_id: "visitor" }, false);
+            cy.window().its("Countly.recording").invoke("status").its("buffering").should("equal", true);
+            cy.window().then((win) => {
+                before.stream = win.sessionStorage.getItem("cly_rsid");
+                before.rid = win.Countly.recording.send({ after: 60 });
+                change(win);
+                next.stream = win.sessionStorage.getItem("cly_rsid");
+                next.rid = win.Countly.recording.send({ after: 1 });
+                expect(next.stream).to.match(/^s[0-9a-f]{24}$/).and.not.equal(before.stream);
+            });
+            [before, next].forEach((user) => {
+                recordingUploads(uploads, () => user.rid).then((chunks) => {
+                    chunks.forEach((chunk) => expect(chunk.query).to.include(user));
+                });
             });
         });
     });
@@ -784,25 +802,76 @@ describe("Session Replay recording", () => {
         });
     });
 
-    it("withdrawing the consent stops recording, and the tab's later requests carry no stream", () => {
+    it("withdrawing the consent ends what records and sends it, and the tab's later requests carry no stream", () => {
         var uploads = acceptUploads();
-        openPage(uploads, { recording: { keyframeInterval: 2, after: 1 } }, true);
+        var rid = null;
+        openPage(uploads, { require_consent: true, recording: { keyframeInterval: 2 } }, true);
         cy.window().its("Countly.recording").invoke("status").its("buffering").should("equal", true);
         cy.window().then((win) => {
-            win.Countly.remove_consent(["session_replay"]);
+            win.Countly.add_consent("events");
+            rid = win.Countly.recording.send({ after: 60 });
+            win.Countly.remove_consent(["session-replay"]);
             var status = win.Countly.recording.status();
             expect(status.buffering).to.equal(false);
             expect(status.bufferedMs).to.equal(0);
             expect(win.Countly.recording.send({ reason: "tests", after: 1 })).to.equal(null);
             win.Countly.add_event({ key: "after_withdrawal" });
         });
-        cy.wait(3000).then(() => {
-            expect(uploads).to.have.length(0);
+        recordingUploads(uploads, () => rid).then((chunks) => {
+            expect(uploads.length, "nothing else is sent").to.equal(chunks.length);
         });
+        cy.wait(1500);
         queuedEvents().then((events) => {
             expect(events.find((e) => e.event.key === "after_withdrawal").rsid).to.equal(undefined);
         });
     });
+
+    [
+        { name: "is still sent after the server turned tracking off", stop: () => deliverServerSettings({ tracking: false }), isSent: true, waits: false },
+        { name: "is dropped when the visitor opts out", stop: () => cy.window().then((win) => win.Countly.opt_out()), isSent: false, waits: false },
+        {
+            name: "stays, unsent, on a page that takes the visitor for a bot",
+            nextPage: (win) => Object.defineProperty(win.navigator, "userAgent", { value: "Googlebot" }),
+            isSent: false,
+            waits: true
+        }
+    ].forEach(({ name, stop, nextPage, isSent, waits }) => {
+        it("a recording that waits to be sent " + name, () => {
+            var nextPageAt = null;
+            var sentByNextPage = 0;
+            cy.intercept("POST", CHUNKS, (req) => {
+                // (the first page sends what waits once more as it closes)
+                if (nextPageAt && Number(new URL(req.url).searchParams.get("t")) >= nextPageAt) {
+                    sentByNextPage++;
+                }
+                req.reply(nextPageAt ? { statusCode: 200, body: { ok: true } } : { statusCode: 409, body: { ok: false, retry_after: 60 } });
+            });
+            openPage([], { recording: { keyframeInterval: 2 } }, false);
+            cy.window().its("Countly.recording").invoke("status").its("buffering").should("equal", true);
+            cy.window().then((win) => {
+                win.Countly.recording.send({ after: 1 });
+            });
+            cy.window().its("Countly.recording").invoke("status").its("pendingUploads").should("be.above", 0);
+            if (stop) {
+                stop();
+            }
+            cy.visit("./cypress/fixtures/recording.html?keep=1", {
+                onBeforeLoad: (win) => {
+                    nextPageAt = Date.now();
+                    if (nextPage) {
+                        nextPage(win);
+                    }
+                }
+            });
+            cy.window().its("Countly.recording.version").should("equal", "0.1.0");
+            cy.wait(2000);
+            cy.window().then((win) => {
+                expect(sentByNextPage > 0, "sent").to.equal(isSent);
+                expect(win.Countly.recording.status().pendingUploads > 0, "waiting").to.equal(waits);
+            });
+        });
+    });
+
     describe("loaded before init", () => {
         it("attaches during init, so the page's first view carries the tab's stream", () => {
             var uploads = acceptUploads();
@@ -910,18 +979,18 @@ describe("Session Replay recording", () => {
         it("withdrawing the consent on the next page drops what the closing page kept for it", () => {
             var uploads = acceptUploads();
             var kept = () => cy.window().then((win) => Object.keys(win.sessionStorage).filter((key) => key.indexOf("cly_rec_buf:") === 0));
-            openPage(uploads, { recording: { keyframeInterval: 2 } }, true);
+            openPage(uploads, { require_consent: true, recording: { keyframeInterval: 2 } }, true);
             cy.window().its("Countly.recording").invoke("status").its("buffering").should("equal", true);
             cy.wait(1000);
             // the next page records nothing itself, so what the first one kept stays where it was put
             cy.window().then((win) => {
                 win.localStorage.setItem(hp.appKey + "/cly_config", JSON.stringify({ v: 2, t: Date.now(), c: { rec: false } }));
             });
-            cy.visit("./cypress/fixtures/recording.html?keep=1&consent=1");
+            cy.visit("./cypress/fixtures/recording.html?keep=1&consent=1&c=" + encodeURIComponent(JSON.stringify({ require_consent: true })));
             cy.window().its("Countly.recording.version").should("equal", "0.1.0");
             kept().should("have.length", 1);
             cy.window().then((win) => {
-                win.Countly.remove_consent("session_replay");
+                win.Countly.remove_consent("session-replay");
             });
             kept().should("have.length", 0);
         });

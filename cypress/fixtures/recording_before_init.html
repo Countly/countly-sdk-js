@@ -1,6 +1,6 @@
 <!-- Used in recording tests: the Session Replay recording module (modules/recording) on the page before
      Countly.init, as its docs say, and the page's view tracked right after init.
-     ?c=<JSON> is merged into the init config; ?consent=1 gives the session_replay consent right after init;
+     ?c=<JSON> is merged into the init config; ?consent=1 gives the session-replay consent right after init;
      ?sc=late keeps the server's settings back (the test delivers them later); ?keep=1 keeps the storage of
      the previous page load (the tab's stream and the stored server settings). -->
 <html>
@@ -35,7 +35,7 @@
       test_mode: true
     }, conf));
     if (query.consent === "1") {
-      Countly.add_consent(["session_replay"]);
+      Countly.add_consent(["session-replay"]);
     }
     Countly.track_pageview("landing");
   </script>

@@ -68,7 +68,7 @@ var widgetPlatform = "Web";
 class CountlyClass {
     #consentTimer;
     /** The features that work with answers of the server: before the visitor decides about the consent they have nothing to record */
-    #serverFeatures = [featureEnums.REMOTE_CONFIG, featureEnums.CONTENT, featureEnums.FEEDBACK, featureEnums.STAR_RATING, featureEnums.PUSH];
+    #serverFeatures = [featureEnums.REMOTE_CONFIG, featureEnums.CONTENT, featureEnums.FEEDBACK, featureEnums.STAR_RATING, featureEnums.PUSH, featureEnums.SESSION_REPLAY];
     /** Whether enable_temp_consent_mode is on */
     #tempConsentMode = false;
     /** Whether consent was required at the last look at it, see #giveInitialConsents */
@@ -3155,10 +3155,6 @@ class CountlyClass {
     */
     check_consent = (feature) => {
         this.#log(logLevelEnums.INFO, "check_consent, Checking if consent is given for specific feature:[" + feature + "]");
-        if (feature === featureEnums.SESSION_REPLAY) {
-            // recording the screen always needs an explicit consent, whatever require_consent says
-            return !!(this.#consents[feature] && this.#consents[feature].optin);
-        }
         if (!this.#SCEnableConsentRequired) {
             // we don't need to have specific consents
             this.#log(logLevelEnums.INFO, "check_consent, require_consent is off, no consent is necessary");
@@ -3446,7 +3442,7 @@ class CountlyClass {
                     this.#releaseHeldLogLines();
                     this.#updateConsent();
                     if (feature === featureEnums.SESSION_REPLAY) {
-                        this.#tellRecorder("onConsent", true);
+                        this.#tellRecorder("onConsent");
                     }
                     sdkSetTimeout(() => {
                         if (feature === featureEnums.SESSIONS && this.#lastParams.begin_session) {
@@ -3671,9 +3667,6 @@ class CountlyClass {
                     this.#reportViewDuration();
                 }
                 this.#consents[feature].optin = false;
-                if (feature === featureEnums.SESSION_REPLAY && wasOptedIn) {
-                    this.#tellRecorder("onConsent", false, enforceConsentUpdate);
-                }
                 if (feature === featureEnums.SESSIONS) {
                     this.#letMetricsFollowSessions(false);
                 }
@@ -3721,7 +3714,7 @@ class CountlyClass {
     /**
      *  Clear what a feature kept for the visitor once its consent is removed: the crash breadcrumbs, the location values,
      *  with a location erase request unless the removal is silent, as at a device ID change without merge, and the
-     *  feedback widgets on the page, which are closed without a "closed" result
+     *  feedback widgets on the page, which are closed without a "closed" result. A running recording ends
      *  @param {String} feature - the feature whose consent was removed
      *  @param {Boolean} sendRequests - false for a silent removal, which sends nothing
      */
@@ -3743,6 +3736,9 @@ class CountlyClass {
             for (var i = 0; i < shown.length; i++) {
                 shown[i].style.display = "none";
             }
+        }
+        else if (feature === featureEnums.SESSION_REPLAY) {
+            this.#tellRecorder("onConsent");
         }
     };
 
@@ -4267,7 +4263,7 @@ class CountlyClass {
                 respectiveConsent = this.#mayWork(featureEnums.EVENTS);
                 break;
             case internalEventKeyEnums.RECORDING_START:
-                respectiveConsent = this.check_consent(featureEnums.SESSION_REPLAY);
+                respectiveConsent = this.#mayWork(featureEnums.SESSION_REPLAY);
                 break;
             default:
                 respectiveConsent = this.#SCTrackingEvents ? this.#mayWork(featureEnums.EVENTS) : false;
@@ -13510,17 +13506,18 @@ class CountlyClass {
             initConfig: () => this.#recordingInit,
             serverConfig: () => this.#SCRecording,
             serverConfigAt: () => this.#SCRecordingAt,
-            hasConsent: () => this.check_consent(featureEnums.SESSION_REPLAY),
+            hasConsent: () => this.#mayWork(featureEnums.SESSION_REPLAY),
             // nothing is recorded for an ignored (bot, opted-out) visitor or while the server turned tracking off
             isTracking: () => !this.ignore_visitor && this.#SCTrackingAll !== false,
+            isOptedOut: () => this.#ignoredByChoice,
             // ts = the recording's t0, which for a triggered recording is in the past
             recordStart: (segmentation, timestamp) => {
-                if (this.check_consent(featureEnums.SESSION_REPLAY)) {
+                if (this.#mayWork(featureEnums.SESSION_REPLAY)) {
                     this.#add_cly_events({ key: internalEventKeyEnums.RECORDING_START, count: 1, segmentation: segmentation }, undefined, timestamp);
                 }
             },
             enableStudyInteractions: this.#enableStudyInteractions,
-            info: () => ({ url: this.url, app_key: this.app_key, salt: this.salt, device_id: this.device_id, networking: this.#SCNetwork !== false, sdk_name: this.#sdkName, sdk_version: this.#sdkVersion, app_version: this.app_version, isTemporaryId: this.device_id === "[CLY]_temp_id" })
+            info: () => ({ url: this.url, app_key: this.app_key, salt: this.salt, device_id: this.device_id, networking: !this.ignore_visitor && this.#SCNetwork !== false, sdk_name: this.#sdkName, sdk_version: this.#sdkVersion, app_version: this.app_version, isTemporaryId: this.device_id === "[CLY]_temp_id" })
         }
     };
 
