@@ -418,6 +418,25 @@ describe("Connection test integration", () => {
         });
     });
 
+    it("does not run for a visitor who opted out while the settings were on their way", () => {
+        var probes = 0;
+        cy.intercept("GET", "https://test.count.ly/o/ping*", (req) => {
+            probes++;
+            req.reply({ statusCode: 200, body: { result: "Success" } });
+        });
+        cy.intercept("POST", "https://test.count.ly/o/sdk", (req) => {
+            Countly.opt_out();
+            req.reply({ delay: 200, statusCode: 200, headers: { "access-control-allow-origin": "*" }, body: { v: 2, t: 1, c: {}, ct: true } });
+        }).as("settings");
+        hp.haltAndClearStorage(() => {
+            Countly.init({ app_key: hp.appKey, url: "https://test.count.ly", manual_session_control: true });
+            cy.wait("@settings");
+            cy.wait(1000).then(() => {
+                expect(probes, "probes").to.equal(0);
+            });
+        });
+    });
+
     it("never persists ct into the cached config", () => {
         hp.haltAndClearStorage(() => {
             initWithServerConfig(true);

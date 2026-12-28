@@ -57,6 +57,10 @@
 * Mitigated an issue where content was shown before its page had loaded, and content that never loaded blocked further content.
 * Mitigated an issue where content could open above the visible part of a scrolled page.
 * Mitigated an issue where content was still requested and shown after `opt_out`.
+* Mitigated an issue where remote config, A/B testing and feedback widget calls still reached the server after `opt_out`. Their callbacks now get an error.
+* Mitigated an issue where feedback widgets stayed on the page, or still opened, after `opt_out`.
+* Mitigated an issue where `opt_out` right after `init`, or a device ID change after `opt_out`, still created the user on the server.
+* Mitigated an issue where a page that was open in another tab during an `opt_out` sent nothing after an `opt_in` until it was reloaded.
 * Mitigated an issue where two contents could open on top of each other.
 * Mitigated an issue where two SDK instances on one page recorded and closed each other's content.
 * Mitigated an issue where calling `track_clicks` again for the same element recorded every click twice.

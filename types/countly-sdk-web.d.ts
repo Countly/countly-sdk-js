@@ -472,7 +472,9 @@ declare module "countly-sdk-web" {
     function opt_in(): void;
 
     /**
-     * Opts out user of any metric tracking, and takes Countly's push subscription off the browser
+     * Opts out user of any tracking: nothing is sent from then on, the content and the feedback widgets on the page close, and
+     * Countly's push subscription is taken off the browser. Calls that need the server, such as fetch_remote_config, are
+     * omitted, and their callbacks get an error
      * @deprecated use the consent functions, such as remove_consent, instead
      */
     function opt_out(): void;

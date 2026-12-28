@@ -178,6 +178,8 @@ class CountlyClass {
     // the content request on its way for the current user: { at: when it was sent, in ms, again: whether content was asked
     // for meanwhile }, or null
     #contentRequest = null;
+    // the parts of the widgets this instance put on the page: { feature, part, isSticker } (see #keepWidgetPart)
+    #widgetParts = [];
     #crashFilterCallback;
     #logListener = null;
     #autoViewTracking = false;
@@ -1295,8 +1297,8 @@ class CountlyClass {
             this.#log(logLevelEnums.DEBUG, "connection_test, A battery is already in flight, ignoring this delivery");
             return;
         }
-        if (!this.#SCTrackingAll || !this.#SCNetwork) {
-            this.#log(logLevelEnums.INFO, "connection_test, The behavior settings turned tracking or networking off, so the test does not run");
+        if (this.ignore_visitor || !this.#SCTrackingAll || !this.#SCNetwork) {
+            this.#log(logLevelEnums.INFO, "connection_test, The visitor is not tracked, or the behavior settings turned tracking or networking off, so the test does not run");
             return;
         }
         this.#log(logLevelEnums.INFO, "connection_test, Server armed a connection test, running the battery");
@@ -3433,6 +3435,9 @@ class CountlyClass {
                         else if (feature === featureEnums.CONTENT && this.#contentZoneWanted) {
                             this.#enterContentZoneInternal();
                         }
+                        else if (feature === featureEnums.FEEDBACK || feature === featureEnums.STAR_RATING) {
+                            this.#showStickers();
+                        }
                         else if (feature === featureEnums.PUSH) {
                             if (this.#isPushConfigured()) {
                                 this.#drainPendingPushActions();
@@ -3706,12 +3711,42 @@ class CountlyClass {
                 this.#toRequestQueue({ location: "" });
             }
         }
-        else if (feature === featureEnums.FEEDBACK && isBrowser) {
-            var shown = document.querySelectorAll("[id^='countly-surveys-wrapper-'], [id^='countly-ratings-wrapper-'], #csbg");
-            for (var i = 0; i < shown.length; i++) {
-                shown[i].style.display = "none";
-            }
+        else if (feature === featureEnums.FEEDBACK || feature === featureEnums.STAR_RATING) {
+            this.#closeWidgets(feature);
         }
+    };
+
+    /**
+     *  Keeps a part of a widget that this instance put on the page, so that it can close the widget later
+     *  @param {String} feature - the feature whose consent the widget needs
+     *  @param {HTMLElement} part - the element
+     *  @param {Boolean} [isSticker] - true for the sticker that opens the widget
+     */
+    #keepWidgetPart = (feature, part, isSticker) => {
+        this.#widgetParts = this.#widgetParts.filter((kept) => document.documentElement.contains(kept.part)).concat({ feature: feature, part: part, isSticker: isSticker === true });
+    };
+
+    /**
+     *  Closes the widgets this instance has on the page, without a "closed" result, and hides their stickers
+     *  @param {String} [feature] - only the widgets that need the consent of this feature, all of them without it
+     */
+    #closeWidgets = (feature) => {
+        this.#widgetParts.forEach((kept) => {
+            if (!feature || kept.feature === feature) {
+                kept.part.style.display = "none";
+            }
+        });
+    };
+
+    /**
+     *  Shows the stickers again that #closeWidgets hid, of the widgets that may show now
+     */
+    #showStickers = () => {
+        this.#widgetParts.forEach((kept) => {
+            if (kept.isSticker && !this.#visitIgnored() && this.#mayWork(kept.feature)) {
+                kept.part.style.display = "";
+            }
+        });
     };
 
     /**
@@ -6458,9 +6493,10 @@ class CountlyClass {
         }
         var fullValueUpdate = !request.keys && !request.omit_keys;
         if (this.#mayWork(featureEnums.REMOTE_CONFIG)) {
-            if (this.#agentBlocked()) {
-                this.#log(logLevelEnums.DEBUG, "fetch_remote_config_explicit, Visits with agent evidence are ignored, not fetching");
-                this.#remoteConfigDone(providedCall, new Error("Visits with agent evidence are ignored"), "Error", fullValueUpdate, {});
+            var ignored = this.#visitIgnored();
+            if (ignored) {
+                this.#log(logLevelEnums.DEBUG, "fetch_remote_config_explicit, " + ignored + ", not fetching");
+                this.#remoteConfigDone(providedCall, new Error(ignored), "Error", fullValueUpdate, {});
                 return;
             }
             if (this.#serverCallsOmitted()) {
@@ -6597,9 +6633,10 @@ class CountlyClass {
             done("Error", "The remote-config consent is not given");
             return;
         }
-        if (this.#agentBlocked()) {
-            this.#log(logLevelEnums.DEBUG, "remoteConfig." + method + ", Visits with agent evidence are ignored, the call is omitted");
-            done("Error", "Visits with agent evidence are ignored");
+        var ignored = this.#visitIgnored();
+        if (ignored) {
+            this.#log(logLevelEnums.DEBUG, "remoteConfig." + method + ", " + ignored + ", the call is omitted");
+            done("Error", ignored);
             return;
         }
         if (this.#serverCallsOmitted()) {
@@ -6669,8 +6706,9 @@ class CountlyClass {
             this.#log(logLevelEnums.WARNING, "enrollUserToAb, The remote-config consent is not given");
             return;
         }
-        if (this.#agentBlocked()) {
-            this.#log(logLevelEnums.DEBUG, "enrollUserToAb, Visits with agent evidence are ignored, not enrolling");
+        var ignored = this.#visitIgnored();
+        if (ignored) {
+            this.#log(logLevelEnums.DEBUG, "enrollUserToAb, " + ignored + ", not enrolling");
             return;
         }
         if (this.#serverCallsOmitted()) {
@@ -7664,15 +7702,21 @@ class CountlyClass {
     };
 
     /**
-     * Follows an opt-out and an opt-in with the content: an ignored visitor gets none, and the content zone that the site
-     * entered goes on once they are tracked again
+     * Follows an opt-out and an opt-in, here or in another tab: an ignored visitor gets no content and no widget. Once they
+     * are tracked again, the sending, the stickers of the widgets and the content zone that the site entered go on
      */
     #syncContentWithVisitor = () => {
         if (this.ignore_visitor) {
             this.#exitContentZoneInternal();
             this.#closeContentFrame();
+            this.#closeWidgets();
+            return;
         }
-        else if (this.#contentZoneWanted) {
+        if (!this.#hasPulse) {
+            this.#heartBeat();
+        }
+        this.#showStickers();
+        if (this.#contentZoneWanted) {
             this.#enterContentZoneInternal();
         }
     };
@@ -7986,8 +8030,9 @@ class CountlyClass {
         if (!this.#mayWork(featureEnums.STAR_RATING)) {
             return;
         }
-        if (this.#agentBlocked()) {
-            this.#log(logLevelEnums.DEBUG, "presentRatingWidgetWithID, Visits with agent evidence are ignored, not asking for the widgets");
+        var ignored = this.#visitIgnored();
+        if (ignored) {
+            this.#log(logLevelEnums.DEBUG, "presentRatingWidgetWithID, " + ignored + ", not asking for the widgets");
             return;
         }
         if (this.#offlineMode) {
@@ -8041,8 +8086,9 @@ class CountlyClass {
         if (!this.#mayWork(featureEnums.STAR_RATING)) {
             return;
         }
-        if (this.#agentBlocked()) {
-            this.#log(logLevelEnums.DEBUG, "initializeRatingWidgets, Visits with agent evidence are ignored, not asking for the widgets");
+        var ignored = this.#visitIgnored();
+        if (ignored) {
+            this.#log(logLevelEnums.DEBUG, "initializeRatingWidgets, " + ignored + ", not asking for the widgets");
             return;
         }
         if (!enableWidgets) {
@@ -8136,8 +8182,9 @@ class CountlyClass {
         if (!this.#mayWork(featureEnums.STAR_RATING)) {
             return;
         }
-        if (this.#agentBlocked()) {
-            this.#log(logLevelEnums.DEBUG, "enableRatingWidgets, Visits with agent evidence are ignored, not asking for the widgets");
+        var ignored = this.#visitIgnored();
+        if (ignored) {
+            this.#log(logLevelEnums.DEBUG, "enableRatingWidgets, " + ignored + ", not asking for the widgets");
             return;
         }
         if (this.#offlineMode) {
@@ -8153,6 +8200,7 @@ class CountlyClass {
 
             if (enableWidgets && enableWidgets.length > 0) {
                 document.body.insertAdjacentHTML("beforeend", "<div id=\"cfbg\"></div>");
+                this.#keepWidgetPart(featureEnums.STAR_RATING, document.getElementById("cfbg"));
                 this.initializeRatingWidgets(enableWidgets);
             }
             else {
@@ -8240,10 +8288,11 @@ class CountlyClass {
             return;
         }
 
-        if (this.#agentBlocked()) {
-            this.#log(logLevelEnums.DEBUG, "get_available_feedback_widgets, Visits with agent evidence are ignored, not asking for the widgets");
+        var ignored = this.#visitIgnored();
+        if (ignored) {
+            this.#log(logLevelEnums.DEBUG, "get_available_feedback_widgets, " + ignored + ", not asking for the widgets");
             if (callback) {
-                callback(null, new Error("Visits with agent evidence are ignored"));
+                callback(null, new Error(ignored));
             }
             return;
         }
@@ -8319,10 +8368,11 @@ class CountlyClass {
             return;
         }
 
-        if (this.#agentBlocked()) {
-            this.#log(logLevelEnums.DEBUG, "getFeedbackWidgetData, Visits with agent evidence are ignored, not asking for the widgets");
+        var ignored = this.#visitIgnored();
+        if (ignored) {
+            this.#log(logLevelEnums.DEBUG, "getFeedbackWidgetData, " + ignored + ", not asking for the widgets");
             if (callback) {
-                callback(null, new Error("Visits with agent evidence are ignored"));
+                callback(null, new Error(ignored));
             }
             return;
         }
@@ -8418,6 +8468,11 @@ class CountlyClass {
         this.#log(logLevelEnums.INFO, "present_feedback_widget, Presenting the feedback widget by appending to the element with ID: [ " + id + " ] and className: [ " + className + " ]");
 
         if (!this.#mayWork(featureEnums.FEEDBACK)) {
+            return;
+        }
+        var ignored = this.#visitIgnored();
+        if (ignored) {
+            this.#log(logLevelEnums.DEBUG, "present_feedback_widget, " + ignored + ", the widget is not presented");
             return;
         }
         if (this.#serverCallsOmitted()) {
@@ -8592,6 +8647,8 @@ class CountlyClass {
 
             element.insertAdjacentHTML("beforeend", "<div id=\"csbg\"></div>");
             element.appendChild(wrapper);
+            this.#keepWidgetPart(featureEnums.FEEDBACK, document.getElementById("csbg"));
+            this.#keepWidgetPart(featureEnums.FEEDBACK, wrapper);
             if (presentableFeedback.type === "rating") {
                 // create a overlay div and inject it to wrapper
                 var ratingsOverlay = document.createElement("div");
@@ -8631,10 +8688,24 @@ class CountlyClass {
                 }, 200);
             });
             /**
+             * Whether a widget that waited, for example for the page to load or for a scroll, may still open
+             * @returns {Boolean} false when the visitor opted out or removed the consent meanwhile
+             */
+            var mayStillOpen = () => {
+                if (!this.#visitIgnored() && this.#mayWork(featureEnums.FEEDBACK)) {
+                    return true;
+                }
+                this.#log(logLevelEnums.DEBUG, "present_feedback_widget, The visitor opted out or removed the feedback consent meanwhile, not showing the widget");
+                return false;
+            };
+            /**
              * Function to show survey popup
              * @param  {Object} feedback - feedback object
              */
             var showSurvey = (feedback) => {
+                if (!mayStillOpen()) {
+                    return;
+                }
                 document.getElementById("countly-surveys-wrapper-" + feedback._id).style.display = "block";
                 document.getElementById("csbg").style.display = "block";
             }
@@ -8644,6 +8715,9 @@ class CountlyClass {
              * @param  {Object} feedback - feedback object
              */
             var showRatingForFeedbackWidget = (feedback) => {
+                if (!mayStillOpen()) {
+                    return;
+                }
                 // remove old stickers if exists
                 var stickers = document.getElementsByClassName("countly-feedback-sticker");
                 while (stickers.length > 0) {
@@ -8662,6 +8736,7 @@ class CountlyClass {
                     sticker.className = "countly-feedback-sticker  " + feedback.appearance.position + "-" + feedback.appearance.size;
                     sticker.id = "countly-feedback-sticker-" + feedback._id;
                     document.body.appendChild(sticker);
+                    this.#keepWidgetPart(featureEnums.FEEDBACK, sticker, true);
 
                     // sticker event handler
                     add_event_listener(document.getElementById("countly-feedback-sticker-" + feedback._id), "click", () => {
@@ -9260,6 +9335,18 @@ class CountlyClass {
      */
     #agentBlocked = () => {
         return !!this.#SCIgnoreAgents && (this.#agentEvidence.length > 0 || !!this.#agentLabel);
+    };
+
+    /**
+     *  Why nothing is asked for or shown in this visit, if so: the visitor is not tracked, as after opt_out, or visits with
+     *  agent evidence are ignored and this one shows some
+     *  @returns {?string} the reason, for the log and the callback of a call that is omitted, or null
+     */
+    #visitIgnored = () => {
+        if (this.ignore_visitor) {
+            return "The visitor is not tracked";
+        }
+        return this.#agentBlocked() ? "Visits with agent evidence are ignored" : null;
     };
 
     content = {
@@ -10105,6 +10192,11 @@ class CountlyClass {
             this.#log(logLevelEnums.WARNING, "processWidget, window object is not available. Not processing widget.");
             return;
         }
+        var ignored = this.#visitIgnored();
+        if (ignored) {
+            this.#log(logLevelEnums.DEBUG, "processWidget, " + ignored + ", not showing the widget");
+            return;
+        }
         // prevent widget create process if widget exist with same id
         var isDuplicate = !!document.getElementById("countly-feedback-sticker-" + currentWidget._id);
         if (isDuplicate) {
@@ -10129,6 +10221,7 @@ class CountlyClass {
             iframe.src = this.#withContentTheme(this.url + "/feedback?widget_id=" + encodeURIComponent(currentWidget._id) + "&app_key=" + encodeURIComponent(this.app_key) + "&device_id=" + encodeURIComponent(this.device_id) + "&sdk_version=" + encodeURIComponent(this.#sdkVersion));
             // inject them to dom
             document.body.appendChild(wrapper);
+            this.#keepWidgetPart(featureEnums.STAR_RATING, wrapper);
             wrapper.appendChild(closeIcon);
             wrapper.appendChild(iframe);
             add_event_listener(document.getElementById("countly-feedback-close-icon-" + currentWidget._id), "click", () => {
@@ -10164,6 +10257,7 @@ class CountlyClass {
                 sticker.appendChild(svgIcon);
                 sticker.appendChild(stickerText);
                 document.body.appendChild(sticker);
+                this.#keepWidgetPart(featureEnums.STAR_RATING, sticker, true);
                 var smileySvg = document.getElementById("smileyPathInStickerSvg");
                 if (smileySvg) {
                     smileySvg.style.fill = ((currentWidget.trigger_font_color.length < 7) ? "#" + currentWidget.trigger_font_color : currentWidget.trigger_font_color);
@@ -11049,8 +11143,11 @@ class CountlyClass {
             this.#makeNetworkRequest(requestName, this.url + this.#apiPath, params, (err, parameters, status, responseText) => {
                 this.#requestOnItsWay = null;
                 if (err) {
-                    this.#failTimeout = getTimestamp() + this.#failTimeoutAmount;
-                    this.#HealthCheck.logFailedNetworkRequest(status, responseText);
+                    // a request that an opt-out stopped did not fail, and goes out right after an opt-in
+                    if (!this.ignore_visitor) {
+                        this.#failTimeout = getTimestamp() + this.#failTimeoutAmount;
+                        this.#HealthCheck.logFailedNetworkRequest(status, responseText);
+                    }
                 }
                 else {
                     this.#removeSentRequest(params, queueEpoch !== this.#queueEpoch);
@@ -11941,7 +12038,14 @@ class CountlyClass {
      *  @param {Boolean} forced - if true that means the request is forced and should be made regardless of the networking config
      */
     #makeNetworkRequest = (functionName, url, params, callback, useBroadResponseValidator, forced) => this.#forRequest(params, () => {
-        // a visitor ignored at init has no device ID, and the server would store "undefined" as a user
+        if (this.ignore_visitor) {
+            this.#log(logLevelEnums.DEBUG, functionName + " Not sending a request, as the visitor is not tracked");
+            if (typeof callback === "function") {
+                callback(true, params);
+            }
+            return;
+        }
+        // the server would store "undefined" as a user
         if (params && Object.prototype.hasOwnProperty.call(params, "device_id") && (typeof params.device_id === "undefined" || params.device_id === null || params.device_id === "")) {
             this.#log(logLevelEnums.WARNING, functionName + " Not sending a request without a device ID");
             if (typeof callback === "function") {
@@ -12126,6 +12230,11 @@ class CountlyClass {
             (isImage ? prepareFormFields(paramSource, this.salt) : prepareParams(paramSource, this.salt)).then(saltedData => {
                 return (isImage ? Promise.resolve(null) : this.#compressRequestBody(saltedData, url)).then(compressedBody => [saltedData, compressedBody]);
             }).then(([saltedData, compressedBody]) => {
+                if (this.ignore_visitor) {
+                    this.#log(logLevelEnums.DEBUG, functionName + " Not sending the request, as the visitor opted out while it was prepared");
+                    answer(true, params);
+                    return;
+                }
                 var method = "POST";
                 if (this.force_post || saltedData.length >= 2000) {
                     method = "POST";
@@ -12310,6 +12419,11 @@ class CountlyClass {
             (isImage ? prepareFormFields(paramSource, this.salt) : prepareParams(paramSource, this.salt)).then(saltedData => {
                 return (isImage ? Promise.resolve(null) : this.#compressRequestBody(saltedData, url)).then(compressedBody => [saltedData, compressedBody]);
             }).then(([saltedData, compressedBody]) => {
+                if (this.ignore_visitor) {
+                    this.#log(logLevelEnums.DEBUG, functionName + " Not sending the request, as the visitor opted out while it was prepared");
+                    answer(true, params);
+                    return undefined;
+                }
                 if (!isImage) {
                     body = compressedBody || saltedData;
                     if (compressedBody) {
@@ -13539,8 +13653,9 @@ class CountlyClass {
                 this.#shouldSendHC = true;
                 return;
             }
-            if (this.#agentBlocked()) {
-                this.#log(logLevelEnums.DEBUG, "sendInstantHCRequest, Visits with agent evidence are ignored, not sending the health check.");
+            var ignored = this.#visitIgnored();
+            if (ignored) {
+                this.#log(logLevelEnums.DEBUG, "sendInstantHCRequest, " + ignored + ", not sending the health check.");
                 return;
             }
             // a site gives its label with set_agent before init or right after it, and both run after the automatic session began
