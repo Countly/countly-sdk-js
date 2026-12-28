@@ -12,6 +12,7 @@
        config:   more init options
        policy:   the content security policy of the page
        afterInit: a function (Countly) that runs right after init, before any answer is read
+       globalConfig: set the options on Countly before a Countly.init() without options
      The page records each request in window.guidesRun.requests ({ url, params }) and each log line in
      window.guidesRun.logs -->
 
@@ -77,7 +78,13 @@
     if (!test.keepStorage) {
       window.localStorage.clear();
     }
-    Countly.init(config);
+    if (test.globalConfig) {
+      Object.assign(Countly, config);
+      Countly.init();
+    }
+    else {
+      Countly.init(config);
+    }
     window.Countly = Countly;
     if (test.afterInit) {
       test.afterInit(Countly);

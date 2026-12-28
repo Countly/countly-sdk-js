@@ -216,12 +216,12 @@ declare module "countly-sdk-web" {
       content_zone_timer_interval?: number;
 
       /**
-       * In-App Guides. navigate goes to the page of a guide's next Step in a single-page app; it gets the page as the guide
-       * has it, a path ("/checkout") or a hash route ("#/checkout"), and returns false when it does not go there. Without
-       * it the SDK loads the page, or changes the hash for a hash route. The guides need the Guides switch of the server's
-       * SDK behavior settings and, with require_consent, the content consent. (default: none)
+       * Goes to the page of an In-App Guide's next Step in a single-page app. It gets the page as the guide has it, a path
+       * ("/checkout") or a hash route ("#/checkout"), and returns false when it does not go there. Without it the SDK
+       * loads the page, or changes the hash for a hash route. The guides need the Guides switch of the server's SDK
+       * behavior settings and, with require_consent, the content consent. (default: none)
        */
-      guides?: { navigate?: (page: string) => unknown };
+      guide_navigation_callback?: ((page: string) => unknown) | null;
       /** Theme of the content the SDK shows, or false for no theme at all. (default: the page's theme) */
       content_theme?: "light" | "dark" | false | null;
       /** Segmentation recorded with every content and feedback widget event, as content.setGlobalContentSegmentation sets it. */

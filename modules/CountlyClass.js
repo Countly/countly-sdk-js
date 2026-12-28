@@ -256,7 +256,7 @@ class CountlyClass {
     #guideRunsKept = [];
     // the progress and close calls that are not answered yet, for storage "none" (see #guideRetries)
     #guideRetriesKept = [];
-    #guidesNavigate = null;
+    #guideNavigationCallback = null;
     // when each content request on its way was sent (ms): a guide waits for their answers, as /o/sdk/content marks an
     // item delivered once it answers, so an item held back for a guide would be lost
     #contentRequestsSent = [];
@@ -1698,12 +1698,11 @@ class CountlyClass {
         }
         this.heatmapWhitelist = getConfig("heatmap_whitelist", ob, []);
         this.contentWhitelist = getConfig("content_whitelist", ob, []);
-        var guidesConfig = getConfig("guides", ob, null);
-        var guidesNavigate = guidesConfig && guidesConfig.navigate;
-        if (guidesNavigate && typeof guidesNavigate !== "function") {
-            this.#log(logLevelEnums.WARNING, "initialize, guides.navigate must be a function, ignoring it:[" + guidesNavigate + "]");
+        var guideNavigationCallback = getConfig("guide_navigation_callback", ob, null);
+        if (guideNavigationCallback && typeof guideNavigationCallback !== "function") {
+            this.#log(logLevelEnums.WARNING, "initialize, guide_navigation_callback must be a function, ignoring it:[" + guideNavigationCallback + "]");
         }
-        this.#guidesNavigate = typeof guidesNavigate === "function" ? guidesNavigate : null;
+        this.#guideNavigationCallback = typeof guideNavigationCallback === "function" ? guideNavigationCallback : null;
         var globalContentSegmentation = getConfig("global_content_segmentation", ob, null);
         if (globalContentSegmentation !== null) {
             this.#setGlobalContentSegmentation(globalContentSegmentation, "initialize");
@@ -9885,7 +9884,7 @@ class CountlyClass {
         }
         var here = window.location.href;
         if (target && !isPageOfThisSite(target)) {
-            // "//host/x" reads as another site: a navigate function that puts it in the address would leave this one
+            // "//host/x" reads as another site: a guide_navigation_callback that puts it in the address would leave this one
             this.#log(logLevelEnums.WARNING, "guides, The page [" + target + "] is not a page of this site, not going there");
             target = null;
         }
@@ -9918,8 +9917,8 @@ class CountlyClass {
         var url = guidePageUrl(target, window.location);
         var newPageLoad = false;
         try {
-            if (this.#guidesNavigate) {
-                if (this.#guidesNavigate(guidePageOf(target)) === false) {
+            if (this.#guideNavigationCallback) {
+                if (this.#guideNavigationCallback(guidePageOf(target)) === false) {
                     this.#log(logLevelEnums.INFO, "guides, The site did not go to the page [" + target + "], the guide [" + shown.id + "] waits for it");
                     this.#endGuideMove(move);
                     return;
