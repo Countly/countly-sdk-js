@@ -890,6 +890,25 @@ describe("Session Replay recording", () => {
         });
     });
 
+    it("follows the visitor who opts out in another tab, and in again", () => {
+        var followOtherTab = (isIgnored) => cy.window().then((win) => {
+            win.dispatchEvent(new win.StorageEvent("storage", { key: hp.appKey + "/cly_ignore", newValue: String(isIgnored) }));
+        });
+        cy.intercept("POST", CHUNKS, { statusCode: 409, body: { ok: false, retry_after: 60 } });
+        openPage([], { recording: { keyframeInterval: 2 } }, false);
+        cy.window().its("Countly.recording").invoke("status").its("buffering").should("equal", true);
+        cy.window().then((win) => {
+            win.Countly.recording.send({ after: 1 });
+        });
+        cy.window().its("Countly.recording").invoke("status").its("pendingUploads").should("be.above", 0);
+        followOtherTab(true);
+        cy.window().then((win) => {
+            expect(win.Countly.recording.status()).to.include({ buffering: false, pendingUploads: 0 });
+        });
+        followOtherTab(false);
+        cy.window().its("Countly.recording").invoke("status").its("buffering").should("equal", true);
+    });
+
     it("ends what records and drops what waits of a visit that the site ignores as an agent's", () => {
         var uploads = acceptUploads();
         openPage(uploads, { recording: { keyframeInterval: 2 } }, false);

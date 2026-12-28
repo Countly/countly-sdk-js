@@ -13369,6 +13369,7 @@ class CountlyClass {
             case "cly_ignore":
                 this.ignore_visitor = this.deserialize(newValue);
                 this.#ignoredByChoice = !!this.ignore_visitor;
+                this.#tellRecorder(this.#ignoredByChoice ? "onOptOut" : "onOptIn");
                 break;
             case "cly_config":
                 this.#serverConfigCache = this.deserialize(newValue || "{}");
