@@ -143,6 +143,35 @@ describe("Web push service worker", () => {
         });
     });
 
+    it("Shows the site for a button without a link, and not the link of the message", () => {
+        var worker = loadWorker(source);
+        var notification = {
+            close() { },
+            data: { i: MESSAGE_ID, l: "https://x/open", b: [{ t: "Later" }] }
+        };
+        cy.then(() => worker.dispatch("notificationclick", { notification: notification, action: "btn_1" })).then(() => {
+            expect(worker.self.clients.opened, "opened pages").to.deep.equal(["/"]);
+            var page = fakeClient("https://x/", true);
+            return worker.dispatch("message", { data: { type: "countly_push_ready" }, source: page }).then(() => {
+                expect(actionsHandedTo(page)[0]).to.include({ buttonIndex: 1, url: "" });
+            });
+        });
+    });
+
+    it("Shows the page that is open for a click without a link, and nothing for a link it refuses to open", () => {
+        var page = fakeClient("https://x/cart", false);
+        var worker = loadWorker(source);
+        worker.self.clients.list = [page];
+        var click = (data) => worker.dispatch("notificationclick", { notification: { close() { }, data: Object.assign({ i: MESSAGE_ID }, data) } });
+        cy.then(() => click({ l: "javascript:alert(1)" })).then(() => {
+            expect(page.focusCalls, "after a refused link").to.equal(0);
+            return click({});
+        }).then(() => {
+            expect(page.focusCalls, "after a click without a link").to.equal(1);
+            expect(worker.self.clients.opened).to.deep.equal([]);
+        });
+    });
+
     it("Focuses the tab already showing the click's URL when the message leaves out the trailing slash", () => {
         var worker = loadWorker(source);
         // browsers report window URLs normalised, so the home page is "https://x/" however it was linked

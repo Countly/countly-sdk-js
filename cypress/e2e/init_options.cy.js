@@ -136,6 +136,22 @@ describe("Location options (location, disable_location)", () => {
         });
     });
 
+    it("warns about a city without its country, and still sends it", () => {
+        hp.haltAndClearStorage(() => {
+            var lines = [];
+            initLogging(lines, { city: "Berlin" });
+            Countly.begin_session();
+            expect(warned(lines, "initialize, city and country_code")).to.equal(true);
+            afterQueue((rq) => {
+                expect(rq.find((req) => req.begin_session === 1).city).to.equal("Berlin");
+                lines.length = 0;
+                Countly.halt();
+                initLogging(lines, { city: "Berlin", country_code: "DE" });
+                expect(warned(lines, "initialize, city and country_code")).to.equal(false);
+            });
+        });
+    });
+
     it("disable_location sends the empty location and none of the location values", () => {
         hp.haltAndClearStorage(() => {
             initLogging([], { country_code: "DE", city: "Berlin", location: "52.52001,13.40495", disable_location: true });

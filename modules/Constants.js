@@ -34,6 +34,9 @@ var featureList = Object.keys(featureEnums).map(function (key) {
     [CLY]_orientation - "users" consent
     [CLY]_push_action - "push" consent
     [CLY]_action - "clicks" or "scroll" consent
+    [CLY]_content_shown, [CLY]_content_interacted - sent by the content the SDK shows, "content" consent
+    [CLY]_llm_interaction, [CLY]_llm_tool_used, [CLY]_llm_tool_usage_parameter, [CLY]_llm_interaction_feedback - recorded
+    by a site or a library that observes AI models, "events" consent
  */
 var internalEventKeyEnums = {
     NPS: "[CLY]_nps",
@@ -43,6 +46,12 @@ var internalEventKeyEnums = {
     ORIENTATION: "[CLY]_orientation",
     ACTION: "[CLY]_action",
     PUSH_ACTION: "[CLY]_push_action",
+    CONTENT_SHOWN: "[CLY]_content_shown",
+    CONTENT_INTERACTED: "[CLY]_content_interacted",
+    LLM_INTERACTION: "[CLY]_llm_interaction",
+    LLM_TOOL_USED: "[CLY]_llm_tool_used",
+    LLM_TOOL_USAGE_PARAMETER: "[CLY]_llm_tool_usage_parameter",
+    LLM_INTERACTION_FEEDBACK: "[CLY]_llm_interaction_feedback",
 };
 
 var internalEventKeyEnumsArray = Object.values(internalEventKeyEnums);
@@ -133,8 +142,11 @@ var logLineConsent = Object.freeze({
     begin_session: featureEnums.SESSIONS,
     session_duration: featureEnums.SESSIONS,
     end_session: featureEnums.SESSIONS,
+    recordMetrics: featureEnums.METRICS,
     track_sessions: featureEnums.SESSIONS,
     track_session: featureEnums.SESSIONS,
+    set_agent: featureEnums.SESSIONS,
+    agent_signals: featureEnums.SESSIONS,
     track_pageview: featureEnums.VIEWS,
     track_view: featureEnums.VIEWS,
     reportViewDuration: featureEnums.VIEWS,
@@ -257,6 +269,32 @@ var configurationDefaultValues = {
 };
 
 /**
+ * Rules of the frustration clicks that track_clicks records when asked to
+ * RAGE_CLICKS: how many clicks in a row make a rage click
+ * RAGE_MS: the time these clicks fall within, and the longest pause between two of them, in milliseconds
+ * RAGE_PX: how far a click can be from the first of them, in CSS pixels
+ * RESPONSE_MS: how long the page has to respond to a click before it is a dead click, and how long after a click an
+ * uncaught error makes it an error click, in milliseconds
+ * CHECK_MS: how often a click that waits for a response looks at the clock, in milliseconds
+ * STOPPED_MS: when two of these looks are further apart, a message box or the print dialog stopped the page, which is a
+ * response, in milliseconds
+ * MAX_PER_VIEW: how many events of each type are recorded until the visitor clicks on another page
+ * SELECTOR_LENGTH: how long the name of the clicked element can be
+ * IGNORE_CLASS: the class of elements whose clicks are left out
+ */
+var frustrationClickRules = Object.freeze({
+    RAGE_CLICKS: 4,
+    RAGE_MS: 1000,
+    RAGE_PX: 30,
+    RESPONSE_MS: 2000,
+    CHECK_MS: 250,
+    STOPPED_MS: 750,
+    MAX_PER_VIEW: 10,
+    SELECTOR_LENGTH: 128,
+    IGNORE_CLASS: "cly_frustration_ignore",
+});
+
+/**
  * Request compression: bodies of at least MIN_BYTES and at most MAX_BYTES are sent gzip-compressed, with URL_MARKER as
  * the URL query. The server refuses a compressed body that is larger than MAX_BYTES once decoded.
  */
@@ -359,6 +397,38 @@ var pushConstants = Object.freeze({
     DEFAULT_SCOPE_FOLDER: "countly-push/",
 });
 
+/**
+ * Evidence the SDK reports in the "_agent" metric, about software or an AI agent driving the page: "wd" when
+ * navigator.webdriver is true, "hl" for a headless browser's user agent or brands, "ag" for a global an automation
+ * tool adds to the page, "wm" once an agent used the page's WebMCP tools, and "sb" once the page's input behaved as
+ * only software makes it (see agentBehaviorRule). The site's own label, given with set_agent, comes last, after "d:".
+ */
+var agentEvidenceEnums = Object.freeze({
+    WEBDRIVER: "wd",
+    HEADLESS: "hl",
+    AUTOMATION: "ag",
+    WEBMCP: "wm",
+    SUSPECTED_BEHAVIOR: "sb",
+    LABEL_PREFIX: "d:"
+});
+
+/**
+ * What the page's input must show, all of it, before the SDK reports "sb": this many mouse clicks, each this many CSS
+ * pixels or more from the one before, with no pointer movement at all, and text this long or longer that arrived in
+ * one insertion without a key pressed
+ */
+var agentBehaviorRule = Object.freeze({
+    MOUSE_CLICKS: 3,
+    CLICK_DISTANCE_PX: 10,
+    TEXT_LENGTH: 2
+});
+
+/**
+ * Globals that automation tools add to the pages they drive: Playwright, PhantomJS, ChromeDriver, Nightmare and
+ * Cypress, so that a site's own end-to-end runs against production do not count as people
+ */
+var automationGlobals = Object.freeze(["__playwright__binding__", "__pwInitScripts", "callPhantom", "_phantom", "domAutomation", "domAutomationController", "__nightmare", "Cypress"]);
+
 var SDK_VERSION = "26.8.1";
 var SDK_NAME = "javascript_native_web";
 
@@ -421,7 +491,8 @@ var preInitQueuedFunctions = [
     "set_push_notification_listener", "enableRatingWidgets", "enable_feedback", "initializeRatingWidgets",
     "initialize_feedback_popups", "presentRatingWidgetWithID", "show_feedback_popup", "report_conversion", "report_feedback",
     "clear_crash_breadcrumbs", "set_consent", "add_all_consents", "remove_all_consents", "check_all_consents", "set_location",
-    "disable_location_tracking", "add_custom_network_request_headers"
+    "disable_location_tracking", "add_custom_network_request_headers",
+    "set_agent", "recordMetrics"
 ];
 
 /**
@@ -455,4 +526,16 @@ var preInitValueFunctions = {
     sdk_version: SDK_VERSION
 };
 
-export { CDN, DeviceIdTypeInternalEnums, SDK_NAME, SDK_VERSION, configurationDefaultValues, contentReservedSegmentationKeys, contentReservedSegmentationPrefix, contentTriggerGaps, contentTriggerKeys, featureEnums, featureList, healthCheckCounterEnum, internalEventKeyEnums, internalEventKeyEnumsArray, logGatheringDefaultValues, logLevelEnums, logLevelToListenerName, logLevelToWireChar, logLineConsent, preInitCallLimit, preInitPromiseResults, preInitQueuedFunctions, preInitValueFunctions, pushConstants, pushMessageTypes, pushStorageKeys, pushWorkerParams, requestCompressionValues, tabHandoverTimes, urlParseRE };
+/**
+ * The most bytes of a request that is sent with keepalive: a browser allows 64 KB of such requests for each page, and the
+ * tools of the site need their part of it at the moment the page is left
+ */
+var keepaliveBytes = 16 * 1024;
+
+/**
+ * How long after the visitor starts to leave a page its requests count as the last ones, in milliseconds: the next page
+ * can take a while to come, and the visitor can also stay
+ */
+var leavingPageTime = 10000;
+
+export { CDN, DeviceIdTypeInternalEnums, SDK_NAME, SDK_VERSION, agentBehaviorRule, agentEvidenceEnums, automationGlobals, configurationDefaultValues, contentReservedSegmentationKeys, contentReservedSegmentationPrefix, contentTriggerGaps, contentTriggerKeys, featureEnums, featureList, frustrationClickRules, healthCheckCounterEnum, internalEventKeyEnums, internalEventKeyEnumsArray, keepaliveBytes, leavingPageTime, logGatheringDefaultValues, logLevelEnums, logLevelToListenerName, logLevelToWireChar, logLineConsent, preInitCallLimit, preInitPromiseResults, preInitQueuedFunctions, preInitValueFunctions, pushConstants, pushMessageTypes, pushStorageKeys, pushWorkerParams, requestCompressionValues, tabHandoverTimes, urlParseRE };

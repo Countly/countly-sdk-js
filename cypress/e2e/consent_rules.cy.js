@@ -51,6 +51,31 @@ describe("Consent rules", () => {
         });
     });
 
+    it("enrolls the visitor in A/B tests only with the remote-config consent", () => {
+        hp.haltAndClearStorage(() => {
+            var enrolled = [];
+            Countly.init({
+                manual_session_control: true,
+                app_key: hp.appKey,
+                url: "https://example.count.ly",
+                require_consent: true,
+                consents: ["events"],
+                fake_request_handler: (req) => {
+                    if (req.params && req.params.method === "ab") {
+                        enrolled.push(JSON.parse(req.params.keys));
+                    }
+                    return { status: 200, responseText: "{\"result\":\"Success\"}" };
+                }
+            });
+            Countly.enrollUserToAb(["without"]);
+            Countly.add_consent("remote-config");
+            Countly.enrollUserToAb(["with"]);
+            cy.wrap(enrolled).should("have.length", 1).then(() => {
+                expect(enrolled).to.deep.equal([["with"]]);
+            });
+        });
+    });
+
     it("records the legacy rating calls with the star-rating consent", () => {
         hp.haltAndClearStorage(() => {
             initKeeping({ require_consent: true });
@@ -151,6 +176,50 @@ describe("Reactions to a removed consent", () => {
                 Countly.remove_consent("feedback");
                 expect(wrapper.style.display, "the widget after the removal").to.equal("none");
             });
+        });
+    });
+});
+
+describe("The consent of a feature group", () => {
+    var groups = { activity: ["sessions", "events"], interaction: "clicks", all: ["activity", "interaction"], mixed: ["views", "not_a_feature"] };
+
+    function given() {
+        return Object.keys(groups).filter((group) => Countly.check_consent(group));
+    }
+
+    it("is given only while every feature in it has consent", () => {
+        hp.haltAndClearStorage(() => {
+            initKeeping({ require_consent: true });
+            Countly.group_features(groups);
+            expect(given(), "at the start").to.deep.equal([]);
+            Countly.add_consent("activity");
+            expect(given(), "after consent for one group").to.deep.equal(["activity"]);
+            Countly.remove_consent("events");
+            expect(given(), "after the removal of one feature in it").to.deep.equal([]);
+            Countly.add_consent(["events", "clicks", "views"]);
+            expect(given(), "after consent for every feature by its own name").to.deep.equal(["activity", "interaction", "all", "mixed"]);
+            Countly.remove_consent("all");
+            expect(given(), "after the removal of a group").to.deep.equal(["mixed"]);
+        });
+    });
+
+    it("does not count as a consent once it is removed", () => {
+        hp.haltAndClearStorage(() => {
+            initKeeping({ require_consent: true });
+            Countly.group_features(groups);
+            expect(Countly.check_any_consent()).to.equal(false);
+            Countly.add_consent("activity");
+            expect(Countly.check_any_consent()).to.equal(true);
+            Countly.remove_consent("activity");
+            expect(Countly.check_any_consent()).to.equal(false);
+        });
+    });
+
+    it("is not given for groups that contain only each other", () => {
+        hp.haltAndClearStorage(() => {
+            initKeeping({ require_consent: true });
+            Countly.group_features({ one: ["two"], two: ["one"] });
+            expect(Countly.check_consent("one")).to.equal(false);
         });
     });
 });

@@ -218,7 +218,7 @@ describe("SDK Behavior test", () => {
             cy.wait(waitT).then(() => {
                 cy.fetch_local_request_queue().then((rq) => {
                     cy.log("Request Queue: " + JSON.stringify(rq));
-                    sentReqList(5, ["server_config", "[healthCheck]", "enrollUserToAb", "send_request_queue"]); // device id change sent
+                    sentReqList(4, ["server_config", "[healthCheck]", "send_request_queue"], ["enrollUserToAb"]); // device id change sent
                     queues(0, 2, ["old_device_id", "consent"]);
                 });
             });
@@ -445,7 +445,7 @@ describe("SDK Behavior Sync Disable tests", () => {
                 cy.fetch_local_request_queue().then((rq) => {
                     cy.log("Request Queue: " + JSON.stringify(rq));
                     // Should have consent-related requests but no server_config
-                    sentReqList(3, ["[healthCheck]", "enrollUserToAb", "send_request_queue"], ["server_config"]);
+                    sentReqList(2, ["[healthCheck]", "send_request_queue"], ["server_config", "enrollUserToAb"]);
                     queues(0, 2, ["old_device_id", "consent"]);
                 });
             });

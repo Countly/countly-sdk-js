@@ -78,7 +78,7 @@ jobs:
   cypress:
     name: Cypress ${{ matrix.browser }} ${{ matrix.shard }} on ${{ matrix.os }}
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 45
+    timeout-minutes: 60
     strategy:
       fail-fast: false
       matrix:

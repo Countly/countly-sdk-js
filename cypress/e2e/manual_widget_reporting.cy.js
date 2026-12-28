@@ -451,3 +451,41 @@ describe("Feedback results go out right away", () => {
         });
     });
 });
+
+describe("The platform of the answers a site records itself", () => {
+    var requests = [];
+    function start() {
+        requests = [];
+        Countly.init({
+            app_key: "TEST_APP_KEY",
+            url: "https://your.domain.count.ly",
+            test_mode: true,
+            test_mode_eq: true,
+            fake_request_handler: (req) => {
+                requests.push(req);
+            }
+        });
+    }
+    function platforms() {
+        return hp.waitingQueues().eventQ.filter((e) => e.key !== "[CLY]_orientation").map((e) => e.segmentation.platform);
+    }
+
+    it("is the one the widget pages use for a site, unless the site gives another", () => {
+        hp.haltAndClearStorage(() => {
+            start();
+            Countly.reportFeedbackWidgetManually({ _id: "1", type: "nps" }, {}, { rating: 9 });
+            Countly.reportFeedbackWidgetManually({ _id: "2", type: "survey" }, {}, null);
+            Countly.recordRatingWidgetWithID({ widget_id: "3", rating: 3 });
+            Countly.recordRatingWidgetWithID({ widget_id: "4", rating: 3, platform: "iOS" });
+            expect(platforms()).to.deep.equal(["Web", "Web", "Web", "iOS"]);
+        });
+    });
+
+    it("goes with the request for the data of a widget", () => {
+        hp.haltAndClearStorage(() => {
+            start();
+            Countly.getFeedbackWidgetData({ _id: "1", type: "nps" }, () => { });
+            expect(requests[requests.length - 1].params).to.include({ widget_id: "1", platform: "Web" });
+        });
+    });
+});

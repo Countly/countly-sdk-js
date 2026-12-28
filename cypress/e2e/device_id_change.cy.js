@@ -470,7 +470,7 @@ describe("Device ID change details", () => {
         });
     });
 
-    it("changes a device ID that came from the page link without merge, as it is reported as developer supplied", () => {
+    it("changes a device ID that came from the page link without merge", () => {
         hp.haltAndClearStorage(() => {
             Countly.init({
                 manual_session_control: true,
@@ -480,7 +480,7 @@ describe("Device ID change details", () => {
                 debug: true,
                 getSearchQuery: () => "?cly_device_id=from_link"
             });
-            expect(Countly.get_device_id_type()).to.equal(Countly.DeviceIdType.DEVELOPER_SUPPLIED);
+            expect(Countly.get_device_id_type()).to.equal(Countly.DeviceIdType.URL_PROVIDED);
             Countly.set_id("new ID");
             cy.wait(500).then(() => {
                 expect(Countly.get_device_id()).to.equal("new ID");

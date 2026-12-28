@@ -1,0 +1,5 @@
+[
+  {"scenario": "consent", "rule": "consent-after-init", "reason": "The SDK sends no consent state while the site gave none."},
+  {"scenario": "parity", "rule": "segmentation-unsupported", "reason": "The SDK sends an object as it is, with a warning."},
+  {"scenario": "crash", "rule": "crash-system", "reason": "A browser SDK sends the user agent instead, and the server reads the system from it. The guide allows this."}
+]

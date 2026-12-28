@@ -41,6 +41,14 @@ function listIdChecker(expectedCvid, eventQ, startIndex, endIndex) {
 var pageNameOne = "test view page name1";
 var pageNameTwo = "test view page name2";
 
+// every recorded event in order: the end of a session first puts the events before it into a request
+function recordedEvents() {
+    return cy.fetch_local_request_queue().then((rq) => cy.fetch_local_event_queue().then((eq) => rq
+        .filter((r) => r.events)
+        .flatMap((r) => JSON.parse(r.events))
+        .concat(eq)));
+}
+
 describe("View ID tests ", () => {
     it("Checks if UUID and secureRandom works as intended", () => {
         hp.haltAndClearStorage(() => {
@@ -256,7 +264,7 @@ describe("View ID tests ", () => {
             Countly.track_view("A");
             Countly.add_event({ key: "A" });
 
-            cy.fetch_local_event_queue().then((eq) => {
+            recordedEvents().then((eq) => {
                 expect(eq.length).to.equal(9); // orientation added
                 cy.log(eq);
 
@@ -283,7 +291,7 @@ describe("View ID tests ", () => {
             Countly.track_view("B");
             hp.events(["[CLY]_view"]);
 
-            cy.fetch_local_event_queue().then((eq) => {
+            recordedEvents().then((eq) => {
                 expect(eq.length).to.equal(17); // orientation added
                 cy.log(eq);
 
@@ -370,6 +378,7 @@ describe("The first view flag of a session (start)", () => {
     it("gives the first view of each session the flag, also of a session that begins in the same page", () => {
         hp.haltAndClearStorage(() => {
             Countly.init({ app_key: "TEST_APP_KEY", url: "https://your.domain.count.ly", test_mode: true, test_mode_eq: true });
+            Countly.track_sessions();
             cy.wait(500).then(() => {
                 Countly.track_view("first page");
                 Countly.track_view("second page");
@@ -378,6 +387,78 @@ describe("The first view flag of a session (start)", () => {
             });
             cy.wait(1500).then(() => {
                 expect(viewStarts()).to.deep.equal(["first page start", "second page", "third page start"]);
+            });
+        });
+    });
+
+    it("gives the flag to the view a page recorded just before it calls track_sessions", () => {
+        hp.haltAndClearStorage(() => {
+            Countly.init({ app_key: "TEST_APP_KEY", url: "https://your.domain.count.ly", test_mode: true, test_mode_eq: true });
+            Countly.track_view("first page");
+            Countly.track_sessions();
+            Countly.track_view("second page");
+            cy.wait(1500).then(() => {
+                expect(viewStarts()).to.deep.equal(["first page start", "second page"]);
+            });
+        });
+    });
+
+    it("gives the flag to the view a page recorded and sent long before it calls track_sessions, as after a consent banner", () => {
+        hp.haltAndClearStorage(() => {
+            var sent = [];
+            Countly.init({
+                app_key: "TEST_APP_KEY", url: "https://your.domain.count.ly", enable_orientation_tracking: false,
+                fake_request_handler: (req) => {
+                    sent = sent.concat(JSON.parse(req.params.events || "[]"));
+                }
+            });
+            Countly.track_view("first page");
+            cy.wait(1500).then(() => {
+                expect(sent.length, "events sent before the session").to.equal(1);
+                Countly.track_sessions();
+                Countly.track_view("second page");
+            });
+            cy.wait(1500).then(() => {
+                var starts = sent.filter((e) => e.segmentation.visit === 1).map((e) => e.segmentation.name + (e.segmentation.start ? " start" : ""));
+                expect(starts).to.deep.equal(["first page start", "second page"]);
+            });
+        });
+    });
+
+    it("gives the flag to one view only on a site that tracks no sessions", () => {
+        function load(view) {
+            Countly.init({ app_key: "TEST_APP_KEY", url: "https://your.domain.count.ly", test_mode: true, test_mode_eq: true });
+            Countly.track_view(view);
+        }
+        hp.haltAndClearStorage(() => {
+            load("first page");
+            Countly.track_view("second page");
+            Countly.halt();
+            load("third page");
+            cy.wait(1500).then(() => {
+                expect(viewStarts()).to.deep.equal(["first page start", "second page", "third page"]);
+            });
+        });
+    });
+
+    it("gives the flag to the first automatic view, which init records before track_sessions is called", () => {
+        hp.haltAndClearStorage(() => {
+            Countly.init({ app_key: "TEST_APP_KEY", url: "https://your.domain.count.ly", test_mode: true, test_mode_eq: true, enable_automatic_view_tracking: true, getViewName: () => "page" });
+            Countly.track_sessions();
+            cy.wait(1500).then(() => {
+                expect(viewStarts()).to.deep.equal(["page start"]);
+            });
+        });
+    });
+
+    it("gives no view the flag when the session continues", () => {
+        hp.haltAndClearStorage(() => {
+            localStorage.setItem("TEST_APP_KEY/cly_session", String(Math.floor(Date.now() / 1000) + 600));
+            Countly.init({ app_key: "TEST_APP_KEY", url: "https://your.domain.count.ly", test_mode: true, test_mode_eq: true });
+            Countly.track_view("first page");
+            Countly.track_sessions();
+            cy.wait(1500).then(() => {
+                expect(viewStarts()).to.deep.equal(["first page"]);
             });
         });
     });
