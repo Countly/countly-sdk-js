@@ -207,7 +207,7 @@ function createRecordingModule(Countly) {
     /** @returns {Object} the effective settings: server > init > defaults; only the server turns recording on (rec) */
     function settings() {
         var init = bridge.initConfig() || {};
-        var server = bridge.serverConfig() || {};
+        var server = (bridge.serverConfig() || {}).c || {};
         var s = Object.assign({}, DEFAULTS, init);
         s.triggers = Object.assign({}, DEFAULTS.triggers, init.triggers || {});
         s.privacy = Object.assign({}, DEFAULTS.privacy, init.privacy || {});
@@ -259,7 +259,7 @@ function createRecordingModule(Countly) {
     }
 
     /**
-     * The settings a recording starts with, by their SDK Manager keys, and when the server gave them.
+     * The settings a recording starts with, by their SDK Manager keys, and when the server gave them (its clock).
      * @returns {Object} {at, values}
      */
     function usedSettings() {
@@ -299,9 +299,8 @@ function createRecordingModule(Countly) {
                 return { v: rule.v.slice(0, 256), m: rule.m };
             });
         }
-        // an SDK older than this module does not say when
-        var at = bridge.serverConfigAt && bridge.serverConfigAt();
-        if (at) {
+        var at = (bridge.serverConfig() || {}).t;
+        if (typeof at === "number") {
             used.at = at;
         }
         return used;

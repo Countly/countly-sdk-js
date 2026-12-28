@@ -149,12 +149,10 @@ class CountlyClass {
     #scrollRegistryWidth;
     #scrollRegistryHeight;
     #trackingScrolls;
-    // Session Replay: the recording module (countly_recording.js) attaches a bridge here;
-    // #SCRecording keeps the server's rec_* settings and this device's study answer (rec_st).
+    // Session Replay: the hooks of its recorder (countly_recording.js), the latest behavior settings as they came, for the
+    // recorder to read its own (rec, rec_*) from, the ID it puts on the requests, and the "recording" init option
     #recordingBridge = null;
-    #SCRecording = {};
-    // when the server gave the settings in #SCRecording (device clock, ms), undefined for the init option's
-    #SCRecordingAt = undefined;
+    #recordingSettings = null;
     #recordingStream = null;
     #recordingInit = null;
     // tells whether a Behaviour study that collects interactions records now
@@ -1270,8 +1268,6 @@ class CountlyClass {
                     this.#log(logLevelEnums.DEBUG, "server_config, The server " + (gzipAccepted ? "reads" : "does not say it reads") + " compressed request bodies");
                 }
                 if (config) {
-                    // kept with the stored settings, so later pages and other tabs know when they arrived
-                    config.at = getMsTimestamp();
                     this.#populateServerConfig(config);
                     this.#syncPushWorkerConfig();
                 }
@@ -1424,14 +1420,7 @@ class CountlyClass {
         }
         var cache = mainCache.c;
 
-        var recording = {};
-        for (var recKey in cache) {
-            if (recKey === "rec" || recKey.indexOf("rec_") === 0) {
-                recording[recKey] = cache[recKey];
-            }
-        }
-        this.#SCRecording = recording;
-        this.#SCRecordingAt = typeof mainCache.at === "number" ? mainCache.at : undefined;
+        this.#recordingSettings = mainCache;
         this.#SCNetwork = this.#hasBooleanSetting(cache, "networking") ? cache.networking : true;
         this.#SCTrackingAll = this.#hasBooleanSetting(cache, "tracking") ? cache.tracking : true;
         this.#SCAgentSignals = this.#hasBooleanSetting(cache, "ags") ? cache.ags : this.#developerSC.ags;
@@ -13486,8 +13475,7 @@ class CountlyClass {
             attach: (bridge) => { this.#recordingBridge = bridge; },
             setStream: (rsid) => { this.#recordingStream = rsid || null; },
             initConfig: () => this.#recordingInit,
-            serverConfig: () => this.#SCRecording,
-            serverConfigAt: () => this.#SCRecordingAt,
+            serverConfig: () => this.#recordingSettings,
             hasConsent: () => this.#mayWork(featureEnums.SESSION_REPLAY),
             // nothing is recorded for an ignored (bot, opted-out) visitor or while the server turned tracking off
             isTracking: () => !this.ignore_visitor && this.#SCTrackingAll !== false,

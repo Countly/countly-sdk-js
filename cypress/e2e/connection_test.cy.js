@@ -402,19 +402,6 @@ describe("Connection test integration", () => {
         });
     });
 
-    it("keeps with the cached config when the server gave it", () => {
-        hp.haltAndClearStorage(() => {
-            var from = Date.now();
-            initWithServerConfig(false);
-            cy.wait(3000).then(() => {
-                cy.fetch_from_storage(hp.appKey, "cly_config").then((cached) => {
-                    var config = typeof cached === "string" ? JSON.parse(cached) : cached;
-                    expect(config.at).to.be.within(from, Date.now());
-                });
-            });
-        });
-    });
-
     [{ tracking: false }, { networking: false }].forEach((settings) => {
         it("does not run while the same answer turns " + Object.keys(settings)[0] + " off", () => {
             var probes = 0;

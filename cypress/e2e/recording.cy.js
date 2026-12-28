@@ -142,12 +142,12 @@ function openBeforeInit(conf, opts) {
 /**
  * Delivers server settings to the page as a later answer would arrive (through the stored config), with recording turned on
  * @param {Object} c - the other settings; its own "rec" decides when it has one
- * @param {number} [at] - when the server gave them
+ * @param {number} [t] - when the server gave them, now when it is left out
  */
-function deliverServerSettings(c, at) {
+function deliverServerSettings(c, t) {
     cy.window().then((win) => {
         var key = hp.appKey + "/cly_config";
-        var value = JSON.stringify({ v: 2, t: Date.now(), c: turnedOn(c), at: at });
+        var value = JSON.stringify({ v: 2, t: t || Date.now(), c: turnedOn(c) });
         win.localStorage.setItem(key, value);
         win.dispatchEvent(new win.StorageEvent("storage", { key: key, newValue: value }));
     });
@@ -645,7 +645,7 @@ describe("Session Replay recording", () => {
                     win.Countly.recording.send({ after: 4 });
                 });
             }
-            deliverServerSettings({ rec_mask: "strict" }, 1000);
+            deliverServerSettings({ rec_mask: "strict" });
             cy.window().then((win) => {
                 sent.addText("SHOWNAFTER");
                 if (!open) {
@@ -685,7 +685,7 @@ describe("Session Replay recording", () => {
         });
         cy.window().then((win) => {
             // the settings reach the next page only
-            win.localStorage.setItem(hp.appKey + "/cly_config", JSON.stringify({ v: 2, t: Date.now(), c: turnedOn({ rec_mask: "strict" }), at: 1000 }));
+            win.localStorage.setItem(hp.appKey + "/cly_config", JSON.stringify({ v: 2, t: Date.now(), c: turnedOn({ rec_mask: "strict" }) }));
         });
         cy.visit("./cypress/fixtures/recording.html?consent=1&keep=1&c=" + encodeURIComponent(JSON.stringify(conf)));
         cy.window().its("Countly.recording").invoke("status").its("buffering").should("equal", true);
