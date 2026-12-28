@@ -418,7 +418,9 @@ function createRecordingModule(Countly) {
     /** @returns {boolean} true for a job of another user or app than the ones here now */
     function isOfOthers(job) {
         var info = bridge.info();
-        return job.app_key !== info.app_key || (!!job.device_id && job.device_id !== info.device_id);
+        // (the SDK takes up no ID for a visitor who opted out on an earlier page)
+        var id = info.device_id || Countly._internals.getValueFromStorage("cly_id");
+        return job.app_key !== info.app_key || (!!job.device_id && job.device_id !== id);
     }
 
     /** @returns {boolean} true for a job recorded with all that the settings of now hide; those of another app follow its own */

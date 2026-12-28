@@ -1055,6 +1055,7 @@ describe("Session Replay recording", () => {
     [
         { name: "is still sent after the server turned tracking off", stop: () => deliverServerSettings({ tracking: false }), isSent: true, waits: false },
         { name: "is dropped when the visitor opts out", stop: () => cy.window().then((win) => win.Countly.opt_out()), isSent: false, waits: false },
+        { name: "is dropped by the next page when the visitor opted out at the end of the one before", stop: () => cy.window().then((win) => win.localStorage.setItem(hp.appKey + "/cly_ignore", "true")), isSent: false, waits: false },
         {
             name: "stays, unsent, on a page that takes the visitor for a bot",
             nextPage: (win) => Object.defineProperty(win.navigator, "userAgent", { value: "Googlebot" }),
