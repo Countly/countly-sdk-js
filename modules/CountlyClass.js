@@ -1493,9 +1493,7 @@ class CountlyClass {
         this.#SCJourneyTriggerEvents = this.#shapedSetting(cache, "jte", false);
         this.#SCJourneyTriggerViews = this.#shapedSetting(cache, "jtv", false);
         // (once all of them are read: it asks whether tracking and networking are on)
-        if (this.#recordingBridge && typeof this.#recordingBridge.onServerConfig === "function") {
-            this.#recordingBridge.onServerConfig(recording);
-        }
+        this.#tellRecorder("onServerConfig");
     };
 
     /**
@@ -2835,9 +2833,7 @@ class CountlyClass {
      */
     halt = () => {
         this.#log(logLevelEnums.WARNING, "halt, Resetting Countly");
-        if (this.#recordingBridge && typeof this.#recordingBridge.onHalt === "function") {
-            this.#recordingBridge.onHalt();
-        }
+        this.#tellRecorder("onHalt");
         this.#halted = true;
         this.#stopAutomaticViewTracking();
         this.#stopAgentSignals();
@@ -3449,8 +3445,8 @@ class CountlyClass {
                     }
                     this.#releaseHeldLogLines();
                     this.#updateConsent();
-                    if (feature === featureEnums.SESSION_REPLAY && this.#recordingBridge && typeof this.#recordingBridge.onConsent === "function") {
-                        this.#recordingBridge.onConsent(true);
+                    if (feature === featureEnums.SESSION_REPLAY) {
+                        this.#tellRecorder("onConsent", true);
                     }
                     sdkSetTimeout(() => {
                         if (feature === featureEnums.SESSIONS && this.#lastParams.begin_session) {
@@ -3675,8 +3671,8 @@ class CountlyClass {
                     this.#reportViewDuration();
                 }
                 this.#consents[feature].optin = false;
-                if (feature === featureEnums.SESSION_REPLAY && wasOptedIn && this.#recordingBridge && typeof this.#recordingBridge.onConsent === "function") {
-                    this.#recordingBridge.onConsent(false, enforceConsentUpdate);
+                if (feature === featureEnums.SESSION_REPLAY && wasOptedIn) {
+                    this.#tellRecorder("onConsent", false, enforceConsentUpdate);
                 }
                 if (feature === featureEnums.SESSIONS) {
                     this.#letMetricsFollowSessions(false);
@@ -4133,9 +4129,7 @@ class CountlyClass {
         if (merge) {
             // no consent check here since 21.11.0
             mergeQueued = this.#toRequestQueue({ old_device_id: oldId });
-            if (this.#recordingBridge && typeof this.#recordingBridge.onMerge === "function") {
-                this.#recordingBridge.onMerge(oldId, newId);
-            }
+            this.#tellRecorder("onMerge", oldId, newId);
         }
         else if (this.#autoSessionTracking) {
             // only automatic session tracking starts a session for the new ID, manual sessions are left to the developer
@@ -5139,10 +5133,7 @@ class CountlyClass {
         else if (e.segmentation) {
             this.#handleJourneyTrigger(initialKey, e.id, initialViewName, undefined, e.segmentation.visit !== 1);
         }
-        if (this.#recordingBridge && typeof this.#recordingBridge.onEvent === "function") {
-            // event and view triggers of Session Replay, and where in the recording a click was
-            this.#recordingBridge.onEvent(e, event.element);
-        }
+        this.#tellRecorder("onEvent", e, event.element);
     }
 
     /**
@@ -7064,6 +7055,17 @@ class CountlyClass {
     };
 
     /**
+     * Calls a hook of the recorder of Session Replay (countly_recording.js). Without the recorder it does nothing
+     * @param {string} hook - name of the hook
+     * @param {...*} args - what the hook gets
+     */
+    #tellRecorder = (hook, ...args) => {
+        if (this.#recordingBridge && this.#recordingBridge[hook]) {
+            this.#recordingBridge[hook](...args);
+        }
+    };
+
+    /**
      * Behaviour studies with "Collect interaction events" get rage, dead and error clicks and the scroll
      * depth of each view while a study recording runs, also when the app never called the track_*
      * functions. What the app already tracks itself is not recorded twice.
@@ -7701,9 +7703,7 @@ class CountlyClass {
         this.ignore_visitor = true;
         this.#ignoredByChoice = true;
         this.#setValueInStorage("cly_ignore", true);
-        if (this.#recordingBridge && typeof this.#recordingBridge.onOptOut === "function") {
-            this.#recordingBridge.onOptOut();
-        }
+        this.#tellRecorder("onOptOut");
         this.#forgetPushMerges();
         this.#syncPushWorkerConfig();
         this.#unsubscribePushOnOptOut();
@@ -7767,9 +7767,7 @@ class CountlyClass {
         this.#ignoredByChoice = false;
         this.#checkIgnore();
         this.#startAgentSignals();
-        if (!this.ignore_visitor && this.#recordingBridge && typeof this.#recordingBridge.onOptIn === "function") {
-            this.#recordingBridge.onOptIn();
-        }
+        this.#tellRecorder("onOptIn");
         this.#syncPushWorkerConfig();
         if (!this.ignore_visitor && !this.#hasPulse) {
             this.#heartBeat();
@@ -9068,10 +9066,7 @@ class CountlyClass {
 
             this.#toRequestQueue(req);
             this.#handleJourneyTrigger(contentTriggerKeys.CRASH);
-            if (this.#recordingBridge && typeof this.#recordingBridge.onCrash === "function") {
-                // crash trigger of Session Replay
-                this.#recordingBridge.onCrash({ nonfatal: !!nonfatal });
-            }
+            this.#tellRecorder("onCrash", { nonfatal: !!nonfatal });
         }
     };
 
