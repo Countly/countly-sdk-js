@@ -1,4 +1,4 @@
-import { actionTarget, createClickOutcomeWatcher, createRageDetector, describeElement, describeField, isIgnored } from "./Interactions.js";
+import { actionTarget, createClickOutcomeWatcher, createRageDetector, describeElement, isIgnored } from "./Interactions.js";
 import { HIDING, isOverHidden } from "./HiddenPlaces.js";
 import { DeviceIdTypeInternalEnums, SDK_NAME, SDK_VERSION, agentEvidenceEnums, configurationDefaultValues, contentReservedSegmentationKeys, contentReservedSegmentationPrefix, contentTriggerGaps, contentTriggerKeys, featureEnums, featureList, healthCheckCounterEnum, internalEventKeyEnums, internalEventKeyEnumsArray, keepaliveBytes, leavingPageTime, logGatheringDefaultValues, logLevelEnums, logLevelToListenerName, logLevelToWireChar, logLineConsent, pushConstants, pushMessageTypes, pushStorageKeys, pushWorkerParams, requestCompressionValues, tabHandoverTimes, urlParseRE } from "./Constants.js";
 import { runConnectionTest, probeViaFetch, capReport } from "./ConnectionTest.js";
@@ -30,7 +30,6 @@ import {
     truncateObject,
     truncateSingleValue,
     get_closest_element,
-    getZoneJsOriginal,
     sdkSetTimeout,
     sdkClearTimeout,
     sdkSetInterval,
@@ -162,7 +161,7 @@ class CountlyClass {
     #recordingInit = null;
     // Interaction capture shared by the public track_* calls and Behaviour studies:
     // each kind is listened to once; "public" means the app asked for it.
-    #interactions = { clicks: null, scrolls: null, inputs: null };
+    #interactions = { clicks: null, scrolls: null };
     #previousCustomEventId;
     #currentViewId;
     #previousViewId;
@@ -7134,12 +7133,11 @@ class CountlyClass {
     /**
      * Record one [CLY]_action interaction: where it happened on the page and in the viewport,
      * and which element it was (with its node id in the screen recording, while recording).
-     * @param {string} type - click, rage_click, dead_click, error_click, input or submit
+     * @param {string} type - click, rage_click, dead_click or error_click
      * @param {Element} target - the element
      * @param {Event|null} event - the pointer event, when there is one
-     * @param {Object} [extra] - more segments: a field's form and type (input, submit)
      */
-    #recordInteraction = (type, target, event, extra) => {
+    #recordInteraction = (type, target, event) => {
         // (one reported a moment after its click can find another screen)
         if (this.#isHiddenFromRecordings(target)) {
             return;
@@ -7175,9 +7173,6 @@ class CountlyClass {
                 segments[key] = described[key];
             }
         }
-        for (var extraKey in extra || {}) {
-            segments[extraKey] = extra[extraKey];
-        }
         segments = truncateObject(segments, this.#SCLimitKeyLength, this.#SCLimitValueSize, this.#SCLimitSegmentationValues, "recordInteraction", this.#log);
         if (this.track_domains) {
             segments.domain = window.location.hostname;
@@ -7189,22 +7184,7 @@ class CountlyClass {
     };
 
     /**
-    * Track the fields users change and the forms they submit, without their values, as
-    * [CLY]_action input and submit events (needs the "forms" consent)
-    * @param {Object=} parent - DOM object which children to track, by default it is document body
-    * */
-    track_inputs = (parent) => {
-        if (!isBrowser) {
-            this.#log(logLevelEnums.WARNING, "track_inputs, window object is not available. Not tracking inputs.");
-            return;
-        }
-        this.#log(logLevelEnums.INFO, "track_inputs, Starting to track inputs");
-        this.#interactions.inputs = "public";
-        this.#startInputTracking(parent || document, null);
-    };
-
-    /**
-     * Behaviour studies with "Collect interaction events" capture clicks, scrolls and inputs while a
+     * Behaviour studies with "Collect interaction events" capture clicks and scrolls while a
      * study recording runs, also when the app never called the track_* functions. Each kind the app
      * already tracks itself is left to its own listener, so nothing is recorded twice.
      * @param {function} whileRecording - true while a study recording runs
@@ -7221,31 +7201,6 @@ class CountlyClass {
             this.#interactions.scrolls = "study";
             this.#startScrollStopTracking(window, () => this.#interactions.scrolls === "study" && whileRecording());
         }
-        if (!this.#interactions.inputs) {
-            this.#interactions.inputs = "study";
-            this.#startInputTracking(document, () => this.#interactions.inputs === "study" && whileRecording());
-        }
-    };
-
-    /**
-     * @param {Object} parent - DOM node to listen on
-     * @param {function|null} gate - when given, events are recorded only while it returns true
-     */
-    #startInputTracking = (parent, gate) => {
-        var record = (type) => (event) => {
-            if ((gate && !gate()) || !this.check_consent(featureEnums.FORMS)) {
-                return;
-            }
-            var target = get_event_target(event);
-            if (!target || isIgnored(target)) {
-                return;
-            }
-            this.#recordInteraction(type, target, null, describeField(target));
-        };
-        // capture phase: a page that stops propagation still has its fields counted
-        // capture phase, outside any zone.js zone like the SDK's other listeners
-        getZoneJsOriginal(parent, "addEventListener").call(parent, "change", record("input"), true);
-        getZoneJsOriginal(parent, "addEventListener").call(parent, "submit", record("submit"), true);
     };
 
     /**

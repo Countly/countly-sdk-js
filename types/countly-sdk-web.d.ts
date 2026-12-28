@@ -1010,12 +1010,6 @@ declare module "countly-sdk-web" {
     function track_scrolls(parent?: EventTarget | null): void;
 
     /**
-     * Track the fields users change and the forms they submit, never their values (needs the "forms" consent)
-     * @param {Object} [parent] - DOM object whose children to track, by default it is document body
-     */
-    function track_inputs(parent?: Object): void;
-
-    /**
      * Generate custom event for all links that were clicked on this page
      * @param {EventTarget} [parent] - DOM object whose children to track, by default it is the document
      */

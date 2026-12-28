@@ -1541,30 +1541,6 @@ describe("Session Replay recording", () => {
             });
         });
 
-        it("tells nothing of what is done in a masked part or on a hidden screen", () => {
-            var uploads = acceptUploads();
-            openPage(uploads, { recording: { keyframeInterval: 2 }, behavior_settings: { c: { rec_scr: [{ v: "/pin", m: "all" }] } } }, true);
-            cy.window().its("Countly.recording").invoke("status").its("buffering").should("equal", true);
-            cy.window().then((win) => {
-                win.Countly.track_inputs();
-                win.Countly.track_links();
-                win.Countly.track_clicks();
-                var change = (el) => el.dispatchEvent(new win.Event("change", { bubbles: true }));
-                win.document.body.innerHTML = "<div class='cly-mask'><input id='a'><a id='b' href='#jane'>Jane</a></div><input id='c'>";
-                var queued = () => JSON.stringify(win.Countly._internals.getEventQueue()) + JSON.stringify(win.Countly._internals.getRequestQueue());
-                change(win.document.getElementById("a"));
-                win.document.getElementById("b").click();
-                expect(queued()).not.to.include("jane");
-                expect(queued()).not.to.include("input#a");
-                change(win.document.getElementById("c"));
-                expect(decodeURIComponent(queued())).to.include("input#c");
-                win.history.pushState({}, "", "/pin");
-                win.document.body.innerHTML = "<input id='d'>";
-                change(win.document.getElementById("d"));
-                expect(decodeURIComponent(queued())).not.to.include("input#d");
-            });
-        });
-
         it("keeps the look of a hidden key as it is pressed, and changes that of others", () => {
             var uploads = acceptUploads();
             openPage(uploads, { recording: { keyframeInterval: 2 } }, true);

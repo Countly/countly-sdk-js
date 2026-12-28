@@ -1,6 +1,5 @@
 // Element descriptions and frustration signals for the interaction events
-// (`[CLY]_action` click / input / submit / rage_click / dead_click / error_click).
-// Used by track_clicks and track_inputs, with or without Session Replay. Its timers and
+// (`[CLY]_action` click / rage_click / dead_click / error_click). Its timers and
 // listeners run outside any zone.js zone, like the SDK's own (Utils.getZoneJsOriginal).
 import { getZoneJsOriginal, sdkSetTimeout } from "./Utils.js";
 import { inTypedEditor } from "./CodeEditors.js";
@@ -211,31 +210,6 @@ function describeElement(el, options) {
 }
 
 /**
- * The form a field belongs to and the kind of field, never its value. `form` is the form's
- * selector, the same one a submit of that form carries as `sel`, so a form's fields and its
- * submits group together; a field outside any form has none. `itype` is the field's type
- * (`text`, `email`, `checkbox`, `select-one`, `textarea`…).
- * @param {Element} el - the changed field, or the submitted form
- * @returns {Object} form and itype, each only when known
- */
-function describeField(el) {
-    var out = {};
-    if (!el || el.nodeType !== 1) {
-        return out;
-    }
-    var isForm = el.tagName.toLowerCase() === "form";
-    // `el.form` also finds a form the field joins with a form="id" attribute from outside it
-    var form = isForm ? el : (el.form && el.form.nodeType === 1 ? el.form : (el.closest ? el.closest("form") : null));
-    if (form) {
-        out.form = selectorOf(form);
-    }
-    if (!isForm && typeof el.type === "string" && el.type) {
-        out.itype = el.type.toLowerCase();
-    }
-    return out;
-}
-
-/**
  * Rage clicks: three or more clicks within a second and 30 px of each other.
  * One rage click is reported per burst.
  * @returns {function} (time, x, y) => true when this click makes the burst a rage click
@@ -317,4 +291,4 @@ function createClickOutcomeWatcher(report) {
     };
 }
 
-export { isIgnored, selectorOf, labelOf, actionTarget, isInteractiveLooking, takesInput, describeElement, describeField, createRageDetector, createClickOutcomeWatcher };
+export { isIgnored, selectorOf, labelOf, actionTarget, isInteractiveLooking, takesInput, describeElement, createRageDetector, createClickOutcomeWatcher };

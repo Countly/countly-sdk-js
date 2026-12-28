@@ -35,7 +35,7 @@ var featureList = Object.keys(featureEnums).map(function (key) {
     [CLY]_view - "views" consent
     [CLY]_orientation - "users" consent
     [CLY]_push_action - "push" consent
-    [CLY]_action - "clicks" or "scroll" consent ("forms" for input and submit)
+    [CLY]_action - "clicks" or "scroll" consent
     [CLY]_content_shown, [CLY]_content_interacted - sent by the content the SDK shows, "content" consent
     [CLY]_llm_interaction, [CLY]_llm_tool_used, [CLY]_llm_tool_usage_parameter, [CLY]_llm_interaction_feedback - recorded
     by a site or a library that observes AI models, "events" consent
@@ -472,7 +472,7 @@ var urlParseRE = /^(((([^:\/#\?]+:)?(?:(\/\/)((?:(([^:@\/#\?]+)(?:\:([^:@\/#\?]+
  */
 var preInitQueuedFunctions = [
     "track_sessions", "track_pageview", "add_event", "user_details", "track_errors", "track_forms", "track_clicks",
-    "track_scrolls", "track_inputs", "track_links", "recordError", "change_id", "set_id", "uploadUserProfilePicture", "add_consent",
+    "track_scrolls", "track_links", "recordError", "change_id", "set_id", "uploadUserProfilePicture", "add_consent",
     "remove_consent", "group_features", "opt_in", "opt_out", "begin_session", "end_session", "session_duration",
     "start_event", "end_event", "track_view", "add_log", "log_error", "report_trace", "enable_offline_mode",
     "disable_offline_mode", "attempt_to_send_stored_requests", "change_server_url", "change_app_key", "flush_queues",

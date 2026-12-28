@@ -98,7 +98,6 @@ test_mode_rq
 track_clicks
 track_errors
 track_forms
-track_inputs
 track_links
 track_pageview
 track_scrolls
@@ -336,7 +335,6 @@ user_details
 "countly-sdk-web".Countly.track_clicks: function track_clicks(parent?: EventTarget | null, options?: { rage?: boolean; dead?: boolean; error?: boolean; } | null): void;
 "countly-sdk-web".Countly.track_errors: function track_errors(segments?: Object): void;
 "countly-sdk-web".Countly.track_forms: function track_forms(parent?: Document | Element | null, trackHidden?: boolean): void;
-"countly-sdk-web".Countly.track_inputs: function track_inputs(parent?: Object): void;
 "countly-sdk-web".Countly.track_links: function track_links(parent?: EventTarget | null): void;
 "countly-sdk-web".Countly.track_pageview: function track_pageview(ignoreList: (string | RegExp)[]): void;
 "countly-sdk-web".Countly.track_pageview: function track_pageview(page?: string | null, ignoreList?: (string | RegExp)[] | null, viewSegments?: object | null): void;
