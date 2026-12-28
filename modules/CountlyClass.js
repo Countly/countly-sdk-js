@@ -173,6 +173,11 @@ class CountlyClass {
     #globalContentSegmentation = {};
     #contentTheme = null;
     #contentIframeID;
+    // the content frame this instance opened, or null: each instance on the page has one of its own, with the same ID
+    #contentFrame = null;
+    // the content request on its way for the current user: { at: when it was sent, in ms, again: whether content was asked
+    // for meanwhile }, or null
+    #contentRequest = null;
     #crashFilterCallback;
     #logListener = null;
     #autoViewTracking = false;
@@ -2808,6 +2813,9 @@ class CountlyClass {
         this.#halted = true;
         this.#stopAutomaticViewTracking();
         this.#stopAgentSignals();
+        this.#exitContentZoneInternal();
+        this.#closeContentFrame();
+        this.#contentRequest = null;
         this.#detachAutomaticSessions();
         if (this.#frustrationClicks) {
             this.#frustrationClicks.stop();
@@ -4163,6 +4171,7 @@ class CountlyClass {
             this.#contentZoneExited = true;
         }
         this.#contentZoneWanted = false;
+        this.#contentRequest = null;
         this.#exitContentZoneInternal();
         this.#closeContentFrame();
         this.#releasePushTokenOfLeavingUser();
@@ -5588,7 +5597,7 @@ class CountlyClass {
         }
 
         // Skip if content is already being displayed (iframe exists)
-        if (typeof document !== "undefined" && document.getElementById(this.#contentIframeID)) {
+        if (typeof document !== "undefined" && this.#openContentFrame() !== null) {
             this.#log(logLevelEnums.DEBUG, "journeyTrigger, Content is already being displayed, skipping content request");
             return;
         }
@@ -7651,6 +7660,21 @@ class CountlyClass {
         this.#forgetPushMerges();
         this.#syncPushWorkerConfig();
         this.#unsubscribePushOnOptOut();
+        this.#syncContentWithVisitor();
+    };
+
+    /**
+     * Follows an opt-out and an opt-in with the content: an ignored visitor gets none, and the content zone that the site
+     * entered goes on once they are tracked again
+     */
+    #syncContentWithVisitor = () => {
+        if (this.ignore_visitor) {
+            this.#exitContentZoneInternal();
+            this.#closeContentFrame();
+        }
+        else if (this.#contentZoneWanted) {
+            this.#enterContentZoneInternal();
+        }
     };
 
     /**
@@ -7718,6 +7742,7 @@ class CountlyClass {
         if (!this.ignore_visitor && this.#healthCheckHeld) {
             this.#HealthCheck.sendInstantHCRequest();
         }
+        this.#syncContentWithVisitor();
     };
 
     /**
@@ -9608,6 +9633,10 @@ class CountlyClass {
             this.#log(logLevelEnums.DEBUG, "content.enterContentZone, Content consent is not given, the zone is entered once it is");
             return;
         }
+        if (this.ignore_visitor) {
+            this.#log(logLevelEnums.DEBUG, "content.enterContentZone, This visitor is not tracked, the zone is entered once they opt in");
+            return;
+        }
 
         if (!this.#initTimestamp || (getMsTimestamp() - this.#initTimestamp) < 4000 ) {
             // settimeout
@@ -9624,6 +9653,7 @@ class CountlyClass {
         if (!forced) {
             this.#sendContentRequest();
         }
+        sdkClearInterval(this.#contentZoneTimer);
         this.#contentZoneTimer = sdkSetInterval(() => {
             this.#sendContentRequest();
         }, this.#SCIntervalContent);
@@ -9639,7 +9669,7 @@ class CountlyClass {
             this.#log(logLevelEnums.DEBUG, "content.refreshContentZone, Refresh content zone is disabled");
             return;
         }
-        if (isBrowser && document.getElementById(this.#contentIframeID)) {
+        if (isBrowser && this.#openContentFrame() !== null) {
             this.#log(logLevelEnums.DEBUG, "content.refreshContentZone, Content is already being displayed, so the call is ignored");
             return;
         }
@@ -9712,6 +9742,11 @@ class CountlyClass {
             finalizeContentRequest(false);
             return;
         }
+        if (this.ignore_visitor) {
+            this.#log(logLevelEnums.DEBUG, "sendContentRequest, This visitor is not tracked, no content request");
+            finalizeContentRequest(false);
+            return;
+        }
         if (this.#contentZoneExited) {
             this.#log(logLevelEnums.DEBUG, "sendContentRequest, The content zone was exited, no content until it is entered again");
             finalizeContentRequest(false);
@@ -9727,8 +9762,34 @@ class CountlyClass {
             finalizeContentRequest(false);
             return;
         }
+        // only one content shows at a time, and the server marks an item delivered once it answers
+        if (this.#openContentFrame() !== null) {
+            this.#log(logLevelEnums.DEBUG, "sendContentRequest, Content is on the screen, no content request until it closes");
+            finalizeContentRequest(false);
+            return;
+        }
+        if (this.#contentRequest !== null && Math.abs(Date.now() - this.#contentRequest.at) < this.#requestTimeoutDuration + 1000) {
+            this.#log(logLevelEnums.DEBUG, "sendContentRequest, A content request is on its way, asking again if it brings nothing");
+            this.#contentRequest.again = true;
+            finalizeContentRequest(false);
+            return;
+        }
         var params = this.#prepareContentRequest();
+        var request = this.#contentRequest = { at: Date.now(), again: false };
+        var whenAnswered = finalizeContentRequest;
+        finalizeContentRequest = (success) => {
+            whenAnswered(success);
+            if (!success && request.again) {
+                this.#sendContentRequest();
+            }
+        };
         this.#makeNetworkRequest("sendContentRequest,", this.url + this.#contentEndPoint, params, (e, param, resp) => {
+            if (this.#contentRequest !== request) {
+                this.#log(logLevelEnums.DEBUG, "sendContentRequest, Ignoring the content of a user who left");
+                whenAnswered(false);
+                return;
+            }
+            this.#contentRequest = null;
             if (e) {
                 finalizeContentRequest(false);
                 return;
@@ -9770,7 +9831,12 @@ class CountlyClass {
                 return;
             }
 
-            // consent can be removed, or the zone exited, while the request is on its way
+            // the visitor can opt out, consent be removed, or the zone exited, while the request is on its way
+            if (this.ignore_visitor) {
+                this.#log(logLevelEnums.DEBUG, "sendContentRequest, The visitor opted out, not showing the content");
+                finalizeContentRequest(false);
+                return;
+            }
             if (!this.#mayWork(featureEnums.CONTENT)) {
                 this.#log(logLevelEnums.DEBUG, "sendContentRequest, Content consent was removed, not showing the content");
                 finalizeContentRequest(false);
@@ -9794,7 +9860,7 @@ class CountlyClass {
                 resizeTimeout = sdkSetTimeout(() => {
                     const width = window.innerWidth;
                     const height = window.innerHeight;
-                    const iframe = document.getElementById(this.#contentIframeID);
+                    const iframe = this.#openContentFrame();
                     if (!iframe) {
                         return;
                     }
@@ -9848,11 +9914,25 @@ class CountlyClass {
             iframe.style.border = "none";
             iframe.style.zIndex = "999999";
             iframe.style.visibility = "hidden";
+            // a copy that the page makes of the frame does not have this mark
+            iframe.__clyOpen = true;
+            this.#contentFrame = iframe;
             this.#watchContentLoad(iframe);
             document.body.appendChild(iframe);
         } catch (error) {
             this.#log(logLevelEnums.ERROR, "displayContent, Error while creating iframe for the content: " + error);
         }
+    };
+
+    /**
+     *  @returns {?HTMLIFrameElement} the content frame this instance has open, or null. When the page wrote its HTML again,
+     *    this is the new frame in the place of the one the SDK opened
+     */
+    #openContentFrame = () => {
+        if (this.#contentFrame === null || document.documentElement.contains(this.#contentFrame)) {
+            return this.#contentFrame;
+        }
+        return Array.from(document.querySelectorAll("#" + this.#contentIframeID)).filter((frame) => !frame.__clyOpen && frame.src === this.#contentFrame.src)[0] || null;
     };
 
     /**
@@ -9864,14 +9944,14 @@ class CountlyClass {
         sdkClearTimeout(this.#contentLoadTimer);
         this.#contentLoadTimer = sdkSetTimeout(() => {
             this.#contentLoadTimer = null;
-            if (document.getElementById(this.#contentIframeID) !== iframe) {
+            if (this.#openContentFrame() !== iframe) {
                 return;
             }
             this.#log(logLevelEnums.WARNING, "displayContent, The content page did not load within 60 seconds, closing the content");
             this.#closeContentFrame();
         }, 60000);
         add_event_listener(iframe, "load", () => {
-            if (document.getElementById(this.#contentIframeID) !== iframe) {
+            if (this.#openContentFrame() !== iframe) {
                 return;
             }
             sdkClearTimeout(this.#contentLoadTimer);
@@ -9899,7 +9979,7 @@ class CountlyClass {
             return;
         }
 
-        const iframe = document.getElementById(this.#contentIframeID);
+        const iframe = this.#openContentFrame();
         if(!iframe || messageEvent.source !== iframe.contentWindow){
             //this.#log(logLevelEnums.WARNING, "interpretContentMessage, Received message from an unknown source, ignoring.");
             //silent ignore
@@ -9992,7 +10072,8 @@ class CountlyClass {
         if (!isBrowser) {
             return;
         }
-        const iframe = document.getElementById(this.#contentIframeID);
+        const iframe = this.#openContentFrame();
+        this.#contentFrame = null;
         if (iframe) {
             iframe.remove();
             this.#log(logLevelEnums.DEBUG, "interpretContentMessage, removed iframe");
@@ -13287,6 +13368,7 @@ class CountlyClass {
             case "cly_ignore":
                 this.ignore_visitor = this.deserialize(newValue);
                 this.#ignoredByChoice = !!this.ignore_visitor;
+                this.#syncContentWithVisitor();
                 break;
             case "cly_config":
                 this.#serverConfigCache = this.deserialize(newValue || "{}");
