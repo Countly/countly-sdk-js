@@ -203,7 +203,10 @@ function createRecordingModule(Countly) {
     }
     var owner = readOwner();
 
-    /** @returns {Object} the effective settings: server > init > defaults; only the server turns recording on (rec) */
+    /**
+     * @returns {Object} the effective settings: server > init > defaults. Only the server turns recording on: "rec" the
+     * recordings of triggers, and a study (rec_st) its own, also without "rec"
+     */
     function settings() {
         var init = bridge.initConfig() || {};
         var server = (bridge.serverConfig() || {}).c || {};

@@ -715,8 +715,8 @@ describe("Session Replay recording", () => {
         var study = { id: "study_e2e", until: Date.now() + 3600000, md: 600, idle: 300, ia: false, av: false };
         var stream = null;
         var rid = null;
-        // the triggered buffer is off (rec: false): only the study records
-        openPage(uploads, { recording: { keyframeInterval: 2 }, behavior_settings: { c: { rec: false, rec_st: study } } }, true);
+        // the settings carry no rec, which turns on the recordings of triggers: only the study records
+        openPage(uploads, { recording: { keyframeInterval: 2 }, behavior_settings: { c: { rec: undefined, rec_st: study } } }, true);
         cy.window().its("Countly.recording").invoke("status").its("study.id").should("equal", "study_e2e");
         cy.window().then((win) => {
             var status = win.Countly.recording.status();
