@@ -3488,7 +3488,7 @@ describe("In-App Guides: the consent, the user and content while a guide starts"
         cy.tick(150000);
         cy.window().then((win) => expect(contentRequests(win)).to.equal(11));
     });
-    it("lets a guide wait for every content request on its way, not only for the newest", () => {
+    it("lets a guide wait for the content request on its way, also when a trigger asked for content meanwhile", () => {
         var requests = 0;
         open({
             settings: { c: { eg: true, jte: ["promo"] } },
@@ -3501,8 +3501,9 @@ describe("In-App Guides: the consent, the user and content while a guide starts"
         cy.window().then((win) => win.Countly.content.enterContentZone());
         cy.window({ timeout: 10000 }).should(() => expect(requests).to.equal(1));
         cy.window().then((win) => win.Countly.add_event({ key: "promo" }));
-        cy.window().should(() => expect(requests).to.be.at.least(2));
+        cy.wait(500);
         cy.window().then((win) => {
+            expect(requests, "requests at a time").to.equal(1);
             win.Countly.add_event({ key: "tour" });
             expect(calls(win, "claim")).to.have.length(0);
         });
