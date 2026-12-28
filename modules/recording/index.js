@@ -1148,12 +1148,14 @@ function attach() {
     }
     if (waitingOn !== Countly) {
         waitingOn = Countly;
-        Countly._onInit = Countly._onInit || [];
-        Countly._onInit.push(function(instance) {
-            if (instance._internals && instance._internals.recording) {
+        Countly._onInit = function(instance) {
+            try {
                 attachTo(Countly, instance);
             }
-        });
+            catch (e) {
+                instance._internals.log("[ERROR] ", "[recording] could not attach: " + e);
+            }
+        };
     }
     zoneFree.setTimer(attach, 200);
 }
