@@ -56,6 +56,9 @@
 * Mitigated an issue where the TypeScript definitions refused some valid calls, such as `init` without options, and accepted some that could not work.
 * Mitigated an issue where content was shown before its page had loaded, and content that never loaded blocked further content.
 * Mitigated an issue where content could open above the visible part of a scrolled page.
+* Mitigated an issue where content was still requested and shown after `opt_out`.
+* Mitigated an issue where two contents could open on top of each other.
+* Mitigated an issue where two SDK instances on one page recorded and closed each other's content.
 * Mitigated an issue where calling `track_clicks` again for the same element recorded every click twice.
 * Mitigated an issue where a browser could keep using an old heatmap script for up to a year.
 * Mitigated an issue where the heatmap overlay did not open when the dashboard passed its data in the page address.
