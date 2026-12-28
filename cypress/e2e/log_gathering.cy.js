@@ -321,6 +321,17 @@ describe("Log gathering consent", () => {
         });
     });
 
+    it("gathers the lines about guides under the content consent", () => {
+        hp.haltAndClearStorage(() => {
+            initWithDirective({ e: true, i: GATHER_ID, b: 500 }, { require_consent: true });
+            Countly.add_consent(["events", "users"]);
+            Countly.content.startGuide("refused_guide");
+            expect(bufferedText(), "content consent was not given").to.not.contain("refused_guide");
+            Countly.add_consent("content");
+            expect(bufferedText()).to.contain("guides, Guides are off, not starting the guide:[refused_guide]");
+        });
+    });
+
     it("gathers what the page shows about an agent, and the site's label, only under the sessions consent", () => {
         hp.haltAndClearStorage(() => {
             initWithDirective({ e: true, i: GATHER_ID, b: 500 }, { require_consent: true });

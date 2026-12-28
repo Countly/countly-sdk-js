@@ -1,0 +1,624 @@
+{
+  "ids": {
+    "guide": "6763a1f0c0ffee0000000001",
+    "content": "6763a1f0c0ffee00000000c1",
+    "unknownGuide": "6763a1f0c0ffee0000000404"
+  },
+  "answers": {
+    "list-switch-off": {
+      "request": {
+        "method": "POST",
+        "path": "/o/sdk/guides",
+        "body": {
+          "app_key": "YOUR_APP_KEY",
+          "device_id": "device-1",
+          "sdk_name": "javascript_native_web",
+          "sdk_version": "25.4.0"
+        }
+      },
+      "status": 200,
+      "body": {
+        "guides": []
+      }
+    },
+    "settings-switch-off": {
+      "request": {
+        "method": "POST",
+        "path": "/o/sdk",
+        "body": {
+          "app_key": "YOUR_APP_KEY",
+          "device_id": "device-1",
+          "sdk_name": "javascript_native_web",
+          "sdk_version": "25.4.0",
+          "method": "sc",
+          "gd": "tour"
+        }
+      },
+      "status": 200,
+      "body": {
+        "v": 2,
+        "t": "TIME",
+        "c": "SETTINGS"
+      }
+    },
+    "claim-switch-off": {
+      "request": {
+        "method": "POST",
+        "path": "/o/sdk/guides/claim",
+        "body": {
+          "app_key": "YOUR_APP_KEY",
+          "device_id": "device-1",
+          "sdk_name": "javascript_native_web",
+          "sdk_version": "25.4.0",
+          "guide_id": "6763a1f0c0ffee0000000001"
+        }
+      },
+      "status": 200,
+      "body": {
+        "claimed": false
+      }
+    },
+    "progress-switch-off": {
+      "request": {
+        "method": "POST",
+        "path": "/o/sdk/guides/progress",
+        "body": {
+          "app_key": "YOUR_APP_KEY",
+          "device_id": "device-1",
+          "sdk_name": "javascript_native_web",
+          "sdk_version": "25.4.0",
+          "guide_id": "6763a1f0c0ffee0000000001",
+          "step": "s1"
+        }
+      },
+      "status": 200,
+      "body": {
+        "status": "none"
+      }
+    },
+    "close-switch-off": {
+      "request": {
+        "method": "POST",
+        "path": "/o/sdk/guides/close",
+        "body": {
+          "app_key": "YOUR_APP_KEY",
+          "device_id": "device-1",
+          "sdk_name": "javascript_native_web",
+          "sdk_version": "25.4.0",
+          "guide_id": "6763a1f0c0ffee0000000001",
+          "reason": "closed"
+        }
+      },
+      "status": 200,
+      "body": {
+        "status": "none"
+      }
+    },
+    "settings-guides": {
+      "request": {
+        "method": "POST",
+        "path": "/o/sdk",
+        "body": {
+          "app_key": "YOUR_APP_KEY",
+          "device_id": "device-1",
+          "sdk_name": "javascript_native_web",
+          "sdk_version": "25.4.0",
+          "method": "sc",
+          "gd": "tour"
+        }
+      },
+      "status": 200,
+      "body": {
+        "v": 2,
+        "t": "TIME",
+        "c": "SETTINGS",
+        "guides": [
+          {
+            "id": "6763a1f0c0ffee0000000001",
+            "kind": "tour",
+            "trigger": {
+              "type": "screen",
+              "screen": "/pricing",
+              "match": "is"
+            },
+            "leavePage": "end",
+            "status": "new",
+            "steps": 3,
+            "step": {
+              "index": 0,
+              "id": "s1",
+              "content": {
+                "id": "6763a1f0c0ffee00000000c1"
+              },
+              "page": "/pricing"
+            }
+          }
+        ]
+      }
+    },
+    "settings-no-flag": {
+      "request": {
+        "method": "POST",
+        "path": "/o/sdk",
+        "body": {
+          "app_key": "YOUR_APP_KEY",
+          "device_id": "device-1",
+          "sdk_name": "javascript_native_web",
+          "sdk_version": "25.4.0",
+          "method": "sc"
+        }
+      },
+      "status": 200,
+      "body": {
+        "v": 2,
+        "t": "TIME",
+        "c": "SETTINGS"
+      }
+    },
+    "list-new": {
+      "request": {
+        "method": "POST",
+        "path": "/o/sdk/guides",
+        "body": {
+          "app_key": "YOUR_APP_KEY",
+          "device_id": "device-1",
+          "sdk_name": "javascript_native_web",
+          "sdk_version": "25.4.0"
+        }
+      },
+      "status": 200,
+      "body": {
+        "guides": [
+          {
+            "id": "6763a1f0c0ffee0000000001",
+            "kind": "tour",
+            "trigger": {
+              "type": "screen",
+              "screen": "/pricing",
+              "match": "is"
+            },
+            "leavePage": "end",
+            "status": "new",
+            "steps": 3,
+            "step": {
+              "index": 0,
+              "id": "s1",
+              "content": {
+                "id": "6763a1f0c0ffee00000000c1"
+              },
+              "page": "/pricing"
+            }
+          }
+        ]
+      }
+    },
+    "list-new-embed": {
+      "request": {
+        "method": "POST",
+        "path": "/o/sdk/guides",
+        "body": {
+          "app_key": "YOUR_APP_KEY",
+          "device_id": "device-1",
+          "sdk_name": "javascript_native_web",
+          "sdk_version": "25.4.0",
+          "resolution": "{\"portrait\":{\"width\":390,\"height\":844},\"landscape\":{\"width\":844,\"height\":390}}",
+          "la": "en"
+        }
+      },
+      "status": 200,
+      "body": {
+        "guides": [
+          {
+            "id": "6763a1f0c0ffee0000000001",
+            "kind": "tour",
+            "trigger": {
+              "type": "screen",
+              "screen": "/pricing",
+              "match": "is"
+            },
+            "leavePage": "end",
+            "status": "new",
+            "steps": 3,
+            "step": {
+              "index": 0,
+              "id": "s1",
+              "content": {
+                "id": "6763a1f0c0ffee00000000c1"
+              },
+              "page": "/pricing"
+            },
+            "embed": {
+              "html": "https://YOUR_COUNTLY_SERVER/_external/content/render?id=6763a1f0c0ffee00000000c1&app_user_id=APP_USER_ID&uid=UID&sig=SIGNATURE&la=en&res_pw=390&res_ph=844&res_lw=844&res_lh=390&guideId=6763a1f0c0ffee0000000001&skipViewRecord=true&guide=%7B%22total%22%3A3%2C%22steps%22%3A%5B%7B%22i%22%3A0%2C%22id%22%3A%22s1%22%2C%22c%22%3A%226763a1f0c0ffee00000000c1%22%7D%5D%2C%22nextPage%22%3A%22%2Fcheckout%22%2C%22new%22%3A1%7D",
+              "schemaVersion": 2,
+              "placementMode": "modal",
+              "placementSettings": {},
+              "geo": {
+                "p": {
+                  "x": 12,
+                  "y": 62,
+                  "w": 366,
+                  "h": 720
+                },
+                "l": {
+                  "x": 252,
+                  "y": 12,
+                  "w": 340,
+                  "h": 366
+                }
+              }
+            }
+          }
+        ]
+      }
+    },
+    "claim-claimed": {
+      "request": {
+        "method": "POST",
+        "path": "/o/sdk/guides/claim",
+        "body": {
+          "app_key": "YOUR_APP_KEY",
+          "device_id": "device-1",
+          "sdk_name": "javascript_native_web",
+          "sdk_version": "25.4.0",
+          "guide_id": "6763a1f0c0ffee0000000001"
+        }
+      },
+      "status": 200,
+      "body": {
+        "claimed": true,
+        "step": {
+          "index": 0,
+          "id": "s1",
+          "content": {
+            "id": "6763a1f0c0ffee00000000c1"
+          },
+          "page": "/pricing"
+        }
+      }
+    },
+    "claim-not-claimed": {
+      "request": {
+        "method": "POST",
+        "path": "/o/sdk/guides/claim",
+        "body": {
+          "app_key": "YOUR_APP_KEY",
+          "device_id": "device-1",
+          "sdk_name": "javascript_native_web",
+          "sdk_version": "25.4.0",
+          "guide_id": "6763a1f0c0ffee0000000001"
+        }
+      },
+      "status": 200,
+      "body": {
+        "claimed": false
+      }
+    },
+    "progress-next-step": {
+      "request": {
+        "method": "POST",
+        "path": "/o/sdk/guides/progress",
+        "body": {
+          "app_key": "YOUR_APP_KEY",
+          "device_id": "device-1",
+          "sdk_name": "javascript_native_web",
+          "sdk_version": "25.4.0",
+          "guide_id": "6763a1f0c0ffee0000000001",
+          "step": "s1"
+        }
+      },
+      "status": 200,
+      "body": {
+        "status": "in-progress",
+        "step": {
+          "index": 1,
+          "id": "s2",
+          "content": {
+            "id": "6763a1f0c0ffee00000000c1"
+          },
+          "page": "/checkout"
+        }
+      }
+    },
+    "progress-repeated": {
+      "request": {
+        "method": "POST",
+        "path": "/o/sdk/guides/progress",
+        "body": {
+          "app_key": "YOUR_APP_KEY",
+          "device_id": "device-1",
+          "sdk_name": "javascript_native_web",
+          "sdk_version": "25.4.0",
+          "guide_id": "6763a1f0c0ffee0000000001",
+          "step": "s1"
+        }
+      },
+      "status": 200,
+      "body": {
+        "status": "in-progress",
+        "step": {
+          "index": 1,
+          "id": "s2",
+          "content": {
+            "id": "6763a1f0c0ffee00000000c1"
+          },
+          "page": "/checkout"
+        }
+      }
+    },
+    "list-in-progress": {
+      "request": {
+        "method": "POST",
+        "path": "/o/sdk/guides",
+        "body": {
+          "app_key": "YOUR_APP_KEY",
+          "device_id": "device-1",
+          "sdk_name": "javascript_native_web",
+          "sdk_version": "25.4.0"
+        }
+      },
+      "status": 200,
+      "body": {
+        "guides": [
+          {
+            "id": "6763a1f0c0ffee0000000001",
+            "kind": "tour",
+            "trigger": {
+              "type": "screen",
+              "screen": "/pricing",
+              "match": "is"
+            },
+            "leavePage": "end",
+            "status": "in-progress",
+            "steps": 3,
+            "step": {
+              "index": 1,
+              "id": "s2",
+              "content": {
+                "id": "6763a1f0c0ffee00000000c1"
+              },
+              "page": "/checkout"
+            }
+          }
+        ]
+      }
+    },
+    "progress-next-step-no-page": {
+      "request": {
+        "method": "POST",
+        "path": "/o/sdk/guides/progress",
+        "body": {
+          "app_key": "YOUR_APP_KEY",
+          "device_id": "device-1",
+          "sdk_name": "javascript_native_web",
+          "sdk_version": "25.4.0",
+          "guide_id": "6763a1f0c0ffee0000000001",
+          "step": "s2"
+        }
+      },
+      "status": 200,
+      "body": {
+        "status": "in-progress",
+        "step": {
+          "index": 2,
+          "id": "s3",
+          "content": {
+            "id": "6763a1f0c0ffee00000000c1"
+          }
+        }
+      }
+    },
+    "progress-completed": {
+      "request": {
+        "method": "POST",
+        "path": "/o/sdk/guides/progress",
+        "body": {
+          "app_key": "YOUR_APP_KEY",
+          "device_id": "device-1",
+          "sdk_name": "javascript_native_web",
+          "sdk_version": "25.4.0",
+          "guide_id": "6763a1f0c0ffee0000000001",
+          "step": "s3"
+        }
+      },
+      "status": 200,
+      "body": {
+        "status": "completed"
+      }
+    },
+    "progress-completed-repeated": {
+      "request": {
+        "method": "POST",
+        "path": "/o/sdk/guides/progress",
+        "body": {
+          "app_key": "YOUR_APP_KEY",
+          "device_id": "device-1",
+          "sdk_name": "javascript_native_web",
+          "sdk_version": "25.4.0",
+          "guide_id": "6763a1f0c0ffee0000000001",
+          "step": "s3"
+        }
+      },
+      "status": 200,
+      "body": {
+        "status": "completed"
+      }
+    },
+    "close-closed": {
+      "request": {
+        "method": "POST",
+        "path": "/o/sdk/guides/close",
+        "body": {
+          "app_key": "YOUR_APP_KEY",
+          "device_id": "device-1",
+          "sdk_name": "javascript_native_web",
+          "sdk_version": "25.4.0",
+          "guide_id": "6763a1f0c0ffee0000000001",
+          "reason": "closed"
+        }
+      },
+      "status": 200,
+      "body": {
+        "status": "closed"
+      }
+    },
+    "close-repeated": {
+      "request": {
+        "method": "POST",
+        "path": "/o/sdk/guides/close",
+        "body": {
+          "app_key": "YOUR_APP_KEY",
+          "device_id": "device-1",
+          "sdk_name": "javascript_native_web",
+          "sdk_version": "25.4.0",
+          "guide_id": "6763a1f0c0ffee0000000001",
+          "reason": "closed"
+        }
+      },
+      "status": 200,
+      "body": {
+        "status": "closed"
+      }
+    },
+    "close-left-page": {
+      "request": {
+        "method": "POST",
+        "path": "/o/sdk/guides/close",
+        "body": {
+          "app_key": "YOUR_APP_KEY",
+          "device_id": "device-1",
+          "sdk_name": "javascript_native_web",
+          "sdk_version": "25.4.0",
+          "guide_id": "6763a1f0c0ffee0000000001",
+          "reason": "left page"
+        }
+      },
+      "status": 200,
+      "body": {
+        "status": "closed"
+      }
+    },
+    "progress-run-ended": {
+      "request": {
+        "method": "POST",
+        "path": "/o/sdk/guides/progress",
+        "body": {
+          "app_key": "YOUR_APP_KEY",
+          "device_id": "device-1",
+          "sdk_name": "javascript_native_web",
+          "sdk_version": "25.4.0",
+          "guide_id": "6763a1f0c0ffee0000000001",
+          "step": "s1"
+        }
+      },
+      "status": 200,
+      "body": {
+        "status": "closed"
+      }
+    },
+    "error-unknown-action": {
+      "request": {
+        "method": "POST",
+        "path": "/o/sdk/guides/other",
+        "body": {
+          "app_key": "YOUR_APP_KEY",
+          "device_id": "device-1",
+          "sdk_name": "javascript_native_web",
+          "sdk_version": "25.4.0",
+          "guide_id": "6763a1f0c0ffee0000000001"
+        }
+      },
+      "status": 400,
+      "body": {
+        "result": "Invalid method"
+      }
+    },
+    "error-guide-id": {
+      "request": {
+        "method": "POST",
+        "path": "/o/sdk/guides/claim",
+        "body": {
+          "app_key": "YOUR_APP_KEY",
+          "device_id": "device-1",
+          "sdk_name": "javascript_native_web",
+          "sdk_version": "25.4.0",
+          "guide_id": "x"
+        }
+      },
+      "status": 400,
+      "body": {
+        "result": "Missing or invalid parameter \"guide_id\""
+      }
+    },
+    "error-step": {
+      "request": {
+        "method": "POST",
+        "path": "/o/sdk/guides/progress",
+        "body": {
+          "app_key": "YOUR_APP_KEY",
+          "device_id": "device-1",
+          "sdk_name": "javascript_native_web",
+          "sdk_version": "25.4.0",
+          "guide_id": "6763a1f0c0ffee0000000001"
+        }
+      },
+      "status": 400,
+      "body": {
+        "result": "Missing or invalid parameter \"step\""
+      }
+    },
+    "error-reason": {
+      "request": {
+        "method": "POST",
+        "path": "/o/sdk/guides/close",
+        "body": {
+          "app_key": "YOUR_APP_KEY",
+          "device_id": "device-1",
+          "sdk_name": "javascript_native_web",
+          "sdk_version": "25.4.0",
+          "guide_id": "6763a1f0c0ffee0000000001",
+          "reason": "bored"
+        }
+      },
+      "status": 400,
+      "body": {
+        "result": "Missing or invalid parameter \"reason\""
+      }
+    },
+    "error-progress-not-found": {
+      "request": {
+        "method": "POST",
+        "path": "/o/sdk/guides/progress",
+        "body": {
+          "app_key": "YOUR_APP_KEY",
+          "device_id": "device-1",
+          "sdk_name": "javascript_native_web",
+          "sdk_version": "25.4.0",
+          "guide_id": "6763a1f0c0ffee0000000404",
+          "step": "s1"
+        }
+      },
+      "status": 404,
+      "body": {
+        "result": "Guide or Step not found"
+      }
+    },
+    "error-close-not-found": {
+      "request": {
+        "method": "POST",
+        "path": "/o/sdk/guides/close",
+        "body": {
+          "app_key": "YOUR_APP_KEY",
+          "device_id": "device-1",
+          "sdk_name": "javascript_native_web",
+          "sdk_version": "25.4.0",
+          "guide_id": "6763a1f0c0ffee0000000404",
+          "reason": "closed"
+        }
+      },
+      "status": 404,
+      "body": {
+        "result": "Guide not found"
+      }
+    }
+  }
+}

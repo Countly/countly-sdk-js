@@ -35,6 +35,8 @@ var featureList = Object.keys(featureEnums).map(function (key) {
     [CLY]_push_action - "push" consent
     [CLY]_action - "clicks" or "scroll" consent
     [CLY]_content_shown, [CLY]_content_interacted - sent by the content the SDK shows, "content" consent
+    [CLY]_guide_started, [CLY]_guide_engaged, [CLY]_guide_completed, [CLY]_guide_closed - sent by the In-App Guides the SDK
+    shows, "content" consent
     [CLY]_llm_interaction, [CLY]_llm_tool_used, [CLY]_llm_tool_usage_parameter, [CLY]_llm_interaction_feedback - recorded
     by a site or a library that observes AI models, "events" consent
  */
@@ -48,6 +50,10 @@ var internalEventKeyEnums = {
     PUSH_ACTION: "[CLY]_push_action",
     CONTENT_SHOWN: "[CLY]_content_shown",
     CONTENT_INTERACTED: "[CLY]_content_interacted",
+    GUIDE_STARTED: "[CLY]_guide_started",
+    GUIDE_ENGAGED: "[CLY]_guide_engaged",
+    GUIDE_COMPLETED: "[CLY]_guide_completed",
+    GUIDE_CLOSED: "[CLY]_guide_closed",
     LLM_INTERACTION: "[CLY]_llm_interaction",
     LLM_TOOL_USED: "[CLY]_llm_tool_used",
     LLM_TOOL_USAGE_PARAMETER: "[CLY]_llm_tool_usage_parameter",
@@ -222,6 +228,11 @@ var logLineConsent = Object.freeze({
     "content.enterContentZone": featureEnums.CONTENT,
     "content.exitContentZone": featureEnums.CONTENT,
     "content.refreshContentZone": featureEnums.CONTENT,
+    "content.startGuide": featureEnums.CONTENT,
+    guides: featureEnums.CONTENT,
+    guides_claim: featureEnums.CONTENT,
+    guides_progress: featureEnums.CONTENT,
+    guides_close: featureEnums.CONTENT,
     sendContentRequest: featureEnums.CONTENT,
     prepareContentRequest: featureEnums.CONTENT,
     displayContent: featureEnums.CONTENT,
@@ -476,7 +487,7 @@ var preInitQueuedFunctions = [
     "enrollUserToAb", "recordDirectAttribution", "collect_from_forms", "collect_from_facebook",
     "get_available_feedback_widgets", "getFeedbackWidgetData", "present_feedback_widget", "reportFeedbackWidgetManually",
     "recordRatingWidgetWithID", "content.enterContentZone", "content.refreshContentZone", "content.exitContentZone",
-    "content.setGlobalContentSegmentation", "content.setTheme", "remoteConfig.exitABTestsForKeys",
+    "content.setGlobalContentSegmentation", "content.setTheme", "content.startGuide", "remoteConfig.exitABTestsForKeys",
     "remoteConfig.registerDownloadCallback", "remoteConfig.removeDownloadCallback", "remoteConfig.clearAll",
     "remoteConfig.testingDownloadVariantInformation", "remoteConfig.testingDownloadExperimentInformation",
     "remoteConfig.testingEnrollIntoVariant", "feedback.showNPS", "feedback.showSurvey",

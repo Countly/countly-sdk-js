@@ -262,11 +262,14 @@ describe("More than one content", () => {
                 Countly.i[app].content.enterContentZone();
             });
             hp.waitForContentZone(() => shown().join() === "app_one,app_two", "both contents are visible").then(() => {
-                var send = (frame, data) => window.dispatchEvent(new MessageEvent("message", { data: data, origin: SERVER, source: frame.contentWindow }));
-                var recorded = (app) => Countly.i[app]._internals.getEventQueue().map((e) => e.key);
                 if (rewritten) {
                     frames().forEach((frame) => frame.replaceWith(frame.cloneNode()));
                 }
+            });
+            // the SDK looks at a change of the page a moment later
+            cy.wait(300).then(() => {
+                var send = (frame, data) => window.dispatchEvent(new MessageEvent("message", { data: data, origin: SERVER, source: frame.contentWindow }));
+                var recorded = (app) => Countly.i[app]._internals.getEventQueue().map((e) => e.key);
                 var [one, two] = frames();
                 send(one, { event: [{ key: "from_one" }] });
                 send(two, { event: [{ key: "from_two" }] });

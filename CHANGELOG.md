@@ -16,6 +16,8 @@
 * ! Minor Breaking Change ! Requests from a page that software drives, such as an end-to-end test run, now carry an `_agent` key in their `metrics`.
 * ! Minor Breaking Change ! A user property with the value `null` or `NaN` is now ignored with a warning, before it was deleted on the server. Use `userData.unset` or an empty string to delete a property.
 
+* Added In-App Guides: the tours you make in the dashboard show on your pages while the Guides switch is on in the SDK behavior settings.
+* Added `content.startGuide` for starting a guide from your code, and the `guide_navigation_callback` init option for letting your own router go to the page of its next step.
 * Added content triggers. While the content zone is entered, whatever starts a journey or campaign with content, such as an event or a view, now requests that content right away. `disable_auto_content_triggers` turns them off.
 * Added support for journey trigger views set in SDK behavior settings.
 * Added rage, dead and error clicks to `track_clicks`, as in `track_clicks(null, { rage: true, dead: true, error: true })`. An element with the `cly_frustration_ignore` class is left out. Update the Countly server first.
@@ -53,6 +55,8 @@
 * Improved the sending on later pages: the browser and device details are now stored (`cly_browser`), so only the first page of a visitor waits for them.
 * Improved internal logging.
 
+* Mitigated an issue where a content security policy without the Countly server in `frame-src` left an error box over the page when content was shown.
+* Mitigated an issue where content stopped for the rest of the visit when the site's router replaced the body of the page, as Turbo and htmx do.
 * Mitigated an issue where the TypeScript definitions refused some valid calls, such as `init` without options, and accepted some that could not work.
 * Mitigated an issue where content was shown before its page had loaded, and content that never loaded blocked further content.
 * Mitigated an issue where content could open above the visible part of a scrolled page.
