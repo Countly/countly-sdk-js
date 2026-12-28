@@ -801,11 +801,16 @@ describe("Session Replay recording", () => {
             cy.window().its("Countly.recording").invoke("status").its("buffering").should("equal", isOn);
             cy.window().then((win) => {
                 win.Countly.track_clicks();
+                win.document.body.insertAdjacentHTML("beforeend", "<button id='masked' class='cly-mask'>5</button>");
                 [1, 2, 3].forEach(() => clickOn(win, win.document.getElementById("pay")));
             });
+            cy.wait(1100);
+            cy.window().then((win) => clickOn(win, win.document.getElementById("masked")));
             queuedActions().then((actions) => {
-                expect(actions.length, "one click a second").to.equal(1);
-                expect(Object.keys(actions[0].segmentation).sort()).to.deep.equal(["domain", "height", "type", "view", "width", "x", "y"]);
+                expect(actions.length, "one click a second, also on what a recording hides").to.equal(2);
+                actions.forEach((action) => {
+                    expect(Object.keys(action.segmentation).sort()).to.deep.equal(["domain", "height", "type", "view", "width", "x", "y"]);
+                });
             });
         });
     });
@@ -1457,56 +1462,6 @@ describe("Session Replay recording", () => {
                 var across = rows.flatMap((row) => row.chunk.overlay.pointer.map((entry) => entry[1]));
                 expect(across, "the button that is not hidden").to.include(601);
                 expect(across.filter((x) => x > 500 && x < 600), "the hidden ones").to.deep.equal([]);
-            });
-        });
-
-        it("marks each click the SDK records in the picture, on the element it was on", () => {
-            openPage([], { recording: { keyframeInterval: 2 } }, true);
-            cy.window().its("Countly.recording").invoke("status").its("buffering").should("equal", true);
-            cy.window().then((win) => {
-                win.Countly.track_clicks(null, { rage: true });
-                win.document.body.insertAdjacentHTML("beforeend", "<div id='host'></div>");
-                win.document.getElementById("host").attachShadow({ mode: "open" }).innerHTML = "<button>In a component</button>";
-                clickOn(win, win.document.getElementById("pay"), 4);
-            });
-            cy.wait(1200);
-            cy.window().then((win) => clickOn(win, win.document.getElementById("host").shadowRoot.querySelector("button")));
-            cy.wait(2500);
-            sealedRows().then((rows) => sealedNodes().then((nodes) => queuedActions().then((actions) => {
-                var idOf = (text) => [...nodes.values()].find((n) => n.text === text).id;
-                expect(actions.map((a) => a.segmentation.type)).to.deep.equal(["click", "rage_click", "click"]);
-                var on = [idOf("Pay now"), idOf("Pay now"), idOf("In a component")];
-                expect(rows.flatMap((row) => row.chunk.overlay.action)).to.deep.equal(actions.map((a, i) => [a.timestamp, a.segmentation.type, a.segmentation.x, a.segmentation.y, on[i]]));
-            })));
-        });
-
-        it("marks no click on what the page or the project hides, and its event is the one there is without a recording", () => {
-            openPage([], { recording: { keyframeInterval: 2 }, behavior_settings: { c: { rec_scr: [{ v: "/pin", m: "all" }] } } }, true);
-            cy.window().its("Countly.recording").invoke("status").its("buffering").should("equal", true);
-            cy.window().then((win) => {
-                win.Countly.track_clicks();
-                win.document.body.insertAdjacentHTML("beforeend", "<button id='masked' class='cly-mask'>5</button><div class='cly-block'><button id='blocked'>6</button></div><div class='cly-mask' id='host'></div>");
-                win.document.getElementById("host").attachShadow({ mode: "open" }).innerHTML = "<button>7</button>";
-            });
-            [(doc) => doc.getElementById("masked"), (doc) => doc.getElementById("blocked"), (doc) => doc.getElementById("host").shadowRoot.querySelector("button"), (doc) => doc.getElementById("pay")].forEach((find) => {
-                cy.window().then((win) => clickOn(win, find(win.document)));
-                // the SDK records a click a second
-                cy.wait(1100);
-            });
-            cy.wait(2000);
-            sealedRows().then((rows) => {
-                expect(rows.flatMap((row) => row.chunk.overlay.action).length, "the button that is not hidden").to.equal(1);
-            });
-            cy.window().then((win) => {
-                win.history.pushState({}, "", "/pin");
-                clickOn(win, win.document.getElementById("pay"));
-            });
-            cy.wait(2500);
-            sealedRows().then((rows) => {
-                expect(rows.flatMap((row) => row.chunk.overlay.action).length, "nothing on a screen that is not recorded").to.be.at.most(1);
-            });
-            queuedActions().then((actions) => {
-                expect(actions.length).to.equal(5);
             });
         });
 

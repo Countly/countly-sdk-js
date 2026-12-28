@@ -1,6 +1,6 @@
 import { DeviceIdTypeInternalEnums, SDK_NAME, SDK_VERSION, agentEvidenceEnums, configurationDefaultValues, contentReservedSegmentationKeys, contentReservedSegmentationPrefix, contentTriggerGaps, contentTriggerKeys, featureEnums, featureList, healthCheckCounterEnum, internalEventKeyEnums, internalEventKeyEnumsArray, keepaliveBytes, leavingPageTime, logGatheringDefaultValues, logLevelEnums, logLevelToListenerName, logLevelToWireChar, logLineConsent, pushConstants, pushMessageTypes, pushStorageKeys, pushWorkerParams, requestCompressionValues, tabHandoverTimes, urlParseRE } from "./Constants.js";
 import { runConnectionTest, probeViaFetch, capReport } from "./ConnectionTest.js";
-import { FrustrationClicks, pathOf } from "./FrustrationClicks.js";
+import { FrustrationClicks } from "./FrustrationClicks.js";
 import { isPrerendered } from "./Prerender.js";
 import {
     isSafeActionUrl,
@@ -5012,7 +5012,7 @@ class CountlyClass {
     /**
      *  Add events to event queue
      *  @memberof Countly._internals
-     *  @param {Event} event - countly event. Its "element", what was clicked, is for the recorder of Session Replay and is not sent
+     *  @param {Event} event - countly event
      *  @param {String} eventIdOverride - countly event ID
      *  @param {Number} [timestampOverride] - when the event happened, in ms since epoch; the current time when absent
      *  @param {Boolean} [outsideViews] - true when the event belongs to none of this page's views
@@ -5117,7 +5117,7 @@ class CountlyClass {
         else if (e.segmentation) {
             this.#handleJourneyTrigger(initialKey, e.id, initialViewName, undefined, e.segmentation.visit !== 1);
         }
-        this.#tellRecorder("onEvent", e, event.element);
+        this.#tellRecorder("onEvent", e);
     }
 
     /**
@@ -7024,8 +7024,7 @@ class CountlyClass {
                         }
                         this.#add_cly_events({
                             key: internalEventKeyEnums.ACTION,
-                            segmentation: segments,
-                            element: pathOf(event)[0]
+                            segmentation: segments
                         });
                     }
                 }
@@ -7109,7 +7108,7 @@ class CountlyClass {
     /**
      * Records a frustration click as a "[CLY]_action" event of its own type, with the time of the click
      * @param {String} type - "rage_click", "dead_click" or "error_click"
-     * @param {Object} click - { time, x, y, width, height, view, sel, element }: the click, and the size the page had then
+     * @param {Object} click - { time, x, y, width, height, view, sel }: the click, and the size the page had then
      */
     #recordFrustrationClick = (type, click) => {
         this.#log(logLevelEnums.INFO, "track_clicks, Recording a [" + type + "] on [" + click.sel + "]");
@@ -7125,7 +7124,7 @@ class CountlyClass {
         if (this.track_domains) {
             segments.domain = window.location.hostname;
         }
-        this.#add_cly_events({ key: internalEventKeyEnums.ACTION, segmentation: segments, element: click.element }, undefined, click.time);
+        this.#add_cly_events({ key: internalEventKeyEnums.ACTION, segmentation: segments }, undefined, click.time);
     };
 
     /**

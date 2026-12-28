@@ -11,7 +11,7 @@
 // Everything with analytical meaning is sent as ordinary Countly events by the SDK; the
 // recording holds only what is needed to draw the screen.
 import { createWireRecorder, maskRecorded } from "./wire.js";
-import { createCapture, dropOverlaySince } from "./capture.js";
+import { createCapture } from "./capture.js";
 import { createOutbox } from "./outbox.js";
 import { createBufferMirror } from "./buffer-mirror.js";
 import { HIDES, followScreens, hiddenOfText, hidesAsMuchAs, matchesScope, readRules } from "./screens.js";
@@ -660,7 +660,9 @@ function createRecordingModule(Countly) {
                 chunk.data.frames = chunk.data.frames.filter(function(frame) {
                     return frame[0] <= since;
                 });
-                dropOverlaySince(chunk.overlay, since);
+                chunk.overlay.pointer = chunk.overlay.pointer.filter(function(entry) {
+                    return entry[0] <= since;
+                });
             }
             return chunk.data.frames.length > 0;
         };
@@ -910,16 +912,9 @@ function createRecordingModule(Countly) {
         }
     });
     bridge.attach(guardAll({
-        /**
-         * @param {Object} event - what the SDK recorded
-         * @param {Element} [el] - what was clicked, for a click
-         */
-        onEvent: function(event, el) {
+        onEvent: function(event) {
             if (!capture) {
                 return;
-            }
-            if (el && event.key === "[CLY]_action") {
-                capture.mark(event, el);
             }
             var t = settings().triggers;
             if (event.key === "[CLY]_view" && event.segmentation && event.segmentation.visit) {

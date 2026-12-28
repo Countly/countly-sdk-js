@@ -33,17 +33,4 @@ function isOverHidden(event) {
     return path.some(isHiding);
 }
 
-/**
- * @param {Element} el - element
- * @returns {boolean} true when the page masks or blocks it or what it is in, also around a web component
- */
-function isInHidden(el) {
-    for (var node = el; node; node = node.assignedSlot || node.parentNode || node.host) {
-        if (isHiding(node)) {
-            return true;
-        }
-    }
-    return false;
-}
-
-export { MASKED, isHiding, isInHidden, isMasked, isOverHidden };
+export { MASKED, isHiding, isMasked, isOverHidden };

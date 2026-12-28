@@ -425,7 +425,7 @@ class FrustrationClicks {
      * @param {Object} host - what the detector needs of the SDK
      * @param {Function} host.isAllowed - tells whether clicks may be looked at and recorded now
      * @param {Function} host.view - gives the page path a click belongs to
-     * @param {Function} host.record - gets the type of a frustration click and the click it is about: { time, x, y, width, height, view, sel, element }
+     * @param {Function} host.record - gets the type of a frustration click and the click it is about: { time, x, y, width, height, view, sel }
      * @param {Function} host.log - gets a line for the debug log
      */
     constructor(host) {
@@ -537,7 +537,6 @@ class FrustrationClicks {
             height: getDocHeight(),
             view: this.#host.view(),
             sel: selectorOf(found.control || path[0]),
-            element: path[0],
             types: found.types,
             failed: false
         };
@@ -707,4 +706,4 @@ class FrustrationClicks {
     };
 }
 
-export { FrustrationClicks, pathOf };
+export { FrustrationClicks };

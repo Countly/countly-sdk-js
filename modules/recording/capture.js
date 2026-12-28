@@ -3,7 +3,7 @@
 // this file owns the chunk timer and the format-independent overlay tracks.
 
 import * as zoneFree from "./zone-free.js";
-import { isInHidden, isOverHidden } from "./hidden-places.js";
+import { isOverHidden } from "./hidden-places.js";
 import { HIDES } from "./screens.js";
 import { hideInPath } from "./sensitive.js";
 
@@ -42,21 +42,8 @@ function addressOf(location, hides) {
 }
 
 /**
- * Drops from the overlay tracks where the pointer was and what was clicked after a moment.
- * @param {Object} overlay - a chunk's overlay, changed in place
- * @param {number} since - ms
- */
-function dropOverlaySince(overlay, since) {
-    ["pointer", "action"].forEach(function(track) {
-        overlay[track] = overlay[track].filter(function(entry) {
-            return entry[0] <= since;
-        });
-    });
-}
-
-/**
  * @param {Object} options - {recorder, keyframeInterval (s), clock, onChunk(chunk), onHide(since), screens (from followScreens), textHides(): what is hidden of the texts, one of HIDES}
- * @returns {Object} capture: start, stop, seal, mark, isRunning, lastActivity
+ * @returns {Object} capture: start, stop, seal, isRunning, lastActivity
  */
 function createCapture(options) {
     var recorder = options.recorder;
@@ -84,7 +71,7 @@ function createCapture(options) {
             t0: clock(),
             t1: clock(),
             frames: [],
-            overlay: { pointer: [], scroll: [], viewport: [], visibility: [], location: [], action: [] },
+            overlay: { pointer: [], scroll: [], viewport: [], visibility: [], location: [] },
             screen: { w: window.innerWidth, h: window.innerHeight, dpr: window.devicePixelRatio || 1 }
         };
     }
@@ -137,7 +124,9 @@ function createCapture(options) {
             current.frames = current.frames.filter(function(frame) {
                 return frame.t <= since;
             });
-            dropOverlaySince(current.overlay, since);
+            current.overlay.pointer = current.overlay.pointer.filter(function(entry) {
+                return entry[0] <= since;
+            });
             if (current.frames.length) {
                 finish();
             }
@@ -293,19 +282,6 @@ function createCapture(options) {
         },
 
         seal: seal,
-        /**
-         * Marks where a click the SDK recorded was: [t, type, x, y, scene id], with the time and the place in the page
-         * its event has. Not over what the page hides, nor on a screen that is not recorded.
-         * @param {Object} event - the SDK's [CLY]_action event
-         * @param {Element} el - what was clicked
-         */
-        mark: function(event, el) {
-            if (!current || isInHidden(el) || hides() === HIDES.ALL) {
-                return;
-            }
-            var click = event.segmentation;
-            current.overlay.action.push([event.timestamp, click.type, click.x, click.y, recorder.nodeId(el) || 0]);
-        },
         /** @param {Function} change - (nodes): changes the nodes of each frame in progress */
         eachFrame: function(change) {
             (current ? current.frames : []).forEach(function(frame) {
@@ -323,4 +299,4 @@ function createCapture(options) {
     };
 }
 
-export { createCapture, addressOf, dropOverlaySince };
+export { createCapture, addressOf };

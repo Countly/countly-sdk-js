@@ -1624,7 +1624,7 @@ function kindOf(el) {
 /**
  * Creates a cly-wire recorder for one document.
  * @param {Object} options - {privacy: {maskAllText, maskTextPart, showsEnd, maskSensitiveText, maskAllInputs}, clock, screens (from followScreens)}
- * @returns {Object} recorder adapter: start, stop, keyframe, nodeId, packChunk
+ * @returns {Object} recorder adapter: start, stop, keyframe, packChunk
  */
 function createWireRecorder(options) {
     var privacy = (options && options.privacy) || {};
@@ -3013,22 +3013,6 @@ function createWireRecorder(options) {
                 zoneFree.unlisten(l[0], l[1], l[2], true);
             });
             listeners = [];
-        },
-
-        /**
-         * The scene id of an element (or of its nearest recorded ancestor, also around a web component), for the
-         * marks of clicks.
-         * @param {Element} el - element
-         * @returns {number|undefined} id
-         */
-        nodeId: function(el) {
-            for (var node = el; node && node.nodeType === 1; node = node.parentElement || node.getRootNode().host) {
-                var id = ids.get(node);
-                if (id && previous.has(id)) {
-                    return id;
-                }
-            }
-            return undefined;
         },
 
         /**
