@@ -2916,6 +2916,24 @@ describe("In-App Guides: the consent, the user and content while a guide starts"
         cy.window().should(() => expect(server.calls).to.deep.equal(["claim 1 1", "claim 2 1"]));
     });
 
+    [
+        ["set_id", (Countly) => Countly.set_id("guides-device-2")],
+        ["change_id without merge", (Countly) => Countly.change_id("guides-device-2", false)],
+        ["offline mode that ends with their ID", (Countly) => {
+            Countly.enable_offline_mode();
+            Countly.disable_offline_mode("guides-device-2");
+        }],
+    ].forEach(([name, change]) => {
+        it("shows the guides of a user who is set right after init on a later visit, with " + name, () => {
+            // on a later visit the Guides switch is known at init, and the first user's settings answer comes first
+            var server = { delay: { settings: (user) => (user === "1" ? 100 : 500) }, guidesOf: (user) => (user === "2" ? [anywhere({ type: "app-start" })] : []) };
+            openWithServer(server, { behavior_settings: switchOn }, change);
+            cy.window().should((win) => {
+                expect(server.calls).to.deep.equal(["claim 1 2"]);
+                expect(frame(win)).to.not.equal(null);
+            });
+        });
+    });
     it("asks for content once per interval after a guide that was on the screen when the content zone started", () => {
         cy.clock();
         open({ settings: { c: { eg: true, czi: 15 } }, settingsGuides: [anywhere({ type: "app-start" })], guides: { guides: [] }, calls: contractCalls(), content: {} });

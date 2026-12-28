@@ -4256,7 +4256,7 @@ class CountlyClass {
     #leaveCurrentUser = () => {
         // process async queue before sending events
         this.#processAsyncQueue();
-        this.#guides.userChanged();
+        this.#forgetGuides();
         // the last view's duration belongs to the previous user, so it goes out with their events, session or not
         this.#reportViewDuration();
         // empty event queue
@@ -4287,11 +4287,7 @@ class CountlyClass {
         }
         this.#contentZoneWanted = false;
         this.#exitContentZoneInternal();
-        this.#contentWaitsForGuide = false;
         this.#closeContentFrame();
-        this.#dropGuideMove();
-        this.#guideOnScreen = null;
-        this.#guideEndAfterCalls = null;
         this.#releasePushTokenOfLeavingUser();
     };
 
@@ -9467,19 +9463,38 @@ class CountlyClass {
                 this.#guides.forgetWaitingCalls();
             }
             this.#dropGuideMove();
-            if (this.#guideOnScreen !== null) {
-                // the guide being claimed or shown goes with the guides
-                var stopped = this.#guideOnScreen;
-                this.#guideOnScreen = null;
-                if (isBrowser && document.getElementById(this.#contentIframeID)) {
-                    this.#closeContentFrame();
-                }
-                this.#log(logLevelEnums.DEBUG, "guides, Closed the guide [" + stopped.id + "] as guides are off");
-            }
+            this.#takeGuideOffScreen();
             this.#contentAfterGuide();
             // a list kept for the start is for this moment only
             this.#settingsGuides = null;
         }
+    };
+
+    /**
+     * Takes the guide being claimed or shown off the screen. Its run stays as the server has it
+     */
+    #takeGuideOffScreen = () => {
+        if (this.#guideOnScreen === null) {
+            return;
+        }
+        this.#log(logLevelEnums.DEBUG, "guides, Taking the guide [" + this.#guideOnScreen.id + "] off the screen");
+        this.#guideOnScreen = null;
+        if (isBrowser && document.getElementById(this.#contentIframeID)) {
+            this.#closeContentFrame();
+        }
+    };
+
+    /**
+     * Forgets the guides of a user who leaves, here or in another tab: the list, a request that waits for it, the content
+     * that waits for a guide, the move to the next Step's page, and the guide being claimed or shown
+     */
+    #forgetGuides = () => {
+        this.#guides.userChanged();
+        this.#waitingGuideList = null;
+        this.#contentWaitsForGuide = false;
+        this.#guideEndAfterCalls = null;
+        this.#dropGuideMove();
+        this.#takeGuideOffScreen();
     };
 
     /**
