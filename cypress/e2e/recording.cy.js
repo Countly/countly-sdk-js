@@ -582,6 +582,37 @@ describe("Session Replay recording", () => {
         });
     });
 
+    it("a study that collects interactions records the scroll depth of the views it sees, on a site that does not track scrolls", () => {
+        acceptUploads();
+        var study = { id: "study_scrolls", until: Date.now() + 3600000, md: 600, idle: 300, ia: true, av: false };
+        openPage([], { recording: { keyframeInterval: 2 }, behavior_settings: { c: { rec: false, rec_st: study } } }, true);
+        cy.window().its("Countly.recording").invoke("status").its("study.id").should("equal", "study_scrolls");
+        var scrollTo = (y) => {
+            cy.window().then((win) => win.scrollTo(0, y));
+            cy.wait(300);
+        };
+        var nextView = (name) => cy.window().then((win) => win.Countly.track_pageview(name));
+        cy.window().then((win) => {
+            win.document.body.style.height = "5000px";
+        });
+        nextView("first");
+        scrollTo(1200);
+        scrollTo(400);
+        nextView("second");
+        scrollTo(900);
+        cy.window().then((win) => win.Countly.recording.stop());
+        nextView("after the recording");
+        scrollTo(3000);
+        nextView("last");
+        cy.wait(1000);
+        cy.window().then((win) => {
+            queuedEvents().then((events) => {
+                var actions = events.filter((e) => e.event.key === "[CLY]_action").map((e) => e.event.segmentation);
+                expect(actions.map((a) => [a.type, a.y - win.innerHeight])).to.deep.equal([["scroll", 1200], ["scroll", 900]]);
+            });
+        });
+    });
+
     it("withdrawing the consent stops recording, and the tab's later requests carry no stream", () => {
         var uploads = acceptUploads();
         openPage(uploads, { recording: { keyframeInterval: 2, after: 1 } }, true);

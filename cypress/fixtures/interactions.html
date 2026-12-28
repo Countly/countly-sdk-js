@@ -1,4 +1,4 @@
-<!-- Used in interaction tests: [CLY]_action clicks, frustration signals and scroll stops on one tall page -->
+<!-- Used in interaction tests: [CLY]_action clicks, frustration signals on one tall page -->
 <html>
 <head>
   <script type='module'>
@@ -13,7 +13,6 @@
       test_mode: true
     });
     Countly.track_clicks();
-    Countly.track_scrolls();
     window.addEventListener("load", function () {
       document.getElementById("works").addEventListener("click", function () {
         var note = document.createElement("p");

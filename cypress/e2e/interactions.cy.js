@@ -2,8 +2,8 @@
 var hp = require("../support/helper.js");
 
 // [CLY]_action interactions (fixtures/interactions.html): frustration signals from track_clicks
-// (rage, dead and error clicks) and track_scrolls' scroll stops. They feed Session Replay's
-// timelines and studies, and heatmaps; test_mode keeps them in the SDK's queues, where the tests read them.
+// (rage, dead and error clicks). They feed Session Replay's timelines and studies, and
+// heatmaps; test_mode keeps them in the SDK's queues, where the tests read them.
 
 function openPage() {
     hp.haltAndClearStorage(() => {
@@ -32,7 +32,7 @@ function actions() {
 
 const ofType = (list, type) => list.filter((a) => a.type === type);
 
-describe("Interactions: frustration signals and scroll stops", () => {
+describe("Interactions: frustration signals", () => {
     beforeEach(() => {
         // the failing button's error is for the SDK to notice, not a failure of the test
         cy.on("uncaught:exception", () => false);
@@ -160,28 +160,6 @@ describe("Interactions: frustration signals and scroll stops", () => {
             });
             expect(list.find((a) => a.sel === "button#other").txt).to.equal("Continue");
             expect(JSON.stringify(list)).not.to.contain("janedoe");
-        });
-    });
-
-    it("scrolling a quarter of the screen or more is one scroll stop where it settles, and a nudge is none", () => {
-        openPage();
-        cy.window().then((win) => {
-            win.scrollTo(0, 20);
-        });
-        cy.wait(800);
-        cy.window().then((win) => {
-            win.scrollTo(0, 1500);
-        });
-        cy.wait(800);
-        cy.window().then((win) => {
-            actions().then((list) => {
-                var stops = ofType(list, "scroll_stop");
-                expect(stops).to.have.length(1);
-                expect(stops[0].sy).to.equal(1500);
-                // the bottom of what was on screen
-                expect(stops[0].y).to.equal(1500 + win.innerHeight);
-                expect(stops[0].height).to.be.above(4000);
-            });
         });
     });
 });

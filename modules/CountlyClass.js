@@ -159,9 +159,11 @@ class CountlyClass {
     #SCRecordingAt = undefined;
     #recordingStream = null;
     #recordingInit = null;
-    // Interaction capture shared by the public track_* calls and Behaviour studies:
-    // each kind is listened to once; "public" means the app asked for it.
-    #interactions = { clicks: null, scrolls: null };
+    // Click capture shared by track_clicks and Behaviour studies: it is listened to once; "public"
+    // means the app asked for it.
+    #interactions = { clicks: null };
+    // tells whether a Behaviour study that collects interactions records now
+    #isStudyRecording = () => false;
     #previousCustomEventId;
     #currentViewId;
     #previousViewId;
@@ -6843,10 +6845,13 @@ class CountlyClass {
         }
         this.#log(logLevelEnums.INFO, "track_pageview, Tracking page views");
         this.#log(logLevelEnums.VERBOSE, "track_pageview, last view is:[" + this.#lastView + "], current view ID is:[" + this.#currentViewId + "], previous view ID is:[" + this.#previousViewId + "]");
-        if (this.#lastView && this.#trackingScrolls) {
+        var tracksScrolls = this.#trackingScrolls || this.#isStudyRecording();
+        if (this.#lastView && (tracksScrolls || this.#isScrollRegistryOpen)) {
             this.#log(logLevelEnums.DEBUG, "track_pageview, Scroll registry triggered");
             this.#processScrollView(); // for single page site's view change
-            this.#openScrollRegistry();
+            if (tracksScrolls) {
+                this.#openScrollRegistry();
+            }
         }
         this.#reportViewDuration();
         this.#previousViewId = this.#currentViewId;
@@ -7184,9 +7189,9 @@ class CountlyClass {
     };
 
     /**
-     * Behaviour studies with "Collect interaction events" capture clicks and scrolls while a
-     * study recording runs, also when the app never called the track_* functions. Each kind the app
-     * already tracks itself is left to its own listener, so nothing is recorded twice.
+     * Behaviour studies with "Collect interaction events" capture clicks and the scroll depth of each
+     * view while a study recording runs, also when the app never called the track_* functions. Each kind
+     * the app already tracks itself is left to its own listener, so nothing is recorded twice.
      * @param {function} whileRecording - true while a study recording runs
      */
     #enableStudyInteractions = (whileRecording) => {
@@ -7197,9 +7202,9 @@ class CountlyClass {
             this.#interactions.clicks = "study";
             this.#startClickTracking(document, {}, () => this.#interactions.clicks === "study" && whileRecording());
         }
-        if (!this.#interactions.scrolls) {
-            this.#interactions.scrolls = "study";
-            this.#startScrollStopTracking(window, () => this.#interactions.scrolls === "study" && whileRecording());
+        this.#isStudyRecording = whileRecording;
+        if (!this.#trackingScrolls) {
+            this.#listenToScrolls(window);
         }
     };
 
@@ -7282,56 +7287,21 @@ class CountlyClass {
         if (parent) {
             this.#log(logLevelEnums.INFO, "track_scrolls, Tracking the specified children");
         }
-        parent = parent || window;
-        if (!this.#isScrollRegistryOpen) {
-            this.#openScrollRegistry();
-        }
         this.#trackingScrolls = true;
-
-        add_event_listener(parent, "scroll", this.#processScroll);
-        add_event_listener(window, "beforeunload", this.#processScrollView);
-        add_event_listener(window, "pagehide", this.#processScrollView);
-        this.#interactions.scrolls = "public";
-        this.#startScrollStopTracking(parent, null);
+        this.#listenToScrolls(parent || window);
     };
 
     /**
-     * Record [CLY]_action scroll_stop when the page's scrolling settles after moving at least
-     * a quarter of the viewport: "the user scrolled to the pricing table", without a stream of positions.
-     * @param {Object} parent - window or the scrolled element
-     * @param {function|null} gate - when given, events are recorded only while it returns true
+     * Listens to scrolls and to the end of the page, and starts with the scroll depth of the page shown now
+     * @param {Object} parent - DOM object whose scrolls to listen to
      */
-    #startScrollStopTracking = (parent, gate) => {
-        var lastStop = window.scrollY || 0;
-        var timer = null;
-        add_event_listener(parent, "scroll", () => {
-            sdkClearTimeout(timer);
-            timer = sdkSetTimeout(() => {
-                var y = window.scrollY || 0;
-                if (Math.abs(y - lastStop) < window.innerHeight / 4) {
-                    return;
-                }
-                lastStop = y;
-                if ((gate && !gate()) || !this.check_consent(featureEnums.SCROLLS) || this.#isHiddenFromRecordings()) {
-                    return;
-                }
-                var segments = {
-                    type: "scroll_stop",
-                    y: Math.round(y + window.innerHeight),
-                    width: getDocWidth(),
-                    height: getDocHeight(),
-                    vw: window.innerWidth,
-                    vh: window.innerHeight,
-                    sx: Math.round(window.scrollX || 0),
-                    sy: Math.round(y),
-                    view: this.getViewUrl()
-                };
-                if (this.track_domains) {
-                    segments.domain = window.location.hostname;
-                }
-                this.#add_cly_events({ key: internalEventKeyEnums.ACTION, segmentation: segments });
-            }, 500);
-        });
+    #listenToScrolls = (parent) => {
+        if (!this.#isScrollRegistryOpen) {
+            this.#openScrollRegistry();
+        }
+        add_event_listener(parent, "scroll", this.#processScroll);
+        add_event_listener(window, "beforeunload", this.#processScrollView);
+        add_event_listener(window, "pagehide", this.#processScrollView);
     };
 
     /**
