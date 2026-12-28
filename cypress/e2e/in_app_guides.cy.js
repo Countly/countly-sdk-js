@@ -2916,6 +2916,83 @@ describe("In-App Guides: the consent, the user and content while a guide starts"
         cy.window().should(() => expect(server.calls).to.deep.equal(["claim 1 1", "claim 2 1"]));
     });
 
+    // what another tab of the site stored, as the browser tells this tab
+    function fromOtherTab(win, key, value) {
+        win.dispatchEvent(new win.StorageEvent("storage", { key: "GUIDES_APP_KEY/" + key, newValue: value, storageArea: win.localStorage }));
+    }
+    function otherTabChangesUser(win, id, merge) {
+        fromOtherTab(win, "cly_handover", JSON.stringify(Object.assign({ at: Date.now(), id: id, t: 0 }, merge ? { m: 1 } : {})));
+        fromOtherTab(win, "cly_id", id);
+    }
+    // a guide of its own for each user, whose frame address names the user
+    function guideOf(user, trigger, extra) {
+        var own = anywhere(trigger, Object.assign({ id: "6763a1f0c0ffee000000000" + user }, extra || {}));
+        own.embed.html += "&user=" + user;
+        return own;
+    }
+    it("shows the next user their own guides when another tab changes the user, after that tab's requests", () => {
+        var server = { guidesOf: (user) => [guideOf(user, { type: "manual" }, { status: "in-progress", step: { index: 1, id: "s2", content: { id: "c2" }, page: "/checkout" } })] };
+        openWithServer(server, { test_mode: false });
+        cy.window().should((win) => expect(win.guidesRun.logs.some((m) => m.indexOf("guides, The guide list has [1] guides") !== -1)).to.equal(true));
+        cy.window().then((win) => {
+            otherTabChangesUser(win, "guides-device-2");
+            win.history.pushState({}, "", "/checkout");
+        });
+        cy.window().should((win) => expect(frame(win)).to.not.equal(null));
+        cy.window().then((win) => {
+            expect(win.Countly.get_device_id()).to.equal("guides-device-2");
+            expect(frame(win).src).to.contain("&user=2");
+            expect(win.guidesRun.logs.some((m) => m.indexOf("guides, Waits until the device ID change is sent") !== -1), "the list waits for the other tab").to.equal(true);
+        });
+    });
+    [["is on the screen", 50], ["is being claimed", 800]].forEach(([state, claim]) => {
+        it("does not show the next user a guide that " + state + " when another tab changes the user", () => {
+            var server = { delay: { claim: claim }, guidesOf: (user) => (user === "1" ? [guideOf(user, { type: "app-start" })] : []) };
+            openWithServer(server);
+            cy.window().should((win) => {
+                expect(server.calls).to.deep.equal(["claim 1 1"]);
+                expect(frame(win) !== null).to.equal(claim === 50);
+            });
+            cy.window().then((win) => {
+                otherTabChangesUser(win, "guides-device-2");
+                expect(frame(win)).to.equal(null);
+            });
+            cy.wait(1200);
+            cy.window().then((win) => {
+                expect(frame(win)).to.equal(null);
+                expect(server.calls).to.deep.equal(["claim 1 1"]);
+            });
+        });
+    });
+    it("keeps the guide on the screen when another tab gives the same user a new ID, and closes it under that ID", () => {
+        var server = { guidesOf: (user) => (user === "1" ? [guideOf(user, { type: "app-start" })] : []) };
+        openWithServer(server);
+        cy.window().should((win) => expect(frame(win)).to.not.equal(null));
+        cy.window().then((win) => {
+            var shown = frame(win);
+            otherTabChangesUser(win, "guides-device-2", true);
+            expect(frame(win)).to.equal(shown);
+            fromEmbed(win, { guide: "close", guide_id: GUIDE_ID, reason: "closed" });
+            fromEmbed(win, { close: 1 });
+        });
+        cy.window().should(() => expect(server.calls).to.deep.equal(["claim 1 1", "close 1 2"]));
+    });
+    it("stops the guides when the visitor opts out in another tab, and starts them again when they opt in there", () => {
+        var server = { guidesOf: () => [anywhere({ type: "app-start" }), anywhere({ type: "screen", screen: "/pricing" }, { id: "6763a1f0c0ffee0000000002" })] };
+        openWithServer(server);
+        cy.window().should((win) => expect(frame(win)).to.not.equal(null));
+        cy.window().then((win) => {
+            fromOtherTab(win, "cly_ignore", "true");
+            expect(frame(win)).to.equal(null);
+            win.history.pushState({}, "", "/pricing");
+        });
+        cy.wait(500);
+        cy.window().then((win) => {
+            expect(server.calls).to.deep.equal(["claim 1 1"]);
+            fromOtherTab(win, "cly_ignore", "false");
+        });
+        cy.window().should(() => expect(server.calls).to.deep.equal(["claim 1 1", "claim 2 1"]));
+    });
     [
         ["set_id", (Countly) => Countly.set_id("guides-device-2")],
         ["change_id without merge", (Countly) => Countly.change_id("guides-device-2", false)],

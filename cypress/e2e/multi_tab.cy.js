@@ -1028,7 +1028,7 @@ describe("Device ID and profile changes with several tabs", () => {
             cy.wait(1500).then(() => {
                 sent.length = 0;
                 Countly.change_id("signed in user", true);
-                expect(shared("cly_handover"), "the other tabs are told").to.include({ id: "signed in user" });
+                expect(shared("cly_handover"), "the other tabs are told").to.include({ id: "signed in user", m: 1 });
                 // another tab leaves what it had not sent under the previous ID
                 triggerStorageChange(hp.appKey + "/cly_queue", JSON.stringify([{ app_key: hp.appKey, device_id: "anonymous", t: 0, timestamp: Date.now(), events: JSON.stringify([{ key: "other_tab_before", count: 1 }]) }]));
             });

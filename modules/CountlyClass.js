@@ -4194,7 +4194,7 @@ class CountlyClass {
             this.#log(logLevelEnums.DEBUG, "change_id, Provided device ID is equal to the current device ID. Aborting.");
             return;
         }
-        this.#announceChange(newId, DeviceIdTypeInternalEnums.DEVELOPER_SUPPLIED);
+        this.#announceChange(newId, DeviceIdTypeInternalEnums.DEVELOPER_SUPPLIED, merge);
         if (merge) {
             // the pending profile changes go out under the ID they were made for, before the merge request
             this.userData.save();
@@ -14310,8 +14310,9 @@ class CountlyClass {
      *  have not sent in the shared storage, and collect that for a moment to send it before the change
      *  @param {String} [newId] - the device ID after a device ID change
      *  @param {Number} [newType] - the type of that device ID
+     *  @param {Boolean} [merge] - true when the user stays the same under the new ID
      */
-    #announceChange = (newId, newType) => {
+    #announceChange = (newId, newType, merge) => {
         if (!this.#tabStore || this.#halted) {
             return;
         }
@@ -14319,6 +14320,9 @@ class CountlyClass {
         if (typeof newId === "string") {
             signal.id = newId;
             signal.t = newType;
+            if (merge) {
+                signal.m = 1;
+            }
         }
         try {
             window.localStorage.setItem(this.#storageKey("cly_handover"), JSON.stringify(signal));
@@ -14363,18 +14367,21 @@ class CountlyClass {
         }
         this.#leaveForChangingTab();
         if (signal && typeof signal.id === "string" && signal.id !== this.device_id) {
-            this.#followDeviceIdOfOtherTab(signal.id, signal.t);
             this.#pauseForOtherTab();
+            this.#followDeviceIdOfOtherTab(signal.id, signal.t, signal.m === 1);
         }
     };
 
     /**
      *  Take the device ID another tab changed to. The placeholder of offline mode puts this tab in offline mode too, so it
-     *  sends nothing under the placeholder, and a real ID ends offline mode and gets what this tab recorded meanwhile
+     *  sends nothing under the placeholder, and a real ID ends offline mode and gets what this tab recorded meanwhile. The
+     *  guides are personal: another user gets their own, and those of the previous one go
      *  @param {String} newId - the device ID of the other tab
      *  @param {Number} [newType] - the type of that device ID
+     *  @param {Boolean} [merge] - true when it is the same user
      */
-    #followDeviceIdOfOtherTab = (newId, newType) => {
+    #followDeviceIdOfOtherTab = (newId, newType, merge) => {
+        var anotherUser = newId !== this.device_id && !merge;
         if (newId === "[CLY]_temp_id") {
             if (!this.#offlineMode) {
                 this.#offlineMode = true;
@@ -14392,6 +14399,10 @@ class CountlyClass {
         }
         if (newId && !this.#offlineMode) {
             this.#giveTemporaryIdRequestsToCurrentId();
+        }
+        if (anotherUser) {
+            this.#forgetGuides();
+            this.#guides.refresh();
         }
     };
 
@@ -14614,6 +14625,7 @@ class CountlyClass {
             case "cly_ignore":
                 this.ignore_visitor = this.deserialize(newValue);
                 this.#ignoredByChoice = !!this.ignore_visitor;
+                this.#syncGuides();
                 break;
             case "cly_config":
                 this.#serverConfigCache = this.deserialize(newValue || "{}");
