@@ -9,14 +9,20 @@ const BIG = "a".repeat(2000);
 
 var originalOpen;
 var originalSend;
+var originalFetch;
 
 /**
- * Wraps XMLHttpRequest so the test sees the URL and the exact body the SDK hands to the browser.
+ * Wraps fetch and XMLHttpRequest so the test sees the URL and the exact body the SDK hands to the browser.
  * @param {Array} sent - receives {url, body} for every request, in order
  */
 function captureRequests(sent) {
     originalOpen = XMLHttpRequest.prototype.open;
     originalSend = XMLHttpRequest.prototype.send;
+    originalFetch = window.fetch;
+    window.fetch = function(url, options) {
+        sent.push({ url: url, body: options.body });
+        return originalFetch.apply(this, arguments);
+    };
     XMLHttpRequest.prototype.open = function(method, url) {
         this.clyTestUrl = url;
         return originalOpen.apply(this, arguments);
@@ -56,7 +62,8 @@ function serve(server, behavior) {
 
 function initWith(extra) {
     Countly.init(Object.assign({
-        app_key: "YOUR_APP_KEY",
+        manual_session_control: true,
+        app_key: "TEST_APP_KEY",
         url: SERVER,
         device_id: "gzip-device",
         max_value_size: 3000,
@@ -112,6 +119,7 @@ describe("Request compression", () => {
         if (originalOpen) {
             XMLHttpRequest.prototype.open = originalOpen;
             XMLHttpRequest.prototype.send = originalSend;
+            window.fetch = originalFetch;
             originalOpen = undefined;
             originalSend = undefined;
         }
@@ -152,7 +160,7 @@ describe("Request compression", () => {
                 expect(request.body[1]).to.equal(0x8b);
                 expect(request.body.length).to.be.lessThan(request.decoded.length);
                 var params = new URLSearchParams(request.decoded);
-                expect(params.get("app_key")).to.equal("YOUR_APP_KEY");
+                expect(params.get("app_key")).to.equal("TEST_APP_KEY");
                 expect(params.get("device_id")).to.equal("gzip-device");
                 expect(JSON.parse(params.get("events"))[0].segmentation.payload).to.equal(BIG);
             });

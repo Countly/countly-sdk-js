@@ -1,0 +1,36 @@
+<!-- Used in pre-init tests: the page calls the web push functions before init and keeps what they give, then starts the
+     SDK a moment later, which runs those calls -->
+<html>
+<head>
+  <script type='module'>
+    import Countly from '../../Countly.js';
+
+    window.localStorage.clear();
+    var enabling = Countly.enable_push_notifications();
+    var disabling = Countly.disable_push_notifications();
+    window.beforeInit = {
+      enable: !!enabling && typeof enabling.then === "function",
+      disable: !!disabling && typeof disabling.then === "function"
+    };
+    window.results = {};
+    if (window.beforeInit.enable) {
+      enabling.then(function (result) { window.results.enable = result; });
+    }
+    if (window.beforeInit.disable) {
+      disabling.then(function (result) { window.results.disable = result; });
+    }
+    setTimeout(function () {
+      Countly.init({
+        manual_session_control: true,
+        app_key: "PRE_INIT_PUSH_APP_KEY",
+        url: "https://your.domain.count.ly",
+        debug: true,
+        test_mode: true
+      });
+    }, 300);
+  </script>
+</head>
+<body>
+  <h1>Web push calls before init</h1>
+</body>
+</html>

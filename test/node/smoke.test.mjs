@@ -79,6 +79,10 @@ test("outside a page and a web worker, the functions exist before init, ignore t
         Countly.userData.set("plan", "pro");
         Countly.track_pageview("page");
         assert.equal(Countly.q.length, kept, "a call made where the SDK never starts is not kept");
+        const ignored = "The SDK is not initialized, so this call is ignored";
+        assert.deepEqual(await Countly.enable_push_notifications(), { subscribed: false, reason: "error", error: ignored });
+        assert.deepEqual(await Countly.disable_push_notifications(), { unsubscribed: false, reason: "error", error: ignored });
+        assert.equal(Countly.q.length, kept, "an ignored web push call is not kept either");
     }
 });
 

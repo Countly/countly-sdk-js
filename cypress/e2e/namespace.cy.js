@@ -9,6 +9,7 @@ describe("-", () => {
     it("-", () => {
         hp.haltAndClearStorage(() => {
             Countly.init({
+                manual_session_control: true,
                 app_key: "YOUR_APP_KEY1",
                 url: "https://your.domain.count.ly",
                 namespace: "namespace1",
@@ -30,6 +31,7 @@ describe("-", () => {
             });
 
             Countly.q.push(["init", {
+                manual_session_control: true,
                 app_key: "YOUR_APP_KEY2", //must have different APP key
                 url: "https://your.domain.count.ly",
                 namespace: "namespace2",

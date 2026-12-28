@@ -1,7 +1,7 @@
 import Countly from "../Countly.js";
 
 Countly.init({
-    app_key: "YOUR_APP_KEY",
+    app_key: "TEST_APP_KEY",
     url: "https://your.domain.count.ly",
     debug: true
 });

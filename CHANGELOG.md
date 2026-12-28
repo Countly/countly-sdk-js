@@ -1,36 +1,111 @@
 ## XX.XX.XX
 
-* ! Minor Breaking Change ! With a server that sends content triggers (`jt`) and the content zone in use, the SDK now sends its queue right away and asks for content when it records a listed trigger, so requests go out at those moments instead of in the next batch. One such round runs at a time: a trigger recorded while one runs is sent with the next round, and a newer round's content requests replace the retries of an older one. The same trigger does this again only after a gap: 60 seconds for one that can happen often (any view, any user property change, any error), 10 seconds for a listed event, view name or user property. The gap is kept in storage (`cly_ct_gaps`), so it holds across the pages of a website. This applies to the journey trigger events (`jte`) too. `disable_auto_content_triggers` turns the content triggers off. Once the server sends content triggers, the journey trigger events (`jte`) are ignored. Journey trigger events no longer send the queue early when content can't be shown (without the content consent, or after `exitContentZone`), and the end of a view no longer counts as a view trigger.
-* ! Minor Breaking Change ! The SDK's functions now exist before init. In a page or a web worker, a call made before init waits in `Countly.q` and runs at the end of init, in order and ahead of the calls made after init, where it threw a TypeError before; the events it records carry the time of the call. With `require_consent`, they get the consent the app gives before init or right after it, and those still without consent are dropped, except that a session and the page view start once consent is given, as for calls made after init. At most 1000 such calls wait, and init logs how many more were ignored. Elsewhere, for example during server-side rendering, it is ignored. Calls pushed to `Countly.q` before init, as the async loader does, now also run at the end of init instead of right after it. Before init, `get_device_id`, `get_device_id_type` and `get_remote_config` return `undefined`, and `check_consent`, `check_any_consent` and `cancel_event` return `false`. Code that used `typeof Countly.add_event` to tell whether the SDK was initialized needs another check, such as `Countly.i`.
-* ! Minor Breaking Change ! On pages with zone.js, as in Angular apps, the SDK's own timers and event listeners now run outside Angular's zone, so they no longer run change detection or keep the app from becoming stable. Callbacks the SDK calls from them, such as `log_listener` and the content zone filter, run outside the zone too: to change what Angular shows from them, use a signal or `NgZone.run`. Angular unit tests that run the real SDK inside `fakeAsync` no longer control its timers with `tick()`.
-* ! Minor Breaking Change ! The TypeScript definitions now type every init option in `Countly.InitConfig`, with its meaning and default, so editors list them as you type. A misspelled option or a value of the wrong type in `init` no longer compiles, where it was accepted before.
+* ! Minor Breaking Change ! The SDK's functions now exist before `init`, and earlier calls run once the SDK starts. To see whether it was initialized, check `Countly.i` instead of `typeof Countly.add_event`.
+* ! Minor Breaking Change ! The npm package now also sets the global `Countly`, as the script tag does, so two copies of the SDK on a page share one `Countly`.
+* ! Minor Breaking Change ! In Angular apps, the SDK now runs outside Angular's zone and no longer triggers change detection. To update the view from an SDK callback, use a signal or `NgZone.run`.
+* ! Minor Breaking Change ! The TypeScript definitions are stricter: they check the `init` options, and say which functions can return `undefined` or `null`, so some code may need a change to compile.
+* ! Minor Breaking Change ! `rc_automatic_optin_for_ab` now defaults to `false`, so downloading remote config no longer enrolls the visitor in A/B tests.
+* ! Minor Breaking Change ! `get_device_id_type` now returns `Countly.DeviceIdType.URL_PROVIDED` (3) for a device ID that came with the page address.
+* ! Minor Breaking Change ! Without an app key, or with the placeholder `YOUR_APP_KEY`, the SDK now logs an error and does not start.
+* ! Minor Breaking Change ! While the SDK tracks the sessions by itself, after `track_sessions` or by the SDK behavior setting, `begin_session`, `session_duration` and `end_session` are now ignored.
+* ! Minor Breaking Change ! With manual sessions, `end_session` now always ends the session, so the next `begin_session` starts a new one.
+* ! Minor Breaking Change ! `user_details` no longer sends right away. It goes out together with the pending `userData` changes, which the SDK now also saves by itself, for example when the page is left.
+* ! Minor Breaking Change ! The SDK now follows the SDK behavior settings for automatic session tracking, view tracking and crash reporting. They win over `track_sessions`, `track_pageview` and `track_errors`.
+* ! Minor Breaking Change ! Unhandled promise rejections are now reported as fatal crashes, so the crash-free numbers can go down.
+* ! Minor Breaking Change ! The "enter content zone" SDK behavior setting now applies only when the SDK starts.
+* ! Minor Breaking Change ! Requests from a page that software drives, such as an end-to-end test run, now carry an `_agent` key in their `metrics`.
 
-* Added `enable_automatic_view_tracking` init option (default `false`). The SDK records a view for the page at init and a new one each time a single-page app moves to another page: `history.pushState` and `history.replaceState` calls, the back and forward buttons and hash changes. `automatic_view_tracking_mode` says how pages are told apart and named: `"history"` by the page path, `"hash"` by the route after `#`, and `"auto"` (default) by that route when it starts with `/`, as a hash router's does, and by the page path otherwise, so a new query string or a link to an anchor records no view. `getViewUrl` and `getViewName`, when the app gives them, win over it. `automatic_view_tracking_exclusions` leaves out the pages that match any of its strings or regular expressions. The server's behavior settings (`avt`) turn it on or off over the init option, so an app whose behavior settings already turn `avt` on gets automatic view tracking with this version, and its `track_pageview` calls are then ignored; a page whose view is open when they turn it on is not recorded again. While the option is on, `track_pageview` and `track_view` calls are ignored with a warning, and a device ID change without merge starts a view for the page shown under the new ID.
-* Added `consents` and `give_all_consents` init options, which give consent for the listed features, or for all of them, at init while `require_consent` is on, or once the server's behavior settings start requiring consent. The calls made before init then get that consent.
-* Added `countly-sdk-web/loader`, a module of about 1.7 kB (gzip) that has all of the SDK's functions and loads the SDK itself only when `init` is called, so that a page can leave the SDK out of its first download. The calls made before the SDK loads wait as calls made before init do. A bundler names the file it loads after the SDK, such as `countly-[hash].js`, which some content blockers stop.
+* Added content triggers. While the content zone is entered, whatever starts a journey or campaign with content, such as an event or a view, now requests that content right away. `disable_auto_content_triggers` turns them off.
+* Added support for journey trigger views set in SDK behavior settings.
+* Added rage, dead and error clicks to `track_clicks`, as in `track_clicks(null, { rage: true, dead: true, error: true })`. An element with the `cly_frustration_ignore` class is left out. Update the Countly server first.
+* Added `enable_automatic_view_tracking` init option (default `false`) for recording a view for every page of a single-page app, with `automatic_view_tracking_mode` and `automatic_view_tracking_exclusions`.
+* Added `consents` and `give_all_consents` init options for giving consent at init.
+* Added `manual_session_control` init option (default `true`). Set it to `false` to track sessions from `init` without calling `track_sessions`.
+* Added `set_consent`, `add_all_consents`, `remove_all_consents` and `check_all_consents`.
+* Added the `metrics` consent for device details such as the screen size, the language and the browser. Until a site uses it, the `sessions` consent covers them.
+* Added `countly-sdk-web/loader`, a small module that loads the SDK only when `init` is called.
+* Added `enable_temp_consent_mode` init option. Until the visitor decides about consent, the SDK records in memory only. `add_all_consents` then sends the data; `remove_all_consents` or leaving the page deletes it.
+* Added the `_agent` metric, which tells the server that software or an AI agent drives the page (requires a Countly server with support for it). The `agent_signals` init option (default `true`) turns it off.
+* Added `set_agent` for labeling a visit as an AI agent's, for example with the name that your bot manager gives.
+* Added `ignore_agents` init option (default `false`) for sending nothing from a visit that shows automation or an AI agent, except the request for the SDK behavior settings and a device ID merge.
+* Added `agent_behavior` init option (default `false`) for marking a visit as a suspected agent when its clicks and text come as only software makes them. It needs the `clicks` and `sessions` consents.
 * Added SDK method usage and log codes to the health check.
 * Added `change_server_url` to change the server URL after init.
 * Added `change_app_key` to change the app key after init.
 * Added `flush_queues` to clear the event and request queues.
 * Added `replace_all_app_keys_in_queue_with_current_app_key` to give queued requests the current app key.
 * Added `remove_different_app_keys_from_queue` to drop queued requests with another app key.
-* Added `enable_request_compression` init option. Request bodies between 1 KB and 1 MB are then sent gzip-compressed, once the server's SDK behavior settings answer says it reads them. Browsers without `CompressionStream` keep sending plain bodies.
-* Added `log_listener` init option, a function that receives every log message of the SDK and its level ("error", "warning", "info", "debug" or "verbose"), also while `debug` is off. It is called inside the SDK's own calls, so it should return quickly and must not call the SDK.
-* Added support for content triggers (`jt`), which the SDK asks for in its behavior settings request (`jt=1`) and the server fills from the app's journeys and campaigns, also while behavior settings are off: while the app is in the content zone (`enterContentZone` or the `ecz` setting), when the SDK records a listed event, the start of a view with a listed name, a new session, a listed user property or any user property change (as the server lists them), an error or a consent change, it sends what it holds right away and asks for content, without waiting for the content zone timer.
-* Added `disable_auto_content_triggers` init option, which stops the SDK from asking for the content triggers (`jt`) and ignores them (default `false`). The journey trigger events (`jte`) then apply.
+* Added `add_custom_network_request_headers` for adding HTTP headers to requests after init.
+* Added `recordMetrics` for sending the device metrics, such as the language, without starting a session.
+* Added `enable_request_compression` init option for sending requests gzip-compressed to servers that support it.
+* Added `request_timeout_duration` init option for how many seconds the SDK waits for the server's answer (default `30`).
+* Added `request_drop_age_hours` init option for dropping unsent requests older than the given number of hours (default `0`, which keeps them).
+* Added `log_listener` init option for receiving the SDK's log messages, also while `debug` is off.
+* Added `location` init option for the visitor's GPS coordinates, and `disable_location` for starting with location turned off.
+* Added `set_location` and `disable_location_tracking` for changing the location or turning it off after init.
+* Added `user_properties` init option for sending user properties at init.
+* Added `max_value_size_picture` init option for the maximum length of the `picture` user property (default `4096`).
+* Added `remoteConfig` with `registerDownloadCallback`, `removeDownloadCallback`, `clearAll`, `exitABTestsForKeys` and methods for testing A/B tests.
+* Added `clear_crash_breadcrumbs` for removing the breadcrumbs recorded so far.
+* Added the previous event ID to custom events.
+* Added support for the compact layout of the NPS widget in narrow windows, such as on phones (requires a Countly server with support for it).
+* Improved the sending on later pages: the browser and device details are now stored (`cly_browser`), so only the first page of a visitor waits for them.
 * Added `session_replay` consent feature for Session Replay. It always needs an explicit `add_consent("session_replay")`, also when `require_consent` is off.
 * Added `track_inputs`, which records the fields users change and the forms they submit, never their values, as `[CLY]_action` `input` and `submit` events with the field's form (`form`) and type (`itype`) (needs the `forms` consent).
-* Added rage, dead and error clicks to `track_clicks`, recorded as `[CLY]_action` `rage_click`, `dead_click` and `error_click`. A click into a field, on a checkbox or radio button, a list or a field's label is never a dead click: what it changes (focus, a value, a checked state) is no change to the page. Each is on by default and can be turned off with `track_clicks({ rage: false })` (or `track_clicks(parent, options)`). Apps that already call `track_clicks` send these new event types after updating.
 * Added the clicked element (`sel`, `tag`, the visible label `txt` unless masked with `cly-mask` or in a list of suggestions), the viewport size (`vw`, `vh`) and the scroll position (`sx`, `sy`) to `[CLY]_action` clicks. Elements inside `cly-ignore` are not tracked, nor are clicks inside `cly-mask` or `cly-block`, as where they are can tell what is hidden.
 * Added `scroll_stop` to `track_scrolls`: a `[CLY]_action` when scrolling settles after moving at least a quarter of the viewport.
 * Added the hooks the Session Replay recording module (`countly_recording.js`) uses, and the `rsid` request parameter it sets while recording. Loaded before `init`, the module attaches during `init`, so the page's first requests carry `rsid` too. Loaded before the SDK or the loader (`countly-sdk-web/loader`), it makes the global `Countly` object they take over, and attaches the same way. On pages with zone.js, as in Angular apps, its timers, listeners and DOM observer run outside Angular's zone, like the SDK's own. Each recording says which recording settings it was made with, and when the server gave them. Its uploads carry the `checksum256` of the `salt` init option when one is set. Each upload goes under the app key and device ID it was recorded with, also when the user changes before it is sent; a change with merge moves what waits to the new ID. A recording the server puts off does not hold back the others, and one no server took for a week is dropped. No place of the pointer is recorded over what `cly-mask` or `cly-block` hides, what they hide keeps the look it was first recorded with, as a key that looks pressed can tell what is entered, and while all text is masked, parts of the address that can name a person or a record are recorded as `*`. With `rec_mask` `partial`, for the project or for a screen, only the start of a text shows, or its end with `rec_part` `end`: at most a third of it and ten characters, no digits, and nothing of a text under six characters. `cly-show`, or `Countly.recording.show(element)`, shows an element's text where all text is masked, but not what is typed, nor what `cly-mask`, `cly-block` or a rule for the screen hides; what reads as an email, a card number, an IBAN or a phone number is shown there as what it is. The label of a clicked element with something masked or blocked in it is not sent. On the screens the server names (`rec_scr`, by path, with `*` for anything) all text is masked, or nothing is recorded but an empty box, and no clicks are sent; such projects record with `cly-wire`. With `rec_mask` set to `sensitive`, or `privacy: { maskSensitiveText: true }` in the `recording` init option, an email, a card number, an IBAN or a phone number in the page's texts, the clicked element's label or the address is recorded only as what it is, such as `[email]`; other personal data, such as names, is not found. A stricter masking from the server applies to open pages at once, and what was recorded without it and not sent yet is dropped. While a recording a crash, an event or a view started is open, the same trigger starts no other one.
 * Improved internal logging.
-* Improved health check send count. It is now sent once per visit, when a new session begins, and once per page load only on pages that track no session.
 
-* Mitigated an issue where the TypeScript definitions required the `merge` argument of `change_id`, which is optional.
-* Mitigated an issue where health check counters restarted even when it was not delivered, and what was counted while it was on its way was lost when it was.
-* Mitigated an issue where a journey trigger event (`jte`) recorded while another request was on its way did not ask for content until the content zone timer, when the regular sending delivered the event first.
-* Mitigated an issue where, after `halt`, recording an event listed in the journey trigger events (`jte`) threw an error until the SDK was initialized again.
+* Mitigated an issue where the TypeScript definitions refused some valid calls, such as `init` without options, and accepted some that could not work.
+* Mitigated an issue where content was shown before its page had loaded, and content that never loaded blocked further content.
+* Mitigated an issue where content could open above the visible part of a scrolled page.
+* Mitigated an issue where calling `track_clicks` again for the same element recorded every click twice.
+* Mitigated an issue where a browser could keep using an old heatmap script for up to a year.
+* Mitigated an issue where the heatmap overlay did not open when the dashboard passed its data in the page address.
+* Mitigated an issue where content and the heatmap did not open when the server URL is a path of the site.
+* Mitigated an issue where an empty `cly_device_id` in the page address stopped tracking on that page.
+* Mitigated an issue where an unusable server URL, such as `localhost:3000`, was accepted silently. The SDK now logs an error and does not start.
+* Mitigated an issue where the scroll depth and up to a minute of session time could be lost when a page was left on a phone.
+* Mitigated an issue where a page that the browser prerendered was counted although the visitor never opened it.
+* Mitigated an issue where the time after a visitor came back with the back or forward button was not counted in the session.
+* Mitigated an issue where, in a single-page app, the scroll depth of a page was recorded for the next page.
+* Mitigated an issue where a request could be lost when the visitor left the page while it was on its way.
+* Mitigated an issue where nothing was sent from a page without `https` when a `salt` was set.
+* Mitigated an issue where calling `track_sessions` more than once made the session time stop early.
+* Mitigated an issue where, with manual sessions, the session time could be counted twice.
+* Mitigated an issue where the landings of views were counted wrong while no session was running, or when a session began later on the page.
+* Mitigated an issue where invalid init options and SDK behavior settings, such as a queue size of 0, were used as given instead of the default.
+* Mitigated an issue where a server configuration update interval below 4 hours was raised to 4 hours.
+* Mitigated an issue where an SDK behavior setting that was removed on the server stayed in use until the next page.
+* Mitigated an issue where an event with a negative count or duration was recorded as given.
+* Mitigated an issue where `null`, functions and invalid numbers in segmentation were shown as "null" on the dashboard.
+* Mitigated an issue where the heatmap of a page with a very long address stayed empty.
+* Mitigated an issue where some calls, such as `add_event` or `user_details`, threw an error when a value was missing or of the wrong type.
+* Mitigated an issue where crash reports had no error type and no link to the view where the crash happened.
+* Mitigated an issue where an error in `crash_filter_callback` was thrown into the site's code.
+* Mitigated an issue where a crash was sent empty when `crash_filter_callback` returned `true` to drop it.
+* Mitigated an issue where a rating or NPS score out of range was changed and recorded instead of being ignored.
+* Mitigated an issue where `feedback.showNPS`, `showSurvey` and `showRating` could show another widget than the one named.
+* Mitigated an issue where an NPS, survey or rating result was sent late, so an answered widget could be shown again.
+* Mitigated an issue where answers recorded with `reportFeedbackWidgetManually` and `recordRatingWidgetWithID` were listed under the platform "undefined".
+* Mitigated an issue where `content.refreshContentZone` could show a second content on the page.
+* Mitigated an issue where clicking a notification without a link did not open the site. Update the hosted `countly_sw.js` to get the fix.
+* Mitigated an issue where the callbacks of `get_available_feedback_widgets` and `getFeedbackWidgetData` did not get an `Error` when the request failed, or did not run.
+* Mitigated an issue where offline mode ended at the next page load, so what was recorded after that went to the previous user.
+* Mitigated an issue where `enable_offline_mode` kept the session and the view of the previous user, and some requests, such as remote config, were still sent.
+* Mitigated an issue where requests could be sent with the temporary device ID when offline mode ended right after `init`.
+* Mitigated an issue where `get_remote_config` could return the previous user's values after a device ID change.
+* Mitigated an issue where remote config was not downloaded when its consent was given after init, or when offline mode ended.
+* Mitigated an issue where custom `serialize` and `deserialize` functions did not work with a custom storage object, and could change the device ID on the next page.
+* Mitigated an issue where timed events could start or go on without the `events` consent.
+* Mitigated an issue where removing a consent did not end the session, the view or the feedback widget it had allowed, or delete the breadcrumbs and the location.
+* Mitigated an issue where `check_consent` still returned `true` for a feature group after its consent was removed.
+* Mitigated an issue where `enrollUserToAb` worked without the `remote-config` consent.
+* Mitigated an issue where `userData.set` and `userData.unset` worked without the `users` consent.
+* Mitigated an issue where different `userData` calls for one property before a save, such as `push` and `pull`, threw an error or lost the changes.
+* Mitigated an issue where visitors who blocked notifications later stayed in the push audience.
+* Mitigated an issue where the debug log showed the values of the request headers given at init.
 
 ## 26.8.1
 

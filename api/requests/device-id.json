@@ -9,10 +9,12 @@
       "hour": "<masked>",
       "jt": 1,
       "method": "sc",
+      "rr": "<masked>",
       "sdk_name": "javascript_native_web",
       "sdk_version": "<masked>",
       "t": 0,
-      "timestamp": "<masked>"
+      "timestamp": "<masked>",
+      "tz": "<masked>"
     }
   },
   {
@@ -37,6 +39,7 @@
         "_app_version": "<masked>",
         "_ua": "<masked>"
       },
+      "rr": "<masked>",
       "sdk_name": "javascript_native_web",
       "sdk_version": "<masked>",
       "t": 0,
@@ -99,10 +102,12 @@
       "hour": "<masked>",
       "jt": 1,
       "method": "sc",
+      "rr": "<masked>",
       "sdk_name": "javascript_native_web",
       "sdk_version": "<masked>",
       "t": 0,
-      "timestamp": "<masked>"
+      "timestamp": "<masked>",
+      "tz": "<masked>"
     }
   },
   {
@@ -120,6 +125,7 @@
           "hour": "<masked>",
           "id": "<masked>",
           "key": "after_merge",
+          "peid": "<masked>",
           "segmentation": {},
           "timestamp": "<masked>"
         }
@@ -146,10 +152,12 @@
       "hour": "<masked>",
       "jt": 1,
       "method": "sc",
+      "rr": "<masked>",
       "sdk_name": "javascript_native_web",
       "sdk_version": "<masked>",
       "t": 0,
-      "timestamp": "<masked>"
+      "timestamp": "<masked>",
+      "tz": "<masked>"
     }
   },
   {
@@ -188,6 +196,7 @@
           "hour": "<masked>",
           "id": "<masked>",
           "key": "after_new_id",
+          "peid": "<masked>",
           "segmentation": {},
           "timestamp": "<masked>"
         }

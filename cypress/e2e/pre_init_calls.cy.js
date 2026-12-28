@@ -70,6 +70,8 @@ describe("Calls made before init", () => {
 
     [
         { consent: "before", events: ["early", "after_init"], session: true },
+        { consent: "before-all", events: ["early", "after_init"], session: true },
+        { consent: "before-set", events: ["early", "after_init"], session: true },
         { consent: "right-after", events: ["early", "after_init"], session: true },
         { consent: "later", events: ["later"], session: true },
         { consent: "never", events: [], session: false }
@@ -83,6 +85,21 @@ describe("Calls made before init", () => {
                 expect(rq.some((r) => r.begin_session), "a session began").to.equal(session);
             });
         });
+    });
+
+    it("Gives a promise for a web push call made before init, which settles with what the call gives once it runs after init", () => {
+        cy.visit("./cypress/fixtures/pre_init_push.html");
+        cy.window().its("beforeInit").should("deep.equal", { enable: true, disable: true });
+        cy.window().its("results.enable").should((result) => {
+            expect(result.subscribed, "subscribed").to.equal(false);
+            expect(result.reason, "the reason").to.be.a("string");
+        });
+        cy.window().its("results.disable.unsubscribed").should("be.a", "boolean");
+    });
+
+    it("Gives a promise that settles at once for a web push call made before init when 1000 calls are waiting already", () => {
+        cy.visit("./cypress/fixtures/pre_init_limit.html?push=1");
+        cy.window().its("ignoredPush").should("deep.equal", { subscribed: false, reason: "error", error: "1000 calls made before init are waiting already, so this call is ignored" });
     });
 
     it("Keeps at most 1000 calls made before init, for a page that never initializes the SDK", () => {
