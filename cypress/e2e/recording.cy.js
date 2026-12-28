@@ -2114,9 +2114,10 @@ describe("Session Replay recording", () => {
                 expect([frame.x, frame.y, frame.w, frame.h], "the embedded page, cut").to.deep.equal([20, 100, 200, 120]);
                 cy.window().then((win) => {
                     var veil = all.find((n) => n.style[0] === "rgba(1, 2, 3, 0.5)");
-                    // (a scroll bar that takes its own room is not under it)
-                    var seen = win.document.documentElement;
-                    expect([veil.x, veil.y, veil.w, veil.h, veil.flags & 1], "the veil").to.deep.equal([0, 0, seen.clientWidth, seen.clientHeight, 1]);
+                    // (a scroll bar that takes its own room is not under it, and can be part of a pixel wide)
+                    var seen = win.document.scrollingElement;
+                    expect([veil.x, veil.y, veil.h, veil.flags & 1], "the veil").to.deep.equal([0, 0, seen.clientHeight, 1]);
+                    expect(veil.w, "the width of the veil").to.be.closeTo(seen.clientWidth, 1);
                 });
                 var dim = all.find((n) => n.style[0] === "rgba(3, 2, 1, 0.4)");
                 expect([dim.x, dim.y, dim.w, dim.h], "a box placed in the page itself").to.deep.equal([0, 167, 700, 900]);
