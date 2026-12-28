@@ -1536,6 +1536,114 @@ describe("In-App Guides: moving through the Steps", () => {
         showsNothing().then((win) => win.Countly.add_consent("content"));
         shows().then(() => expect(server.sent()).to.deep.equal(["claim"]));
     });
+    // takes the guides away while they run and gives them back, in the same page load
+    const pauses = {
+        "opts out and in again": [(win) => win.Countly.opt_out(), (win) => win.Countly.opt_in()],
+        "takes the content consent back and gives it again": [(win) => win.Countly.remove_consent("content"), (win) => win.Countly.add_consent("content")]
+    };
+    Object.keys(pauses).forEach((name) => {
+        const [off, on] = pauses[name];
+        const resumed = (win) => win.guidesRun.logs.filter((m) => m.indexOf("resuming at Step [1]") !== -1).length;
+        // a two-page tour in an app with a router of its own, at its second Step
+        function atSecondStep() {
+            var server = tour(["/pricing", "/checkout"]);
+            openTour(server, { require_consent: true, consents: ["content"], guide_navigation_callback: (page) => cy.state("window").history.pushState({}, "", page) });
+            goTo("/pricing");
+            shows();
+            next("s1", "/checkout");
+            cy.location("pathname").should("equal", "/checkout");
+            shows().then((win) => expect(resumed(win)).to.equal(1));
+            return server;
+        }
+        function pause(server) {
+            var lists;
+            cy.window().then((win) => {
+                off(win);
+                expect(frame(win), "while the guides are off").to.equal(null);
+                lists = server.log.filter((l) => l === "list").length;
+                on(win);
+            });
+            // up to two calls that get no answer go out again before the list, 5 seconds each
+            cy.window({ timeout: 15000 }).should(() => expect(server.log.filter((l) => l === "list").length).to.be.above(lists));
+        }
+
+        it("shows a later Step again, each time, when the visitor " + name, () => {
+            var server = atSecondStep();
+            // its frame still loads
+            cy.window().then((win) => expect(frame(win).style.visibility).to.equal("hidden"));
+            pause(server);
+            shows().then((win) => {
+                embedShows(win, 2);
+                expect(frame(win).style.visibility).to.equal("");
+            });
+            pause(server);
+            shows().then((win) => expect(resumed(win)).to.equal(3));
+            next("s2");
+            showsNothing().then(() => {
+                expect(server.sent()).to.deep.equal(["claim", "progress:s1", "progress:s2"]);
+                expect(server.status).to.equal("completed");
+            });
+        });
+        it("shows a later Step that waited for a content request, when the visitor " + name, () => {
+            var server = tour(["/pricing", "/checkout"]);
+            server.status = "in-progress";
+            server.at = 1;
+            openTour(server, { require_consent: true, consents: ["content"], request_timeout_duration: 3 }, { content: "no-answer" });
+            cy.window().then((win) => win.Countly.content.enterContentZone());
+            cy.window({ timeout: 10000 }).should((win) => expect(win.guidesRun.requests.some((r) => r.params && r.params.method === "queue")).to.equal(true));
+            goTo("/checkout");
+            cy.window().should((win) => expect(win.guidesRun.logs.some((m) => m.indexOf("waits for its answer") !== -1)).to.equal(true));
+            pause(server);
+            cy.window({ timeout: 15000 }).should((win) => expect(frame(win), "the Step").to.not.equal(null));
+            cy.window().then(() => expect(server.sent()).to.deep.equal([]));
+        });
+        [{ httpStatus: 503, body: { result: "Error" } }, "no-answer"].forEach((failure) => {
+            const how = ", when the visitor " + name + " and the server did not get it: " + JSON.stringify(failure);
+            it("does not bring back a guide that the visitor closed" + how, () => {
+                var server = atSecondStep();
+                cy.window().then((win) => {
+                    server.fail.close = failure;
+                    fromEmbed(win, { guide: "close", guide_id: GUIDE_ID, reason: "closed" });
+                    fromEmbed(win, { close: 1 });
+                });
+                pause(server);
+                showsNothing().then((win) => {
+                    expect(server.status).to.equal("in-progress");
+                    expect(resumed(win)).to.equal(1);
+                });
+            });
+            it("does not bring back a guide that the visitor finished" + how, () => {
+                var server = atSecondStep();
+                cy.window().then(() => {
+                    server.fail.progress = failure;
+                });
+                next("s2");
+                pause(server);
+                showsNothing().then((win) => {
+                    expect(server.status).to.equal("in-progress");
+                    expect(resumed(win)).to.equal(1);
+                });
+            });
+        });
+    });
+    it("shows a Step once when the list comes again and still has it", () => {
+        var server = tour(["/pricing", "/checkout"]);
+        openTour(server);
+        goTo("/pricing");
+        shows();
+        next("s1", "/checkout");
+        cy.location("pathname").should("equal", "/checkout");
+        shows().then(() => {
+            server.fail.progress = { httpStatus: 503, body: { result: "Error" } };
+            server.log = [];
+        });
+        next("s2");
+        cy.window().should(() => expect(server.log).to.include("list"));
+        showsNothing().then((win) => {
+            expect(server.status).to.equal("in-progress");
+            expect(win.guidesRun.logs.filter((m) => m.indexOf("resuming at Step [1]") !== -1)).to.have.length(1);
+        });
+    });
     it("does not show a Step on another page when the visitor moved on while it was claimed", () => {
         var server = tour(["/pricing", "/checkout"]);
         server.fail.claim = "no-answer";

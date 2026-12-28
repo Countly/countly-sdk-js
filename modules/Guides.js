@@ -211,8 +211,10 @@ class Guides {
      * Stops the guides: removes the listeners and the timers and forgets the guide list. An answer on its way is
      * ignored. The app start trigger of this page load stays used
      * @param {String} why - why they stop, for the log
+     * @param {Boolean} [stepShows] - true when a Step shows or loads now, and the visitor did not end its guide: it may
+     *   show again once the guides start again
      */
-    stop(why) {
+    stop(why, stepShows) {
         if (!this.#running) {
             return;
         }
@@ -229,6 +231,9 @@ class Guides {
         this.#fetchAgain = false;
         this.#guides = [];
         this.#listLoaded = false;
+        if (stepShows && this.#active !== null) {
+            this.#letStepsShowAgain(this.#active);
+        }
         this.#active = null;
         this.#manualWanted = [];
         this.#earlyEvents = [];
@@ -340,13 +345,21 @@ class Guides {
      * @param {String} guideId - the guide
      */
     guideLeft(guideId) {
+        this.#letStepsShowAgain(guideId);
+        this.guideEnded(guideId);
+    }
+
+    /**
+     * The Steps of a run in progress may be handed again in this page load
+     * @param {String} guideId - the guide
+     */
+    #letStepsShowAgain(guideId) {
         Object.keys(this.#handed).forEach((key) => {
             // the key of a new guide (no Step) stays: a guide starts once per page load
             if (key.indexOf(guideId + "/") === 0 && key !== guideId + "/") {
                 delete this.#handed[key];
             }
         });
-        this.guideEnded(guideId);
     }
 
     /**

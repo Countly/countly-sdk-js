@@ -9539,7 +9539,7 @@ class CountlyClass {
             this.#guides.start();
         }
         else {
-            this.#guides.stop(why);
+            this.#guides.stop(why, this.#guideOnScreen !== null && !this.#guideOnScreen.over);
             if (!this.#guidesMayStartSoon()) {
                 this.#guides.forgetWaitingCalls();
             }
