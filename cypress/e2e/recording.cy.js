@@ -11,14 +11,24 @@ var Utils = require("../../modules/Utils.js");
 var CHUNKS = "**/v2/session-replays/chunk*";
 
 /**
- * Opens the fixture page
+ * Server settings with recording turned on
+ * @param {Object} [c] - the other settings; its own "rec" decides when it has one, undefined for a server that does not send it
+ * @returns {Object} the settings
+ */
+function turnedOn(c) {
+    return Object.assign({ rec: true }, c);
+}
+
+/**
+ * Opens the fixture page, on a server that has recording turned on
  * @param {Array} uploads - from acceptUploads: emptied once this page's module is there, so it holds this page's uploads
  * @param {Object} conf - merged into the init config
  * @param {boolean} consent - give the session_replay consent right after init
  */
 function openPage(uploads, conf, consent) {
+    conf = Object.assign({}, conf, { behavior_settings: { c: turnedOn(conf.behavior_settings && conf.behavior_settings.c) } });
     hp.haltAndClearStorage(() => {
-        cy.visit("./cypress/fixtures/recording.html?c=" + encodeURIComponent(JSON.stringify(conf || {})) + (consent ? "&consent=1" : ""));
+        cy.visit("./cypress/fixtures/recording.html?c=" + encodeURIComponent(JSON.stringify(conf)) + (consent ? "&consent=1" : ""));
     });
     // the module attaches once the SDK is initialized
     cy.window().its("Countly.recording.version").should("equal", "0.1.0").then(() => {
@@ -118,9 +128,10 @@ function queuedEvents() {
  * Opens the page that loads the module before init and tracks its view right after init
  * (fixtures/recording_before_init.html), from a clean storage
  * @param {Object} conf - merged into the init config
- * @param {Object} opts - {consent: give the session_replay consent, late: keep the server's settings back}
+ * @param {Object} opts - {consent: give the session_replay consent, late: keep the server's settings back, which turn recording on otherwise}
  */
 function openBeforeInit(conf, opts) {
+    conf = opts.late ? conf : Object.assign({ behavior_settings: { c: turnedOn() } }, conf);
     var query = "?c=" + encodeURIComponent(JSON.stringify(conf || {})) + (opts.consent ? "&consent=1" : "") + (opts.late ? "&sc=late" : "");
     hp.haltAndClearStorage(() => {
         cy.visit("./cypress/fixtures/recording_before_init.html" + query);
@@ -129,14 +140,14 @@ function openBeforeInit(conf, opts) {
 }
 
 /**
- * Delivers server settings to the page as a later answer would arrive (through the stored config)
- * @param {Object} c - the settings
+ * Delivers server settings to the page as a later answer would arrive (through the stored config), with recording turned on
+ * @param {Object} c - the other settings; its own "rec" decides when it has one
  * @param {number} [at] - when the server gave them
  */
 function deliverServerSettings(c, at) {
     cy.window().then((win) => {
         var key = hp.appKey + "/cly_config";
-        var value = JSON.stringify({ v: 2, t: Date.now(), c: c, at: at });
+        var value = JSON.stringify({ v: 2, t: Date.now(), c: turnedOn(c), at: at });
         win.localStorage.setItem(key, value);
         win.dispatchEvent(new win.StorageEvent("storage", { key: key, newValue: value }));
     });
@@ -242,6 +253,42 @@ describe("Session Replay recording", () => {
             expect(sent, "the event").to.exist;
             expect(sent.rsid).to.equal(undefined);
             expect(events.some((e) => e.event.key === "[CLY]_recording_start")).to.equal(false);
+        });
+    });
+
+    it("records nothing until the server turns it on, whatever the page's own options say", () => {
+        var uploads = acceptUploads();
+        openPage(uploads, { recording: { enabled: true, keyframeInterval: 2 }, behavior_settings: { c: { rec: undefined } } }, true);
+        cy.wait(2500);
+        cy.window().then((win) => {
+            expect(win.Countly.recording.status().buffering).to.equal(false);
+            expect(win.Countly.recording.send({ reason: "tests", after: 1 })).to.equal(null);
+        });
+        deliverServerSettings({});
+        cy.window().its("Countly.recording").invoke("status").its("buffering").should("equal", true);
+    });
+
+    it("ends on an open page when the server turns it off: what records is sent, and later requests carry no stream", () => {
+        var uploads = acceptUploads();
+        var rid = null;
+        openPage(uploads, { recording: { keyframeInterval: 2 } }, true);
+        cy.window().its("Countly.recording").invoke("status").its("buffering").should("equal", true);
+        cy.window().then((win) => {
+            rid = win.Countly.recording.send({ reason: "tests", after: 60 });
+        });
+        deliverServerSettings({ rec: false });
+        cy.window().then((win) => {
+            var status = win.Countly.recording.status();
+            expect(status.buffering).to.equal(false);
+            expect(status.bufferedMs).to.equal(0);
+            win.Countly.add_event({ key: "after_the_end" });
+        });
+        recordingUploads(uploads, () => rid).then((chunks) => {
+            expect(chunks.length).to.be.above(0);
+        });
+        cy.wait(1500);
+        queuedEvents().then((events) => {
+            expect(events.find((e) => e.event.key === "after_the_end").rsid).to.equal(undefined);
         });
     });
 
@@ -555,7 +602,7 @@ describe("Session Replay recording", () => {
         });
         cy.window().then((win) => {
             // the settings reach the next page only
-            win.localStorage.setItem(hp.appKey + "/cly_config", JSON.stringify({ v: 2, t: Date.now(), c: { rec_mask: "strict" }, at: 1000 }));
+            win.localStorage.setItem(hp.appKey + "/cly_config", JSON.stringify({ v: 2, t: Date.now(), c: turnedOn({ rec_mask: "strict" }), at: 1000 }));
         });
         cy.visit("./cypress/fixtures/recording.html?consent=1&keep=1&c=" + encodeURIComponent(JSON.stringify(conf)));
         cy.window().its("Countly.recording").invoke("status").its("buffering").should("equal", true);
@@ -710,8 +757,7 @@ describe("Session Replay recording", () => {
             var uploads = acceptUploads();
             var study = { id: "study_late", until: Date.now() + 3600000, md: 600, idle: 300, ia: false, av: false };
             var stream = null;
-            // the page's own settings record nothing: only the server's later answer does
-            openBeforeInit({ recording: { enabled: false, keyframeInterval: 2 } }, { consent: true, late: true });
+            openBeforeInit({ recording: { keyframeInterval: 2 } }, { consent: true, late: true });
             cy.window().its("Countly.recording").invoke("status").its("buffering").should("equal", false);
             queuedView("landing").then((view) => {
                 cy.window().then((win) => {
@@ -742,7 +788,7 @@ describe("Session Replay recording", () => {
 
         it("when the server's settings record nothing, the requests after them carry no stream", () => {
             var uploads = acceptUploads();
-            openBeforeInit({ recording: { enabled: false } }, { consent: true, late: true });
+            openBeforeInit({}, { consent: true, late: true });
             queuedView("landing").then((view) => {
                 expect(view.rsid, "the first view, before the settings").to.match(/^s[0-9a-f]{24}$/);
             });
@@ -803,7 +849,10 @@ describe("Session Replay recording", () => {
             cy.window().its("Countly.recording").invoke("status").its("buffering").should("equal", true);
             cy.wait(1000);
             // the next page records nothing itself, so what the first one kept stays where it was put
-            cy.visit("./cypress/fixtures/recording.html?keep=1&consent=1&c=" + encodeURIComponent(JSON.stringify({ recording: { enabled: false } })));
+            cy.window().then((win) => {
+                win.localStorage.setItem(hp.appKey + "/cly_config", JSON.stringify({ v: 2, t: Date.now(), c: { rec: false } }));
+            });
+            cy.visit("./cypress/fixtures/recording.html?keep=1&consent=1");
             cy.window().its("Countly.recording.version").should("equal", "0.1.0");
             kept().should("have.length", 1);
             cy.window().then((win) => {

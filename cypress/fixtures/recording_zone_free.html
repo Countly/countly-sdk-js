@@ -61,7 +61,8 @@
       url: "https://your.domain.count.ly",
       device_id: "recording-tester",
       test_mode: true,
-      recording: { keyframeInterval: 1 }
+      recording: { keyframeInterval: 1 },
+      behavior_settings: { c: { rec: true } }
     });
     Countly.add_consent(["session_replay"]);
     Countly.track_pageview("landing");

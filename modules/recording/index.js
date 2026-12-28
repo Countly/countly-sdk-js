@@ -25,7 +25,6 @@ var VERSION = "0.1.0";
 // how long a page waits for its server settings before deciding that nothing records (see syncStream)
 var SETTINGS_WAIT_MS = 3000;
 var DEFAULTS = {
-    enabled: true,
     window: 40,
     after: 10,
     maxDuration: 300,
@@ -38,7 +37,7 @@ var DEFAULTS = {
     privacy: { maskAllText: false, maskSensitiveText: false, maskAllInputs: true }
 };
 var SERVER_KEYS = {
-    rec: "enabled", rec_sr: "sampleRate", rec_w: "window", rec_a: "after", rec_md: "maxDuration",
+    rec_sr: "sampleRate", rec_w: "window", rec_a: "after", rec_md: "maxDuration",
     rec_mb: "maxBytes", rec_pd: "maxPerDay"
 };
 
@@ -198,7 +197,7 @@ function createRecordingModule(Countly) {
         }
     });
 
-    /** @returns {Object} the effective settings: server > init > defaults (PLAN.md 8.4) */
+    /** @returns {Object} the effective settings: server > init > defaults; only the server turns recording on (rec) */
     function settings() {
         var init = bridge.initConfig() || {};
         var server = bridge.serverConfig() || {};
@@ -210,6 +209,7 @@ function createRecordingModule(Countly) {
                 s[SERVER_KEYS[key]] = server[key];
             }
         });
+        s.enabled = server.rec === true;
         // crash triggers: one switch each for unhandled (rec_tcf) and handled (rec_tcn) errors
         if (typeof server.rec_tcf === "boolean" || typeof server.rec_tcn === "boolean") {
             s.triggers.crash = {
@@ -270,7 +270,7 @@ function createRecordingModule(Countly) {
         };
         var used = {
             values: {
-                rec: !!s.enabled,
+                rec: s.enabled,
                 rec_mask: privacy.maskAllText ? "strict" : privacy.maskTextPart ? "partial" : privacy.maskSensitiveText ? "sensitive" : privacy.maskAllInputs ? "inputs" : "none",
                 rec_sr: Math.round(s.sampleRate * 10000) / 100,
                 rec_w: s.window,
@@ -571,7 +571,7 @@ function createRecordingModule(Countly) {
         }
         var s = settings();
         var info = bridge.info();
-        bufferWanted = !!s.enabled && hashUnit(String(info.device_id || "")) < s.sampleRate;
+        bufferWanted = s.enabled && hashUnit(String(info.device_id || "")) < s.sampleRate;
         study = s.study && (!s.study.scope || s.study.scope.some(function(p) {
             return matchesScope(p, window.location.pathname);
         })) ? s.study : null;
@@ -579,6 +579,9 @@ function createRecordingModule(Countly) {
             dropLessMasked();
         }
         if (!bufferWanted && !study) {
+            if (capture) {
+                endRecordings();
+            }
             return;
         }
         if (typeof CompressionStream === "undefined") {
@@ -760,7 +763,7 @@ function createRecordingModule(Countly) {
         zoneFree.listen(window, "hashchange", check);
     }
 
-    /** Sends what the open recordings hold, and ends them. */
+    /** Sends what the open recordings hold, and ends all recording here. */
     function endRecordings() {
         openTriggered.slice().forEach(finishTriggered);
         if (studyRecording && capture) {
@@ -769,6 +772,7 @@ function createRecordingModule(Countly) {
             ending = false;
         }
         studyRecording = null;
+        stopCapture();
     }
 
     /**
@@ -969,7 +973,6 @@ function createRecordingModule(Countly) {
          */
         onAppChange: function(change) {
             endRecordings();
-            stopCapture();
             renewStream();
             change();
             ensureCapture();
@@ -1037,7 +1040,6 @@ function createRecordingModule(Countly) {
         stop: function() {
             stopped = true;
             endRecordings();
-            stopCapture();
         },
         /** @param {Element} el - mask this element's text in recordings */
         mask: function(el) {

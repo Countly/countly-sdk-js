@@ -142,11 +142,10 @@ declare module "countly-sdk-web" {
       enable_request_compression?: boolean;
       /**
        * Settings of the Session Replay recording module (countly_recording.js), which the server's SDK behavior
-       * settings (rec_*) override. Nothing records without the "session_replay" consent. (default: null, the module's defaults)
+       * settings (rec_*) override. Nothing records until the server turns it on, or without the "session_replay" consent.
+       * (default: null, the module's defaults)
        */
       recording?: {
-        /** Keep the rolling buffer for triggered recordings. (default: true) */
-        enabled?: boolean;
         /** Seconds before a trigger a triggered recording keeps. (default: 40) */
         window?: number;
         /** Seconds after a trigger a triggered recording goes on. (default: 10) */
