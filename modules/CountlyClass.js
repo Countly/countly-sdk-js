@@ -18,7 +18,7 @@ import {
     getConfig,
     dispatchErrors,
     prepareParams,
-    prepareFormFields,
+    prepareForm,
     absoluteServerUrl,
     stripTrailingSlash,
     isWholeNumberFrom,
@@ -10340,10 +10340,6 @@ class CountlyClass {
     #addBaseParams = (request) => {
         request.app_key = this.app_key;
         request.device_id = this.device_id;
-        request.sdk_name = this.#sdkName;
-        request.sdk_version = this.#sdkVersion;
-        request.t = this.#deviceIdType;
-        request.av = this.app_version;
         request.timestamp = getMsTimestamp();
         if (this.#testModeTime) {
             this.#log(logLevelEnums.DEBUG, "addBaseParams, testing timestamp is set to: " + this.#testModeTime);
@@ -10354,6 +10350,10 @@ class CountlyClass {
         request.hour = date.getHours();
         request.dow = date.getDay();
         request.tz = -date.getTimezoneOffset(); // to match android and iOS SDKs its negative value
+        request.sdk_name = this.#sdkName;
+        request.sdk_version = this.#sdkVersion;
+        request.av = this.app_version;
+        request.t = this.#deviceIdType;
     }
 
     /**
@@ -12018,8 +12018,9 @@ class CountlyClass {
      *  @param {Function} callback - callback when request finished or failed
      *  @param {Boolean} useBroadResponseValidator - if true that means the expected response is either a JSON object or a JSON array, if false only JSON 
      *  @param {Boolean} forced - if true that means the request is forced and should be made regardless of the networking config
+     *  @param {Object} [file] - a file to send with the params, see prepareForm
      */
-    #makeNetworkRequest = (functionName, url, params, callback, useBroadResponseValidator, forced) => this.#forRequest(params, () => {
+    #makeNetworkRequest = (functionName, url, params, callback, useBroadResponseValidator, forced, file) => this.#forRequest(params, () => {
         // a visitor ignored at init has no device ID, and the server would store "undefined" as a user
         if (params && Object.prototype.hasOwnProperty.call(params, "device_id") && (typeof params.device_id === "undefined" || params.device_id === null || params.device_id === "")) {
             this.#log(logLevelEnums.WARNING, functionName + " Not sending a request without a device ID");
@@ -12054,7 +12055,10 @@ class CountlyClass {
         if (params && typeof params.device_id !== "undefined" && typeof params.rr === "undefined") {
             params.rr = this.#requestQueue.length;
         }
-        this.#generatedRequests.push({ functionName: functionName, url: url, params: params });
+        // (kept for tests as long as the page lives, so not what comes with a file, which a recording sends all the time)
+        if (!file) {
+            this.#generatedRequests.push({ functionName: functionName, url: url, params: params });
+        }
         
         // Use fake request handler if provided (for testing)
         if (this.#fakeRequestHandler) {
@@ -12090,15 +12094,68 @@ class CountlyClass {
         }
         
         if (!isBrowser) {
-            this.#sendFetchRequest(functionName, url, params, callback, useBroadResponseValidator);
+            this.#sendFetchRequest(functionName, url, params, callback, useBroadResponseValidator, false, file);
         }
-        else if (this.#pageMayEnd() && this.#canSendWithKeepalive(params)) {
-            this.#sendFetchRequest(functionName, url, params, callback, useBroadResponseValidator, true);
+        else if (this.#pageMayEnd() && this.#canSendWithKeepalive(params, file)) {
+            this.#sendFetchRequest(functionName, url, params, callback, useBroadResponseValidator, true, file);
         }
         else {
-            this.#sendXmlHttpRequest(functionName, url, params, callback, useBroadResponseValidator);
+            this.#sendXmlHttpRequest(functionName, url, params, callback, useBroadResponseValidator, file);
         }
     })
+
+    /**
+     *  Sends text fields and a file to an address of the server, next to the request queue: with the base parameters, the
+     *  checksum, the headers and the timeout of the SDK's other requests, and for a device ID that can be another than the
+     *  current one. Nothing is sent while the SDK sends nothing: in offline mode, while the server turned networking off,
+     *  while the visitor is ignored or has not decided about the consent, and before a device ID change that has to go first
+     *  @memberof Countly._internals
+     *  @param {String} path - the address, from the URL of the server on
+     *  @param {Object} user - {device_id, t}: the device ID the request is for, and its type
+     *  @param {Object} fields - the text fields after the base parameters, in their order
+     *  @param {Object} file - see prepareForm
+     *  @param {Function} callback - (status, answer): the HTTP status, with 200 for each accepted request and 0 for none, and
+     *  the JSON object that was answered, or null when it was none with a "result"
+     *  @param {Boolean} [isLast] - the page is going away: only a request that the browser finishes without it is sent
+     *  @returns {Boolean} false when nothing is sent, and callback is not called
+     */
+    #sendFile = (path, user, fields, file, callback, isLast) => {
+        var request = {};
+        this.#addBaseParams(request);
+        Object.assign(request, user, { rr: this.#requestQueue.length }, fields);
+        if (this.ignore_visitor || this.#offlineMode || !this.#SCNetwork || this.#consentUndecided() || this.#mustWaitForQueue("sendFile", request)
+            || (isLast && !this.#canSendWithKeepalive(request, file))) {
+            return false;
+        }
+        if (isLast) {
+            // the SDK itself notes it only with automatic sessions
+            this.#leftAt = getMsTimestamp();
+        }
+        this.#makeNetworkRequest("sendFile", this.url + path, request, (error, params, status, text) => {
+            // an accepted request is answered without its status
+            var answer = error ? text : status;
+            callback(error ? Number(status) || 0 : 200, this.#isResponseValid(200, answer) ? JSON.parse(answer) : null);
+        }, false, false, file);
+        return true;
+    };
+
+    /**
+     *  The multipart body of a request with a file. The queue keeps the picture of a profile picture upload as text
+     *  @param {Object} params - the request parameters
+     *  @param {Object} [file] - the file of a request that was made with one, see prepareForm
+     *  @returns {FormData|null} null for a request without a file
+     */
+    #formOf = (params, file) => {
+        if (file) {
+            return prepareForm(params, file, this.salt);
+        }
+        if (!(params._forceImageUpload || params.__imageUpload === true || (params.imageData && (params.imageName || params.imageType)))) {
+            return null;
+        }
+        var fields = Object.assign({}, params);
+        ["__imageUpload", "imageData", "imageName", "imageType", "type"].forEach((key) => delete fields[key]);
+        return prepareForm(fields, { field: "user_details[picture]", name: params.imageName || "avatar", blob: this.#createBlobFromBase64(params.imageData, params.imageType) }, this.salt);
+    };
 
     /**
      *  Whether the page may end before a request is finished: the visitor is leaving it, or it is in the background, where
@@ -12111,18 +12168,19 @@ class CountlyClass {
 
     /**
      *  Whether a page can send a request with keepalive, so that the browser finishes it after the page is left. A request
-     *  with custom headers can not, as some browsers refuse those together with keepalive, nor can one with a picture,
-     *  which is larger than a browser allows. A fetch that the site or one of its tools replaced is not used: it can add
-     *  the site's own headers, or answer in another form. Nor is it used where the requests are not kept in the tab's own
-     *  storage, as with a storage object of the site: the next page finds the request on its way there and sends it again
+     *  with custom headers can not, as some browsers refuse those together with keepalive, nor can one with a picture or a
+     *  large file, which is larger than a browser allows. A fetch that the site or one of its tools replaced is not used: it
+     *  can add the site's own headers, or answer in another form. Nor is it used where the requests are not kept in the tab's
+     *  own storage, as with a storage object of the site: the next page finds the request on its way there and sends it again
      *  @param {Object} params - the request parameters
+     *  @param {Object} [file] - the file of the request, see prepareForm
      *  @returns {Boolean} true when keepalive can be used
      */
-    #canSendWithKeepalive = (params) => {
+    #canSendWithKeepalive = (params, file) => {
         return this.#tabStore && typeof fetch === "function" && /^function fetch\(\)\s*\{\s*\[native code\]\s*\}$/.test(String(fetch))
             && typeof AbortController === "function" && typeof Request === "function" && "keepalive" in Request.prototype
             && Object.keys(this.headers || {}).length === 0
-            && !(params && (params._forceImageUpload || params.__imageUpload || params.imageData));
+            && !(params && (params._forceImageUpload || params.__imageUpload || params.imageData)) && !(file && file.blob.size > keepaliveBytes);
     }
 
     /**
@@ -12167,8 +12225,9 @@ class CountlyClass {
      *  @param {Object} params - key value object with URL params
      *  @param {Function} callback - callback when request finished or failed
      *  @param {Boolean} useBroadResponseValidator - if true that means the expected response is either a JSON object or a JSON array, if false only JSON 
+     *  @param {Object} [file] - a file to send with the params, see prepareForm
      */
-    #sendXmlHttpRequest = (functionName, url, params, callback, useBroadResponseValidator) => {
+    #sendXmlHttpRequest = (functionName, url, params, callback, useBroadResponseValidator, file) => {
         useBroadResponseValidator = useBroadResponseValidator || false;
         // a browser reports a timed out request both as done and as timed out, the caller hears of it once
         var answered = false;
@@ -12186,30 +12245,15 @@ class CountlyClass {
                 answer(true, params, 'timeout');
             });
             params = params || {};
-            var isImage = params._forceImageUpload || (params.__imageUpload === true) || (params.imageData && (params.imageName || params.imageType));
-            var paramSource = params;
-            if (isImage) {
-                // filter out binary-only keys from salted params
-                var filtered = {};
-                for (var fk in params) {
-                    if (!Object.prototype.hasOwnProperty.call(params, fk)) {
-                        continue; 
-                    }
-                    if (fk === "__imageUpload" || fk === "imageData" || fk === "imageName" || fk === "imageType" || fk === "type") {
-                        continue; 
-                    }
-                    filtered[fk] = params[fk];
-                }
-                paramSource = filtered;
-            }
-            (isImage ? prepareFormFields(paramSource, this.salt) : prepareParams(paramSource, this.salt)).then(saltedData => {
-                return (isImage ? Promise.resolve(null) : this.#compressRequestBody(saltedData, url)).then(compressedBody => [saltedData, compressedBody]);
+            var form = this.#formOf(params, file);
+            (form ? Promise.resolve(form) : prepareParams(params, this.salt)).then(saltedData => {
+                return (form ? Promise.resolve(null) : this.#compressRequestBody(saltedData, url)).then(compressedBody => [saltedData, compressedBody]);
             }).then(([saltedData, compressedBody]) => {
                 var method = "POST";
                 if (this.force_post || saltedData.length >= 2000) {
                     method = "POST";
                 }
-                if (isImage) {
+                if (form) {
                     xhr.open("POST", url, true);
                 }
                 else if (method === "GET") {
@@ -12232,7 +12276,7 @@ class CountlyClass {
                     if (!Object.prototype.hasOwnProperty.call(this.headers, header)) {
                         continue;
                     }
-                    if (isImage && header.toLowerCase() === "content-type") {
+                    if (form && header.toLowerCase() === "content-type") {
                         continue;
                     }
                     xhr.setRequestHeader(header, this.headers[header]);
@@ -12272,15 +12316,7 @@ class CountlyClass {
                         }
                     }
                 });
-                if (isImage) {
-                    var formData = this.#prepareImageUploadFormData(params, saltedData);
-                    if (!formData) {
-                        answer(true, params, 'invalid_formdata');
-                        return;
-                    }
-                    xhr.send(formData);
-                }
-                else if (method === "GET") {
+                if (method === "GET") {
                     xhr.send();
                 }
                 else {
@@ -12322,23 +12358,6 @@ class CountlyClass {
         }
         return null;
     }
-    /**
-     *  Builds the multipart body of an image upload
-     *  @param {Object} params - request params holding the image
-     *  @param {Array} fields - [key, value] pairs of the other fields, from prepareFormFields
-     *  @returns {FormData|null} the body, or null when the image can not be read
-     */
-    #prepareImageUploadFormData = (params, fields) => {
-        if (!params || !params.imageData) { return null; }
-        var blob = this.#createBlobFromBase64(params.imageData, params.imageType);
-        if (!blob || typeof FormData === 'undefined') { return null; }
-        var fd = new FormData();
-        fd.append('user_details[picture]', blob, params.imageName || 'avatar');
-        for (var i = 0; i < (fields || []).length; i++) {
-            fd.append(fields[i][0], fields[i][1]);
-        }
-        return fd;
-    }
 
     /**
      *  Make a fetch request
@@ -12349,8 +12368,9 @@ class CountlyClass {
      *  @param {Function} callback - callback when request finished or failed
      *  @param {Boolean} useBroadResponseValidator - if true that means the expected response is either a JSON object or a JSON array, if false only JSON 
      *  @param {Boolean} [keepalive] - true to let the browser finish the request after the page is left
+     *  @param {Object} [file] - a file to send with the params, see prepareForm
      */
-    #sendFetchRequest = (functionName, url, params, callback, useBroadResponseValidator, keepalive) => {
+    #sendFetchRequest = (functionName, url, params, callback, useBroadResponseValidator, keepalive, file) => {
         useBroadResponseValidator = useBroadResponseValidator || false;
         var response;
         var timeoutId = null;
@@ -12371,33 +12391,24 @@ class CountlyClass {
             this.#log(logLevelEnums.DEBUG, "Sending Fetch request");
 
             // Prepare request options
-            var headers = { "Content-type": "application/x-www-form-urlencoded" };
-            var body = null;
-
             params = params || {};
-            var isImage = params._forceImageUpload || (params.__imageUpload === true) || (params.imageData && (params.imageName || params.imageType));
-            var paramSource = params;
-            if (isImage) {
-                var filtered = {};
-                for (var pk in params) {
-                    if (!Object.prototype.hasOwnProperty.call(params, pk)) { continue; }
-                    if (pk === '__imageUpload' || pk === 'imageData' || pk === 'imageName' || pk === 'imageType' || pk === 'type') { continue; }
-                    filtered[pk] = params[pk];
-                }
-                paramSource = filtered;
-            }
-            (isImage ? prepareFormFields(paramSource, this.salt) : prepareParams(paramSource, this.salt)).then(saltedData => {
-                return (isImage ? Promise.resolve(null) : this.#compressRequestBody(saltedData, url)).then(compressedBody => [saltedData, compressedBody]);
+            var form = this.#formOf(params, file);
+            // a form gets its type, with its boundary, from the browser
+            var headers = form ? {} : { "Content-type": "application/x-www-form-urlencoded" };
+            var body = null;
+            (form ? Promise.resolve(form) : prepareParams(params, this.salt)).then(saltedData => {
+                return (form ? Promise.resolve(null) : this.#compressRequestBody(saltedData, url)).then(compressedBody => [saltedData, compressedBody]);
             }).then(([saltedData, compressedBody]) => {
-                if (!isImage) {
-                    body = compressedBody || saltedData;
-                    if (compressedBody) {
-                        url += "?" + requestCompressionValues.URL_MARKER;
-                    }
+                body = compressedBody || saltedData;
+                if (compressedBody) {
+                    url += "?" + requestCompressionValues.URL_MARKER;
                 }
 
                 // Add custom headers
                 for (var header in this.headers) {
+                    if (form && header.toLowerCase() === "content-type") {
+                        continue;
+                    }
                     headers[header] = this.headers[header];
                 }
 
@@ -12409,31 +12420,16 @@ class CountlyClass {
                 timeoutId = sdkSetTimeout(() => controller.abort(), this.#requestTimeoutDuration);
 
                 // Make the fetch request
-                var fetchBody = body;
-                var fetchUrl = url;
-                if (isImage) {
-                    var formData = this.#prepareImageUploadFormData(params, saltedData);
-                    if (!formData) {
-                        answer(true, params, 'invalid_formdata');
-                        return undefined;
-                    }
-                    // remove explicit content-type so browser sets boundary
-                    if (headers['Content-type']) {
-                        delete headers['Content-type']; 
-                    }
-                    fetchBody = formData;
-                    fetchUrl = url.split('?')[0];
-                }
                 var options = {
                     method: "POST",
                     headers: headers,
-                    body: fetchBody,
+                    body: body,
                     signal: signal
                 };
                 if (keepalive) {
-                    options.keepalive = body.length <= keepaliveBytes;
+                    options.keepalive = !!form || body.length <= keepaliveBytes;
                 }
-                return fetch(fetchUrl, options).then((res) => {
+                return fetch(url, options).then((res) => {
                     response = res;
                     return response.text();
                 }).then((data) => this.#forRequest(params, () => {
@@ -12441,12 +12437,7 @@ class CountlyClass {
                     var requestDuration = requestEndTime - requestStartTime;
                     this.#lastRequestDuration = requestDuration;
                     
-                    if (isImage) {
-                        this.#log(logLevelEnums.DEBUG, functionName + " image Fetch upload completed with status code: [" + response.status + "] and response: [" + data + "], duration: [" + requestDuration + "] seconds");
-                    }
-                    else {
-                        this.#log(logLevelEnums.DEBUG, functionName + " Fetch request completed wit status code: [" + response.status + "] and response: [" + data + "], duration: [" + requestDuration + "] seconds");
-                    }
+                    this.#log(logLevelEnums.DEBUG, functionName + " Fetch request completed wit status code: [" + response.status + "] and response: [" + data + "], duration: [" + requestDuration + "] seconds");
                     var isResponseValidated;
                     if (useBroadResponseValidator) {
                         isResponseValidated = this.#isResponseValidBroad(response.status, data);
@@ -13606,7 +13597,8 @@ class CountlyClass {
             // see FrustrationClicks.read
             readClick: new FrustrationClicks({ view: () => this.getViewUrl(), log: (line) => this.#log(logLevelEnums.DEBUG, "recording, " + line) }).read,
             enableStudyInteractions: this.#enableStudyInteractions,
-            info: () => ({ url: this.url, app_key: this.app_key, salt: this.salt, device_id: this.device_id, networking: !this.ignore_visitor && this.#SCNetwork !== false, sdk_name: this.#sdkName, sdk_version: this.#sdkVersion, app_version: this.app_version, isTemporaryId: this.device_id === "[CLY]_temp_id" })
+            sendFile: this.#sendFile,
+            info: () => ({ url: this.url, app_key: this.app_key, salt: this.salt, device_id: this.device_id, id_type: this.#deviceIdType, networking: !this.ignore_visitor && this.#SCNetwork !== false, sdk_name: this.#sdkName, sdk_version: this.#sdkVersion, app_version: this.app_version, isTemporaryId: this.device_id === "[CLY]_temp_id" })
         }
     };
 

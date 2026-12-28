@@ -212,6 +212,73 @@ describe("The last requests of a page", () => {
         });
     });
 
+    /**
+     * Sends a file with the SDK
+     * @param {Number} size - its bytes
+     * @param {Boolean} isLast - the page is going away
+     * @param {Function} [callback] - gets the status and the answer
+     * @returns {Boolean} whether it is sent
+     */
+    function sendFile(size, isLast, callback) {
+        return Countly._internals.recording.sendFile("/i/file", { device_id: "other", t: 0 }, { a: 1 }, { field: "part", name: "a.gz", blob: new Blob(["x".repeat(size)]) }, callback || (() => {}), isLast);
+    }
+
+    it("with a file are finished by the browser too, signed before the page is gone, and a file that is too large is not started", () => {
+        hp.haltAndClearStorage(() => {
+            watch();
+            init({ salt: "salt" });
+            cy.then(async() => {
+                expect(sendFile(17 * 1024, true), "a large one").to.equal(false);
+                expect(sendFile(16 * 1024, true), "a small one").to.equal(true);
+                // a page that is gone runs no task any more, as the answer of the browser's Web Crypto would be
+                for (var i = 0; i < 20; i++) {
+                    await null;
+                }
+                expect(calls.length).to.equal(1);
+                expect(calls[0].url).to.equal(SERVER + "/i/file");
+                expect(calls[0].options).to.include({ method: "POST", keepalive: true });
+                expect(calls[0].options.body.get("device_id")).to.equal("other");
+                expect(calls[0].options.body.get("part").size).to.equal(16 * 1024);
+                expect(calls[0].options.body.get("checksum256")).to.match(/^[0-9A-F]{64}$/);
+                expect(xhrCalls).to.not.include("POST " + SERVER + "/i/file");
+            });
+        });
+    });
+
+    it("with a file make no error of the page when the browser refuses them", () => {
+        hp.haltAndClearStorage(() => {
+            var errors = [];
+            var answers = [];
+            var note = (event) => errors.push(event.reason);
+            window.addEventListener("unhandledrejection", note);
+            watch(() => Promise.reject(new TypeError("Failed to fetch")));
+            init();
+            cy.then(() => {
+                expect(sendFile(10, true, (status, answer) => answers.push([status, answer]))).to.equal(true);
+            });
+            cy.wait(500).then(() => {
+                window.removeEventListener("unhandledrejection", note);
+                expect(answers).to.deep.equal([[0, null]]);
+                expect(errors).to.deep.equal([]);
+            });
+        });
+    });
+
+    it("with a file go out like the others while the visitor stays, and are not started as the last ones with custom headers", () => {
+        hp.haltAndClearStorage(() => {
+            watch();
+            init({ headers: { "x-token": "a" } });
+            cy.then(() => {
+                expect(sendFile(17 * 1024, false)).to.equal(true);
+                expect(sendFile(10, true)).to.equal(false);
+            });
+            cy.wait(500).then(() => {
+                expect(calls).to.deep.equal([]);
+                expect(xhrCalls.filter((call) => call === "POST " + SERVER + "/i/file").length).to.equal(1);
+            });
+        });
+    });
+
     it("go out as before with a storage object of the site, where the next page finds a request on its way and sends it again", () => {
         hp.haltAndClearStorage(() => {
             var kept = {};

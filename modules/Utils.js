@@ -150,27 +150,28 @@ function prepareParams(params, salt) {
 }
 
 /**
- *  Gives the fields of a multipart request with their plain values, in the order the checksum is calculated
+ *  Makes the multipart body of a request with a file: the text fields in their order, their checksum, and the file last.
+ *  It is ready at once, as a page that is going away gets no answer of the browser's Web Crypto any more
  *  @memberof Countly._internals
- *  @param {Object} params - key value object of the fields
- *  @param {String} salt - salt to sign the fields with, if any
- *  @returns {Promise<Array>} [key, value] pairs, the checksum last when there is a salt
+ *  @param {Object} fields - key value object of the text fields
+ *  @param {Object} file - {field: the name of its field, name: the name of the file, blob: its bytes with their type}
+ *  @param {String} salt - salt to sign the text fields with, if any
+ *  @returns {FormData} the body
  */
-function prepareFormFields(params, salt) {
-    var fields = [];
-    var keys = Object.keys(params || {}).sort();
-    for (var k = 0; k < keys.length; k++) {
-        fields.push([keys[k], String(params[keys[k]])]);
-    }
+function prepareForm(fields, file, salt) {
+    var form = new FormData();
+    // the server signs the plain values again as it gets them, as key=value pairs joined with "&"
+    var data = Object.keys(fields).map((key) => {
+        // a browser sends each line break as CRLF
+        var value = String(fields[key]).replace(/\r\n?|\n/g, "\r\n");
+        form.append(key, value);
+        return key + "=" + value;
+    }).join("&");
     if (salt) {
-        // the server signs the plain field values again, as key=value pairs joined with "&"
-        var data = fields.map((field) => field[0] + "=" + field[1]).join("&");
-        return calculateChecksum(data, salt).then(checksum => {
-            fields.push(["checksum256", checksum.toUpperCase()]);
-            return fields;
-        });
+        form.append("checksum256", sha256(data + salt));
     }
-    return Promise.resolve(fields);
+    form.append(file.field, file.blob, file.name);
+    return form;
 }
 
 /**
@@ -1498,7 +1499,7 @@ export {
     getConfig,
     dispatchErrors,
     prepareParams,
-    prepareFormFields,
+    prepareForm,
     absoluteServerUrl,
     stripTrailingSlash,
     isWholeNumberFrom,
