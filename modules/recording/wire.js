@@ -2554,7 +2554,10 @@ function createWireRecorder(options) {
                                 continue;
                             }
                             var after = !l && pieces[p].lines[1];
-                            var larger = after && isLargeLetter(line, after) ? (line.bottom - line.top) / (after.bottom - after.top) : 0;
+                            // (Firefox makes the box of a large letter only as high as the letter, so its style tells the size too)
+                            var larger = after && isLargeLetter(line, after)
+                                ? Math.max((line.bottom - line.top) / (after.bottom - after.top), parseFloat(window.getComputedStyle(el, "::first-letter").fontSize) / parseFloat(style.fontSize))
+                                : 0;
                             var lineHeightPx = larger ? line.bottom - line.top : Math.max(leading, line.bottom - line.top);
                             var lineId = lineIdOf(pieces[p].node, l);
                             var drawn = transformText(texts[l], style.textTransform, el);
