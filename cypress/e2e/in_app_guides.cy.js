@@ -905,9 +905,9 @@ describe("In-App Guides: the embed's messages (bridge contract)", () => {
     });
     it("next-other-page: reports progress, takes the move, closes, then asks for the list after the progress answer", () => {
         var went = [];
-        play("next-other-page", { calls: contractCalls({ progress: answers["progress-next-step"].body }), config: { guides: { navigate: (page) => {
+        play("next-other-page", { calls: contractCalls({ progress: answers["progress-next-step"].body }), config: { guide_navigation_callback: (page) => {
             went.push(page);
-        } } } });
+        } } });
         cy.window().should((win) => {
             expect(calls(win, "progress")).to.have.length(1);
             expect(went).to.deep.equal(["/checkout"]);
@@ -1186,10 +1186,10 @@ describe("In-App Guides: moving through the Steps", () => {
         var first = true;
         cy.on("window:before:load", (win) => {
             win.guidesTest = Object.assign({ settings: switchOn, guides: server.list, calls: server.calls, keepStorage: !first, config: config || {
-                guides: { navigate: (page) => {
+                guide_navigation_callback: (page) => {
                     server.went.push(page);
                     win.history.pushState({}, "", page);
-                } }
+                }
             } }, extra || {});
             win.loads = first ? 1 : 2;
             first = false;
@@ -1420,12 +1420,12 @@ describe("In-App Guides: moving through the Steps", () => {
         it("goes on after a failed progress and sends it again before the list: " + JSON.stringify(failure), () => {
             var server = tour(["/pricing", "/checkout"]);
             server.fail.progress = failure;
-            openTour(server, { guides: { navigate: (page) => {
+            openTour(server, { guide_navigation_callback: (page) => {
                 // the server is back by then
                 server.fail = {};
                 server.went.push(page);
                 cy.state("window").history.pushState({}, "", page);
-            } } });
+            } });
             goTo("/pricing");
             shows();
             next("s1", "/checkout");
@@ -1499,9 +1499,9 @@ describe("In-App Guides: moving through the Steps", () => {
         "does nothing": () => undefined
     };
     Object.keys(refusals).forEach((name) => {
-        it("keeps the run when navigate " + name + ", and shows the Step once the visitor opens that page", () => {
+        it("keeps the run when guide_navigation_callback " + name + ", and shows the Step once the visitor opens that page", () => {
             var server = tour(["/pricing", "/checkout"]);
-            openTour(server, { guides: { navigate: refusals[name] } });
+            openTour(server, { guide_navigation_callback: refusals[name] });
             goTo("/pricing");
             shows();
             next("s1", "/checkout");
@@ -1573,7 +1573,7 @@ describe("In-App Guides: moving through the Steps", () => {
     });
     it("shows the content that waited when the visitor stays", () => {
         var server = tour(["/pricing", "/checkout"]);
-        openTour(server, { guides: { navigate: () => undefined } }, { content: contentAnswer });
+        openTour(server, { guide_navigation_callback: () => undefined }, { content: contentAnswer });
         goTo("/pricing");
         shows().then((win) => win.Countly.content.enterContentZone());
         cy.wait(5000);
@@ -1583,11 +1583,23 @@ describe("In-App Guides: moving through the Steps", () => {
             expect(frame(win).src).to.contain("content-1");
         });
     });
-    it("ignores a navigate option that is not a function", () => {
+    it("uses the guide_navigation_callback set on Countly before init", () => {
+        var server = tour(["/pricing", "/checkout"]);
+        openTour(server, undefined, { globalConfig: true });
+        goTo("/pricing");
+        shows();
+        next("s1", "/checkout");
+        shows().then((win) => {
+            expect(server.went).to.deep.equal(["/checkout"]);
+            expect(win.location.pathname).to.equal("/checkout");
+            expect(win.loads).to.equal(1);
+        });
+    });
+    it("ignores a guide_navigation_callback that is not a function", () => {
         var server = tour(["#/pricing", "#/checkout"]);
-        openTour(server, { guides: { navigate: "/checkout" } });
+        openTour(server, { guide_navigation_callback: "/checkout" });
         cy.window().then((win) => {
-            expect(win.guidesRun.logs.some((m) => m.indexOf("guides.navigate must be a function") !== -1)).to.equal(true);
+            expect(win.guidesRun.logs.some((m) => m.indexOf("guide_navigation_callback must be a function") !== -1)).to.equal(true);
         });
     });
 
@@ -2450,7 +2462,7 @@ describe("In-App Guides: moving through the Steps", () => {
             cy.clock();
             var server = tour([HERE, "/pricing"]);
             // the router changes the address once it has the new page
-            openTour(server, { guides: { navigate: () => {} } }, { settings: { c: { eg: true, czi: 15 } }, content: contentAnswer });
+            openTour(server, { guide_navigation_callback: () => {} }, { settings: { c: { eg: true, czi: 15 } }, content: contentAnswer });
             cy.window().then((win) => {
                 embedShows(win);
                 win.Countly.content.enterContentZone();
@@ -2745,9 +2757,9 @@ describe("In-App Guides: every case of the contract", () => {
     function progressCase(sample, must) {
         var went = [];
         var step = { s2: answers["list-in-progress"].body.guides[0].step, s3: answers["progress-next-step-no-page"].body.step }[sample.request.body.step] || answers["list-new"].body.guides[0].step;
-        openAt(step.page || "/pricing", [runAt(step)], contractCalls({ progress: answerOf(sample) }), { guides: { navigate: (page) => {
+        openAt(step.page || "/pricing", [runAt(step)], contractCalls({ progress: answerOf(sample) }), { guide_navigation_callback: (page) => {
             went.push(page);
-        } } });
+        } });
         shows().then((win) => {
             fromEmbed(win, { guide: "progress", guide_id: GUIDE_ID, step: step.id });
             // the server's answer decides where to go, not the embed
@@ -2866,9 +2878,9 @@ describe("In-App Guides: every case of the contract", () => {
             openAt("/pricing", [embed.isNew ? shownGuide() : runAt(first)], contractCalls({ progress: (req) => {
                 var done = Number(req.params.step.slice(1));
                 return done >= embed.total ? { status: "completed" } : { status: "in-progress", step: Object.assign({}, first, { index: done, id: "s" + (done + 1), page: must.goes[0] || first.page }) };
-            } }), { guides: { navigate: (page) => {
+            } }), { guide_navigation_callback: (page) => {
                 went.push(page);
-            } } });
+            } });
             shows().then((win) => {
                 win.open = (link) => links.push(link);
                 sent.forEach((message) => {
