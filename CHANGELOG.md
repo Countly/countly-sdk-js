@@ -14,6 +14,7 @@
 * ! Minor Breaking Change ! Unhandled promise rejections are now reported as fatal crashes, so the crash-free numbers can go down.
 * ! Minor Breaking Change ! The "enter content zone" SDK behavior setting now applies only when the SDK starts.
 * ! Minor Breaking Change ! Requests from a page that software drives, such as an end-to-end test run, now carry an `_agent` key in their `metrics`.
+* ! Minor Breaking Change ! A user property with the value `null` or `NaN` is now ignored with a warning, before it was deleted on the server. Use `userData.unset` or an empty string to delete a property.
 
 * Added content triggers. While the content zone is entered, whatever starts a journey or campaign with content, such as an event or a view, now requests that content right away. `disable_auto_content_triggers` turns them off.
 * Added support for journey trigger views set in SDK behavior settings.
@@ -100,6 +101,9 @@
 * Mitigated an issue where custom `serialize` and `deserialize` functions did not work with a custom storage object, and could change the device ID on the next page.
 * Mitigated an issue where timed events could start or go on without the `events` consent.
 * Mitigated an issue where removing a consent did not end the session, the view or the feedback widget it had allowed, or delete the breadcrumbs and the location.
+* Mitigated an issue where an error report could carry the breadcrumbs of the previous user after a device ID change without merge.
+* Mitigated an issue where a view tracked before the `views` consent started after the next one, whose end was lost.
+* Mitigated an issue where a view that waited for the `views` consent was sent for the next user after a device ID change without merge.
 * Mitigated an issue where `check_consent` still returned `true` for a feature group after its consent was removed.
 * Mitigated an issue where `enrollUserToAb` worked without the `remote-config` consent.
 * Mitigated an issue where `userData.set` and `userData.unset` worked without the `users` consent.

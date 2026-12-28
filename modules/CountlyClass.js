@@ -3444,7 +3444,6 @@ class CountlyClass {
                         else if (feature === featureEnums.VIEWS && this.#lastParams.track_pageview) {
                             this.#lastView = null;
                             this.#trackPageview.apply(this, this.#lastParams.track_pageview);
-                            this.#lastParams.track_pageview = null;
                         }
                         else if (feature === featureEnums.CONTENT && this.#contentZoneWanted) {
                             this.#enterContentZoneInternal();
@@ -4176,6 +4175,10 @@ class CountlyClass {
         this.#removeValueFromStorage("cly_session");
         // clear timed events
         this.#timedEvents = {};
+        // the next user's errors must not have the breadcrumbs of this one, also when no consent is required
+        this.#crashLogs = [];
+        // a view that waits for the consent was tracked for this user
+        this.#lastParams.track_pageview = null;
         // clear all consents
         this.remove_consent_internal(Countly.features, false);
         if (this.#tempConsentMode) {
@@ -5831,12 +5834,12 @@ class CountlyClass {
             user.custom = truncateObject(user.custom, this.#SCLimitKeyLength, this.#SCLimitValueSize , this.#SCLimitSegmentationValues, "user_details", this.#log, true);
             var props = ["name", "username", "email", "organization", "phone", "picture", "gender", "byear"];
             for (var i = 0; i < props.length; i++) {
-                if (typeof user[props[i]] !== "undefined") {
+                if (typeof user[props[i]] !== "undefined" && !this.#hasNoUserValue(props[i], user[props[i]], "user_details")) {
                     this.#pendingStandard[props[i]] = user[props[i]];
                 }
             }
             for (var customKey in user.custom) {
-                if (Object.prototype.hasOwnProperty.call(user.custom, customKey)) {
+                if (Object.prototype.hasOwnProperty.call(user.custom, customKey) && !this.#hasNoUserValue(customKey, user.custom[customKey], "user_details")) {
                     this.#queueCustomValue(customKey, user.custom[customKey]);
                 }
             }
@@ -5861,6 +5864,9 @@ class CountlyClass {
     #pendingStandard = {};
     #change_custom_property = (key, value, mod) => {
         if (this.#mayWork(featureEnums.USERS)) {
+            if (this.#hasNoUserValue(key, value, "[userData] change_custom_property")) {
+                return;
+            }
             if (!this.#isUserPropertyAllowed(key)) {
                 this.#log(logLevelEnums.DEBUG, "[userData] change_custom_property, User property filtered by behavior settings: [" + key + "]");
                 return;
@@ -5882,6 +5888,23 @@ class CountlyClass {
             this.#customData[key][mod] = mod === "$push" || mod === "$pull" || mod === "$addToSet" ? [value] : value;
             this.#saveFullUserPropertyCache();
         }
+    };
+
+    /**
+     * Whether a value says nothing about the user: null, undefined, NaN and infinity. JSON sends them as null, with which
+     * the server would delete the property
+     * @param {String} key - the property
+     * @param {Varies} value - its value
+     * @param {String} caller - the start of the log line
+     * @returns {Boolean} true when the property has to be ignored
+     */
+    #hasNoUserValue = (key, value, caller) => {
+        if (value !== null && typeof value !== "undefined" && (typeof value !== "number" || isFinite(value))) {
+            return false;
+        }
+        this.#log(logLevelEnums.WARNING, caller + ", The property [" + key + "] has no usable value:[" + value + "], it is ignored. An empty string deletes a property");
+        this.#HealthCheck.recordLogCode("w700");
+        return true;
     };
 
     /**
@@ -6010,7 +6033,7 @@ class CountlyClass {
         * */
         set: (key, value) => {
             this.#log(logLevelEnums.INFO, "[userData] set, Setting user's custom property value: [" + value + "] under the key: [" + key + "]");
-            if (!this.#mayWork(featureEnums.USERS)) {
+            if (!this.#mayWork(featureEnums.USERS) || this.#hasNoUserValue(key, value, "[userData] set")) {
                 return;
             }
             var safeValue = makeJsonSafe(value, "userData set", this.#log);
@@ -6813,6 +6836,20 @@ class CountlyClass {
             this.#log(logLevelEnums.WARNING, "track_pageview, View tracking is disabled by the server config. Not tracking page views.");
             return;
         }
+        if (!this.#mayWork(featureEnums.VIEWS)) {
+            // the view starts when the consent is given, with the name and the address of the page it was tracked on
+            var hasOnlyIgnoreList = Array.isArray(page);
+            this.#log(logLevelEnums.INFO, "track_pageview, No consent for views yet. The view waits for it");
+            this.#lastParams.track_pageview = [
+                (hasOnlyIgnoreList ? null : page) || this.getViewName(),
+                hasOnlyIgnoreList ? page : ignoreList,
+                viewSegments,
+                viewUrl || this.getViewUrl()
+            ];
+            return;
+        }
+        // a view that still waits for the consent is over once another one starts
+        this.#lastParams.track_pageview = null;
         this.#log(logLevelEnums.INFO, "track_pageview, Tracking page views");
         this.#log(logLevelEnums.VERBOSE, "track_pageview, last view is:[" + this.#lastView + "], current view ID is:[" + this.#currentViewId + "], previous view ID is:[" + this.#previousViewId + "]");
         var tracksScrolls = this.#trackingScrolls || this.#isStudyRecording();
@@ -6935,19 +6972,14 @@ class CountlyClass {
         }
 
         // track pageview
-        if (this.#mayWork(featureEnums.VIEWS)) {
-            this.#add_cly_events({
-                key: internalEventKeyEnums.VIEW,
-                segmentation: segments
-            }, this.#currentViewId);
-            this.#lastView = page;
-            this.#lastViewTime = this.#callTime();
-            this.#lastViewStoredDuration = 0;
-            this.#log(logLevelEnums.VERBOSE, "track_pageview, last view is assigned:[" + this.#lastView + "]");
-        }
-        else {
-            this.#lastParams.track_pageview = [page, ignoreList, viewSegments, viewUrl];
-        }
+        this.#add_cly_events({
+            key: internalEventKeyEnums.VIEW,
+            segmentation: segments
+        }, this.#currentViewId);
+        this.#lastView = page;
+        this.#lastViewTime = this.#callTime();
+        this.#lastViewStoredDuration = 0;
+        this.#log(logLevelEnums.VERBOSE, "track_pageview, last view is assigned:[" + this.#lastView + "]");
     };
 
     /**
