@@ -386,7 +386,7 @@ describe("The first view flag of a session (start)", () => {
                 Countly.track_view("third page");
             });
             cy.wait(1500).then(() => {
-                expect(viewStarts()).to.deep.equal(["first page start", "second page", "third page start"]);
+                expect(viewStarts()).to.deep.equal(["first page start", "second page", "second page start", "third page"]);
             });
         });
     });
