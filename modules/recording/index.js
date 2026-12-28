@@ -33,13 +33,14 @@ var DEFAULTS = {
     keyframe_interval: 8,
     sample_rate: 1,
     recorder: "wire",
-    triggers: { crash: { fatal: true, nonfatal: true }, events: [], views: [] },
-    privacy: { maskAllText: false, maskSensitiveText: false, maskAllInputs: true }
+    triggers: { crash: { fatal: true, nonfatal: true }, events: [], views: [] }
 };
 var SERVER_KEYS = {
     rec_sr: "sample_rate", rec_w: "window", rec_a: "after", rec_md: "max_duration",
     rec_mb: "max_bytes", rec_pd: "max_per_day"
 };
+// the masking levels (rec_mask) that show texts, or parts of them
+var LOWER_LEVELS = ["partial", "sensitive", "inputs", "none"];
 
 var recorders = { wire: createWireRecorder };
 var pendingRecorders = window.__countlyRecorders || [];
@@ -215,7 +216,6 @@ function createRecordingModule(Countly) {
         var server = (bridge.serverConfig() || {}).c || {};
         var s = Object.assign({}, DEFAULTS, init);
         s.triggers = Object.assign({}, DEFAULTS.triggers, init.triggers || {});
-        s.privacy = Object.assign({}, DEFAULTS.privacy, init.privacy || {});
         Object.keys(SERVER_KEYS).forEach(function(key) {
             if (server[key] !== undefined) {
                 s[SERVER_KEYS[key]] = server[key];
@@ -238,20 +238,17 @@ function createRecordingModule(Countly) {
         if (server.rec_r && server.rec_r.web) {
             s.recorder = server.rec_r.web;
         }
-        if (server.rec_mask === "sensitive") {
-            s.privacy.maskSensitiveText = true;
-        }
-        else if (server.rec_mask === "partial") {
-            s.privacy.maskTextPart = true;
-        }
-        // a masking level this version does not know may ask to mask all text, as "strict" does
-        else if (typeof server.rec_mask === "string" && server.rec_mask !== "inputs" && server.rec_mask !== "none") {
-            s.privacy.maskAllText = true;
-        }
-        s.privacy.showsEnd = server.rec_part === "end";
-        s.privacy.screens = readRules(server.rec_scr);
+        s.privacy = {
+            // without a masking level, or with one this version does not know, all text is masked, as "strict" says
+            maskAllText: LOWER_LEVELS.indexOf(server.rec_mask) === -1,
+            maskTextPart: server.rec_mask === "partial",
+            maskSensitiveText: server.rec_mask === "sensitive",
+            maskAllInputs: true,
+            showsEnd: server.rec_part === "end",
+            screens: readRules(server.rec_scr)
+        };
         // only cly-wire knows how to hide a screen, a part of a text or what is sensitive in it
-        if (s.privacy.screens.length || ((s.privacy.maskSensitiveText || s.privacy.maskTextPart) && !s.privacy.maskAllText)) {
+        if (s.privacy.screens.length || s.privacy.maskSensitiveText || s.privacy.maskTextPart) {
             s.recorder = "wire";
         }
         s.study = server.rec_st && server.rec_st.until > Date.now() ? server.rec_st : null;
@@ -283,7 +280,7 @@ function createRecordingModule(Countly) {
         var used = {
             values: {
                 rec: s.enabled,
-                rec_mask: privacy.maskAllText ? "strict" : privacy.maskTextPart ? "partial" : privacy.maskSensitiveText ? "sensitive" : privacy.maskAllInputs ? "inputs" : "none",
+                rec_mask: privacy.maskAllText ? "strict" : privacy.maskTextPart ? "partial" : privacy.maskSensitiveText ? "sensitive" : "inputs",
                 rec_sr: Math.round(s.sample_rate * 10000) / 100,
                 rec_w: s.window,
                 rec_a: s.after,

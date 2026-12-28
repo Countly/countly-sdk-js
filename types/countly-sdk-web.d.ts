@@ -142,7 +142,8 @@ declare module "countly-sdk-web" {
       enable_request_compression?: boolean;
       /**
        * Settings of the Session Replay recording module (countly_recording.js), which the server's SDK behavior
-       * settings (rec_*) override. Nothing records until the server turns it on. Needs the "session-replay" consent.
+       * settings (rec_*) override. Nothing records until the server turns it on, and every text is hidden until the server
+       * shows it. Needs the "session-replay" consent.
        * (default: null, the module's defaults)
        */
       recording?: {
@@ -168,11 +169,6 @@ declare module "countly-sdk-web" {
           events?: Array<string | { key: string; sg?: Record<string, unknown> }>;
           views?: string[];
         };
-        /**
-         * Masking: all text, what reads as an email, a card number, an IBAN or a phone number, all inputs
-         * (default: { maskAllText: false, maskSensitiveText: false, maskAllInputs: true })
-         */
-        privacy?: { maskAllText?: boolean; maskSensitiveText?: boolean; maskAllInputs?: boolean };
       } | null;
       /**
        * Where the SDK keeps its data: "localstorage", "cookie", "none" (memory only, gone with the page), "default"

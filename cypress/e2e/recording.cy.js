@@ -11,12 +11,12 @@ var Utils = require("../../modules/Utils.js");
 var CHUNKS = "**/v2/session-replays/chunk*";
 
 /**
- * Server settings with recording turned on
- * @param {Object} [c] - the other settings; its own "rec" decides when it has one, undefined for a server that does not send it
+ * Server settings with recording turned on and the texts of the page shown
+ * @param {Object} [c] - the other settings; its own "rec" and "rec_mask" decide when it has them, undefined for a server that does not send one
  * @returns {Object} the settings
  */
 function turnedOn(c) {
-    return Object.assign({ rec: true }, c);
+    return Object.assign({ rec: true, rec_mask: "inputs" }, c);
 }
 
 /**
@@ -294,12 +294,24 @@ function queuedActions() {
 
 /**
  * Reads what the page's uploads hold: their settings, and their chunks unpacked
- * @returns {Object} watch() from the current page on, addText(text) to the page, expectAllStrict()
+ * @returns {Object} watch() from the current page on, addText(text) to the page, read(), expectAllStrict()
  */
 function readChunkContents() {
     var parts = [];
     cy.intercept("POST", CHUNKS, { statusCode: 200, body: { result: "Success" } });
+    /** @returns {Cypress.Chainable<Object>} {masks: the masking level each upload names, chunks: each chunk as text}, once there is an upload */
+    var read = () => cy.wrap(null, { timeout: 15000 }).should(() => {
+        expect(parts.some((p) => p.name === "meta" && JSON.parse(p.value).settings)).to.equal(true);
+        expect(parts.some((p) => p.name === "chunk")).to.equal(true);
+    }).then(async() => {
+        var unpack = async(blob) => new Response(new Blob([await blob.arrayBuffer()]).stream().pipeThrough(new DecompressionStream("gzip"))).text();
+        return {
+            masks: parts.filter((p) => p.name === "meta").map((p) => JSON.parse(p.value).settings.values.rec_mask),
+            chunks: await Promise.all(parts.filter((p) => p.name === "chunk").map((p) => unpack(p.value)))
+        };
+    });
     return {
+        read: read,
         watch: () => cy.window().then((win) => {
             var append = win.FormData.prototype.append;
             win.FormData.prototype.append = function(name, value) {
@@ -312,25 +324,19 @@ function readChunkContents() {
             p.textContent = text;
             win.document.body.appendChild(p);
         }),
-        expectAllStrict: () => cy.wrap(null, { timeout: 15000 }).should(() => {
-            expect(parts.some((p) => p.name === "meta" && JSON.parse(p.value).settings)).to.equal(true);
-            expect(parts.some((p) => p.name === "chunk")).to.equal(true);
-        }).then(async() => {
-            await new Promise((resolve) => setTimeout(resolve, 2000));
-            for (var part of parts) {
-                if (part.name === "meta") {
-                    expect(JSON.parse(part.value).settings.values.rec_mask).to.equal("strict");
-                }
-                if (part.name === "chunk") {
-                    var packed = new Blob([await part.value.arrayBuffer()]).stream();
-                    var text = await new Response(packed.pipeThrough(new DecompressionStream("gzip"))).text();
+        expectAllStrict: () => {
+            read();
+            cy.wait(2000);
+            read().then(({ masks, chunks }) => {
+                masks.forEach((mask) => expect(mask).to.equal("strict"));
+                chunks.forEach((text) => {
                     expect(text).to.include("cly-wire/1");
                     ["SHOWNBEFORE", "SHOWNAFTER", "Recording fixture", "Pay now"].forEach((shown) => {
                         expect(text.includes(shown), shown).to.equal(false);
                     });
-                }
-            }
-        })
+                });
+            });
+        }
     };
 }
 
@@ -712,7 +718,7 @@ describe("Session Replay recording", () => {
 
     it("says with which settings a recording was made: the page's own, and no time while the server gave none", () => {
         var uploads = acceptUploads();
-        var conf = { recording: { keyframe_interval: 2, window: 20, after: 1, sample_rate: 0.995, triggers: { events: ["from_init"] }, privacy: { maskAllText: true } } };
+        var conf = { recording: { keyframe_interval: 2, window: 20, after: 1, sample_rate: 0.995, triggers: { events: ["from_init"] } }, behavior_settings: { c: { rec_mask: undefined } } };
         openPage(uploads, conf, true);
         cy.window().its("Countly.recording").invoke("status").its("buffering").should("equal", true);
         cy.window().then((win) => {
@@ -781,21 +787,22 @@ describe("Session Replay recording", () => {
         });
     });
 
-    it("masks every text for a masking level it does not know, and not for a value of another type", () => {
-        [["a level to come", "strict"], [5, "inputs"], ["inputs", "inputs"], ["none", "inputs"]].forEach((level) => {
-            openPage([], { behavior_settings: { c: { rec_mask: level[0] } } }, true);
+    it("hides every text until the server shows it, also for a masking level it does not know and whatever the page's own options say", () => {
+        [
+            [undefined, "strict", "********* *******"], ["a level to come", "strict", "********* *******"], [5, "strict", "********* *******"],
+            ["partial", "partial", "Recor**** *******"], ["sensitive", "sensitive", "Recording fixture"],
+            ["inputs", "inputs", "Recording fixture"], ["none", "inputs", "Recording fixture"]
+        ].forEach(([level, used, heading]) => {
+            var sent = readChunkContents();
+            openPage([], { recording: { privacy: { maskAllText: false } }, behavior_settings: { c: { rec_mask: level } } }, true);
             cy.window().its("Countly.recording").invoke("status").its("buffering").should("equal", true);
-            var parts = [];
-            cy.intercept("POST", CHUNKS, (req) => {
-                parts.push(readUpload(req).meta);
-                req.reply({ statusCode: 200, body: { result: "Success" } });
-            });
+            sent.watch();
             cy.window().then((win) => {
                 win.Countly.recording.send({ after: 1 });
             });
-            cy.wrap(null, { timeout: 15000 }).should(() => {
-                expect(parts.length, "an upload").to.be.above(0);
-                expect(parts[0].settings.values.rec_mask, String(level[0])).to.equal(level[1]);
+            sent.read().then(({ masks, chunks }) => {
+                expect(masks[0], "the level the recording names for " + level).to.equal(used);
+                expect(chunks[0], "the page's heading for " + level).to.include("\"" + heading + "\"");
             });
         });
     });
@@ -1392,9 +1399,10 @@ describe("Session Replay recording", () => {
             { mask: "inputs", expected: ["Write to jane@example.com", "Continue to payment", "Shown in whole"] },
             { mask: "sensitive", expected: ["Write to [email]", "Continue to payment", "Shown in whole"] },
             { mask: "partial", expected: ["Write to [email]", "Conti*** ** *******", "Shown in whole"] },
-            { mask: "strict", expected: [undefined, undefined, "Shown in whole"] }
+            { mask: "strict", expected: [undefined, undefined, "Shown in whole"] },
+            { mask: undefined, expected: [undefined, undefined, "Shown in whole"] }
         ].forEach(({ mask, expected }) => {
-            it("with the words as the recording shows them, with the masking level " + mask, () => {
+            it("with the words as the recording shows them, " + (mask ? "with the masking level " + mask : "without a masking level"), () => {
                 openWith("<p><button id='mail'>Write to jane@example.com</button></p><p><button id='pay'>Continue to payment</button></p><p><button id='shown' class='cly-show'>Shown in whole</button></p>", { rec_mask: mask, rec_st: study(true) });
                 ["#mail", "#pay", "#shown"].forEach((selector) => visitorClick(selector));
                 recordedClicks().then((clicks) => expect(words(clicks)).to.deep.equal(expected));
