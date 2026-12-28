@@ -305,20 +305,35 @@ function createRecordingModule(Countly) {
         return used;
     }
 
-    /** @returns {string} this tab's recording stream id (kept for the tab's life) */
+    /** @returns {string} this tab's recording stream id, kept for the tab's life while the user and the app stay the same */
     function streamId() {
-        var key = "cly_rsid";
         try {
-            var existing = window.sessionStorage.getItem(key);
-            if (existing) {
-                return existing;
+            var id = window.sessionStorage.getItem("cly_rsid");
+            // (the page before can have been another user's, or another app's)
+            if (!id || window.sessionStorage.getItem("cly_rsid_of") !== JSON.stringify(owner)) {
+                id = randomId("s");
+                window.sessionStorage.setItem("cly_rsid", id);
+                window.sessionStorage.setItem("cly_rsid_of", JSON.stringify(owner));
             }
-            var id = randomId("s");
-            window.sessionStorage.setItem(key, id);
             return id;
         }
         catch {
             return randomId("s");
+        }
+    }
+
+    /**
+     * The user the tab's stream was begun for goes on with it under another device ID.
+     * @param {Object} before - the owner with the ID before
+     */
+    function keepStream(before) {
+        try {
+            if (window.sessionStorage.getItem("cly_rsid_of") === JSON.stringify(before)) {
+                window.sessionStorage.setItem("cly_rsid_of", JSON.stringify(owner));
+            }
+        }
+        catch {
+            // no storage: each use makes a new one
         }
     }
 
@@ -803,6 +818,7 @@ function createRecordingModule(Countly) {
     function renewStream() {
         try {
             window.sessionStorage.removeItem("cly_rsid");
+            window.sessionStorage.removeItem("cly_rsid_of");
         }
         catch {
             // no storage: each use makes a new one
@@ -970,9 +986,10 @@ function createRecordingModule(Countly) {
          */
         onUserChange: function(isSame) {
             if (isSame) {
-                var idBefore = owner.device_id;
+                var before = owner;
                 owner = readOwner();
-                outbox.merged(idBefore, owner.device_id);
+                keepStream(before);
+                outbox.merged(before.device_id, owner.device_id);
                 return;
             }
             endRecordings();

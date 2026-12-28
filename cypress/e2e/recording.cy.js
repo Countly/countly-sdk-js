@@ -405,7 +405,7 @@ describe("Session Replay recording", () => {
     });
 
     [
-        { name: "a change of user", change: (win) => win.Countly.change_id("next", false) },
+        { name: "a change of user", change: (win) => win.Countly.change_id("next", false), beginsSession: true },
         {
             name: "a change of user in another tab",
             // as that tab tells the others of it
@@ -418,12 +418,12 @@ describe("Session Replay recording", () => {
                 win.Countly.disable_offline_mode("next");
             }
         }
-    ].forEach(({ name, change }) => {
+    ].forEach(({ name, change, beginsSession }) => {
         it(name + " ends what records: it is sent as the user before, and the next one records on a stream of its own", () => {
             var uploads = acceptUploads();
             var before = { device_id: "visitor" };
             var next = { device_id: "next" };
-            openPage(uploads, { recording: { keyframeInterval: 2 }, device_id: "visitor" }, false);
+            openPage(uploads, { recording: { keyframeInterval: 2 }, device_id: "visitor", manual_session_control: false }, false);
             cy.window().its("Countly.recording").invoke("status").its("buffering").should("equal", true);
             cy.window().then((win) => {
                 before.stream = win.sessionStorage.getItem("cly_rsid");
@@ -437,6 +437,11 @@ describe("Session Replay recording", () => {
                 recordingUploads(uploads, () => user.rid).then((chunks) => {
                     chunks.forEach((chunk) => expect(chunk.query).to.include(user));
                 });
+            });
+            cy.fetch_local_request_queue().then((rq) => {
+                var requests = rq.filter((r) => r.device_id === "next");
+                expect(requests.some((r) => r.begin_session), "a session of the next user").to.equal(!!beginsSession);
+                expect([...new Set(requests.map((r) => r.rsid))], "the streams the next user's requests name").to.deep.equal([next.stream]);
             });
         });
     });
@@ -1004,6 +1009,63 @@ describe("Session Replay recording", () => {
                 // the timer's chunk, and the one sealed as the page closed, which reaches its last moment
                 expect(before.length, "chunks of the first page").to.be.at.least(2);
                 expect(Number(before[before.length - 1].query.ct1), "the first page's last chunk ends as it closed").to.be.at.least(hiddenAt - 100);
+            });
+        });
+
+        [
+            { name: "another user", conf: { device_id: "next", clear_stored_id: true }, next: { app_key: hp.appKey, device_id: "next" } },
+            { name: "another app of the site", conf: { app_key: "ANOTHER_APP_KEY" }, next: { app_key: "ANOTHER_APP_KEY", device_id: "recording-tester" } }
+        ].forEach(({ name, conf, next }) => {
+            it("a next page of " + name + " has a stream of its own from the start of its session on, and nothing of the page before", () => {
+                var uploads = acceptUploads();
+                var streamBefore = null;
+                var openedAt = null;
+                openPage(uploads, { recording: { keyframeInterval: 2 } }, false);
+                cy.window().its("Countly.recording").invoke("status").its("buffering").should("equal", true);
+                cy.wait(2500);
+                cy.window().then((win) => {
+                    streamBefore = win.sessionStorage.getItem("cly_rsid");
+                });
+                conf = Object.assign({ recording: { keyframeInterval: 2 }, behavior_settings: { c: turnedOn() }, manual_session_control: false }, conf);
+                cy.visit("./cypress/fixtures/recording_before_init.html?keep=1&c=" + encodeURIComponent(JSON.stringify(conf)), {
+                    onBeforeLoad: () => {
+                        openedAt = Date.now();
+                    }
+                });
+                cy.window().its("Countly.recording").invoke("status").its("buffering").should("equal", true);
+                cy.window().then((win) => {
+                    next.stream = win.sessionStorage.getItem("cly_rsid");
+                    expect(next.stream).to.match(/^s[0-9a-f]{24}$/).and.not.equal(streamBefore);
+                    next.rid = win.Countly.recording.send({ after: 1 });
+                });
+                recordingUploads(uploads, () => next.rid).then((chunks) => {
+                    chunks.forEach((chunk) => {
+                        expect(chunk.query).to.include(next);
+                        expect(Number(chunk.query.ct0), "when it starts").to.be.at.least(openedAt);
+                    });
+                });
+                cy.fetch_local_request_queue(next.app_key).then((rq) => {
+                    var requests = rq.filter((r) => r.device_id === next.device_id);
+                    expect(requests.some((r) => r.begin_session), "the start of the session").to.equal(true);
+                    expect([...new Set(requests.map((r) => r.rsid))], "the streams its requests name").to.deep.equal([next.stream]);
+                });
+            });
+        });
+
+        it("the stream goes on after a merge, on the next page too", () => {
+            var stream = null;
+            openPage([], { recording: { keyframeInterval: 2 } }, false);
+            cy.window().its("Countly.recording").invoke("status").its("buffering").should("equal", true);
+            cy.window().then((win) => {
+                stream = win.sessionStorage.getItem("cly_rsid");
+                win.Countly.change_id("signed-in", true);
+                expect(win.sessionStorage.getItem("cly_rsid")).to.equal(stream);
+            });
+            cy.visit("./cypress/fixtures/recording.html?keep=1");
+            cy.window().its("Countly.recording").invoke("status").its("buffering").should("equal", true);
+            cy.window().then((win) => {
+                expect(win.Countly.get_device_id()).to.equal("signed-in");
+                expect(win.sessionStorage.getItem("cly_rsid")).to.equal(stream);
             });
         });
 
