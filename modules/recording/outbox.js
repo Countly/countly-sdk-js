@@ -31,18 +31,20 @@ var ENDED_MS = 10 * 1000;
 function createOutbox(options) {
     var jobs = [];
     var busy = false;
-    // set while nothing can be sent (no network, a server problem), and how often that was in a row
+    // set while nothing can be sent (no network, a server problem), since when, and how often that was in a row
     var pauseTimer = null;
     var pausedAt = 0;
     var pauses = 0;
+    // when a try got no answer last
+    var unansweredAt = 0;
     // looks again at what waits on its own, while the rest goes on
     var wakeTimer = null;
     var dbPromise = openDb();
     var restored = false;
     // the recordings that are put off, by rid: {until, wait}, when each goes on and how long it waited last; the others go on
     var waits = {};
-    // the recordings whose last try failed, by rid: when that was
-    var failedAt = {};
+    // the recordings whose last try failed, by rid: {at, pauses}, when that was, and how many pauses in a row it was, 0 without an answer
+    var failures = {};
     // what the jobs still to come from storage have to meet
     var wanted = [];
     var isLoaded = false;
@@ -84,7 +86,7 @@ function createOutbox(options) {
         jobs.filter(function(j) {
             return j.rid === rid;
         }).slice(0, 1).forEach(function(job) {
-            save(Object.assign(job, { put_off: waits[rid], failed_at: failedAt[rid] }));
+            save(Object.assign(job, { put_off: waits[rid], failed: failures[rid] }));
         });
     }
 
@@ -97,7 +99,7 @@ function createOutbox(options) {
     function putOff(rid, asked) {
         var wait = Math.min(LONGEST_WAIT_MS, Math.max(asked || PUT_OFF_MS, waits[rid] ? waits[rid].wait * 2 : 0));
         waits[rid] = { until: options.clock() + wait, wait: wait };
-        delete failedAt[rid];
+        delete failures[rid];
         remember(rid);
         options.log("warning", "recording " + rid + " waits " + wait / 1000 + " s");
     }
@@ -180,8 +182,8 @@ function createOutbox(options) {
                     if (job.put_off) {
                         waits[job.rid] = job.put_off;
                     }
-                    if (job.failed_at) {
-                        failedAt[job.rid] = job.failed_at;
+                    if (job.failed) {
+                        failures[job.rid] = job.failed;
                     }
                     giveId(job);
                     jobs.push(job);
@@ -193,6 +195,7 @@ function createOutbox(options) {
                 return a.created - b.created;
             });
             makeRoom(latest);
+            resumePause();
             pump();
         });
     }
@@ -228,13 +231,21 @@ function createOutbox(options) {
     }
 
     /**
+     * @param {Object} job - upload job
+     * @returns {number} when the last try of its recording failed, 0 when it did not
+     */
+    function failedAt(job) {
+        return failures[job.rid] ? failures[job.rid].at : 0;
+    }
+
+    /**
      * The jobs that can go now, oldest first. Those of recordings whose last try failed come after all others, the latest one
      * last: a firewall can stop one part for good, or the server refuse it, which must not hold back the rest.
      * @returns {Array} jobs
      */
     function ready() {
         return jobs.filter(isReady).sort(function(a, b) {
-            return (failedAt[a.rid] || 0) - (failedAt[b.rid] || 0);
+            return failedAt(a) - failedAt(b);
         });
     }
 
@@ -250,19 +261,45 @@ function createOutbox(options) {
         return options.sendFile(PATH, { device_id: job.device_id, t: job.id_type }, fields, { field: "chunk", name: "chunk.gz", blob: job.blob }, done, isLast);
     }
 
+    /** @returns {number} how long the pause is that began last, in ms */
+    function pauseTime() {
+        return Math.min(LONGEST_WAIT_MS, PAUSE_MS * Math.pow(2, pauses - 1));
+    }
+
+    /** @param {number} time - how long nothing is sent, in ms */
+    function hold(time) {
+        pauseTimer = zoneFree.setTimer(function() {
+            pauseTimer = null;
+            pump();
+        }, time);
+    }
+
     /**
      * Sends nothing for a while: the server, or what is in front of it, has a problem.
      * @param {string} reason - what was answered, for the log
      */
     function pause(reason) {
-        var time = Math.min(LONGEST_WAIT_MS, PAUSE_MS * Math.pow(2, pauses));
         pauses++;
         pausedAt = options.clock();
-        options.log("warning", "no recording is sent for " + time / 1000 + " s, as the answer was " + reason);
-        pauseTimer = zoneFree.setTimer(function() {
-            pauseTimer = null;
-            pump();
-        }, time);
+        options.log("warning", "no recording is sent for " + pauseTime() / 1000 + " s, as the answer was " + reason);
+        hold(pauseTime());
+    }
+
+    /**
+     * Goes on with the pause of the page before, or each page would send the same chunk to a server that never takes it. Not
+     * when there was no answer: the network can be back.
+     */
+    function resumePause() {
+        jobs.forEach(function(job) {
+            if (job.failed && job.app_key === options.info().app_key && job.failed.at > pausedAt) {
+                pausedAt = job.failed.at;
+                pauses = job.failed.pauses;
+            }
+        });
+        var left = Math.min(pauseTime(), pausedAt + pauseTime() - options.clock());
+        if (pauses && left > 0) {
+            hold(left);
+        }
     }
 
     /**
@@ -277,8 +314,8 @@ function createOutbox(options) {
         if (isDone || isPutOff) {
             pauses = 0;
             // the server is there, so there is a problem only with the recordings whose last try failed
-            delete failedAt[job.rid];
-            Object.keys(failedAt).forEach(function(rid) {
+            delete failures[job.rid];
+            Object.keys(failures).forEach(function(rid) {
                 putOff(rid);
             });
         }
@@ -292,9 +329,10 @@ function createOutbox(options) {
             putOff(job.rid, answer && answer.retry_after > 0 ? answer.retry_after * 1000 : 0);
         }
         else {
-            failedAt[job.rid] = options.clock();
-            remember(job.rid);
             pause((status || "none") + (answer ? ", " + answer.result : ""));
+            unansweredAt = status ? 0 : pausedAt;
+            failures[job.rid] = { at: pausedAt, pauses: status ? pauses : 0 };
+            remember(job.rid);
         }
     }
 
@@ -388,7 +426,7 @@ function createOutbox(options) {
 
         /** The page is going away: one more try for what can go now. IndexedDB keeps it for the next page. */
         flushOnHide: function() {
-            if (!isLoaded || (pauseTimer && options.clock() - pausedAt > ENDED_MS)) {
+            if (!isLoaded || (pauseTimer && options.clock() - unansweredAt > ENDED_MS)) {
                 return;
             }
             var left = LAST_BYTES;

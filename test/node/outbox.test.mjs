@@ -373,10 +373,72 @@ test("the next page keeps to the wait of a blocked recording", async(t) => {
 });
 
 test("the next page does not begin with the recording that got no answer, as many pages do not live as long as a pause", async(t) => {
+    const p = page(t, (q) => (q.rid === "r1" ? [0, null] : 200));
+    await p.add("r1", 0);
+    await p.add("r2", 0);
+    await p.wait(10_000);
+    p.open();
+    await p.settle();
+    assert.deepEqual(p.log(), ["ada r1:0", "ada r2:0"]);
+});
+
+test("the next page goes on with the pause after an answer, and with another recording then", async(t) => {
     const p = page(t, (q) => (q.rid === "r1" ? [403, null] : 200));
     await p.add("r1", 0);
     await p.add("r2", 0);
     await p.wait(10_000);
+    p.open();
+    await p.settle();
+    assert.deepEqual(p.log(), ["ada r1:0"]);
+    assert.deepEqual(await secondsToNext(p, 1), [20]);
+    assert.deepEqual(p.log(), ["ada r1:0", "ada r2:0"]);
+});
+
+test("many pages send a part no more often than one page, to a server that never takes it", async(t) => {
+    for (const problem of [[400, { result: "said" }], [413, null], [503, null], [200, null]]) {
+        const p = page(t, () => problem);
+        const triedAt = [];
+        p.answer = () => {
+            triedAt.push((p.now - 1_000_000) / 1000);
+            return problem;
+        };
+        await p.add("r1", 0);
+        // a page a minute, for four hours
+        for (let minute = 0; minute < 240; minute++) {
+            await p.wait(60_000, 10_000);
+            p.open();
+            await p.settle();
+        }
+        assert.deepEqual(triedAt, [0, 30, 90, 210, 450, 930, 1890, 3810, 7410, 11010], JSON.stringify(problem));
+        t.mock.timers.reset();
+    }
+});
+
+test("the next page tries at once when there was no answer, as the network can be back", async(t) => {
+    const p = page(t, () => [0, null]);
+    await p.add("r1", 0);
+    await p.wait(100_000, 10_000);
+    assert.equal(p.sent.length, 3);
+    p.open();
+    await p.settle();
+    assert.equal(p.sent.length, 4);
+    assert.deepEqual(await secondsToNext(p, 2), [30, 60], "and starts with the short pause again");
+});
+
+test("a pause of the page before lasts no longer than it was, though the clock went back", async(t) => {
+    const p = page(t, () => [403, null]);
+    await p.add("r1", 0);
+    p.now -= DAY;
+    p.open();
+    await p.settle();
+    assert.deepEqual(await secondsToNext(p, 1), [30]);
+});
+
+test("a pause of a page of another app of the site does not hold back this one", async(t) => {
+    const p = page(t, (q) => (q.rid === "r1" ? [400, { result: "said" }] : 200));
+    await p.add("r1", 0);
+    await p.add("r2", 0, { app_key: "other" });
+    p.target = { app_key: "other", device_id: "ada", id_type: 0 };
     p.open();
     await p.settle();
     assert.deepEqual(p.log(), ["ada r1:0", "ada r2:0"]);
@@ -448,6 +510,13 @@ test("a closing page sends nothing in a pause, but for one that just began, as a
     await p.wait(2_000);
     p.outbox.flushOnHide();
     assert.deepEqual(p.log(), []);
+});
+
+test("a closing page sends nothing in a pause that just began with an answer", async(t) => {
+    const p = page(t, () => [400, { result: "said" }]);
+    await p.add("r1", 0);
+    p.outbox.flushOnHide();
+    assert.deepEqual(p.log(), ["ada r1:0"]);
 });
 
 test("a closing page sends no more than 32 KB, as the tools of the site need a part of what a browser takes", async(t) => {
