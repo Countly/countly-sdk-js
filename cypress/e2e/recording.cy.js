@@ -1828,6 +1828,7 @@ describe("Session Replay recording", () => {
     describe("loaded before init", () => {
         it("attaches during init, so the page's first view carries the tab's stream", () => {
             var uploads = acceptUploads();
+            uploads.openedAt = Date.now();
             openBeforeInit({ recording: { keyframe_interval: 2 } }, { consent: true });
             cy.window().its("Countly.recording").invoke("status").its("buffering").should("equal", true);
             queuedView("landing").then((view) => {
@@ -2039,6 +2040,8 @@ describe("Session Replay recording", () => {
             });
         }
         const texts = (nodes) => [...nodes.values()].map((n) => n.text).filter(Boolean);
+        /** @returns {string} what is given as JSON, without the times in it, which can have any digits */
+        const withoutTimes = (value) => JSON.stringify(value).replace(/\b\d{13}\b/g, "0");
 
         it("draws a closed <details> as its summary only, and what it holds once it opens", () => {
             var uploads = acceptUploads();
@@ -2483,7 +2486,7 @@ describe("Session Replay recording", () => {
             });
             cy.wait(3500);
             sealedRows().then((rows) => {
-                var kept = JSON.stringify(rows.map((row) => row.chunk));
+                var kept = withoutTimes(rows.map((row) => row.chunk));
                 ["4242", "12500", "jane@"].forEach((text) => expect(kept, text).not.to.include(text));
                 ["Welcome home", "Back home", "******* *****", "/quiet/*"].forEach((text) => expect(kept, text).to.include(text));
                 var screens = rows.flatMap((row) => row.chunk.data.frames).flatMap((frame) => frame[4]).filter((node) => node[9] & 2048);
@@ -2552,7 +2555,7 @@ describe("Session Replay recording", () => {
             });
             cy.wait(3500);
             sealedRows().then((rows) => {
-                var kept = JSON.stringify(rows.map((row) => row.chunk));
+                var kept = withoutTimes(rows.map((row) => row.chunk));
                 expect(kept).not.to.include("4242");
                 expect(kept).to.include("Welcome home");
             });
@@ -2603,7 +2606,7 @@ describe("Session Replay recording", () => {
             });
             cy.wait(3000);
             sealedRows().then((rows) => {
-                var kept = JSON.stringify(rows.map((row) => row.chunk.data));
+                var kept = withoutTimes(rows.map((row) => row.chunk.data));
                 ["1111", "jane", "find"].forEach((text) => expect(kept, text).not.to.include(text));
                 ["Card [card]", "We will write to [email] soon", "Order 12345"].forEach((text) => expect(kept, text).to.include(text));
             });
@@ -2632,7 +2635,7 @@ describe("Session Replay recording", () => {
             });
             cy.wait(2500);
             sealedRows().then((rows) => {
-                var kept = JSON.stringify(rows.map((row) => row.chunk));
+                var kept = withoutTimes(rows.map((row) => row.chunk));
                 ["Our prices", "Layered", "Write to [email]", "Added", "Your name", "Buy now", "In a component", "Later on"].forEach((text) => expect(kept, text).to.include(text));
                 ["512", "Secret", "Typed", "Kim", "jane", "Hidden button", "Ruled"].forEach((text) => expect(kept, text).not.to.include(text));
             });
