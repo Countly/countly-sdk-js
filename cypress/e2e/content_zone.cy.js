@@ -675,4 +675,102 @@ describe("Placing the content", () => {
             expect(box.left, "distance from the left of the screen").to.equal(30);
         });
     });
+
+    it("places the content for the size that the window has once the content has loaded", () => {
+        // the content page answers a new window size with a new place, as the server's page does
+        cy.intercept("https://your.domain.count.ly/_external/content*", { headers: { "content-type": "text/html" }, body: "<script>window.onmessage = (e) => e.data.type === 'resize' && parent.postMessage({ resize_me: { l: { x: e.data.width / 2, y: 6, w: 100, h: 100 }, p: { x: e.data.width / 2, y: 6, w: 100, h: 100 } } }, '*');</script>" });
+        openPageWithContent();
+        cy.window({ timeout: hp.lWait }).should((win) => {
+            var frame = win.document.getElementById("cly-content-iframe");
+            expect(frame, "content is shown").to.exist;
+            expect(win.document.documentElement.clientWidth, "the page has a scrollbar").to.be.lessThan(win.innerWidth);
+            expect(frame.style.left, "the place for this window").to.equal(win.document.documentElement.clientWidth / 2 + "px");
+        });
+    });
+});
+
+/**
+ * Opens a page that enters the content zone, on a server that always has content
+ * @param {String} [policy] - the content security policy of the page
+ */
+function openPageWithContent(policy) {
+    cy.visit("./cypress/fixtures/content_scrolled.html");
+    cy.window().then((win) => {
+        if (policy) {
+            var meta = win.document.createElement("meta");
+            meta.httpEquiv = "Content-Security-Policy";
+            meta.content = policy;
+            win.document.head.appendChild(meta);
+        }
+        win.contentRequests = 0;
+        win.logs = [];
+        win.Countly.init({
+            manual_session_control: true,
+            app_key: "TEST_APP_KEY",
+            url: "https://your.domain.count.ly",
+            test_mode_eq: true,
+            debug: true,
+            log_listener: (line) => win.logs.push(line),
+            fake_request_handler: (req) => {
+                if (req.params && req.params.method === "queue") {
+                    win.contentRequests++;
+                    return { status: 200, responseText: contentAnswer };
+                }
+                return { status: 200, responseText: "{\"result\":\"Success\"}" };
+            }
+        });
+        win.Countly.content.enterContentZone();
+    });
+}
+
+describe("The page around the content", () => {
+    it("keeps the content when the router of the site replaces the body of the page", () => {
+        cy.intercept("https://your.domain.count.ly/_external/content*", { headers: { "content-type": "text/html" }, body: "<p>content</p>" });
+        openPageWithContent();
+        cy.window({ timeout: hp.lWait }).should((win) => {
+            var frame = win.document.getElementById("cly-content-iframe");
+            expect(frame, "content is shown").to.exist;
+            expect(frame.style.visibility).to.equal("");
+        }).then((win) => {
+            var frame = win.document.getElementById("cly-content-iframe");
+            var body = win.document.createElement("body");
+            body.innerHTML = "<h1>the next page</h1>";
+            win.document.documentElement.replaceChild(body, win.document.body);
+            expect(win.document.getElementById("cly-content-iframe"), "the content after the change").to.equal(frame);
+            expect(frame.getBoundingClientRect().width, "its width on the screen").to.equal(100);
+        });
+    });
+
+    it("puts the content in the body while the page still loads, when a framework can have to take over the whole document", () => {
+        cy.intercept("https://your.domain.count.ly/_external/content*", { headers: { "content-type": "text/html" }, body: "<p>content</p>" });
+        openPageWithContent();
+        cy.window().then((win) => Object.defineProperty(win.document, "readyState", { value: "interactive" }));
+        cy.window({ timeout: hp.lWait }).should((win) => {
+            var frame = win.document.getElementById("cly-content-iframe");
+            expect(frame, "content is shown").to.exist;
+            expect(frame.parentNode, "its place in the page").to.equal(win.document.body);
+        });
+    });
+
+    it("closes content that the content security policy of the page blocks, and asks for none again in that page load", () => {
+        openPageWithContent("frame-src 'self'");
+        cy.window({ timeout: hp.lWait }).should((win) => {
+            expect(win.contentRequests, "content requests").to.equal(1);
+            expect(win.document.getElementById("cly-content-iframe"), "the error box of the browser").to.equal(null);
+            expect(win.logs.filter((line) => line.indexOf("frame-src") !== -1), "the line that tells what to do").to.have.length(1);
+        }).then((win) => win.Countly.content.refreshContentZone());
+        cy.wait(2500).then(() => cy.window().then((win) => expect(win.contentRequests, "content requests after a refresh").to.equal(1)));
+    });
+
+    it("keeps the content when the policy blocks something else", () => {
+        cy.intercept("https://your.domain.count.ly/_external/content*", { headers: { "content-type": "text/html" }, body: "<p>content</p>" });
+        openPageWithContent("frame-src https://your.domain.count.ly");
+        cy.window({ timeout: hp.lWait }).should((win) => expect(win.document.getElementById("cly-content-iframe"), "content is shown").to.exist).then((win) => {
+            var other = win.document.createElement("iframe");
+            other.src = "https://other.example.com/";
+            win.document.body.appendChild(other);
+        });
+        cy.wait(500);
+        cy.window().then((win) => expect(win.document.getElementById("cly-content-iframe"), "the content stays").to.exist);
+    });
 });

@@ -175,6 +175,9 @@ class CountlyClass {
     #contentIframeID;
     // the content frame this instance opened, or null: each instance on the page has one of its own, with the same ID
     #contentFrame = null;
+    #contentPolicyListener;
+    // the server URL whose frames the content security policy of the page blocks, or null
+    #blockedContentUrl = null;
     // the content request on its way for the current user: { at: when it was sent, in ms, again: whether content was asked
     // for meanwhile }, or null
     #contentRequest = null;
@@ -9752,6 +9755,11 @@ class CountlyClass {
             finalizeContentRequest(false);
             return;
         }
+        if (this.#blockedContentUrl === this.url) {
+            this.#log(logLevelEnums.DEBUG, "sendContentRequest, The content security policy of the page blocks the content, asking for none");
+            finalizeContentRequest(false);
+            return;
+        }
         if (this.#agentBlocked()) {
             this.#log(logLevelEnums.DEBUG, "sendContentRequest, Visits with agent evidence are ignored, no content request");
             finalizeContentRequest(false);
@@ -9847,9 +9855,9 @@ class CountlyClass {
                 finalizeContentRequest(false);
                 return;
             }
+            this.#removeContentListeners();
             this.#displayContent(response);
             sdkClearInterval(this.#contentZoneTimer); // prevent multiple content requests while one is on
-            this.#removeContentListeners();
             this.#contentMessageListener = (event) => {
                 this.#interpretContentMessage(event);
             };
@@ -9858,16 +9866,10 @@ class CountlyClass {
             this.#contentResizeListener = () => {
                 sdkClearTimeout(resizeTimeout);
                 resizeTimeout = sdkSetTimeout(() => {
-                    const width = window.innerWidth;
-                    const height = window.innerHeight;
                     const iframe = this.#openContentFrame();
-                    if (!iframe) {
-                        return;
+                    if (iframe) {
+                        this.#sendWindowSize(iframe);
                     }
-                    iframe.contentWindow.postMessage(
-                        { type: 'resize', width: width, height: height },
-                        '*'
-                    );
                 }, 200);
             };
             add_event_listener(window, 'resize', this.#contentResizeListener);
@@ -9918,7 +9920,10 @@ class CountlyClass {
             iframe.__clyOpen = true;
             this.#contentFrame = iframe;
             this.#watchContentLoad(iframe);
-            document.body.appendChild(iframe);
+            // beside the body, as a router such as Turbo or htmx replaces the body when it shows another page. But in the body
+            // while the page loads: React 18 can still have to take over the whole document, and renders it anew when it finds
+            // an element beside the body
+            (document.readyState === "complete" ? document.documentElement : document.body).appendChild(iframe);
         } catch (error) {
             this.#log(logLevelEnums.ERROR, "displayContent, Error while creating iframe for the content: " + error);
         }
@@ -9937,7 +9942,8 @@ class CountlyClass {
 
     /**
      *  Keep the content hidden until its page has loaded, and close it when the page has not loaded within 60 seconds,
-     *  so that a page that never arrives does not hold the content zone; closing it lets content fetching go on
+     *  so that a page that never arrives does not hold the content zone; closing it lets content fetching go on. Content
+     *  that the content security policy of the page blocks is closed at once: the browser would show an error box in it
      *  @param {HTMLIFrameElement} iframe - the content iframe, before it is added to the page
      */
     #watchContentLoad = (iframe) => {
@@ -9950,14 +9956,38 @@ class CountlyClass {
             this.#log(logLevelEnums.WARNING, "displayContent, The content page did not load within 60 seconds, closing the content");
             this.#closeContentFrame();
         }, 60000);
+        this.#contentPolicyListener = (event) => {
+            // the report names the whole address or only its origin, and a report-only policy blocks nothing
+            if (event.disposition === "report" || !/^(frame|child|default)-src/.test(event.effectiveDirective || event.violatedDirective || "") || !event.blockedURI || iframe.src.indexOf(event.blockedURI) !== 0) {
+                return;
+            }
+            this.#log(logLevelEnums.ERROR, "displayContent, The content security policy of the page blocks the content. Add [" + parseUrlParts(iframe.src).origin + "] to its frame-src");
+            this.#blockedContentUrl = this.url;
+            this.#closeContentFrame();
+        };
+        add_event_listener(document, "securitypolicyviolation", this.#contentPolicyListener);
         add_event_listener(iframe, "load", () => {
             if (this.#openContentFrame() !== iframe) {
                 return;
             }
             sdkClearTimeout(this.#contentLoadTimer);
             this.#contentLoadTimer = null;
+            // the window may have another size than when the server placed the content
+            this.#sendWindowSize(iframe);
             iframe.style.visibility = "";
         });
+    };
+
+    /**
+     *  Tells the content the size of the window without its scrollbars, as the content request does, and the content
+     *  answers with its place on the screen
+     *  @param {HTMLIFrameElement} iframe - the content iframe
+     */
+    #sendWindowSize = (iframe) => {
+        const size = this.#getResolution(true);
+        if (size) {
+            iframe.contentWindow.postMessage({ type: "resize", width: size.width, height: size.height }, "*");
+        }
     };
 
     #interpretContentMessage = (messageEvent) => {
@@ -10052,9 +10082,13 @@ class CountlyClass {
     };
 
     /**
-     *  Stops listening to the messages and the window size changes for the content that was shown
+     *  Stops listening to the messages, the window size changes and what the page blocks for the content that was shown
      */
     #removeContentListeners = () => {
+        if (this.#contentPolicyListener) {
+            remove_event_listener(document, "securitypolicyviolation", this.#contentPolicyListener);
+            this.#contentPolicyListener = null;
+        }
         if (this.#contentMessageListener) {
             remove_event_listener(window, 'message', this.#contentMessageListener);
             this.#contentMessageListener = null;
