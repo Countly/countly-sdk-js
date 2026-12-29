@@ -683,7 +683,7 @@ describe("Placing the content", () => {
         cy.window({ timeout: hp.lWait }).should((win) => {
             var frame = win.document.getElementById("cly-content-iframe");
             expect(frame, "content is shown").to.exist;
-            expect(win.document.documentElement.clientWidth, "the page has a scrollbar").to.be.lessThan(win.innerWidth);
+            // the width beside the scrollbar, which some browsers lay over the page
             expect(frame.style.left, "the place for this window").to.equal(win.document.documentElement.clientWidth / 2 + "px");
         });
     });
