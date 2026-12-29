@@ -722,4 +722,4 @@ class FrustrationClicks {
     };
 }
 
-export { FrustrationClicks };
+export { FrustrationClicks, selectorOf };

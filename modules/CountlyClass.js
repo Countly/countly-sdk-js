@@ -1,6 +1,6 @@
 import { DeviceIdTypeInternalEnums, SDK_NAME, SDK_VERSION, agentEvidenceEnums, configurationDefaultValues, contentReservedSegmentationKeys, contentReservedSegmentationPrefix, contentTriggerGaps, contentTriggerKeys, featureEnums, featureList, healthCheckCounterEnum, internalEventKeyEnums, internalEventKeyEnumsArray, keepaliveBytes, keepaliveFileBytes, leavingPageTime, logGatheringDefaultValues, logLevelEnums, logLevelToListenerName, logLevelToWireChar, logLineConsent, pushConstants, pushMessageTypes, pushStorageKeys, pushWorkerParams, requestCompressionValues, tabHandoverTimes, urlParseRE } from "./Constants.js";
 import { runConnectionTest, probeViaFetch, capReport } from "./ConnectionTest.js";
-import { FrustrationClicks } from "./FrustrationClicks.js";
+import { FrustrationClicks, selectorOf } from "./FrustrationClicks.js";
 import { isPrerendered } from "./Prerender.js";
 import {
     isSafeActionUrl,
@@ -4267,6 +4267,7 @@ class CountlyClass {
                 break;
             case internalEventKeyEnums.RECORDING_START:
             case internalEventKeyEnums.RECORDING_CLICK:
+            case internalEventKeyEnums.RECORDING_INPUT:
                 respectiveConsent = this.#mayWork(featureEnums.SESSION_REPLAY);
                 break;
             default:
@@ -13588,7 +13589,7 @@ class CountlyClass {
             // nothing is recorded for an ignored (bot, agent, opted-out) visitor or while the server turned tracking off
             isTracking: () => !this.ignore_visitor && !this.#agentBlocked() && this.#SCTrackingAll !== false,
             isOptedOut: () => this.#ignoredByChoice,
-            // records an event of the recorder, "[CLY]_recording_start" or "[CLY]_recording_click", at a time that can be in the past
+            // records an event of the recorder, one of "[CLY]_recording_...", at a time that can be in the past
             record: (key, segmentation, timestamp) => {
                 if (this.#mayWork(featureEnums.SESSION_REPLAY)) {
                     this.#add_cly_events({ key: key, count: 1, segmentation: segmentation }, undefined, timestamp);
@@ -13596,6 +13597,8 @@ class CountlyClass {
             },
             // see FrustrationClicks.read
             readClick: new FrustrationClicks({ view: () => this.getViewUrl(), log: (line) => this.#log(logLevelEnums.DEBUG, "recording, " + line) }).read,
+            // the name of an element and its page, as a click on it has them
+            describe: (element) => ({ sel: selectorOf(element), view: this.getViewUrl() }),
             enableStudyInteractions: this.#enableStudyInteractions,
             sendFile: this.#sendFile,
             info: () => ({ app_key: this.app_key, device_id: this.device_id, id_type: this.#deviceIdType, sdk_name: this.#sdkName, sdk_version: this.#sdkVersion, app_version: this.app_version, isTemporaryId: this.device_id === "[CLY]_temp_id" })

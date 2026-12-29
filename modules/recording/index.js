@@ -9,8 +9,8 @@
 //   streamed as they are recorded.
 //
 // Everything with analytical meaning is sent as ordinary Countly events by the SDK, also the
-// clicks of a recording ("[CLY]_recording_click"); the recording holds only what is needed to
-// draw the screen.
+// clicks of a recording ("[CLY]_recording_click") and its changed fields and sent forms
+// ("[CLY]_recording_input"); the recording holds only what is needed to draw the screen.
 import { createWireRecorder, maskRecorded } from "./wire.js";
 import { createCapture } from "./capture.js";
 import { createOutbox } from "./outbox.js";
@@ -203,7 +203,7 @@ function createRecordingModule(Countly) {
     var watchesNavigation = false;
     // triggered recordings still in their `after` seconds
     var openTriggered = [];
-    // clicks of an open recording that can still turn out to be on a hidden screen
+    // interactions of an open recording that can still turn out to be on a hidden screen
     var waiting = [];
     var study = null;
     var studyRecording = null;
@@ -551,22 +551,43 @@ function createRecordingModule(Countly) {
     }
 
     /**
-     * A click while the page is captured: told of while a triggered recording is open, or a study that collects
-     * interactions records; else kept with the seconds before a trigger.
-     * @param {Object} click - {element, isControl, segmentation}, as the SDK reads it
-     * @param {number} t - when it was
-     * @returns {Object|null} {t, segmentation, ids}: the click to keep and the scene ids its words are from
+     * Reads a field that was changed or a form that was sent: which one it is, and never what was entered.
+     * @param {Event} event - the "change" of the field or the "submit" of the form
+     * @returns {Object|null} {segmentation}: with the form of a field, also one that it joins from outside. Null when it cannot be read
      */
-    function onClick(click, t) {
+    function readInput(event) {
+        try {
+            var isForm = event.type === "submit";
+            var segmentation = Object.assign({ type: isForm ? "submit" : "input" }, bridge.describe(event.target));
+            if (!isForm && event.target.form) {
+                segmentation.form = bridge.describe(event.target.form).sel;
+            }
+            return { segmentation: segmentation };
+        }
+        catch {
+            // (a form gives its field named "tagName" in place of its own)
+            return null;
+        }
+    }
+
+    /**
+     * Something the visitor did while the page is captured: told of while a triggered recording is open, or a study that
+     * collects interactions records; else kept with the seconds before a trigger.
+     * @param {string} key - the event it is told of with
+     * @param {Object} read - {segmentation}, for a click {element, isControl, segmentation} as the SDK reads it
+     * @param {number} t - when it was
+     * @returns {Object|null} {key, t, segmentation, ids}: what to keep, and the scene ids the words of a click are from
+     */
+    function onInteraction(key, read, t) {
         var isWanted = openTriggered.length > 0 || (!!studyRecording && !!study && study.ia);
         if (!isWanted && !bufferWanted) {
             return null;
         }
-        var words = recorder.wordsOf ? recorder.wordsOf(click.element, !click.isControl) : { text: "", ids: [] };
+        var words = read.element && recorder.wordsOf ? recorder.wordsOf(read.element, !read.isControl) : { text: "", ids: [] };
         if (words.text) {
-            click.segmentation.txt = words.text;
+            read.segmentation.txt = words.text;
         }
-        var kept = { t: t, segmentation: click.segmentation, ids: words.ids };
+        var kept = { key: key, t: t, segmentation: read.segmentation, ids: words.ids };
         if (!isWanted) {
             return kept;
         }
@@ -575,36 +596,37 @@ function createRecordingModule(Countly) {
     }
 
     /**
-     * Tells of a click of an open recording: at once, or, while the project hides screens, when nothing can drop it any more.
-     * @param {Object} click - {t, segmentation, ids}
+     * Tells of an interaction of an open recording: at once, or, while the project hides screens, when nothing can drop it any
+     * more.
+     * @param {Object} one - see onInteraction
      */
-    function tell(click) {
-        var left = privacyNow().screens.length ? click.t + CHANGE_MS - clock() : 0;
+    function tell(one) {
+        var left = privacyNow().screens.length ? one.t + CHANGE_MS - clock() : 0;
         if (left > 0 && !leaving) {
             // (one timer, for the oldest)
-            if (waiting.push(click) === 1) {
+            if (waiting.push(one) === 1) {
                 zoneFree.setTimer(tellWaiting, left);
             }
             return;
         }
-        bridge.record("[CLY]_recording_click", click.segmentation, click.t);
+        bridge.record(one.key, one.segmentation, one.t);
     }
 
-    /** Tells of the clicks that waited long enough, and of all when the page goes away. */
+    /** Tells of the interactions that waited long enough, and of all when the page goes away. */
     function tellWaiting() {
         waiting.splice(0).forEach(tell);
     }
 
     /**
-     * A triggered recording opened: the clicks kept with its chunks are told of, each with its own time and only once.
+     * A triggered recording opened: the interactions kept with its chunks are told of, each with its own time and only once.
      * @param {Array} chunks - its chunks so far
      */
-    function tellKeptClicks(chunks) {
+    function tellKept(chunks) {
         chunks.filter(function(chunk) {
-            return chunk.clicks && chunk.clicks.length;
+            return chunk.interactions && chunk.interactions.length;
         }).forEach(function(chunk) {
-            chunk.clicks.forEach(tell);
-            chunk.clicks = [];
+            chunk.interactions.forEach(tell);
+            chunk.interactions = [];
             mirror.put(streamId(), chunk);
         });
     }
@@ -696,7 +718,7 @@ function createRecordingModule(Countly) {
             capturePrivacy = s.privacy;
             recorder = factory({ privacy: s.privacy, clock: clock, screens: screens });
             ownChunks = new WeakSet();
-            capture = createCapture({ recorder: recorder, keyframeInterval: s.keyframe_interval, clock: clock, onChunk: onChunk, onHide: dropSince, readClick: bridge.readClick, onClick: onClick, screens: screens, textHides: textHides });
+            capture = createCapture({ recorder: recorder, keyframeInterval: s.keyframe_interval, clock: clock, onChunk: onChunk, onHide: dropSince, readClick: bridge.readClick, readInput: readInput, onInteraction: onInteraction, screens: screens, textHides: textHides });
             bridge.setStream(streamId());
             capture.start();
             log("debug", "capture started with " + recorder.format + (study ? " for study " + study.id : ""));
@@ -746,8 +768,8 @@ function createRecordingModule(Countly) {
     function dropSince(since) {
         var tab = streamId();
         var cut = [];
-        var isBefore = function(click) {
-            return click.t <= since;
+        var isBefore = function(one) {
+            return one.t <= since;
         };
         waiting = waiting.filter(isBefore);
         var trim = function(chunk) {
@@ -762,7 +784,7 @@ function createRecordingModule(Countly) {
                 chunk.overlay.pointer = chunk.overlay.pointer.filter(function(entry) {
                     return entry[0] <= since;
                 });
-                chunk.clicks = (chunk.clicks || []).filter(isBefore);
+                chunk.interactions = (chunk.interactions || []).filter(isBefore);
             }
             return chunk.data.frames.length > 0;
         };
@@ -795,12 +817,12 @@ function createRecordingModule(Countly) {
         }
         var tab = streamId();
         // (a kept click with words of it goes without them)
-        var takeWords = function(clicks) {
-            clicks.forEach(function(click) {
-                if (click.ids.some(function(id) {
+        var takeWords = function(interactions) {
+            interactions.forEach(function(one) {
+                if (one.ids.some(function(id) {
                     return ids.has(id);
                 })) {
-                    delete click.segmentation.txt;
+                    delete one.segmentation.txt;
                 }
             });
         };
@@ -808,12 +830,12 @@ function createRecordingModule(Countly) {
             chunk.data.frames.forEach(function(frame) {
                 maskRecorded(frame[4], ids);
             });
-            takeWords(chunk.clicks);
+            takeWords(chunk.interactions);
         };
         capture.eachFrame(function(nodes) {
             maskRecorded(nodes, ids);
         });
-        takeWords(capture.clicks());
+        takeWords(capture.interactions());
         takeWords(waiting);
         buffer.filter(function(chunk) {
             return ownChunks.has(chunk);
@@ -981,7 +1003,7 @@ function createRecordingModule(Countly) {
         lastRid = rec.rid;
         bridge.record("[CLY]_recording_start", { rid: rec.rid, kind: "triggered", trigger: type, trigger_key: rec.trigger.key, fmt: recorder.format, rec_v: recorder.name + "@" + recorder.version }, t0);
         openTriggered.push(rec);
-        tellKeptClicks(chunks);
+        tellKept(chunks);
         var seconds = Math.min(typeof after === "number" ? after : s.after, s.max_duration);
         rec.timer = zoneFree.setTimer(function() {
             finishTriggered(rec);

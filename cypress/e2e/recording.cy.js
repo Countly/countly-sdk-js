@@ -308,6 +308,25 @@ function recordedClicks() {
 }
 
 /**
+ * The [CLY]_recording_input events the SDK queued, once it turned them into requests
+ * @returns {Cypress.Chainable<Array>} [{event, rsid, device_id}], in the order recorded
+ */
+function recordedInputs() {
+    cy.wait(1000);
+    return queuedEvents().then((events) => events.filter((e) => e.event.key === "[CLY]_recording_input"));
+}
+
+/**
+ * Changes a field as a visitor does and leaves it: the browser itself makes the keys, and with them the "change" of the field
+ * @param {string} selector - the field
+ * @param {Array} keys - what is pressed in it
+ */
+function pressAndLeave(selector, keys) {
+    cy.get(selector).focus();
+    keys.concat(Cypress.Keyboard.Keys.TAB).forEach((key) => cy.press(key));
+}
+
+/**
  * The [CLY]_action events the SDK queued, once it turned them into requests
  * @returns {Cypress.Chainable<Array>} events, in the order recorded
  */
@@ -1680,6 +1699,128 @@ describe("Session Replay recording", () => {
             recordedClicks().then((clicks) => {
                 expect(names(clicks)).to.deep.equal(["button#a", "button#b", "button#a"]);
                 expect(words(clicks)).to.deep.equal([undefined, "Close", undefined]);
+            });
+        });
+
+        describe("and of its changed fields and sent forms", () => {
+            // boxes to check, by their ids
+            var boxes = (ids) => ids.map((id) => "<input type='checkbox' id='" + id + "'>").join(" ");
+            var told = (inputs) => inputs.map((input) => input.event.segmentation);
+
+            it("each with its name, and nothing of what was entered in any request, with the consent of the recording alone", () => {
+                var sent = readChunkContents();
+                openWith("<form id='signup'><input id='nick'><input id='code' autocomplete='one-time-code'><textarea id='note'></textarea><select id='plan'><option>Free</option><option>Paid</option></select>"
+                    + boxes(["terms"]) + "<button id='send'>Send</button></form><input id='coupon' form='signup'><p class='tools'><input class='search'></p>", { rec: undefined, rec_st: study(true), cet: false, ew: ["another"], lvs: 5 }, {}, true);
+                sent.watch();
+                var from = 0;
+                var stream = null;
+                var view = null;
+                cy.window().then((win) => {
+                    from = Date.now();
+                    stream = win.sessionStorage.getItem("cly_rsid");
+                    view = win.Countly.getViewUrl();
+                    win.document.getElementById("signup").addEventListener("submit", (event) => event.preventDefault());
+                });
+                pressAndLeave("#nick", ["z", "e", "b", "r", "a"]);
+                pressAndLeave("#code", ["t", "i", "g", "e", "r"]);
+                pressAndLeave("#note", ["l", "l", "a", "m", "a"]);
+                pressAndLeave("#plan", [Cypress.Keyboard.Keys.DOWN]);
+                visitorClick("#terms");
+                pressAndLeave("#coupon", ["k", "o", "a", "l", "a"]);
+                pressAndLeave(".search", ["p", "a", "n", "d", "a"]);
+                // left as it was
+                pressAndLeave("#nick", []);
+                visitorClick("#send");
+                cy.wait(2500);
+                recordedInputs().then((inputs) => {
+                    var input = (sel, form) => Object.assign({ type: "input", sel: sel, view: view }, form ? { form: form } : {});
+                    expect(told(inputs)).to.deep.equal([
+                        input("input#nick", "form#signup"), input("input#code", "form#signup"), input("textarea#note", "form#signup"), input("select#plan", "form#signup"),
+                        input("input#terms", "form#signup"), input("input#coupon", "form#signup"), input("body > p.tools > input.search"), { type: "submit", sel: "form#signup", view: view }
+                    ]);
+                    inputs.forEach((one, i) => {
+                        expect(one).to.include({ device_id: "visitor", rsid: stream });
+                        expect(one.event.count).to.equal(1);
+                        expect(one.event.timestamp).to.be.within(i ? inputs[i - 1].event.timestamp : from, Date.now());
+                    });
+                });
+                cy.fetch_local_request_queue().then((rq) => sent.read().then(({ chunks }) => {
+                    var all = JSON.stringify(rq) + chunks.join();
+                    expect(all).to.include("input#nick").and.include("Send");
+                    ["zebra", "tiger", "llama", "koala", "panda", "Paid"].forEach((entered) => expect(all, entered).to.not.include(entered));
+                }));
+            });
+
+            [{ name: "nothing opened a recording", c: {} }, { name: "a study records that does not collect interactions", c: { rec: false, rec_st: study(false) } }].forEach(({ name, c }) => {
+                it("not while " + name, () => {
+                    openWith("<form id='f'>" + boxes(["a"]) + "</form>", c);
+                    visitorClick("#a");
+                    cy.window().then((win) => {
+                        expect(win.document.getElementById("a").checked).to.equal(true);
+                        win.document.getElementById("f").addEventListener("submit", (event) => event.preventDefault());
+                        win.document.getElementById("f").requestSubmit();
+                    });
+                    recordedInputs().should("have.length", 0);
+                });
+            });
+
+            it("when a trigger opens a recording: those kept in its window, each with its own time, then each until it closes, and each once", () => {
+                openWith(boxes(["a", "b", "c", "d", "e"]), {});
+                var times = [];
+                var checkAndNote = (selector) => visitorClick(selector).then(() => times.push(Date.now()));
+                checkAndNote("#a");
+                cy.wait(2500);
+                checkAndNote("#b");
+                recordedInputs().should("have.length", 0);
+                cy.window().then((win) => win.Countly.recording.send({ after: 4 }));
+                checkAndNote("#c");
+                // another recording of the same seconds
+                cy.window().then((win) => win.Countly.recording.send({ after: 1 }));
+                checkAndNote("#d");
+                cy.wait(4500);
+                checkAndNote("#e");
+                recordedInputs().then((inputs) => {
+                    expect(names(inputs)).to.deep.equal(["input#a", "input#b", "input#c", "input#d"]);
+                    inputs.forEach((input, i) => expect(input.event.timestamp, "the time of " + names(inputs)[i]).to.be.within(times[i] - 500, times[i]));
+                });
+            });
+
+            it("not where the page masks, blocks or asks to leave out what is entered, nor on a hidden screen, nor when a script says so", () => {
+                openWith("<div class='cly-mask'>" + boxes(["masked"]) + "</div><input type='checkbox' id='mask' class='cly-mask'><div class='cly-block'>" + boxes(["blocked"]) + "</div>"
+                    + "<div class='cly_user_ignore'>" + boxes(["ignored"]) + "</div><input type='checkbox' id='ignore' class='cly_user_ignore'>"
+                    + "<form id='hidden' class='cly-mask'></form><form id='left' class='cly_user_ignore'></form><form id='odd'><input name='tagName'>" + boxes(["unread"]) + "</form><form id='plain'>" + boxes(["shown"]) + "</form>",
+                { rec_st: study(true), rec_scr: [{ v: "/pin", m: "all" }] });
+                cy.window().then((win) => {
+                    [...win.document.forms].forEach((form) => form.addEventListener("submit", (event) => event.preventDefault()));
+                });
+                ["#masked", "#mask", "#blocked", "#ignored", "#ignore", "#unread", "#shown"].forEach((selector) => visitorClick(selector));
+                cy.window().then((win) => {
+                    var doc = win.document;
+                    ["masked", "mask", "blocked", "ignored", "ignore", "unread", "shown"].forEach((id) => expect(doc.getElementById(id).checked, id).to.equal(true));
+                    ["hidden", "left", "odd", "plain"].forEach((id) => doc.getElementById(id).requestSubmit());
+                    doc.getElementById("shown").dispatchEvent(new win.Event("change", { bubbles: true }));
+                    doc.getElementById("plain").dispatchEvent(new win.Event("submit", { bubbles: true, cancelable: true }));
+                });
+                // (what is told of waits a second while the project hides screens)
+                cy.wait(1300);
+                cy.window().then((win) => win.history.pushState({}, "", "/pin"));
+                visitorClick("#shown");
+                recordedInputs().then((inputs) => {
+                    expect(told(inputs).map((input) => [input.type, input.sel, input.form])).to.deep.equal([["input", "input#shown", "form#plain"], ["submit", "form#plain", undefined]]);
+                });
+            });
+
+            it("not when the screen turns out to be hidden", () => {
+                openWith(boxes(["a", "b"]), { rec_st: study(true), rec_scr: [{ v: "/pin", m: "all" }] });
+                visitorClick("#a");
+                cy.wait(1300);
+                visitorClick("#b");
+                cy.window().then((win) => {
+                    win.history.pushState({}, "", "/pin");
+                    win.document.body.innerHTML = "<button id='one'>1</button>";
+                });
+                cy.wait(1300);
+                recordedInputs().then((inputs) => expect(names(inputs)).to.deep.equal(["input#a"]));
             });
         });
     });
@@ -3355,10 +3496,10 @@ describe("Session Replay recording", () => {
                     expect(win.zoned.observers, "observers made with the patched constructor").to.equal(0);
                     expect(win.zoneFree.observers, "the recorder's observer").to.be.above(0);
                     expect(win.zoneFree.timers, "timers started with the browser's own functions").to.be.above(0);
-                    ["mousemove", "mousedown", "touchstart", "keydown", "hashchange", "popstate", "scroll", "resize", "visibilitychange", "input", "change", "transitionend", "pagehide", "pageshow"].forEach((type) => {
+                    ["mousemove", "mousedown", "touchstart", "keydown", "hashchange", "popstate", "scroll", "resize", "visibilitychange", "input", "change", "submit", "transitionend", "pagehide", "pageshow"].forEach((type) => {
                         expect(win.zoned.listeners, "listeners added with the patched function").not.to.include(type);
                     });
-                    expect(win.zoneFree.listeners, "the recorder's own listeners").to.include.members(["mousemove", "input", "pagehide"]);
+                    expect(win.zoneFree.listeners, "the recorder's own listeners").to.include.members(["mousemove", "input", "submit", "pagehide"]);
                     // it still records: a triggered recording of the seconds so far
                     var rid = win.Countly.recording.send({ reason: "tests", after: 1 });
                     expect(rid).to.match(/^r[0-9a-f]{24}$/);
