@@ -10,11 +10,11 @@ var PATH = "/i/session-replays/chunk";
 var MAX_JOBS = 400;
 // a chunk no server took for this long is dropped
 var MAX_AGE_MS = 7 * 24 * 60 * 60 * 1000;
-// how long a recording waits that the server puts off without saying how long
+// how long a recording waits that the server puts off without saying how long, and how long nothing is sent after a
+// server problem: each time it happens again twice as long as the last time, at most an hour
 var PUT_OFF_MS = 60 * 1000;
-// how long nothing is sent after a server problem: at first, and at most, as it gets twice as long each time
-var FIRST_PAUSE_MS = 30 * 1000;
-var LONGEST_PAUSE_MS = 60 * 60 * 1000;
+var PAUSE_MS = 30 * 1000;
+var LONGEST_WAIT_MS = 60 * 60 * 1000;
 // how often it looks whether the SDK sends again, or there is an ID to send under
 var LOOK_AGAIN_MS = 10 * 1000;
 // what a page that is going away sends at most: a browser takes 64 KB from it, the tools of the site included
@@ -34,8 +34,10 @@ function createOutbox(options) {
     var wakeTimer = null;
     var dbPromise = openDb();
     var restored = false;
-    // until when each recording the server put off waits, by rid: the others go on
+    // the recordings the server put off, by rid: {until, wait}, when each goes on and how long it waited last; the others go on
     var putOff = {};
+    // the recordings the server refused, by rid
+    var refused = {};
     // what the jobs still to come from storage have to meet
     var wanted = [];
     var isLoaded = false;
@@ -62,6 +64,13 @@ function createOutbox(options) {
         });
     }
 
+    /** @param {Object} job - upload job to write to storage */
+    function save(job) {
+        withStore("readwrite", function(store) {
+            store.put(job);
+        });
+    }
+
     /**
      * Gives a job the ID its own was merged into, and one recorded in offline mode the ID that ended it, or there is by now.
      * @param {Object} job - upload job
@@ -75,43 +84,61 @@ function createOutbox(options) {
         if (user && !user.isTemporaryId && job.app_key === now.app_key) {
             job.device_id = user.device_id;
             job.id_type = user.id_type;
-            withStore("readwrite", function(store) {
-                store.put(job);
-            });
+            save(job);
         }
     }
 
-    /** Pick up jobs a previous page load left behind. */
+    /** @returns {Promise<Array>} the jobs in storage, none where there is no storage */
+    function stored() {
+        return dbPromise.then(function(db) {
+            return new Promise(function(resolve) {
+                try {
+                    var req = db.transaction(STORE, "readonly").objectStore(STORE).getAll();
+                    req.onsuccess = function() {
+                        resolve(req.result);
+                    };
+                    req.onerror = function() {
+                        resolve([]);
+                    };
+                }
+                catch {
+                    resolve([]);
+                }
+            });
+        });
+    }
+
+    /** Pick up jobs a previous page load left behind. Nothing is sent before: they are older, and say what still waits. */
     function restore() {
         if (restored) {
             return;
         }
         restored = true;
-        withStore("readonly", function(store) {
-            var req = store.getAll();
-            req.onsuccess = function() {
-                var known = new Set(jobs.map(function(j) {
-                    return j.id;
-                }));
-                (req.result || []).forEach(function(job) {
-                    var isWanted = wanted.every(function(meets) {
-                        return meets(job);
-                    });
-                    if (!isWanted) {
-                        forget(job);
-                    }
-                    else if (!known.has(job.id)) {
-                        giveId(job);
-                        jobs.push(job);
-                    }
+        stored().then(function(left) {
+            var known = new Set(jobs.map(function(j) {
+                return j.id;
+            }));
+            left.forEach(function(job) {
+                var isWanted = wanted.every(function(meets) {
+                    return meets(job);
                 });
-                wanted = [];
-                isLoaded = true;
-                jobs.sort(function(a, b) {
-                    return a.created - b.created;
-                });
-                pump();
-            };
+                if (!isWanted) {
+                    forget(job);
+                }
+                else if (!known.has(job.id)) {
+                    if (job.put_off) {
+                        putOff[job.rid] = job.put_off;
+                    }
+                    giveId(job);
+                    jobs.push(job);
+                }
+            });
+            wanted = [];
+            isLoaded = true;
+            jobs.sort(function(a, b) {
+                return a.created - b.created;
+            });
+            pump();
         });
     }
 
@@ -148,6 +175,14 @@ function createOutbox(options) {
     }
 
     /**
+     * @param {Object} job - upload job
+     * @returns {boolean} true when it can go now: this page may send it, and the server did not put its recording off
+     */
+    function isReady(job) {
+        return isSendable(job) && (!putOff[job.rid] || putOff[job.rid].until <= options.clock());
+    }
+
+    /**
      * Sends a job as the user it was recorded for.
      * @param {Object} job - upload job
      * @param {Function} done - (status, answer), see the SDK's sendFile
@@ -161,7 +196,7 @@ function createOutbox(options) {
 
     /** Sends nothing for a while: the server, or what is in front of it, has a problem. */
     function pause() {
-        var time = Math.min(LONGEST_PAUSE_MS, FIRST_PAUSE_MS * Math.pow(2, pauses));
+        var time = Math.min(LONGEST_WAIT_MS, PAUSE_MS * Math.pow(2, pauses));
         pauses++;
         options.log("warning", "no recording is sent for " + time / 1000 + " s, as the server has a problem");
         pauseTimer = zoneFree.setTimer(function() {
@@ -181,16 +216,25 @@ function createOutbox(options) {
             pauses = 0;
         }
         if (answer && status < 300) {
+            delete putOff[job.rid];
             forget(job);
         }
         else if (status === 409 || status === 429) {
-            // the user is not known yet, or a limit is reached
-            options.log("warning", "recording chunk " + job.seq + " of " + job.rid + " deferred (" + status + ")");
-            putOff[job.rid] = options.clock() + (answer && answer.retry_after > 0 ? answer.retry_after * 1000 : PUT_OFF_MS);
+            // the user is not known yet, or a limit is reached. That can last, and each try costs the visitor's data plan
+            var asked = answer && answer.retry_after > 0 ? answer.retry_after * 1000 : PUT_OFF_MS;
+            var wait = Math.min(LONGEST_WAIT_MS, Math.max(asked, putOff[job.rid] ? putOff[job.rid].wait * 2 : 0));
+            options.log("warning", "recording chunk " + job.seq + " of " + job.rid + " deferred (" + status + ") for " + wait / 1000 + " s");
+            putOff[job.rid] = { until: options.clock() + wait, wait: wait };
+            // for the next page too (the job can have been dropped while it was on its way)
+            if (jobs.indexOf(job) !== -1) {
+                job.put_off = putOff[job.rid];
+                save(job);
+            }
         }
         else if (status === 413 || (answer && status >= 400 && status < 500)) {
-            // refused for good (too large, invalid): the rest of the recording would be too
+            // refused for good (too large, invalid): the rest of the recording would be too, also what is still to come
             options.log("error", "recording " + job.rid + " refused (" + status + (answer ? ", " + answer.result : "") + ")");
+            refused[job.rid] = true;
             dropRecording(job.rid);
         }
         else {
@@ -200,7 +244,7 @@ function createOutbox(options) {
 
     /** Send the oldest job of a recording that does not wait, then the next. */
     function pump() {
-        if (busy || pauseTimer || !jobs.length) {
+        if (busy || pauseTimer || !isLoaded || !jobs.length) {
             return;
         }
         var now = options.clock();
@@ -211,9 +255,7 @@ function createOutbox(options) {
             return !j.device_id;
         }).forEach(giveId);
         var own = jobs.filter(isSendable);
-        var job = own.filter(function(j) {
-            return !(putOff[j.rid] > now);
-        })[0];
+        var job = own.filter(isReady)[0];
         // nothing tells when the SDK sends again, or when there is an ID to send under
         var delay = LOOK_AGAIN_MS;
         if (job) {
@@ -230,8 +272,8 @@ function createOutbox(options) {
         else if (own.length) {
             // the first that may be sent again
             delay = Math.max(1000, Math.min.apply(null, own.map(function(j) {
-                return putOff[j.rid] - now;
-            }).concat(LONGEST_PAUSE_MS)));
+                return putOff[j.rid].until - now;
+            })));
         }
         if (jobs.length) {
             zoneFree.clearTimer(wakeTimer);
@@ -241,10 +283,13 @@ function createOutbox(options) {
 
     return {
         /**
-         * Queue one chunk upload.
+         * Queue one chunk upload, unless the server refused its recording.
          * @param {Object} job - {app_key, device_id, id_type, rid, stream, seq, final, ct0, ct1, meta, blob}
          */
         add: function(job) {
+            if (refused[job.rid]) {
+                return;
+            }
             job.id = job.rid + ":" + job.seq;
             job.created = options.clock();
             giveId(job);
@@ -253,9 +298,7 @@ function createOutbox(options) {
                 forget(jobs[0]);
             }
             jobs.push(job);
-            withStore("readwrite", function(store) {
-                store.put(job);
-            });
+            save(job);
             restore();
             pump();
         },
@@ -293,13 +336,13 @@ function createOutbox(options) {
             }).forEach(forget);
         },
 
-        /** The page is going away: one more try for what waits, unless the server has a problem. IndexedDB keeps it for the next page. */
+        /** The page is going away: one more try for what can go now. IndexedDB keeps it for the next page. */
         flushOnHide: function() {
-            if (pauseTimer) {
+            if (pauseTimer || !isLoaded) {
                 return;
             }
             var left = LAST_BYTES;
-            jobs.filter(isSendable).slice(0, 10).forEach(function(job) {
+            jobs.filter(isReady).slice(0, 10).forEach(function(job) {
                 if (job.blob.size <= left && send(job, function() {}, true)) {
                     left -= job.blob.size;
                 }

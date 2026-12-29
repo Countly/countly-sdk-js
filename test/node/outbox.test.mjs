@@ -6,35 +6,70 @@ import { createOutbox } from "../../modules/recording/outbox.js";
 
 const DAY = 24 * 60 * 60 * 1000;
 
+// the browser's storage, as the outbox uses it: what is in it are copies, by their id
+const storage = new Map();
+let isStorageOff = false;
+const request = (run) => {
+    const req = {};
+    Promise.resolve().then(() => {
+        req.result = run();
+        req.onsuccess && req.onsuccess();
+    });
+    return req;
+};
+const objectStore = () => ({
+    put: (job) => request(() => storage.set(job.id, structuredClone(job))),
+    delete: (id) => request(() => storage.delete(id)),
+    getAll: () => request(() => [...storage.values()].map((job) => structuredClone(job)))
+});
+const transaction = () => {
+    if (isStorageOff) {
+        throw new Error("no storage");
+    }
+    return { objectStore };
+};
+globalThis.indexedDB = { open: () => request(() => ({ transaction })) };
+
 /**
  * A page with a server that answers as `answer` says: a status, for one with a "result" in JSON, or [status, answer], with
- * null for anything else. Timers run when the test lets time pass.
+ * null for anything else, or undefined for no answer yet. Timers run when the test lets time pass.
  */
 function page(t, answer = () => 200) {
     t.mock.timers.enable({ apis: ["setTimeout"] });
-    const state = { now: 1_000_000, target: { app_key: "app", device_id: "ada", id_type: 0 }, isOff: false, sent: [], answer };
-    // the SDK's function, which sends as the user it is told, and nothing while the SDK sends nothing
-    const sendFile = (path, user, fields, file, callback, isLast) => {
-        if (state.isOff) {
-            return false;
-        }
-        const sent = { path, ...user, ...fields, file, isLast: !!isLast };
-        state.sent.push(sent);
-        const said = state.answer(sent);
-        const [status, body] = Array.isArray(said) ? said : [said, { result: "said" }];
-        Promise.resolve().then(() => callback(status, body));
-        return true;
+    storage.clear();
+    const state = { now: 1_000_000, target: { app_key: "app", device_id: "ada", id_type: 0 }, isOff: false, pages: 0, sent: [], answer };
+    /** Opens the page, or the next one of the visit: the one before sends no more */
+    state.open = () => {
+        const number = ++state.pages;
+        // the SDK's function, which sends as the user it is told, and nothing while the SDK sends nothing
+        const sendFile = (path, user, fields, file, callback, isLast) => {
+            if (state.isOff || number !== state.pages) {
+                return false;
+            }
+            const sent = { path, ...user, ...fields, file, isLast: !!isLast };
+            state.sent.push(sent);
+            const said = state.answer(sent);
+            if (said === undefined) {
+                state.answerLater = callback;
+                return true;
+            }
+            const [status, body] = Array.isArray(said) ? said : [said, { result: "said" }];
+            Promise.resolve().then(() => callback(status, body));
+            return true;
+        };
+        state.outbox = createOutbox({ clock: () => state.now, log: () => {}, info: () => state.target, sendFile });
+        state.outbox.restore();
     };
-    state.outbox = createOutbox({ clock: () => state.now, log: () => {}, info: () => state.target, sendFile });
+    state.open();
     state.settle = async() => {
         for (let i = 0; i < 50; i++) {
             await Promise.resolve();
         }
     };
-    state.wait = async(ms) => {
-        for (let left = ms; left > 0; left -= 1000) {
-            state.now += 1000;
-            t.mock.timers.tick(1000);
+    state.wait = async(ms, step = 1000) => {
+        for (let left = ms; left > 0; left -= step) {
+            state.now += step;
+            t.mock.timers.tick(step);
             await state.settle();
         }
     };
@@ -44,6 +79,19 @@ function page(t, answer = () => 200) {
     };
     state.log = () => state.sent.map((q) => `${q.device_id} ${q.rid}:${q.seq}`);
     return state;
+}
+
+/** The seconds from now to each of the next `count` uploads, to the next ten, looking for two hours at most */
+async function secondsToNext(p, count) {
+    const times = [];
+    for (let i = 0; i < count; i++) {
+        const [from, before] = [p.now, p.sent.length];
+        while (p.sent.length === before && p.now - from < 7_200_000) {
+            await p.wait(10_000, 10_000);
+        }
+        times.push((p.now - from) / 1000);
+    }
+    return times;
 }
 
 test("a chunk is a request of the SDK, with the fields that say which one it is and its gzip file", async(t) => {
@@ -157,6 +205,103 @@ for (const status of [409, 429]) {
     }
 }
 
+test("a recording put off again waits twice as long as the last time, or as long as the server says when that is longer, at most for an hour", async(t) => {
+    for (const [asked, waits] of [
+        [[60, 60, 60, 60, 60, 60, 60, 60], [60, 120, 240, 480, 960, 1920, 3600, 3600]],
+        [[60, 300, 60, 60], [60, 300, 600, 1200]],
+        [[7200, 60], [3600, 3600]]
+    ]) {
+        const p = page(t, () => [429, { result: "said", retry_after: asked.shift() }]);
+        await p.add("r1", 0);
+        assert.deepEqual(await secondsToNext(p, waits.length), waits);
+        t.mock.timers.reset();
+    }
+});
+
+test("a part that arrives ends the longer waits of its recording", async(t) => {
+    const p = page(t, () => [409, { result: "said", retry_after: 60 }]);
+    await p.add("r1", 0);
+    await p.add("r1", 1);
+    assert.deepEqual(await secondsToNext(p, 1), [60]);
+    p.answer = (q) => (q.seq === 0 ? 200 : [409, { result: "said", retry_after: 60 }]);
+    await p.wait(120_000);
+    assert.deepEqual(p.log().slice(-2), ["ada r1:0", "ada r1:1"]);
+    assert.deepEqual(await secondsToNext(p, 2), [60, 120]);
+});
+
+test("the next page keeps to the wait of a recording the server put off, and goes on from it", async(t) => {
+    const p = page(t, (q) => (q.rid === "r1" ? [429, { result: "said", retry_after: 60 }] : 200));
+    await p.add("r1", 0);
+    await p.wait(20_000);
+    p.open();
+    await p.settle();
+    await p.add("r2", 0);
+    assert.deepEqual(p.log(), ["ada r1:0", "ada r2:0"]);
+    assert.deepEqual(await secondsToNext(p, 1), [40]);
+    p.open();
+    assert.deepEqual(await secondsToNext(p, 2), [120, 240]);
+    assert.deepEqual(p.log().slice(2), ["ada r1:0", "ada r1:0", "ada r1:0"]);
+});
+
+test("a part that arrives ends the wait of its recording on the next page too", async(t) => {
+    const p = page(t, () => [429, { result: "said", retry_after: 60 }]);
+    await p.add("r1", 0);
+    await p.add("r1", 1);
+    p.answer = (q) => (q.seq === 0 ? 200 : undefined);
+    await p.wait(61_000);
+    p.open();
+    await p.settle();
+    assert.deepEqual(p.log(), ["ada r1:0", "ada r1:0", "ada r1:1", "ada r1:1"]);
+});
+
+test("a page sends nothing before it knows what the one before left", async(t) => {
+    const p = page(t, (q) => (q.rid === "r1" ? [429, { result: "said", retry_after: 60 }] : undefined));
+    await p.add("r1", 0);
+    await p.add("r2", 0);
+    p.open();
+    // what the closing page kept of the recordings, which comes as the next one starts
+    p.outbox.add({ app_key: "app", device_id: "ada", id_type: 0, rid: "r1", stream: "s", seq: 1, final: true, ct0: 1, ct1: 2, meta: {}, blob: new Blob(["x"]) });
+    p.outbox.flushOnHide();
+    await p.settle();
+    assert.deepEqual(p.log(), ["ada r1:0", "ada r2:0", "ada r2:0"]);
+    assert.equal(p.outbox.size(), 3);
+});
+
+test("a page without a storage sends what it records all the same", async(t) => {
+    isStorageOff = true;
+    t.after(() => {
+        isStorageOff = false;
+    });
+    const p = page(t);
+    await p.add("r1", 0);
+    assert.deepEqual(p.log(), ["ada r1:0"]);
+});
+
+test("what was dropped while its answer was on the way does not come back", async(t) => {
+    const p = page(t, () => undefined);
+    await p.add("r1", 0);
+    p.outbox.keepOnly(() => false);
+    p.answerLater(409, { result: "said" });
+    await p.settle();
+    p.open();
+    await p.settle();
+    assert.equal(p.outbox.size(), 0);
+});
+
+test("a refused recording loses what is made of it later too, and only it", async(t) => {
+    for (const refusal of [[403, { result: "said" }], [413, null]]) {
+        const p = page(t, () => refusal);
+        await p.add("r1", 0);
+        await p.add("r1", 1);
+        p.answer = () => 200;
+        await p.add("r1", 2, { final: true });
+        await p.add("r2", 0);
+        assert.deepEqual(p.log(), ["ada r1:0", "ada r2:0"]);
+        assert.equal(p.outbox.size(), 0);
+        t.mock.timers.reset();
+    }
+});
+
 test("a recording refused for good is dropped, and only it", async(t) => {
     const p = page(t, () => [409, { result: "said", retry_after: 5 }]);
     await p.add("r1", 0);
@@ -190,19 +335,12 @@ const PROBLEMS = {
 for (const [name, problem] of Object.entries(PROBLEMS)) {
     test(`after ${name} nothing is sent for 30 seconds, then twice as long each time, at most for an hour`, async(t) => {
         const p = page(t, () => problem);
-        const times = [];
         await p.add("r1", 0);
         await p.add("r2", 0);
         p.outbox.flushOnHide();
-        for (let count = 1; count <= 10; count++) {
-            const from = p.now;
-            assert.equal(p.sent.length, count);
-            while (p.sent.length === count) {
-                await p.wait(1_000);
-            }
-            times.push((p.now - from) / 1000);
-        }
-        assert.deepEqual(times, [30, 60, 120, 240, 480, 960, 1920, 3600, 3600, 3600]);
+        assert.equal(p.sent.length, 1);
+        assert.deepEqual(await secondsToNext(p, 10), [30, 60, 120, 240, 480, 960, 1920, 3600, 3600, 3600]);
+        assert.equal(p.sent.length, 11);
         assert.equal(p.outbox.size(), 2);
     });
 }
@@ -223,18 +361,19 @@ test("an answer ends the longer pauses, whatever it says of its recording", asyn
     }
 });
 
-test("a closing page tries once more what waits, for the browser to finish", async(t) => {
-    const p = page(t, () => [409, { result: "said", retry_after: 60 }]);
+test("a closing page tries once more what waits, for the browser to finish, but not what the server put off", async(t) => {
+    const p = page(t, (q) => (q.rid === "r1" ? [409, { result: "said", retry_after: 60 }] : undefined));
     await p.add("r1", 0);
     await p.add("r2", 0);
+    await p.add("r3", 0);
     p.outbox.flushOnHide();
-    assert.deepEqual(p.log(), ["ada r1:0", "ada r2:0", "ada r1:0", "ada r2:0"]);
+    assert.deepEqual(p.log(), ["ada r1:0", "ada r2:0", "ada r2:0", "ada r3:0"]);
     assert.deepEqual(p.sent.map((q) => q.isLast), [false, false, true, true]);
-    assert.equal(p.outbox.size(), 2, "for the next page, as nothing tells a closed page of the answer");
+    assert.equal(p.outbox.size(), 3, "for the next page, as nothing tells a closed page of the answer");
 });
 
 test("a closing page sends no more than 32 KB, as the tools of the site need a part of what a browser takes", async(t) => {
-    const p = page(t, () => [409, { result: "said", retry_after: 60 }]);
+    const p = page(t, () => undefined);
     const sizes = [10, 15, 10, 5, 2, 1];
     for (const [i, size] of sizes.entries()) {
         await p.add("r" + i, 0, { blob: new Blob(["x".repeat(size * 1024)]) });

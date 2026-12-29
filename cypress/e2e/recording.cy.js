@@ -619,14 +619,14 @@ describe("Session Replay recording", () => {
 
     it("signs its uploads with the salt, also those a closing page sends, and adds no checksum without one", () => {
         var sent = [];
-        // not taken yet: the chunk waits, and goes again as the page closes
+        // not answered yet: the chunk goes again as the page closes
         cy.intercept("POST", CHUNKS, (req) => {
             // (what the page before sent as it closed can arrive while this one is tested)
             var fields = readUpload(req).fields;
             if (Number(fields.timestamp) >= sent.openedAt) {
                 sent.push(fields);
             }
-            req.reply({ statusCode: 409, body: { result: "User not known yet", retry_after: 3600 } });
+            req.reply({ delay: 2000, statusCode: 200, body: { result: "Success" } });
         });
         var sendWithConf = (conf) => {
             openPage(sent, Object.assign({ recording: { keyframe_interval: 2, after: 1 } }, conf), true);
@@ -1061,18 +1061,26 @@ describe("Session Replay recording", () => {
             nextPage: (win) => Object.defineProperty(win.navigator, "userAgent", { value: "Googlebot" }),
             isSent: false,
             waits: true
+        },
+        {
+            name: "stays, unsent, on the next page while the wait lasts that the server asked for",
+            answer: { statusCode: 429, body: { result: "Quota reached", retry_after: 3600 } },
+            stop: () => cy.wait(1000),
+            isSent: false,
+            waits: true
         }
-    ].forEach(({ name, stop, nextPage, isSent, waits }) => {
+    ].forEach(({ name, answer, stop, nextPage, isSent, waits }) => {
         it("a recording that waits to be sent " + name, () => {
             var rid = null;
             var nextPageAt = null;
             var sentByNextPage = 0;
             cy.intercept("POST", CHUNKS, (req) => {
-                // (the first page sends what waits once more as it closes)
+                // (what the first page sends can arrive late)
                 if (nextPageAt && Number(readUpload(req).fields.timestamp) >= nextPageAt) {
                     sentByNextPage++;
                 }
-                req.reply(nextPageAt ? { statusCode: 200, body: { result: "Success" } } : { statusCode: 409, body: { result: "User not known yet", retry_after: 60 } });
+                // the first page gets no answer, or the one of this case
+                req.reply(nextPageAt ? { statusCode: 200, body: { result: "Success" } } : answer || { forceNetworkError: true });
             });
             openPage([], { recording: { keyframe_interval: 2 } }, false);
             cy.window().its("Countly.recording").invoke("status").its("buffering").should("equal", true);
@@ -1566,6 +1574,7 @@ describe("Session Replay recording", () => {
 
         it("when the server's settings record nothing, the requests after them carry no stream", () => {
             var uploads = acceptUploads();
+            uploads.openedAt = Date.now();
             openBeforeInit({}, { consent: true, late: true });
             queuedView("landing").then((view) => {
                 expect(view.rsid, "the first view, before the settings").to.match(/^s[0-9a-f]{24}$/);
