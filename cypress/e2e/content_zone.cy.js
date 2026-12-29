@@ -741,14 +741,28 @@ describe("The page around the content", () => {
         });
     });
 
-    it("puts the content in the body while the page still loads, when a framework can have to take over the whole document", () => {
-        cy.intercept("https://your.domain.count.ly/_external/content*", { headers: { "content-type": "text/html" }, body: "<p>content</p>" });
+    it("puts the content in the body while the page still loads, and moves it beside the body afterwards without a reload", () => {
+        cy.intercept("https://your.domain.count.ly/_external/content*", { headers: { "content-type": "text/html" }, body: "<script>parent.postMessage('loaded', '*');</script><p>content</p>" });
         openPageWithContent();
-        cy.window().then((win) => Object.defineProperty(win.document, "readyState", { value: "interactive" }));
+        cy.window().then((win) => {
+            win.contentLoads = 0;
+            win.addEventListener("message", (e) => {
+                win.contentLoads += e.data === "loaded" ? 1 : 0;
+            });
+            // a framework can have to take over the whole document while the page loads
+            Object.defineProperty(win.document, "readyState", { value: "interactive" });
+        });
         cy.window({ timeout: hp.lWait }).should((win) => {
             var frame = win.document.getElementById("cly-content-iframe");
             expect(frame, "content is shown").to.exist;
             expect(frame.parentNode, "its place in the page").to.equal(win.document.body);
+            expect(win.contentLoads).to.equal(1);
+        }).then((win) => win.dispatchEvent(new win.Event("load")));
+        cy.wait(1500);
+        cy.window().then((win) => {
+            var canMove = "moveBefore" in win.Element.prototype;
+            expect(win.document.getElementById("cly-content-iframe").parentNode, "its place after the page has loaded").to.equal(canMove ? win.document.documentElement : win.document.body);
+            expect(win.contentLoads, "loads of the content").to.equal(1);
         });
     });
 
