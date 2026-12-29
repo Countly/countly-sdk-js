@@ -41,6 +41,8 @@ function createOutbox(options) {
     var isLoaded = false;
     // the device IDs merged into another one on this page: that one, {device_id, id_type}, by the ID before
     var mergedInto = {};
+    // the IDs that ended offline mode on this page: [{at, user}]
+    var endings = [];
 
     /**
      * @param {string} mode - "readwrite" or "readonly"
@@ -61,12 +63,15 @@ function createOutbox(options) {
     }
 
     /**
-     * Gives a job the ID its own was merged into, and one recorded in offline mode the ID there is by now.
+     * Gives a job the ID its own was merged into, and one recorded in offline mode the ID that ended it, or there is by now.
      * @param {Object} job - upload job
      */
     function giveId(job) {
         var now = options.info();
-        var user = job.device_id ? mergedInto[job.device_id] : now;
+        var ending = endings.filter(function(one) {
+            return one.at >= job.ct1;
+        })[0];
+        var user = job.device_id ? mergedInto[job.device_id] : ending ? ending.user : now;
         if (user && !user.isTemporaryId && job.app_key === now.app_key) {
             job.device_id = user.device_id;
             job.id_type = user.id_type;
@@ -263,6 +268,10 @@ function createOutbox(options) {
         merged: function(oldId, user) {
             if (oldId) {
                 mergedInto[oldId] = user;
+            }
+            else {
+                // (a chunk can still be compressed, and another user come before it is here)
+                endings.push({ at: options.clock(), user: user });
             }
             delete mergedInto[user.device_id];
             Object.keys(mergedInto).forEach(function(id) {

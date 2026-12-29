@@ -39,7 +39,7 @@ function page(t, answer = () => 200) {
         }
     };
     state.add = async(rid, seq, over) => {
-        state.outbox.add({ app_key: "app", device_id: "ada", id_type: 0, rid, stream: "s", seq, final: false, ct0: 1, ct1: 2, meta: {}, blob: new Blob(["x"]), ...over });
+        state.outbox.add({ app_key: "app", device_id: "ada", id_type: 0, rid, stream: "s", seq, final: false, ct0: state.now - 1, ct1: state.now, meta: {}, blob: new Blob(["x"]), ...over });
         await state.settle();
     };
     state.log = () => state.sent.map((q) => `${q.device_id} ${q.rid}:${q.seq}`);
@@ -49,7 +49,7 @@ function page(t, answer = () => 200) {
 test("a chunk is a request of the SDK, with the fields that say which one it is and its gzip file", async(t) => {
     const p = page(t);
     const blob = new Blob(["x"], { type: "application/gzip" });
-    await p.add("r1", 0, { meta: { kind: "triggered" }, blob });
+    await p.add("r1", 0, { ct0: 1, ct1: 2, meta: { kind: "triggered" }, blob });
     await p.add("r1", 1, { final: true });
     assert.deepEqual(p.sent[0], {
         path: "/i/session-replays/chunk", device_id: "ada", t: 0,
@@ -112,17 +112,20 @@ test("a chunk recorded in offline mode goes under the ID that ended it, though a
     const offline = { ...p.target, device_id: "temporary", isTemporaryId: true };
     p.target = offline;
     await p.add("r1", 0, { device_id: undefined });
+    const compressed = p.now;
     p.target = { ...p.target, device_id: "ada", id_type: 1, isTemporaryId: false };
     p.outbox.merged(undefined, { device_id: "ada", id_type: 1 });
-    await p.add("r1", 1, { device_id: undefined });
+    await p.wait(1_000);
     p.target = offline;
     await p.add("r2", 0, { device_id: undefined });
     p.target = { ...p.target, device_id: "bob", id_type: 1, isTemporaryId: false };
     p.outbox.merged(undefined, { device_id: "bob", id_type: 1 });
+    // still being compressed when offline mode ended
+    await p.add("r1", 1, { device_id: undefined, ct1: compressed });
     p.answer = () => 200;
     p.sent.length = 0;
     await p.wait(61_000);
-    assert.deepEqual(p.log(), ["ada r1:0", "ada r1:1", "bob r2:0"]);
+    assert.deepEqual(p.log().sort(), ["ada r1:0", "ada r1:1", "bob r2:0"]);
     assert.deepEqual(p.sent.map((q) => q.t), [1, 1, 1], "the type of the ID each goes under");
 });
 
