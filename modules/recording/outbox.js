@@ -10,8 +10,8 @@ var PATH = "/i/session-replays/chunk";
 var MAX_JOBS = 400;
 // a chunk no server took for this long is dropped
 var MAX_AGE_MS = 7 * 24 * 60 * 60 * 1000;
-// how long a recording waits that the server puts off without saying how long, and how long nothing is sent after a
-// server problem: each time it happens again twice as long as the last time, at most an hour
+// how long a recording waits that is put off without a time, and how long nothing is sent after a server problem: each time
+// it happens again twice as long as the last time, at most an hour
 var PUT_OFF_MS = 60 * 1000;
 var PAUSE_MS = 30 * 1000;
 var LONGEST_WAIT_MS = 60 * 60 * 1000;
@@ -37,9 +37,9 @@ function createOutbox(options) {
     var wakeTimer = null;
     var dbPromise = openDb();
     var restored = false;
-    // the recordings the server put off, by rid: {until, wait}, when each goes on and how long it waited last; the others go on
-    var putOff = {};
-    // when the last try of a recording got no answer of the server, by rid, until a part of it arrives
+    // the recordings that are put off, by rid: {until, wait}, when each goes on and how long it waited last; the others go on
+    var waits = {};
+    // the recordings whose last try got no answer of the server, by rid: when that was
     var failedAt = {};
     // the recordings the server refused, by rid
     var refused = {};
@@ -77,14 +77,29 @@ function createOutbox(options) {
     }
 
     /**
-     * Tells the next page how a try went, unless the job was dropped while it was on its way.
-     * @param {Object} job - upload job
-     * @param {Object} outcome - {put_off} or {failed_at}
+     * Keeps with a recording's first job, the one that is tried, what the next page has to know of it.
+     * @param {string} rid - recording id
      */
-    function remember(job, outcome) {
-        if (jobs.indexOf(job) !== -1) {
-            save(Object.assign(job, outcome));
-        }
+    function remember(rid) {
+        jobs.filter(function(j) {
+            return j.rid === rid;
+        }).slice(0, 1).forEach(function(job) {
+            save(Object.assign(job, { put_off: waits[rid], failed_at: failedAt[rid] }));
+        });
+    }
+
+    /**
+     * Lets a recording wait and the others go on: longer each time, as the reason can last and each try costs the visitor's
+     * data plan.
+     * @param {string} rid - recording id
+     * @param {number} [asked] - how long the server wants it to wait, in ms
+     */
+    function putOff(rid, asked) {
+        var wait = Math.min(LONGEST_WAIT_MS, Math.max(asked || PUT_OFF_MS, waits[rid] ? waits[rid].wait * 2 : 0));
+        waits[rid] = { until: options.clock() + wait, wait: wait };
+        delete failedAt[rid];
+        remember(rid);
+        options.log("warning", "recording " + rid + " waits " + wait / 1000 + " s");
     }
 
     /**
@@ -143,7 +158,7 @@ function createOutbox(options) {
                 }
                 else if (!known.has(job.id)) {
                     if (job.put_off) {
-                        putOff[job.rid] = job.put_off;
+                        waits[job.rid] = job.put_off;
                     }
                     if (job.failed_at) {
                         failedAt[job.rid] = job.failed_at;
@@ -195,10 +210,10 @@ function createOutbox(options) {
 
     /**
      * @param {Object} job - upload job
-     * @returns {boolean} true when it can go now: this page may send it, and the server did not put its recording off
+     * @returns {boolean} true when it can go now: this page may send it, and its recording is not put off
      */
     function isReady(job) {
-        return isSendable(job) && (!putOff[job.rid] || putOff[job.rid].until <= options.clock());
+        return isSendable(job) && (!waits[job.rid] || waits[job.rid].until <= options.clock());
     }
 
     /**
@@ -245,19 +260,19 @@ function createOutbox(options) {
     function follow(job, status, answer) {
         if (answer && status < 500) {
             pauses = 0;
+            // the server is there, so something on the way stops only the recordings that got no answer
+            delete failedAt[job.rid];
+            Object.keys(failedAt).forEach(function(rid) {
+                putOff(rid);
+            });
         }
         if (answer && status < 300) {
-            delete putOff[job.rid];
-            delete failedAt[job.rid];
+            delete waits[job.rid];
             forget(job);
         }
         else if (status === 409 || status === 429) {
-            // the user is not known yet, or a limit is reached. That can last, and each try costs the visitor's data plan
-            var asked = answer && answer.retry_after > 0 ? answer.retry_after * 1000 : PUT_OFF_MS;
-            var wait = Math.min(LONGEST_WAIT_MS, Math.max(asked, putOff[job.rid] ? putOff[job.rid].wait * 2 : 0));
-            options.log("warning", "recording chunk " + job.seq + " of " + job.rid + " deferred (" + status + ") for " + wait / 1000 + " s");
-            putOff[job.rid] = { until: options.clock() + wait, wait: wait };
-            remember(job, { put_off: putOff[job.rid] });
+            // the user is not known yet, or a limit is reached
+            putOff(job.rid, answer && answer.retry_after > 0 ? answer.retry_after * 1000 : 0);
         }
         else if (status === 413 || (answer && status >= 400 && status < 500)) {
             // refused for good (too large, invalid): the rest of the recording would be too, also what is still to come
@@ -267,7 +282,7 @@ function createOutbox(options) {
         }
         else {
             failedAt[job.rid] = options.clock();
-            remember(job, { failed_at: failedAt[job.rid] });
+            remember(job.rid);
             pause();
         }
     }
@@ -302,7 +317,7 @@ function createOutbox(options) {
         else if (own.length) {
             // the first that may be sent again
             delay = Math.max(1000, Math.min.apply(null, own.map(function(j) {
-                return putOff[j.rid].until - now;
+                return waits[j.rid].until - now;
             })));
         }
         if (jobs.length) {

@@ -114,7 +114,7 @@ test("a chunk goes under the user it was recorded for, though another is here by
     p.target = { ...p.target, device_id: "bob", id_type: 1 };
     p.answer = () => 200;
     await p.add("r2", 0, { device_id: "bob", id_type: 1 });
-    await p.wait(61_000);
+    await p.wait(91_000);
     assert.deepEqual(p.log(), ["ada r1:0", "bob r2:0", "ada r1:0"]);
     assert.deepEqual(p.sent.map((q) => q.t), [0, 1, 0], "the type of each one's ID");
     assert.equal(p.outbox.size(), 0);
@@ -130,7 +130,7 @@ test("what waits goes under the new ID after a merge, also what is still being c
     await p.add("r2", 0, { device_id: "bob" });
     p.answer = () => 200;
     p.sent.length = 0;
-    await p.wait(61_000);
+    await p.wait(91_000);
     assert.deepEqual(p.log(), ["bob r2:0", "ada@x r1:0", "ada@x r1:1", "ada@x r1:2"]);
     assert.deepEqual(p.sent.map((q) => q.t), [0, 1, 1, 1], "the type of the ID each goes under");
 });
@@ -172,7 +172,7 @@ test("a chunk recorded in offline mode goes under the ID that ended it, though a
     await p.add("r1", 1, { device_id: undefined, ct1: compressed });
     p.answer = () => 200;
     p.sent.length = 0;
-    await p.wait(61_000);
+    await p.wait(91_000);
     assert.deepEqual(p.log().sort(), ["ada r1:0", "ada r1:1", "bob r2:0"]);
     assert.deepEqual(p.sent.map((q) => q.t), [1, 1, 1], "the type of the ID each goes under");
 });
@@ -354,18 +354,53 @@ test("a part that always gets a page of a firewall does not hold back the other 
     }
     assert.deepEqual(p.log(), ["ada r1:0", "ada r1:1"]);
     await p.wait(31_000);
-    assert.deepEqual(p.log().slice(2), ["ada r2:0", "ada r2:1", "ada r3:0", "ada r3:1", "ada r1:1"]);
+    assert.deepEqual(p.log().slice(2), ["ada r2:0", "ada r2:1", "ada r3:0", "ada r3:1"]);
+    await p.wait(60_000);
+    assert.deepEqual(p.log().slice(6), ["ada r1:1"]);
     assert.equal(p.outbox.size(), 1);
-    assert.deepEqual(await secondsToNext(p, 2), [30, 60], "alone, it is tried less and less");
 });
 
-test("two blocked recordings do not take turns while others wait, and get theirs after them", async(t) => {
+test("a blocked recording waits longer each time while others arrive, not only as long as a pause", async(t) => {
+    const triedAt = [];
+    const p = page(t, (q) => {
+        if (q.rid === "r1") {
+            triedAt.push((p.now - 1_000_000) / 1000);
+            return [403, null];
+        }
+        return 200;
+    });
+    await p.add("r1", 0);
+    // a study recording that goes on for an hour, a part each ten seconds
+    for (let seq = 0; seq < 360; seq++) {
+        await p.wait(10_000, 10_000);
+        await p.add("r2", seq);
+    }
+    // each time: the pause of 30 seconds, then a part of the other arrives, and from then on twice as long as the last time
+    assert.deepEqual(triedAt, [0, 90, 240, 510, 1020, 2010]);
+    assert.equal(p.log().filter((line) => line.startsWith("ada r2")).length, 360, "every part of the other arrives");
+    assert.equal(p.outbox.size(), 1);
+});
+
+test("two blocked recordings do not take turns while others wait", async(t) => {
     const p = page(t, (q) => (["r1", "r2"].includes(q.rid) ? [403, null] : 200));
     for (const rid of ["r1", "r2", "r3", "r4"]) {
         await p.add(rid, 0);
     }
-    await p.wait(400_000, 10_000);
-    assert.deepEqual(p.log(), ["ada r1:0", "ada r2:0", "ada r3:0", "ada r4:0", "ada r1:0", "ada r2:0", "ada r1:0", "ada r2:0"]);
+    await p.wait(100_000, 10_000);
+    assert.deepEqual(p.log(), ["ada r1:0", "ada r2:0", "ada r3:0", "ada r4:0"]);
+    await p.wait(60_000, 10_000);
+    assert.deepEqual(p.log().slice(4), ["ada r1:0"]);
+});
+
+test("the next page keeps to the wait of a blocked recording", async(t) => {
+    const p = page(t, (q) => (q.rid === "r1" ? [403, null] : 200));
+    await p.add("r1", 0);
+    await p.add("r2", 0);
+    await p.wait(31_000);
+    p.open();
+    await p.settle();
+    assert.deepEqual(p.log(), ["ada r1:0", "ada r2:0"]);
+    assert.deepEqual(await secondsToNext(p, 1), [60]);
 });
 
 test("the next page does not begin with the recording that got no answer, as many pages do not live as long as a pause", async(t) => {
@@ -375,7 +410,7 @@ test("the next page does not begin with the recording that got no answer, as man
     await p.wait(10_000);
     p.open();
     await p.settle();
-    assert.deepEqual(p.log(), ["ada r1:0", "ada r2:0", "ada r1:0"]);
+    assert.deepEqual(p.log(), ["ada r1:0", "ada r2:0"]);
 });
 
 test("a closing page sends the recordings first that did not fail", async(t) => {
@@ -387,32 +422,36 @@ test("a closing page sends the recordings first that did not fail", async(t) => 
     assert.deepEqual(p.log(), ["ada r1:0", "ada r2:0", "ada r2:0"]);
 });
 
-test("a recording goes in its turn again once a part of it arrived", async(t) => {
+test("a recording that got no answer goes in its turn again once a part of it arrived", async(t) => {
     const p = page(t, () => 503);
     await p.add("r1", 0);
     await p.add("r1", 1);
+    p.answer = () => undefined;
+    await p.wait(31_000);
     await p.add("r2", 0);
-    p.answer = (q) => (q.rid === "r2" ? [409, { result: "said", retry_after: 30 }] : undefined);
-    await p.wait(65_000);
-    assert.deepEqual(p.log(), ["ada r1:0", "ada r2:0", "ada r1:0"]);
     p.answer = () => 200;
     p.answerLater(200, { result: "said" });
     await p.settle();
-    assert.deepEqual(p.log().slice(3), ["ada r1:1", "ada r2:0"]);
+    assert.deepEqual(p.log(), ["ada r1:0", "ada r1:0", "ada r1:1", "ada r2:0"]);
+});
+
+test("a recording that got no answer, and is put off by the server then, waits as long as the server says", async(t) => {
+    const p = page(t, () => 503);
+    await p.add("r1", 0);
+    p.answer = () => [409, { result: "said", retry_after: 60 }];
+    assert.deepEqual(await secondsToNext(p, 2), [30, 60]);
 });
 
 test("an answer ends the longer pauses, whatever it says of its recording", async(t) => {
     for (const status of [200, 400, 409]) {
         const p = page(t, () => 503);
         await p.add("r1", 0);
+        assert.deepEqual(await secondsToNext(p, 2), [30, 60]);
+        p.answer = () => status;
+        assert.deepEqual(await secondsToNext(p, 1), [120]);
+        p.answer = () => 503;
         await p.add("r2", 0);
-        await p.wait(31_000);
-        assert.equal(p.sent.length, 2);
-        p.answer = (q) => (q.rid === "r1" ? status : 503);
-        await p.wait(60_000);
-        assert.deepEqual(p.log().slice(2), ["ada r1:0", "ada r2:0"]);
-        await p.wait(30_000);
-        assert.equal(p.sent.length, 5, `after ${status} the next pause is 30 seconds again`);
+        assert.deepEqual(await secondsToNext(p, 1), [30], `after ${status} the next pause is 30 seconds again`);
         t.mock.timers.reset();
     }
 });
