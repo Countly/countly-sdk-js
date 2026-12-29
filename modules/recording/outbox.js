@@ -19,6 +19,8 @@ var LONGEST_WAIT_MS = 60 * 60 * 1000;
 var LOOK_AGAIN_MS = 10 * 1000;
 // what a page that is going away sends at most: a browser takes 64 KB from it, the tools of the site included
 var LAST_BYTES = 32 * 1024;
+// how long before that a try can have failed because the browser ended it: Firefox does as soon as the next page is asked for
+var ENDED_MS = 10 * 1000;
 
 /**
  * @param {Object} options - {clock, log(level, message), info(): the SDK's app and user, sendFile: the SDK's function for a request with a file}
@@ -29,6 +31,7 @@ function createOutbox(options) {
     var busy = false;
     // set while nothing can be sent (no network, a server problem), and how often that was in a row
     var pauseTimer = null;
+    var pausedAt = 0;
     var pauses = 0;
     // looks again at what waits on its own, while the rest goes on
     var wakeTimer = null;
@@ -225,6 +228,7 @@ function createOutbox(options) {
     function pause() {
         var time = Math.min(LONGEST_WAIT_MS, PAUSE_MS * Math.pow(2, pauses));
         pauses++;
+        pausedAt = options.clock();
         options.log("warning", "no recording is sent for " + time / 1000 + " s, as the server has a problem");
         pauseTimer = zoneFree.setTimer(function() {
             pauseTimer = null;
@@ -364,7 +368,7 @@ function createOutbox(options) {
 
         /** The page is going away: one more try for what can go now. IndexedDB keeps it for the next page. */
         flushOnHide: function() {
-            if (pauseTimer || !isLoaded) {
+            if (!isLoaded || (pauseTimer && options.clock() - pausedAt > ENDED_MS)) {
                 return;
             }
             var left = LAST_BYTES;

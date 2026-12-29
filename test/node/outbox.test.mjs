@@ -337,7 +337,6 @@ for (const [name, problem] of Object.entries(PROBLEMS)) {
         const p = page(t, () => problem);
         await p.add("r1", 0);
         await p.add("r2", 0);
-        p.outbox.flushOnHide();
         assert.equal(p.sent.length, 1);
         assert.deepEqual(await secondsToNext(p, 10), [30, 60, 120, 240, 480, 960, 1920, 3600, 3600, 3600]);
         assert.equal(p.sent.length, 11);
@@ -427,6 +426,19 @@ test("a closing page tries once more what waits, for the browser to finish, but 
     assert.deepEqual(p.log(), ["ada r1:0", "ada r2:0", "ada r2:0", "ada r3:0"]);
     assert.deepEqual(p.sent.map((q) => q.isLast), [false, false, true, true]);
     assert.equal(p.outbox.size(), 3, "for the next page, as nothing tells a closed page of the answer");
+});
+
+test("a closing page sends nothing in a pause, but for one that just began, as a browser can end an upload when the page is left", async(t) => {
+    const p = page(t, () => [0, null]);
+    await p.add("r1", 0);
+    await p.add("r2", 0);
+    await p.wait(9_000);
+    p.outbox.flushOnHide();
+    assert.deepEqual(p.log(), ["ada r1:0", "ada r2:0", "ada r1:0"]);
+    p.sent.length = 0;
+    await p.wait(2_000);
+    p.outbox.flushOnHide();
+    assert.deepEqual(p.log(), []);
 });
 
 test("a closing page sends no more than 32 KB, as the tools of the site need a part of what a browser takes", async(t) => {
