@@ -532,9 +532,14 @@ var preInitValueFunctions = {
 var keepaliveBytes = 16 * 1024;
 
 /**
+ * The same for a file that is sent with its request: half of what a browser allows a page
+ */
+var keepaliveFileBytes = 32 * 1024;
+
+/**
  * How long after the visitor starts to leave a page its requests count as the last ones, in milliseconds: the next page
  * can take a while to come, and the visitor can also stay
  */
 var leavingPageTime = 10000;
 
-export { CDN, DeviceIdTypeInternalEnums, SDK_NAME, SDK_VERSION, agentBehaviorRule, agentEvidenceEnums, automationGlobals, configurationDefaultValues, contentReservedSegmentationKeys, contentReservedSegmentationPrefix, contentTriggerGaps, contentTriggerKeys, featureEnums, featureList, frustrationClickRules, healthCheckCounterEnum, internalEventKeyEnums, internalEventKeyEnumsArray, keepaliveBytes, leavingPageTime, logGatheringDefaultValues, logLevelEnums, logLevelToListenerName, logLevelToWireChar, logLineConsent, preInitCallLimit, preInitPromiseResults, preInitQueuedFunctions, preInitValueFunctions, pushConstants, pushMessageTypes, pushStorageKeys, pushWorkerParams, requestCompressionValues, tabHandoverTimes, urlParseRE };
+export { CDN, DeviceIdTypeInternalEnums, SDK_NAME, SDK_VERSION, agentBehaviorRule, agentEvidenceEnums, automationGlobals, configurationDefaultValues, contentReservedSegmentationKeys, contentReservedSegmentationPrefix, contentTriggerGaps, contentTriggerKeys, featureEnums, featureList, frustrationClickRules, healthCheckCounterEnum, internalEventKeyEnums, internalEventKeyEnumsArray, keepaliveBytes, keepaliveFileBytes, leavingPageTime, logGatheringDefaultValues, logLevelEnums, logLevelToListenerName, logLevelToWireChar, logLineConsent, preInitCallLimit, preInitPromiseResults, preInitQueuedFunctions, preInitValueFunctions, pushConstants, pushMessageTypes, pushStorageKeys, pushWorkerParams, requestCompressionValues, tabHandoverTimes, urlParseRE };

@@ -1,4 +1,4 @@
-import { DeviceIdTypeInternalEnums, SDK_NAME, SDK_VERSION, agentEvidenceEnums, configurationDefaultValues, contentReservedSegmentationKeys, contentReservedSegmentationPrefix, contentTriggerGaps, contentTriggerKeys, featureEnums, featureList, healthCheckCounterEnum, internalEventKeyEnums, internalEventKeyEnumsArray, keepaliveBytes, leavingPageTime, logGatheringDefaultValues, logLevelEnums, logLevelToListenerName, logLevelToWireChar, logLineConsent, pushConstants, pushMessageTypes, pushStorageKeys, pushWorkerParams, requestCompressionValues, tabHandoverTimes, urlParseRE } from "./Constants.js";
+import { DeviceIdTypeInternalEnums, SDK_NAME, SDK_VERSION, agentEvidenceEnums, configurationDefaultValues, contentReservedSegmentationKeys, contentReservedSegmentationPrefix, contentTriggerGaps, contentTriggerKeys, featureEnums, featureList, healthCheckCounterEnum, internalEventKeyEnums, internalEventKeyEnumsArray, keepaliveBytes, keepaliveFileBytes, leavingPageTime, logGatheringDefaultValues, logLevelEnums, logLevelToListenerName, logLevelToWireChar, logLineConsent, pushConstants, pushMessageTypes, pushStorageKeys, pushWorkerParams, requestCompressionValues, tabHandoverTimes, urlParseRE } from "./Constants.js";
 import { runConnectionTest, probeViaFetch, capReport } from "./ConnectionTest.js";
 import { FrustrationClicks } from "./FrustrationClicks.js";
 import { isPrerendered } from "./Prerender.js";
@@ -12180,7 +12180,7 @@ class CountlyClass {
         return this.#tabStore && typeof fetch === "function" && /^function fetch\(\)\s*\{\s*\[native code\]\s*\}$/.test(String(fetch))
             && typeof AbortController === "function" && typeof Request === "function" && "keepalive" in Request.prototype
             && Object.keys(this.headers || {}).length === 0
-            && !(params && (params._forceImageUpload || params.__imageUpload || params.imageData)) && !(file && file.blob.size > keepaliveBytes);
+            && !(params && (params._forceImageUpload || params.__imageUpload || params.imageData)) && !(file && file.blob.size > keepaliveFileBytes);
     }
 
     /**

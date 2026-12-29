@@ -228,8 +228,8 @@ describe("The last requests of a page", () => {
             watch();
             init({ salt: "salt" });
             cy.then(async() => {
-                expect(sendFile(17 * 1024, true), "a large one").to.equal(false);
-                expect(sendFile(16 * 1024, true), "a small one").to.equal(true);
+                expect(sendFile(33 * 1024, true), "one of 33 KB").to.equal(false);
+                expect(sendFile(32 * 1024, true), "one of 32 KB").to.equal(true);
                 // a page that is gone runs no task any more, as the answer of the browser's Web Crypto would be
                 for (var i = 0; i < 20; i++) {
                     await null;
@@ -238,7 +238,7 @@ describe("The last requests of a page", () => {
                 expect(calls[0].url).to.equal(SERVER + "/i/file");
                 expect(calls[0].options).to.include({ method: "POST", keepalive: true });
                 expect(calls[0].options.body.get("device_id")).to.equal("other");
-                expect(calls[0].options.body.get("part").size).to.equal(16 * 1024);
+                expect(calls[0].options.body.get("part").size).to.equal(32 * 1024);
                 expect(calls[0].options.body.get("checksum256")).to.match(/^[0-9A-F]{64}$/);
                 expect(xhrCalls).to.not.include("POST " + SERVER + "/i/file");
             });
@@ -269,7 +269,7 @@ describe("The last requests of a page", () => {
             watch();
             init({ headers: { "x-token": "a" } });
             cy.then(() => {
-                expect(sendFile(17 * 1024, false)).to.equal(true);
+                expect(sendFile(33 * 1024, false)).to.equal(true);
                 expect(sendFile(10, true)).to.equal(false);
             });
             cy.wait(500).then(() => {

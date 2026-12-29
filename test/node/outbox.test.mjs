@@ -383,6 +383,19 @@ test("a closing page sends no more than 32 KB, as the tools of the site need a p
     assert.deepEqual(p.log(), ["ada r0:0", "ada r1:0", "ada r3:0", "ada r4:0"]);
 });
 
+test("a part of 28 KB goes out when the page closes, and one of 33 KB waits for the next page", async(t) => {
+    const p = page(t, () => undefined);
+    await p.add("r1", 0, { blob: new Blob(["x".repeat(33 * 1024)]) });
+    await p.add("r2", 0, { blob: new Blob(["x".repeat(28 * 1024)]) });
+    p.sent.length = 0;
+    p.outbox.flushOnHide();
+    assert.deepEqual(p.log(), ["ada r2:0"]);
+    p.answer = () => 200;
+    p.open();
+    await p.settle();
+    assert.deepEqual(p.log(), ["ada r2:0", "ada r1:0", "ada r2:0"]);
+});
+
 test("a chunk recorded for another app of the site is left to a page of that app", async(t) => {
     const p = page(t);
     await p.add("r1", 0, { app_key: "other" });
