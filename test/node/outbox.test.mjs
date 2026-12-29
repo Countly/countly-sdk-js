@@ -492,6 +492,83 @@ test("a chunk no server took for a week is dropped", async(t) => {
     assert.equal(p.outbox.size(), 0);
 });
 
+const MB = 1024 * 1024;
+const blobOf = (size) => new Blob([new Uint8Array(size)]);
+/** The parts that are kept for the next page, oldest first */
+const kept = () => [...storage.values()].sort((a, b) => a.created - b.created).map((job) => job.id);
+const PUT_OFF = [409, { result: "said", retry_after: 3600 }];
+
+test("when more than 20 MB waits the oldest parts go, whatever recording they are of", async(t) => {
+    const p = page(t, () => PUT_OFF);
+    for (const [rid, seq] of [["r1", 0], ["r2", 0], ["r1", 1], ["r2", 1]]) {
+        p.now++;
+        await p.add(rid, seq, { blob: blobOf(5 * MB) });
+    }
+    assert.deepEqual(kept(), ["r1:0", "r2:0", "r1:1", "r2:1"], "20 MB");
+    p.now++;
+    await p.add("r3", 0, { blob: blobOf(1) });
+    assert.deepEqual(kept(), ["r2:0", "r1:1", "r2:1", "r3:0"], "one byte more");
+    p.now++;
+    await p.add("r3", 1, { blob: blobOf(11 * MB) });
+    assert.deepEqual(kept(), ["r2:1", "r3:0", "r3:1"]);
+    assert.equal(p.outbox.size(), 3);
+});
+
+test("a part of more than 20 MB stays when it was just made", async(t) => {
+    const p = page(t, () => PUT_OFF);
+    await p.add("r1", 0);
+    p.now++;
+    await p.add("r1", 1, { blob: blobOf(21 * MB) });
+    assert.deepEqual(kept(), ["r1:1"]);
+});
+
+test("what an earlier page left counts, and goes before what this one makes", async(t) => {
+    const p = page(t, () => PUT_OFF);
+    for (const seq of [0, 1, 2]) {
+        p.now++;
+        await p.add("r1", seq, { blob: blobOf(6 * MB) });
+    }
+    p.open();
+    p.now++;
+    // made before the page knows what is there
+    p.outbox.add({ app_key: "app", device_id: "ada", id_type: 0, rid: "r2", stream: "s", seq: 0, final: false, ct0: 1, ct1: 2, meta: {}, blob: blobOf(9 * MB) });
+    await p.settle();
+    assert.deepEqual(kept(), ["r1:2", "r2:0"]);
+    assert.equal(p.outbox.size(), 2);
+});
+
+test("the part that was just made stays, though the clock went back since the others were made", async(t) => {
+    const p = page(t, () => PUT_OFF);
+    await p.add("r1", 0, { blob: blobOf(12 * MB) });
+    p.open();
+    p.now -= DAY;
+    p.outbox.add({ app_key: "app", device_id: "ada", id_type: 0, rid: "r2", stream: "s", seq: 0, final: false, ct0: 1, ct1: 2, meta: {}, blob: blobOf(12 * MB) });
+    await p.settle();
+    assert.deepEqual(kept(), ["r2:0"]);
+});
+
+test("the next page keeps to the wait of a recording whose oldest part had to go", async(t) => {
+    const p = page(t, () => PUT_OFF);
+    for (const seq of [0, 1, 2]) {
+        p.now++;
+        await p.add("r1", seq, { blob: blobOf(8 * MB) });
+    }
+    assert.deepEqual(kept(), ["r1:1", "r1:2"]);
+    p.open();
+    await p.wait(60_000);
+    assert.deepEqual(p.log(), ["ada r1:0"]);
+});
+
+test("at most 400 parts wait, however small", async(t) => {
+    const p = page(t, () => PUT_OFF);
+    for (let seq = 0; seq < 402; seq++) {
+        p.now++;
+        await p.add("r1", seq);
+    }
+    assert.equal(p.outbox.size(), 400);
+    assert.deepEqual([kept()[0], kept().pop()], ["r1:2", "r1:401"]);
+});
+
 test("what may not be sent any more is dropped, and what belongs to others stays", async(t) => {
     const p = page(t, () => 503);
     await p.add("r1", 0);

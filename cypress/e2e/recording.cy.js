@@ -3243,6 +3243,32 @@ describe("Session Replay recording", () => {
         });
     });
 
+    // (it opens the database of the pages in the window of the tests, where it stays open until the last test of the mirror)
+    describe("what waits to be sent", () => {
+        it("takes at most 20 MB of the site's storage, with what an earlier page left: the oldest parts go", () => {
+            var outboxModule = require("../../modules/recording/outbox.js");
+            var user = { app_key: "app", device_id: "ada", id_type: 0 };
+            var openOutbox = () => outboxModule.createOutbox({ clock: Date.now, log: () => {}, info: () => user, sendFile: () => false });
+            var add = (outbox, rid) => outbox.add(Object.assign({ rid: rid, stream: "s", seq: 0, final: true, ct0: 1, ct1: 2, meta: {}, blob: new Blob([new Uint8Array(8 * 1024 * 1024)]) }, user));
+            // (what earlier tests left can wait there too)
+            var ours = () => waitingRecordings().then((rids) => rids.filter((rid) => /^large\d$/.test(rid)).sort());
+            var first = openOutbox();
+            var next = null;
+            ["large1", "large2", "large3"].forEach((rid) => {
+                cy.wait(300).then(() => add(first, rid));
+            });
+            cy.wait(1000);
+            ours().should("deep.equal", ["large2", "large3"]);
+            cy.then(() => {
+                next = openOutbox();
+                add(next, "large4");
+            });
+            cy.wait(1000);
+            ours().should("deep.equal", ["large3", "large4"]);
+            cy.then(() => [first, next].forEach((outbox) => outbox.keepOnly(() => false)));
+        });
+    });
+
     describe("the buffer's mirror", () => {
         var mirrorModule = require("../../modules/recording/buffer-mirror.js");
         var kept = () => Object.keys(window.sessionStorage).filter((key) => key.indexOf("cly_rec_buf:") === 0);

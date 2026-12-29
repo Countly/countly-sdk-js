@@ -8,6 +8,8 @@ import * as zoneFree from "./zone-free.js";
 var STORE = STORES.OUTBOX;
 var PATH = "/i/session-replays/chunk";
 var MAX_JOBS = 400;
+// how much can wait, compressed: it is in the site's storage
+var MAX_BYTES = 20 * 1024 * 1024;
 // a chunk no server took for this long is dropped
 var MAX_AGE_MS = 7 * 24 * 60 * 60 * 1000;
 // how long a recording waits that is put off without a time, and how long nothing is sent after a server problem: each time
@@ -137,6 +139,25 @@ function createOutbox(options) {
         });
     }
 
+    /**
+     * Drops the oldest jobs while there are too many or they are too large together.
+     * @param {Object} [latest] - the job that was just made, which stays
+     */
+    function makeRoom(latest) {
+        var bytes = jobs.reduce(function(sum, job) {
+            return sum + job.blob.size;
+        }, 0);
+        jobs.forEach(function(job) {
+            if (job !== latest && (jobs.length > MAX_JOBS || bytes > MAX_BYTES)) {
+                options.log("warning", "recording outbox is full, dropping the oldest chunk");
+                bytes -= job.blob.size;
+                forget(job);
+                // (it can be the one that the next page reads the wait of the recording from)
+                remember(job.rid);
+            }
+        });
+    }
+
     /** Pick up jobs a previous page load left behind. Nothing is sent before: they are older, and say what still waits. */
     function restore() {
         if (restored) {
@@ -144,6 +165,7 @@ function createOutbox(options) {
         }
         restored = true;
         stored().then(function(left) {
+            var latest = jobs[jobs.length - 1];
             var known = new Set(jobs.map(function(j) {
                 return j.id;
             }));
@@ -170,6 +192,7 @@ function createOutbox(options) {
             jobs.sort(function(a, b) {
                 return a.created - b.created;
             });
+            makeRoom(latest);
             pump();
         });
     }
@@ -323,11 +346,8 @@ function createOutbox(options) {
             job.id = job.rid + ":" + job.seq;
             job.created = options.clock();
             giveId(job);
-            if (jobs.length >= MAX_JOBS) {
-                options.log("warning", "recording outbox is full, dropping the oldest chunk");
-                forget(jobs[0]);
-            }
             jobs.push(job);
+            makeRoom(job);
             save(job);
             restore();
             pump();
