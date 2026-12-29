@@ -75,7 +75,7 @@ for (const salt of [undefined, "pepper"]) {
         assert.equal(request.method + " " + request.url, "POST " + ADDRESS);
         const parts = partsOf(request);
         const sent = parts.map((part) => part.name);
-        assert.deepEqual(sent, ["app_key", "device_id", "timestamp", "hour", "dow", "tz", "sdk_name", "sdk_version", "av", "t", "rr", "zeta", "alpha", "json", ...salt ? ["checksum256"] : [], "part"]);
+        assert.deepEqual(sent, ["app_key", "device_id", "sdk_name", "sdk_version", "t", "av", "timestamp", "hour", "dow", "tz", "rr", "zeta", "alpha", "json", ...salt ? ["checksum256"] : [], "part"]);
 
         const last = parts.pop();
         assert.deepEqual(last.head, ["Content-Disposition: form-data; name=\"part\"; filename=\"part.gz\"", "Content-Type: application/gzip"]);

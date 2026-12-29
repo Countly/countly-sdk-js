@@ -10340,6 +10340,10 @@ class CountlyClass {
     #addBaseParams = (request) => {
         request.app_key = this.app_key;
         request.device_id = this.device_id;
+        request.sdk_name = this.#sdkName;
+        request.sdk_version = this.#sdkVersion;
+        request.t = this.#deviceIdType;
+        request.av = this.app_version;
         request.timestamp = getMsTimestamp();
         if (this.#testModeTime) {
             this.#log(logLevelEnums.DEBUG, "addBaseParams, testing timestamp is set to: " + this.#testModeTime);
@@ -10350,10 +10354,6 @@ class CountlyClass {
         request.hour = date.getHours();
         request.dow = date.getDay();
         request.tz = -date.getTimezoneOffset(); // to match android and iOS SDKs its negative value
-        request.sdk_name = this.#sdkName;
-        request.sdk_version = this.#sdkVersion;
-        request.av = this.app_version;
-        request.t = this.#deviceIdType;
     }
 
     /**

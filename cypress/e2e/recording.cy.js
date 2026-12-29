@@ -695,7 +695,7 @@ describe("Session Replay recording", () => {
                         expect(request.headers["content-type"]).to.match(/^multipart\/form-data; ?boundary=/);
                         var { fields, meta, file } = readUpload(request);
                         expect(Object.keys(fields)).to.deep.equal([
-                            "app_key", "device_id", "timestamp", "hour", "dow", "tz", "sdk_name", "sdk_version", "av", "t", "rr",
+                            "app_key", "device_id", "sdk_name", "sdk_version", "t", "av", "timestamp", "hour", "dow", "tz", "rr",
                             "rid", "stream", "seq", "final", "ct0", "ct1", "meta"
                         ].concat(salt ? ["checksum256"] : []));
                         expect(file).to.equal("Content-Disposition: form-data; name=\"chunk\"; filename=\"chunk.gz\"\r\nContent-Type: application/gzip");
