@@ -1,0 +1,52 @@
+<!-- Used in the In-App Guides tests: a card page that sends what the server's card page sends. The test presses its
+     buttons with postMessage: "next", "close", "gone" for a card that closes without a word, or "done" for an in-app
+     message that sends its event and closes with one message -->
+<html>
+<body>
+  <script>
+    var query = new URLSearchParams(window.location.search);
+    var id = query.get("guideId");
+    var guide = JSON.parse(query.get("guide"));
+    var started = Number(query.get("t0")) || Date.now();
+    var at = Math.max(0, guide.steps.map((step) => String(step.i)).indexOf(query.get("at")));
+    var tell = (message) => window.parent.postMessage(message, "*");
+    var event = (key, segmentation) => tell({ event: [{ key: "[CLY]_" + key, count: 1, segmentation: Object.assign({ guide_id: id }, segmentation) }] });
+    var number = () => guide.steps[at].i + 1;
+    var show = () => {
+      event("content_shown", { content_id: guide.steps[at].c, step: number() });
+      tell({ onScreen: id + " " + number() });
+    };
+    if (!query.get("t0")) {
+      event("guide_started");
+    }
+    show();
+    window.addEventListener("message", (e) => {
+      if (e.data === "next") {
+        event("guide_engaged", { step: number() });
+        if (at + 1 < guide.steps.length) {
+          at++;
+          show();
+          return;
+        }
+        if (number() === guide.total) {
+          event("guide_completed", { steps: guide.total, dur: Math.round((Date.now() - started) / 1000) });
+        }
+        else {
+          tell({ guide: "move", guide_id: id, page: guide.nextPage });
+        }
+      }
+      else if (e.data === "close") {
+        event("guide_closed", { step: number(), reason: "closed" });
+      }
+      else if (e.data === "done") {
+        tell({ event: [{ key: "Answered", count: 1, segmentation: {} }], close: 1 });
+        return;
+      }
+      else if (e.data !== "gone") {
+        return;
+      }
+      tell({ close: 1 });
+    });
+  </script>
+</body>
+</html>

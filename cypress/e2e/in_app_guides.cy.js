@@ -1,0 +1,1350 @@
+/* eslint-disable require-jsdoc */
+/* eslint-disable cypress/no-unnecessary-waiting */
+import { Guides, pageOf } from "../../modules/Guides.js";
+
+// what page an address is: the server and the SDK test against the same values, copied from the server unchanged
+const pageRules = require("../fixtures/guides_page_rules.json");
+const SERVER = "https://your.domain.count.ly";
+const geo = { x: 10, y: 10, w: 300, h: 200 };
+
+/**
+ * A guide as the settings answer brings it: the first Step of each page has the address of the card
+ * @param {String} id - the guide
+ * @param {Object|String} trigger - the trigger, or the page of a screen trigger
+ * @param {Array<String>} pages - the page of each Step, null for a Step without one
+ * @param {Object} [more] - what differs from a new guide
+ * @returns {Object} the guide
+ */
+function guide(id, trigger, pages, more) {
+    var steps = pages.map((page, i) => ({ id: "s" + (i + 1), ...(page ? { page: page } : {}) }));
+    pages.forEach((page, i) => {
+        if (i > 0 && (!page || page === pages.slice(0, i).filter(Boolean).pop())) {
+            return;
+        }
+        var end = i + 1;
+        while (end < pages.length && (!pages[end] || pages[end] === page)) {
+            end++;
+        }
+        var param = { total: pages.length, steps: steps.slice(i, end).map((step, k) => ({ i: i + k, id: step.id, c: "c" + (i + k) })), ...(end < pages.length ? { nextPage: pages[end] } : {}) };
+        steps[i].embed = { html: SERVER + "/_external/content/render?id=c" + i + "&guideId=" + id + "&guide=" + encodeURIComponent(JSON.stringify(param)), geo: { p: geo, l: geo } };
+    });
+    return { id: id, kind: "tour", trigger: typeof trigger === "string" ? { type: "screen", screen: trigger } : trigger, status: "new", n: 0, at: 0, steps: steps, ...more };
+}
+
+const appStart = { type: "app-start" };
+const running = (at, more) => ({ status: "in-progress", n: 1, at: at, started: 1000, ...more });
+
+describe("In-App Guides: the rules", () => {
+    /**
+     * The guides with a page that is not there: what is on the screen, and what the visitor does
+     * @param {String} page - the page the visitor is on
+     * @param {Array<Object>} [kept] - the guides the browser kept from the page load before
+     * @returns {Object} the page
+     */
+    function site(page, kept) {
+        var s = { page: page, kept: JSON.parse(JSON.stringify(kept || [])), card: null, may: true, went: [], logs: [] };
+        s.guides = new Guides({
+            log: (level, message) => s.logs.push(message),
+            page: () => "https://shop.example.com" + s.page,
+            mayShow: () => s.may && s.card === null,
+            isOpen: () => s.card !== null,
+            show: (card) => {
+                s.card = card;
+            },
+            hide: () => s.close(),
+            go: (to) => {
+                s.went.push(to);
+                if (!s.opensPagesLater) {
+                    s.page = to;
+                }
+            },
+            load: () => JSON.parse(JSON.stringify(s.kept)),
+            save: (list) => {
+                s.kept = JSON.parse(JSON.stringify(list));
+            }
+        });
+        s.close = () => {
+            s.card = null;
+            s.guides.closed();
+        };
+        // the guide and the Step on the screen, such as "tour 2", and whether the card counts a new run
+        s.shows = () => {
+            if (s.card === null) {
+                return "";
+            }
+            var query = new URL(s.card.html).searchParams;
+            return query.get("guideId") + " " + (Number(query.get("at")) + 1) + (query.get("t0") ? "" : " new");
+        };
+        // an event of the card, which the SDK also records
+        s.event = (id, key, step) => {
+            s.guides.said({ key: "[CLY]_" + key, segmentation: { guide_id: id, ...(step ? { step: step } : {}) } });
+            s.guides.check("event", "[CLY]_" + key);
+        };
+        s.start = (id) => {
+            s.event(id, "guide_started");
+            s.event(id, "content_shown", 1);
+        };
+        s.visit = (to) => {
+            s.page = to;
+            s.guides.check();
+        };
+        s.state = (id) => s.kept.filter((g) => g.id === id).map((g) => [g.status, g.n, g.at].join(" "))[0];
+        return s;
+    }
+
+    it("reads the page of an address as the server does", () => {
+        expect(pageRules.pageOf.length).to.be.greaterThan(30);
+        // the SDK compares pages decoded and in lower case
+        pageRules.pageOf.forEach((c) => expect(pageOf(c.url), JSON.stringify(c.url) + ": " + c.why).to.equal(decodeURI(c.page).toLowerCase()));
+        pageRules.samePage.forEach((c) => expect(pageOf(c.a) === pageOf(c.b), c.a + " / " + c.b + ": " + c.why).to.equal(c.same));
+    });
+
+    it("starts a guide with a page trigger on that page only", () => {
+        [
+            [{ screen: "/pricing" }, "/Pricing/?a=1", true],
+            [{ screen: "pricing", match: "is" }, "/pricing", true],
+            [{ screen: "/pricing", match: "is" }, "/pricing/plans", false],
+            [{ screen: "/docs/", match: "starts-with" }, "/docs/intro", true],
+            [{ screen: "/docs", match: "starts-with" }, "/blog/docs", false],
+            [{ screen: "https://shop.example.com/docs/", match: "starts-with" }, "/docs/intro", true],
+            [{ screen: "docs", match: "starts-with" }, "/docs/intro", true],
+            [{ screen: "checkout", match: "contains" }, "/shop/checkout?step=2", true],
+            [{ screen: "checkout", match: "contains" }, "/shop?next=checkout", false],
+            [{ screen: "#/settings" }, "/app/#/settings?tab=1", true],
+            [{ screen: "/größe" }, "/gr%C3%B6%C3%9Fe", true],
+            [{ screen: "/gr%c3%b6%c3%9fe", match: "starts-with" }, "/Gr%C3%B6%C3%9Fe/xl", true],
+            [{ screen: "größe", match: "contains" }, "/shop/gr%C3%B6%C3%9Fe", true],
+            [{ screen: "/100%", match: "is" }, "/100%", true],
+            [{ screen: "" }, "/", false],
+            [{ screen: "", match: "starts-with" }, "/", false],
+            [{ screen: " ", match: "contains" }, "/", false],
+            [{ screen: "/pricing", match: "a later kind" }, "/pricing", false]
+        ].forEach(([trigger, page, starts]) => {
+            var s = site(page);
+            s.guides.use([guide("tour", { type: "screen", ...trigger }, [null])]);
+            expect(s.shows(), JSON.stringify(trigger) + " on " + page).to.equal(starts ? "tour 1 new" : "");
+        });
+    });
+
+    it("starts a guide with an event or a call of the site, also one that came before the answer or on another page", () => {
+        var s = site("/home");
+        s.guides.check("event", "Early");
+        s.guides.use([guide("early", { type: "event", eventKey: "Early" }, [null]), guide("buy", { type: "event", eventKey: "Buy" }, ["/cart"]), guide("help", { type: "manual" }, [null])]);
+        expect(s.shows()).to.equal("early 1 new");
+        s.start("early");
+        s.event("early", "guide_closed", 1);
+        s.close();
+        s.guides.check("event", "Other");
+        s.guides.check("manual", "buy");
+        s.guides.check("event", "help");
+        expect(s.shows(), "another event, or the ID in the wrong place").to.equal("");
+        s.guides.check("event", "Buy");
+        expect(s.shows(), "not on the page of its first Step").to.equal("");
+        s.visit("/cart");
+        expect(s.shows()).to.equal("buy 1 new");
+        s.start("buy");
+        s.event("buy", "guide_completed");
+        s.close();
+        s.guides.check("manual", "help");
+        expect(s.shows()).to.equal("help 1 new");
+    });
+
+    it("keeps an event for the next page load, and uses it once", () => {
+        var guides = [guide("buy", { type: "event", eventKey: "Buy" }, ["/thanks"], { again: true }), guide("help", { type: "manual" }, ["/thanks"], { again: true })];
+        var s = site("/cart", guides);
+        s.guides.check("event", "Buy");
+        s = site("/thanks", s.kept);
+        s.guides.check();
+        expect(s.shows(), "before the answer").to.equal("");
+        s.guides.use(guides);
+        expect(s.shows()).to.equal("buy 1 new");
+        s.start("buy");
+        s.guides.check("event", "Buy");
+        s.event("buy", "guide_completed");
+        s.close();
+        expect(s.shows(), "an event while the guide is on the screen").to.equal("");
+        s = site("/thanks", s.kept);
+        s.guides.use([{ ...guides[0], n: 1 }]);
+        expect(s.shows(), "the next page load").to.equal("");
+        s.guides.check("event", "Early");
+        s.guides.use([{ ...guides[0], n: 1 }, guide("early", { type: "event", eventKey: "Early" }, [null])]);
+        expect(s.shows(), "an event before another answer").to.equal("early 1 new");
+
+        s = site("/thanks");
+        s.guides.check("event", "Buy");
+        s.guides.use(guides);
+        s.start("buy");
+        s.event("buy", "guide_completed");
+        s.close();
+        s.guides.use([{ ...guides[0], n: 1 }]);
+        s = site("/thanks", s.kept);
+        s.guides.use([{ ...guides[0], n: 1 }]);
+        expect(s.shows(), "an event that came before the first answer").to.equal("");
+
+        s = site("/thanks");
+        s.guides.use(guides);
+        s.guides.check("event", "Buy");
+        s.start("buy");
+        s.guides.check("event", "Buy");
+        s.event("buy", "guide_completed");
+        s.close();
+        s.guides.use([{ ...guides[0], n: 1 }]);
+        s = site("/thanks", s.kept);
+        s.guides.use([{ ...guides[0], n: 1 }]);
+        expect(s.shows(), "an event that came after the first answer").to.equal("");
+    });
+
+    it("keeps an event for a guide that only the next answer brings, such as the one after a login", () => {
+        var s = site("/home");
+        s.guides.use([]);
+        s.guides.check("event", "Login");
+        s.guides.use([guide("welcome", { type: "event", eventKey: "Login" }, [null])]);
+        expect(s.shows()).to.equal("welcome 1 new");
+    });
+
+    it("starts a guide again in the same page load only when it is called and shows every time", () => {
+        ["manual", "event"].forEach((type) => {
+            var s = site("/home");
+            var trigger = { type: type, eventKey: "often" };
+            var play = (id) => {
+                expect(s.shows()).to.equal(id + " 1 new");
+                s.start(id);
+                s.event(id, "content_shown", 2);
+                s.event(id, "guide_completed");
+                s.close();
+            };
+            s.guides.use([guide("often", trigger, [null, null], { again: true }), guide("site", appStart, [null, null], { again: true })]);
+            play("site");
+            s.guides.check(type, "often");
+            play("often");
+            expect(s.shows()).to.equal("");
+            s.guides.check(type, "often");
+            play("often");
+            expect(s.state("often")).to.equal("over 2 1");
+            // an answer that knows the first of the two runs, or that has the second one still in progress
+            s.guides.use([guide("often", trigger, [null, null], { again: true, n: 1 })]);
+            expect(s.state("often")).to.equal("new 2 0");
+            expect(s.shows()).to.equal("");
+            s.guides.check(type, "often");
+            s.guides.use([guide("often", trigger, [null, null], { again: true, status: "in-progress", n: 2, at: 1 })]);
+            play("often");
+        });
+        ["manual", "event"].forEach((type) => {
+            var s = site("/home");
+            s.guides.use([guide("once", { type: type, eventKey: "once" }, [null])]);
+            s.guides.check(type, "once");
+            s.start("once");
+            s.event("once", "guide_closed", 1);
+            s.close();
+            s.guides.check(type, "once");
+            expect(s.shows()).to.equal("");
+        });
+    });
+
+    it("leaves the card on the screen until it closes itself", () => {
+        ["guide_completed", "guide_closed"].forEach((end) => {
+            var s = site("/home");
+            s.guides.use([guide("tour", appStart, [null])]);
+            s.start("tour");
+            s.event("tour", end, 1);
+            expect(s.shows(), "after " + end).to.equal("tour 1 new");
+        });
+    });
+
+    it("starts a guide that shows every time with each page load, also when the server does not know its end yet", () => {
+        [{ n: 0 }, { n: 1 }, running(1)].forEach((answer) => {
+            [true, false].forEach((again) => {
+                var s = site("/home");
+                s.guides.use([guide("often", appStart, [null, null], { again: again })]);
+                s.start("often");
+                s.event("often", "guide_closed", 1);
+                s.close();
+                s.guides.use([guide("often", appStart, [null, null], { again: again, ...answer })]);
+                expect(s.shows(), "the same page load").to.equal("");
+                s = site("/home", s.kept);
+                s.guides.use([guide("often", appStart, [null, null], { again: again, ...answer })]);
+                expect(s.shows(), "the next one after the answer " + JSON.stringify(answer)).to.equal(again || (answer.n === 1 && !answer.status) ? "often 1 new" : "");
+            });
+        });
+    });
+
+    it("shows one guide at a time, a tour in progress first", () => {
+        var s = site("/home");
+        s.guides.use([guide("one", appStart, [null]), guide("two", appStart, [null]), guide("old", appStart, [null, null], running(1))]);
+        expect(s.shows()).to.equal("old 2");
+        s.guides.check();
+        expect(s.shows()).to.equal("old 2");
+        s.event("old", "guide_completed");
+        s.close();
+        expect(s.shows()).to.equal("one 1 new");
+        s.start("one");
+        s.event("one", "guide_closed", 1);
+        s.close();
+        expect(s.shows()).to.equal("two 1 new");
+    });
+
+    it("lets a guide that was called go before the other new ones", () => {
+        var s = site("/home");
+        s.guides.use([guide("one", appStart, [null]), guide("two", appStart, [null]), guide("help", { type: "manual" }, [null])]);
+        s.guides.check("manual", "help");
+        expect(s.shows()).to.equal("one 1 new");
+        s.start("one");
+        s.event("one", "guide_closed", 1);
+        s.close();
+        expect(s.shows()).to.equal("help 1 new");
+    });
+
+    it("waits while something else is on the screen", () => {
+        var s = site("/home");
+        s.may = false;
+        s.guides.use([guide("tour", appStart, [null])]);
+        expect(s.shows()).to.equal("");
+        s.may = true;
+        s.guides.check();
+        expect(s.shows()).to.equal("tour 1 new");
+    });
+
+    it("changes the state of a tour with the events of its card only, by the rules of the server", () => {
+        [
+            ["new 0 0", ["guide_started"], "in-progress 1 0"],
+            ["new 2 0", ["guide_started"], "in-progress 3 0"],
+            ["in-progress 1 1", ["guide_started"], "in-progress 1 1"],
+            ["new 0 0", ["content_shown", 2], "new 0 0"],
+            ["in-progress 1 0", ["content_shown", 2], "in-progress 1 1"],
+            ["in-progress 1 2", ["content_shown", 1], "in-progress 1 2"],
+            ["in-progress 1 2", ["content_shown", 2], "in-progress 1 2"],
+            ["in-progress 1 0", ["content_shown", 9], "in-progress 1 2"],
+            ["in-progress 1 0", ["guide_engaged", 1], "in-progress 1 0"],
+            ["in-progress 1 1", ["guide_completed"], "over 1 1"],
+            ["in-progress 1 1", ["guide_closed", 2], "over 1 1"],
+            ["new 1 0", ["guide_closed", 1], "new 1 0"]
+        ].forEach(([before, event, after]) => {
+            var [status, n, at] = before.split(" ");
+            var s = site("/home");
+            s.guides.use([guide("tour", appStart, [null, null, null], { status: status, n: Number(n), at: Number(at), ...(status === "new" ? {} : { started: 5 }) })]);
+            s.event("tour", ...event);
+            expect(s.state("tour"), before + " and " + event[0]).to.equal(after);
+        });
+    });
+
+    it("lets what the visitor did here go before an answer that does not know it yet, and only then", () => {
+        [
+            // what the browser kept, what the answer says, what counts
+            ["in-progress 1 0", "new 0 0", "in-progress 1 0"],
+            ["over 1 0", "new 0 0", "over 1 0"],
+            ["in-progress 1 2", "in-progress 1 1", "in-progress 1 2"],
+            ["over 1 1", "in-progress 1 2", "over 1 1"],
+            ["in-progress 2 0", "new 1 0", "in-progress 2 0"],
+            ["over 1 0", "new 1 0", "new 1 0"],
+            ["in-progress 1 0", "in-progress 1 2", "in-progress 1 2"],
+            ["in-progress 1 2", "in-progress 2 0", "in-progress 2 0"],
+            ["in-progress 1 1", "new 1 0", "new 1 0"],
+            ["new 0 0", "new 0 0", "new 0 0"]
+        ].forEach(([own, answer, counts]) => {
+            var made = (text) => {
+                var [status, n, at] = text.split(" ");
+                return guide("tour", "/elsewhere", ["/elsewhere", "/elsewhere", "/elsewhere"], { status: status, n: Number(n), at: Number(at) });
+            };
+            var s = site("/home", [made(own)]);
+            s.guides.use([made(answer)]);
+            expect(s.state("tour"), "kept " + own + ", answer " + answer).to.equal(counts);
+        });
+        var shorter = site("/elsewhere", [guide("tour", "/home", ["/home", "/home", "/home"], running(2))]);
+        shorter.guides.use([guide("tour", "/home", ["/home", "/home"], running(0))]);
+        expect(shorter.state("tour"), "a guide that has fewer Steps now").to.equal("in-progress 1 0");
+        var gone = site("/home", [guide("tour", appStart, [null], running(0))]);
+        gone.guides.check();
+        expect(gone.shows()).to.equal("tour 1");
+        gone.guides.use([]);
+        expect(gone.shows(), "a guide that the answer no longer has").to.equal("");
+        expect(gone.kept).to.deep.equal([]);
+    });
+
+    it("goes on with a kept tour before the answer, and starts a kept new guide only after it", () => {
+        var s = site("/home", [guide("fresh", appStart, [null]), guide("tour", appStart, [null, null], running(1))]);
+        s.guides.check();
+        expect(s.shows()).to.equal("tour 2");
+        s = site("/home", [guide("fresh", appStart, [null])]);
+        s.guides.check();
+        expect(s.shows()).to.equal("");
+        s.guides.use([guide("fresh", appStart, [null])]);
+        expect(s.shows()).to.equal("fresh 1 new");
+    });
+
+    it("goes to the page of the next Step, and shows a Step again when the visitor is back on its page", () => {
+        var s = site("/prices");
+        s.guides.use([guide("tour", "/prices", ["/prices", "/checkout"])]);
+        s.start("tour");
+        s.visit("/help");
+        expect(s.shows()).to.equal("");
+        s.visit("/prices");
+        expect(s.shows()).to.equal("tour 1");
+        s.guides.next();
+        s.close();
+        expect(s.went).to.deep.equal(["/checkout"]);
+        expect(s.shows()).to.equal("tour 2");
+        s.event("tour", "guide_completed");
+        s.close();
+        expect(s.went, "after the end").to.deep.equal(["/checkout"]);
+    });
+
+    it("shows the next Step at once when the visitor is on its page already", () => {
+        [false, true].forEach((opensPagesLater) => {
+            var s = site("/home?order=7");
+            s.opensPagesLater = opensPagesLater;
+            s.guides.use([guide("tour", appStart, [null, "/home", "/checkout"])]);
+            s.start("tour");
+            s.guides.next();
+            s.close();
+            expect(s.went, "no page to open").to.deep.equal([]);
+            expect(s.shows()).to.equal("tour 2");
+        });
+    });
+
+    it("starts nothing else while the page of the next Step is on its way, except what the site asks for", () => {
+        var s = site("/prices");
+        var guides = [guide("tour", "/prices", ["/prices", "/checkout"]), guide("other", appStart, [null]), guide("buy", { type: "event", eventKey: "Buy" }, [null]), guide("help", { type: "manual" }, [null])];
+        s.opensPagesLater = true;
+        s.guides.use(guides);
+        s.start("tour");
+        s.guides.next();
+        s.close();
+        expect(s.shows()).to.equal("");
+        s.visit("/prices#more");
+        expect(s.shows()).to.equal("");
+        s.guides.use(guides);
+        expect(s.shows()).to.equal("");
+        s.guides.check("event", "Buy");
+        expect(s.shows()).to.equal("");
+        s.guides.closed();
+        expect(s.went, "an in-app message closed").to.deep.equal(["/checkout"]);
+        s.visit("/checkout");
+        expect(s.shows()).to.equal("tour 2");
+        s.event("tour", "guide_completed");
+        s.close();
+        expect(s.shows(), "what was called meanwhile").to.equal("buy 1 new");
+
+        s = site("/prices");
+        s.opensPagesLater = true;
+        s.guides.use(guides);
+        s.start("tour");
+        s.guides.next();
+        s.close();
+        s.guides.check("manual", "help");
+        expect(s.shows()).to.equal("help 1 new");
+        s.close();
+        expect(s.shows(), "the visitor stays on the page").to.equal("other 1 new");
+    });
+
+    it("starts another guide when the visitor goes elsewhere instead", () => {
+        var s = site("/prices");
+        s.opensPagesLater = true;
+        s.guides.use([guide("tour", "/prices", ["/prices", "/checkout"]), guide("other", appStart, [null])]);
+        s.start("tour");
+        s.guides.next();
+        s.close();
+        s.visit("/help");
+        expect(s.shows()).to.equal("other 1 new");
+        s = site("/prices");
+        s.opensPagesLater = true;
+        s.guides.use([guide("tour", "/prices", ["/prices", "/checkout"])]);
+        s.start("tour");
+        s.guides.next();
+        s.close();
+        s.guides.forget();
+        s.guides.use([guide("other", appStart, [null])]);
+        expect(s.shows(), "another visitor on the same page").to.equal("other 1 new");
+    });
+
+    it("plays a Step without a page or a card of its own on the page and in the card of the Step before it", () => {
+        var s = site("/prices");
+        s.guides.use([guide("tour", "/prices", ["/prices", null, "/prices", "/checkout", null])]);
+        s.start("tour");
+        s.event("tour", "content_shown", 2);
+        s.visit("/help");
+        expect(s.shows()).to.equal("");
+        s.visit("/prices");
+        expect(s.shows()).to.equal("tour 2");
+        expect(new URL(s.card.html).searchParams.get("id")).to.equal("c0");
+        s.event("tour", "content_shown", 3);
+        s.guides.next();
+        s.close();
+        s.event("tour", "content_shown", 5);
+        s.visit("/help");
+        s.visit("/checkout");
+        expect(s.shows()).to.equal("tour 5");
+        expect(new URL(s.card.html).searchParams.get("id")).to.equal("c3");
+    });
+
+    it("tells the card the Step and when the run started, and leaves the rest of its address alone", () => {
+        var tour = guide("tour", appStart, [null, null], running(1, { started: 12345 }));
+        var s = site("/home");
+        s.guides.use([tour]);
+        expect(s.card.html).to.equal(tour.steps[0].embed.html + "&at=1&t0=12345");
+        expect(s.card.geo).to.deep.equal(tour.steps[0].embed.geo);
+        s.guides.next();
+        expect(s.state("tour")).to.equal("in-progress 1 1");
+        s.close();
+        expect(s.went, "no next Step to go to").to.deep.equal([]);
+        s = site("/home");
+        s.guides.use([guide("tour", appStart, [null, null], running(0))]);
+        s.guides.next();
+        s.close();
+        expect(s.went, "a next Step without a page").to.deep.equal([]);
+    });
+
+    it("does not try a card again that went away without a word, until the next page load or a call", () => {
+        var s = site("/home");
+        var guides = [guide("broken", appStart, [null]), guide("fine", appStart, [null]), guide("help", { type: "manual" }, [null])];
+        s.guides.use(guides);
+        s.close();
+        expect(s.shows()).to.equal("fine 1 new");
+        s.start("fine");
+        s.event("fine", "guide_completed");
+        s.close();
+        expect(s.shows()).to.equal("");
+        s.guides.use(guides);
+        expect(s.shows(), "another answer").to.equal("");
+        s.guides.check("manual", "help");
+        s.close();
+        s.guides.check();
+        expect(s.shows()).to.equal("");
+        s.guides.check("manual", "help");
+        expect(s.shows()).to.equal("help 1 new");
+        s.start("help");
+        s.event("help", "guide_completed");
+        s = site("/home", s.kept);
+        s.guides.use(guides);
+        expect(s.shows()).to.equal("broken 1 new");
+    });
+
+    it("starts a guide that is over no second time in the same page load, also when an answer has it anew", () => {
+        var s = site("/home");
+        s.guides.use([guide("tour", appStart, [null])]);
+        s.start("tour");
+        s.event("tour", "guide_completed");
+        s.close();
+        s.guides.use([guide("tour", appStart, [null], { n: 1 })]);
+        expect(s.shows()).to.equal("");
+        s.guides.forget();
+        s.guides.check();
+        expect(s.shows(), "another visitor").to.equal("tour 1 new");
+        s.start("tour");
+        s.event("tour", "guide_closed", 1);
+        s.may = false;
+        s.close();
+        s.may = true;
+        s.guides.use([guide("tour", appStart, [null], { n: 2 })]);
+        expect(s.shows(), "closed while no card may show").to.equal("");
+    });
+
+    it("shows a card again that the SDK took off the screen while no card may show", () => {
+        var s = site("/home");
+        s.guides.use([guide("tour", appStart, [null, null])]);
+        s.start("tour");
+        s.may = false;
+        s.close();
+        s.may = true;
+        s.guides.check();
+        expect(s.shows()).to.equal("tour 1");
+    });
+
+    it("shows the guide again when the page threw its frame away", () => {
+        var s = site("/home");
+        s.guides.use([guide("tour", appStart, [null])]);
+        s.start("tour");
+        s.card = null;
+        s.guides.check();
+        expect(s.shows()).to.equal("tour 1");
+    });
+
+    it("ends the guide here when it ended in another tab, and forgets the events of a visitor who left", () => {
+        var s = site("/home");
+        s.guides.use([guide("tour", appStart, [null]), guide("help", { type: "manual" }, [null])]);
+        s.start("tour");
+        s.kept[0].status = "over";
+        s.guides.check();
+        expect(s.shows()).to.equal("");
+        s.guides.check("event", "Buy");
+        s.guides.forget();
+        s.guides.use([guide("buy", { type: "event", eventKey: "Buy" }, [null])]);
+        expect(s.shows()).to.equal("");
+    });
+
+    it("leaves out what it can not show", () => {
+        var s = site("/home");
+        var fine = guide("fine", appStart, [null]);
+        s.guides.use([null, 5, {}, { id: "a", steps: 2 }, { id: "b", steps: [] }, { id: "c", steps: [{ id: "s1" }] }, { ...fine, id: "d", at: 7 }, { ...fine, id: "e", trigger: null }, fine]);
+        expect(s.shows()).to.equal("fine 1 new");
+        s.guides.use("no list");
+        expect(s.shows()).to.equal("fine 1 new");
+        s = site("/home", [null, "text", { id: "a" }, { ...fine, id: "d", ...running(7) }, { ...fine, ...running(0) }]);
+        s.guides.check();
+        expect(s.shows(), "what the browser kept").to.equal("fine 1");
+        s.event("fine", "content_shown", 1.5);
+        s.guides.check();
+    });
+});
+
+describe("In-App Guides: on a site", () => {
+    const SITE = "/cypress/fixtures/in_app_guides.html";
+    const KEY = "GUIDES_APP_KEY/";
+    var server;
+
+    /**
+     * Opens a page of the site. Each of its pages is the same file, and each page load starts the SDK anew
+     * @param {String} page - the page to open
+     * @param {Object} options - guides: the guides of the settings answer, or a function (request) that gives them;
+     *   settings: the behavior settings; content: the next content answer; answersSettings: false for a server that is
+     *   slow; card: what the server gives for the card, by default a card that works; beforeLoad: takes the window of each
+     *   page before it loads; config and afterInit: see the page
+     */
+    function open(page, options) {
+        server = { settings: { eg: true }, answersSettings: true, content: null, requests: [], logs: [], config: {}, noSdk: true, ...options };
+        server.answer = (request) => {
+            var params = request.params || {};
+            server.requests.push({ path: new URL(request.url).pathname, params: params });
+            var answer = { result: "Success" };
+            if (params.method === "sc") {
+                if (!server.answersSettings) {
+                    return false;
+                }
+                answer = { v: 2, t: 1, c: server.settings };
+                var guides = typeof server.guides === "function" ? server.guides(params) : server.guides;
+                if (params.gd && guides) {
+                    answer.guides = guides;
+                }
+            }
+            else if (params.method === "queue") {
+                answer = server.content || {};
+                server.content = null;
+            }
+            return { status: 200, responseText: JSON.stringify(answer) };
+        };
+        cy.on("window:before:load", (win) => {
+            win.guidesTest = server;
+            if (server.beforeLoad) {
+                server.beforeLoad(win);
+            }
+        });
+        cy.intercept(SERVER + "/_external/content/render*", server.card || { fixture: "in_app_guide_card.html" });
+        cy.intercept(/^http:\/\/localhost:\d+\/(home|prices|checkout|help)(\?.*)?$/, { fixture: "in_app_guides.html" });
+        cy.clearAllLocalStorage();
+        cy.visit(SITE);
+        cy.window().its("ready").should("equal", true);
+        cy.window().then((win) => {
+            win.localStorage.clear();
+            server.noSdk = false;
+            win.location.assign(page);
+        });
+        cy.location("pathname").should("equal", page);
+        cy.window().its("ready").should("equal", true);
+    }
+
+    const frame = (win) => win.document.getElementById("cly-content-iframe");
+    // the guide and the Step the visitor sees, or "message" for an in-app message, or "" for nothing
+    const seen = (win) => frame(win) === null ? "" : frame(win).src.indexOf("guideId=") === -1 ? "message" : win.onScreen;
+    const shows = (what) => cy.window().should((win) => {
+        expect(seen(win), "on the screen").to.equal(what);
+        if (what) {
+            expect(frame(win).style.visibility, "visibility").to.equal("");
+        }
+    });
+    const stays = (what) => cy.wait(700).then(() => shows(what));
+    const press = (button) => cy.window().then((win) => frame(win).contentWindow.postMessage(button, "*"));
+    const run = (what) => cy.window().then((win) => {
+        what(win.Countly, win);
+    });
+    const go = (page) => run((Countly, win) => win.history.pushState({}, "", page));
+    const kept = (win) => JSON.parse(win.localStorage.getItem(KEY + "cly_guides"));
+    // the guide events that reached the server, such as "started" and "shown 1"
+    const events = () => server.requests.filter((r) => r.params.events).flatMap((r) => JSON.parse(r.params.events)).filter((e) => e.segmentation && e.segmentation.guide_id).map((e) => [e.key.replace(/^\[CLY]_(guide|content)_/, ""), e.segmentation.step].filter(Boolean).join(" "));
+    const settingsRequests = () => server.requests.filter((r) => r.params.method === "sc");
+    // a site whose router changes the page without a page load
+    const singlePage = () => ({ config: { guide_navigation_callback: (page) => cy.state("window").history.pushState({}, "", page) } });
+
+    it("plays a tour over two page loads without a request of its own, and does not wait for the server on the second page", () => {
+        open("/home", { guides: [guide("tour", "/prices", ["/prices", "/checkout"])] });
+        stays("");
+        run((Countly, win) => win.location.assign("/prices"));
+        shows("tour 1").then(() => {
+            server.answersSettings = false;
+        });
+        press("next");
+        cy.location("pathname").should("equal", "/checkout");
+        shows("tour 2");
+        press("next");
+        shows("");
+        cy.wrap(null).should(() => {
+            expect(events()).to.deep.equal(["started", "shown 1", "engaged 1", "shown 2", "engaged 2", "completed"]);
+        }).then(() => {
+            expect(server.requests.map((r) => r.path).filter((path) => path !== "/i" && path !== "/o/sdk"), "other requests").to.deep.equal([]);
+            server.answersSettings = true;
+        });
+        // the answer does not know the end yet
+        run((Countly, win) => win.location.assign("/prices"));
+        cy.location("pathname").should("equal", "/prices");
+        stays("");
+    });
+
+    it("goes on after a page load also on a site that records no views", () => {
+        open("/prices", { guides: [guide("tour", "/prices", ["/prices", "/checkout"])], config: { enable_automatic_view_tracking: false } });
+        shows("tour 1").then(() => {
+            server.answersSettings = false;
+        });
+        press("next");
+        cy.location("pathname").should("equal", "/checkout");
+        shows("tour 2");
+    });
+
+    it("asks for the guides in the settings request, with what the server needs to place a card", () => {
+        open("/home", { guides: [] });
+        cy.wrap(null).should(() => expect(settingsRequests()).to.have.length(1)).then(() => {
+            var params = settingsRequests()[0].params;
+            expect(params.gd).to.equal("tour");
+            expect(params, "only for a site that needs consent").to.not.have.property("gc");
+            expect(JSON.parse(params.resolution)).to.have.keys("l", "p");
+            expect(params.cly_ws).to.equal(1);
+            expect(params.cly_origin).to.match(/^http:\/\/localhost/);
+            expect(params.la).to.match(/^[a-z]+$/);
+        });
+        cy.window().then((win) => expect(kept(win), "nothing is kept without guides").to.equal(null));
+    });
+
+    it("asks a site that has the guides off only on the first page load, and once more after they were turned on", () => {
+        open("/home", { settings: {}, guides: [] });
+        cy.wrap(null).should(() => expect(settingsRequests()).to.have.length(1)).then(() => {
+            expect(settingsRequests()[0].params.gd).to.equal("tour");
+            server.requests.length = 0;
+        });
+        cy.reload();
+        cy.wait(700).then(() => {
+            expect(settingsRequests()).to.have.length(1);
+            expect(settingsRequests()[0].params).to.not.have.any.keys("gd", "gc", "resolution", "la", "dt", "cly_ws", "cly_origin");
+            server.requests.length = 0;
+            server.settings = { eg: true };
+            server.guides = [guide("tour", appStart, [null])];
+        });
+        cy.reload();
+        shows("tour 1").then(() => expect(settingsRequests().map((r) => r.params.gd)).to.deep.equal([undefined, "tour"]));
+        cy.window().then((win) => expect(win.localStorage.getItem(KEY + "cly_config"), "the settings that are kept").to.contain("eg").and.not.contain("steps"));
+    });
+
+    it("keeps the card hidden until it says something, as an error page loads too, and gives up after a minute", () => {
+        open("/home", {
+            guides: [guide("away", appStart, [null])],
+            card: { statusCode: 502, headers: { "content-type": "text/html" }, body: "<h1>Bad gateway</h1>" },
+            // the minute takes 1.5 seconds in this test
+            beforeLoad: (win) => {
+                var setTimeoutBefore = win.setTimeout;
+                win.setTimeout = (callback, delay, ...rest) => setTimeoutBefore.call(win, callback, delay === 60000 ? 1500 : delay, ...rest);
+            }
+        });
+        cy.window().should((win) => expect(frame(win), "the frame").to.not.equal(null));
+        cy.wait(800);
+        cy.window().then((win) => expect(frame(win).style.visibility, "the error page").to.equal("hidden"));
+        cy.window().should((win) => expect(frame(win), "after a minute").to.equal(null));
+        cy.wait(500);
+        cy.window().then((win) => expect(frame(win), "no other try").to.equal(null));
+    });
+
+    it("waits until the page is parsed", () => {
+        var state = "loading";
+        open("/home", { guides: [guide("tour", appStart, [null])], beforeLoad: (win) => Object.defineProperty(win.document, "readyState", { get: () => state }) });
+        stays("");
+        run((Countly, win) => {
+            state = "interactive";
+            win.document.dispatchEvent(new win.Event("DOMContentLoaded"));
+        });
+        shows("tour 1");
+    });
+
+    it("shows no card in a tab that the visitor does not see, until they come to it", () => {
+        var hidden = true;
+        open("/home", { guides: [guide("tour", appStart, [null])], beforeLoad: (win) => Object.defineProperty(win.document, "hidden", { get: () => hidden }) });
+        cy.wait(700);
+        cy.window().then((win) => {
+            expect(frame(win)).to.equal(null);
+            hidden = false;
+            win.document.dispatchEvent(new win.Event("visibilitychange"));
+        });
+        shows("tour 1");
+    });
+
+    it("shows the same Step after a reload, and counts one start", () => {
+        open("/prices", { guides: [guide("tour", "/prices", ["/prices", "/prices", "/checkout"])] });
+        shows("tour 1");
+        press("next");
+        shows("tour 2");
+        cy.wait(300).then(() => {
+            server.answersSettings = false;
+        });
+        cy.reload();
+        shows("tour 2");
+        cy.wrap(null).should(() => expect(events()).to.deep.equal(["started", "shown 1", "engaged 1", "shown 2", "shown 2"]));
+    });
+
+    it("lets the router of the site open the next page, and follows the views it records by itself", () => {
+        open("/prices", { guides: [guide("tour", "/prices", ["/prices", "/checkout"])], ...singlePage() });
+        shows("tour 1");
+        go("/help");
+        shows("");
+        go("/prices");
+        shows("tour 1");
+        press("next");
+        shows("tour 2");
+        cy.location("pathname").should("equal", "/checkout");
+        cy.wrap(null).then(() => expect(settingsRequests(), "page loads").to.have.length(1));
+    });
+
+    it("goes to the next hash route without a page load", () => {
+        open("/home", { guides: [guide("tour", "#/a", ["#/a", "#/b"])] });
+        run((Countly, win) => {
+            win.location.hash = "#/a";
+        });
+        shows("tour 1");
+        press("next");
+        shows("tour 2");
+        cy.location("hash").should("equal", "#/b");
+        cy.wrap(null).then(() => expect(settingsRequests(), "page loads").to.have.length(1));
+    });
+
+    it("starts a guide on the next page when its event comes right before a page load", () => {
+        open("/home", { guides: [guide("buy", { type: "event", eventKey: "Buy" }, ["/checkout"])] });
+        cy.window().should((win) => expect(kept(win), "the guides").to.not.equal(null));
+        run((Countly, win) => {
+            Countly.add_event({ key: "Buy" });
+            win.location.assign("/checkout");
+        });
+        cy.location("pathname").should("equal", "/checkout");
+        shows("buy 1");
+    });
+
+    it("follows the views that the site records, and a guide that starts with the click the SDK records", () => {
+        open("/home", {
+            guides: [guide("tour", "/prices", ["/prices"]), guide("link", { type: "event", eventKey: "linkClick" }, [null])],
+            config: { enable_automatic_view_tracking: false },
+            afterInit: (Countly) => Countly.track_links()
+        });
+        stays("");
+        go("/prices");
+        stays("");
+        run((Countly) => Countly.track_pageview("Prices"));
+        shows("tour 1");
+        press("close");
+        shows("");
+        run((Countly, win) => {
+            var link = win.document.createElement("a");
+            link.href = "#more";
+            win.document.body.appendChild(link);
+            link.click();
+        });
+        shows("link 1");
+    });
+
+    it("starts a guide from the site's code, also before the guides are there", () => {
+        open("/home", { guides: [guide("help", { type: "manual" }, [null], { again: true }), guide("buy", { type: "event", eventKey: "Buy" }, [null])], afterInit: (Countly) => Countly.content.startGuide("help") });
+        shows("help 1");
+        press("close");
+        shows("");
+        run((Countly) => Countly.content.startGuide("help"));
+        shows("help 1");
+        press("close");
+        shows("");
+        run((Countly) => {
+            Countly.content.startGuide("unknown");
+            Countly.content.startGuide();
+            Countly.content.startGuide({ id: "help" });
+        });
+        stays("");
+        cy.wrap(null).then(() => expect(server.logs.filter((line) => line.indexOf("content.startGuide, The guide ID must be") !== -1)).to.have.length(2));
+        run((Countly) => Countly.add_event({ key: "Buy" }));
+        shows("buy 1");
+    });
+
+    it("takes turns with in-app messages, and stays when the site leaves the content zone", () => {
+        open("/home", { guides: [guide("tour", "/prices", [null])] });
+        run((Countly) => {
+            server.content = { html: SERVER + "/_external/content/render?id=1&guide=" + encodeURIComponent(JSON.stringify({ total: 1, steps: [{ i: 0 }] })), geo: { p: geo, l: geo } };
+            Countly.content.enterContentZone();
+        });
+        cy.window({ timeout: 10000 }).should((win) => expect(seen(win)).to.equal("message"));
+        go("/prices");
+        stays("message");
+        press("done");
+        stays("tour 1").then(() => {
+            server.content = { html: SERVER + "/_external/content/render?id=2", geo: { p: geo, l: geo } };
+        });
+        run((Countly) => {
+            Countly.content.refreshContentZone();
+            Countly.content.exitContentZone();
+        });
+        stays("tour 1");
+    });
+
+    /**
+     * Lets the SDK send real requests, so that an answer can take its time
+     * @param {Function} delay - takes the request parameters, gives the milliseconds until the answer
+     * @returns {Object} the options for open()
+     */
+    function answersAfter(delay) {
+        cy.intercept({ method: "POST", url: SERVER + "/**" }, (request) => {
+            var params = Object.fromEntries(new URLSearchParams(request.body));
+            request.reply({ delay: delay(params), headers: { "access-control-allow-origin": "*" }, body: server.answer({ url: request.url, params: params }).responseText });
+        });
+        return { fake_request_handler: undefined };
+    }
+
+    it("waits for a content answer that is on its way, and shows when it brings nothing", () => {
+        open("/home", { guides: [guide("tour", "/prices", [null])], config: answersAfter((params) => params.method === "queue" ? 1500 : 0) });
+        run((Countly) => Countly.content.enterContentZone());
+        cy.wrap(null, { timeout: 10000 }).should(() => expect(server.requests.some((r) => r.params.method === "queue"), "content was asked for").to.equal(true));
+        go("/prices");
+        stays("");
+        shows("tour 1");
+    });
+
+    it("ignores the answer for a visitor who left meanwhile", () => {
+        open("/home", { guides: (params) => params.device_id === "bob" ? [] : [guide("tour", appStart, [null])], config: answersAfter((params) => params.method === "sc" && params.device_id === "visitor" ? 1000 : 0) });
+        run((Countly) => Countly.change_id("bob", false));
+        cy.wait(1500);
+        shows("");
+        cy.window().then((win) => expect(kept(win)).to.equal(null));
+    });
+
+    it("closes the card of a visitor who leaves, and shows none of their guides while the server is slow", () => {
+        open("/home", { guides: [guide("one", appStart, [null]), guide("two", appStart, [null])] });
+        shows("one 1").then(() => {
+            server.answersSettings = false;
+        });
+        run((Countly, win) => {
+            Countly.change_id("bob", false);
+            expect(frame(win), "right after it").to.equal(null);
+            expect(kept(win), "what is kept").to.equal(null);
+        });
+        stays("");
+    });
+
+    it("forgets the guides of a visitor who leaves, and gives the next one their own", () => {
+        open("/home", { guides: (params) => [guide("for_" + params.device_id, params.device_id === "bob" ? { type: "event", eventKey: "Buy" } : appStart, [null])] });
+        shows("for_visitor 1");
+        run((Countly) => {
+            Countly.add_event({ key: "Buy" });
+            Countly.change_id("bob", false);
+        });
+        shows("");
+        stays("");
+        run((Countly) => Countly.add_event({ key: "Buy" }));
+        shows("for_bob 1");
+    });
+
+    it("keeps the tour when the visitor gets another ID with a merge", () => {
+        open("/prices", { guides: (params) => params.device_id === "visitor" ? [guide("tour", "/prices", ["/prices", "/checkout"])] : [guide("tour", "/prices", ["/prices", "/checkout"], running(0))], ...singlePage() });
+        shows("tour 1");
+        run((Countly, win) => {
+            Countly.change_id("customer", true);
+            expect(kept(win).did, "before the server answers").to.equal("customer");
+            Countly.add_event({ key: "Login" });
+            expect(seen(win), "on the screen").to.equal("tour 1");
+        });
+        stays("tour 1");
+        press("next");
+        shows("tour 2");
+    });
+
+    it("drops the new guides with a merge, until the answer for the visitor after it", () => {
+        open("/home", { guides: [guide("buy", { type: "event", eventKey: "Buy" }, [null])] });
+        cy.window().should((win) => expect(kept(win), "the guides").to.not.equal(null)).then(() => {
+            server.answersSettings = false;
+        });
+        run((Countly) => {
+            Countly.change_id("customer", true);
+            Countly.add_event({ key: "Buy" });
+        });
+        stays("");
+    });
+
+    it("shows no guide of the app before after another app key", () => {
+        open("/home", { guides: (params) => [guide(params.app_key === "NEXT_APP" ? "next" : "before", appStart, [null])] });
+        shows("before 1").then(() => {
+            server.answersSettings = false;
+        });
+        run((Countly) => Countly.change_app_key("NEXT_APP"));
+        shows("");
+        stays("").then(() => {
+            server.answersSettings = true;
+        });
+        run((Countly) => Countly.change_id("bob", true));
+        shows("next 1");
+    });
+
+    it("shows no tour of the visitor before when a page starts with another ID", () => {
+        open("/prices", { guides: [guide("tour", "/prices", ["/prices"])] });
+        shows("tour 1");
+        cy.wait(200).then(() => {
+            server.answersSettings = false;
+            server.config = { device_id: "bob", clear_stored_id: true };
+        });
+        cy.reload();
+        stays("");
+        run((Countly, win) => {
+            expect(Countly.get_device_id()).to.equal("bob");
+            expect(kept(win)).to.equal(null);
+        });
+    });
+
+    it("goes on after a page load on a site that clears the stored ID and gives the same one on each page", () => {
+        open("/prices", { guides: [guide("tour", "/prices", ["/prices", "/checkout"])], config: { clear_stored_id: true } });
+        shows("tour 1").then(() => {
+            server.answersSettings = false;
+        });
+        press("next");
+        cy.location("pathname").should("equal", "/checkout");
+        shows("tour 2");
+    });
+
+    it("shows no tour of the visitor before when the stored ID changed without this site", () => {
+        open("/prices", { guides: [guide("tour", "/prices", ["/prices"])] });
+        shows("tour 1");
+        cy.wait(200).then(() => {
+            server.answersSettings = false;
+            server.beforeLoad = (win) => win.localStorage.setItem(KEY + "cly_id", "bob");
+        });
+        cy.reload();
+        stays("");
+        run((Countly, win) => {
+            expect(Countly.get_device_id()).to.equal("bob");
+            expect(kept(win).did, "what is kept").to.equal("visitor");
+        });
+    });
+
+    it("follows another tab: a tour that ended there, another visitor, and guides that were turned off", () => {
+        open("/home", { guides: [guide("tour", appStart, [null]), guide("buy", { type: "event", eventKey: "Buy" }, [null]), guide("help", { type: "manual" }, [null])] });
+        shows("tour 1");
+        var other = (win, key, value) => {
+            var old = win.localStorage.getItem(KEY + key);
+            win.localStorage.setItem(KEY + key, value);
+            win.dispatchEvent(new win.StorageEvent("storage", { key: KEY + key, oldValue: old, newValue: value, storageArea: win.localStorage }));
+        };
+        cy.wait(200);
+        run((Countly, win) => {
+            var state = kept(win);
+            state.list[0].status = "over";
+            other(win, "cly_guides", JSON.stringify(state));
+        });
+        shows("");
+        run((Countly) => Countly.add_event({ key: "Buy" }));
+        shows("buy 1");
+        press("close");
+        shows("");
+        run((Countly) => Countly.content.startGuide("help"));
+        shows("help 1");
+        run((Countly, win) => {
+            other(win, "cly_id", "bob");
+            expect(frame(win), "the card of the visitor before").to.equal(null);
+            other(win, "cly_guides", JSON.stringify({ app: "GUIDES_APP_KEY", did: "bob", list: [guide("buy", appStart, [null])] }));
+        });
+        shows("buy 1");
+        run((Countly, win) => {
+            win.localStorage.removeItem(KEY + "cly_guides");
+            win.dispatchEvent(new win.StorageEvent("storage", { key: KEY + "cly_guides", newValue: null, storageArea: win.localStorage }));
+        });
+        shows("");
+        cy.wrap(null).then(() => expect(settingsRequests(), "this tab asks for nothing").to.have.length(1));
+    });
+
+    it("needs the content consent and no other one, asks for the guides once it is given, and forgets them when it is removed", () => {
+        open("/home", { settings: { eg: true, vt: false }, guides: [guide("tour", "/prices", [null])], config: { require_consent: true } });
+        cy.wait(500).then(() => {
+            expect(settingsRequests()).to.have.length(1);
+            expect(settingsRequests()[0].params).to.not.have.any.keys("gd", "gc", "resolution", "la", "dt");
+        });
+        run((Countly) => Countly.add_consent("content"));
+        cy.wrap(null).should(() => expect(settingsRequests()).to.have.length(2)).then(() => expect(settingsRequests()[1].params).to.include({ gd: "tour", gc: 1 }));
+        stays("");
+        go("/prices");
+        shows("tour 1");
+        run((Countly) => Countly.remove_consent("content"));
+        shows("");
+        cy.window().then((win) => expect(kept(win)).to.equal(null));
+        run((Countly) => Countly.add_consent("content"));
+        shows("tour 1").then(() => expect(settingsRequests()).to.have.length(3));
+    });
+
+    it("sends one settings request when the site gives the consent right after init, once it knows that the guides are on", () => {
+        open("/home", { guides: [guide("tour", appStart, [null])], config: { require_consent: true, ...answersAfter(() => 100) }, afterInit: (Countly) => Countly.add_consent("content") });
+        stays("tour 1").then(() => {
+            expect(settingsRequests().map((r) => r.params.gd), "the first page of a visitor").to.deep.equal([undefined, "tour"]);
+            server.requests.length = 0;
+        });
+        cy.reload();
+        stays("tour 1").then(() => {
+            expect(settingsRequests()).to.have.length(1);
+            expect(settingsRequests()[0].params).to.include({ gd: "tour", gc: "1" });
+        });
+    });
+
+    it("sends one settings request when the site also changes the ID right after init, a merge first", () => {
+        var start = (merge) => (Countly) => {
+            Countly.add_consent("content");
+            Countly.change_id("customer", merge);
+            Countly.add_consent("content");
+        };
+        var again = () => {
+            server.requests.length = 0;
+            server.config = { require_consent: true, device_id: "visitor", clear_stored_id: true };
+        };
+        open("/home", { guides: [guide("tour", appStart, [null])], config: { require_consent: true } });
+        cy.wrap(null).should(() => expect(settingsRequests()).to.have.length(1)).then(() => {
+            again();
+            server.afterInit = start(true);
+        });
+        cy.reload();
+        stays("tour 1").then(() => {
+            expect(settingsRequests().map((r) => r.params.device_id)).to.deep.equal(["customer"]);
+            expect(server.requests.findIndex((r) => r.params.old_device_id), "the merge goes first").to.be.within(0, server.requests.findIndex((r) => r.params.method === "sc") - 1);
+            again();
+            server.afterInit = start(false);
+            server.settings = {};
+        });
+        cy.reload();
+        cy.wait(700).then(() => expect(settingsRequests().map((r) => r.params.device_id)).to.deep.equal(["customer"]));
+    });
+
+    it("asks once more when the consent comes while the first settings request is on its way", () => {
+        open("/home", { guides: [guide("tour", appStart, [null])], config: { require_consent: true, ...answersAfter((params) => params.method === "sc" ? 700 : 0) } });
+        cy.wrap(null).should(() => expect(settingsRequests()).to.have.length(1));
+        run((Countly) => Countly.add_consent("content"));
+        stays("");
+        stays("tour 1");
+        cy.wait(800).then(() => {
+            expect(settingsRequests().map((r) => r.params.gd), "the first page of a visitor").to.deep.equal([undefined, "tour"]);
+            server.requests.length = 0;
+        });
+        cy.reload();
+        cy.wrap(null).should(() => expect(settingsRequests()).to.have.length(1));
+        run((Countly) => Countly.add_consent("content"));
+        cy.wait(1700).then(() => expect(settingsRequests().map((r) => r.params.gd), "a late consent on the next page").to.deep.equal([undefined, "tour"]));
+    });
+
+    it("waits a moment with the settings request for a consent that comes later, once it knows that the guides are on", () => {
+        open("/home", { guides: [guide("tour", appStart, [null])], config: { require_consent: true } });
+        cy.wrap(null).should(() => expect(settingsRequests()).to.have.length(1)).then(() => {
+            server.requests.length = 0;
+        });
+        cy.reload();
+        cy.wait(400);
+        run((Countly) => Countly.add_consent("content"));
+        shows("tour 1");
+        cy.wait(1000).then(() => {
+            expect(settingsRequests().map((r) => r.params.gd), "a consent banner").to.deep.equal(["tour"]);
+            server.requests.length = 0;
+        });
+        cy.reload();
+        cy.wait(1500).then(() => expect(settingsRequests().map((r) => r.params.gd), "no consent").to.deep.equal([undefined]));
+    });
+
+    it("asks once more after the consent when it is the server that requires it", () => {
+        open("/home", { settings: { eg: true, cr: true }, guides: (params) => params.gc ? [guide("tour", appStart, [null])] : undefined });
+        stays("").then(() => expect(settingsRequests()).to.have.length(1));
+        run((Countly) => Countly.add_consent("content"));
+        shows("tour 1").then(() => expect(settingsRequests()).to.have.length(2));
+    });
+
+    it("asks once more when the server requires the consent that the site gives right after init", () => {
+        open("/home", { settings: { eg: true, cr: true }, guides: (params) => params.gc ? [guide("tour", appStart, [null])] : undefined, afterInit: (Countly) => Countly.add_consent("content"), config: answersAfter(() => 100) });
+        stays("tour 1").then(() => expect(settingsRequests().map((r) => r.params.gd + " " + r.params.gc)).to.deep.equal(["tour undefined", "tour 1"]));
+    });
+
+    it("asks for the guides of the next visitor once they gave the content consent", () => {
+        open("/home", { guides: (params) => [guide("for_" + params.device_id, appStart, [null])], config: { require_consent: true }, afterInit: (Countly) => Countly.add_consent("content") });
+        shows("for_visitor 1");
+        run((Countly) => Countly.change_id("bob", false));
+        shows("");
+        stays("");
+        run((Countly) => Countly.add_consent("content"));
+        shows("for_bob 1");
+    });
+
+    it("asks no second time after a consent while the guides are off", () => {
+        open("/home", { settings: {}, config: { require_consent: true } });
+        cy.wrap(null).then(() => expect(settingsRequests(), "right after the start").to.have.length(1));
+        run((Countly) => Countly.add_consent("content"));
+        cy.wait(2500).then(() => expect(settingsRequests()).to.have.length(1));
+    });
+
+    it("sends the guide events under the content consent, also past an event filter", () => {
+        open("/home", { settings: { eg: true, ew: ["Buy"], cet: false }, guides: [guide("tour", appStart, [null])], config: { require_consent: true }, afterInit: (Countly) => Countly.add_consent("content") });
+        shows("tour 1");
+        press("next");
+        shows("");
+        cy.wrap(null).should(() => expect(events()).to.deep.equal(["started", "shown 1", "engaged 1", "completed"]));
+    });
+
+    it("keeps no guides from an answer that comes after an opt-out", () => {
+        open("/home", { guides: [guide("tour", appStart, [null])], config: answersAfter((params) => params.method === "sc" ? 1000 : 0) });
+        cy.wrap(null).should(() => expect(settingsRequests()).to.have.length(1));
+        run((Countly) => Countly.opt_out());
+        cy.wait(1300);
+        cy.window().then((win) => expect(kept(win)).to.equal(null));
+        shows("");
+    });
+
+    it("shows nothing for a visitor who opted out, until they opt in", () => {
+        open("/home", { guides: [guide("tour", appStart, [null, null])] });
+        shows("tour 1");
+        press("next");
+        shows("tour 2");
+        run((Countly) => Countly.opt_out());
+        shows("");
+        stays("");
+        run((Countly) => Countly.opt_in());
+        shows("tour 2");
+    });
+
+    it("shows nothing in the visit of an agent when the site ignores agents", () => {
+        open("/home", { guides: [guide("tour", appStart, [null])], config: { ignore_agents: true }, afterInit: (Countly) => Countly.set_agent("a crawler") });
+        stays("");
+        run((Countly) => Countly.change_id("bob", false));
+        cy.wrap(null).should(() => expect(settingsRequests()).to.have.length(2)).then(() => expect(settingsRequests()[1].params).to.not.have.any.keys("gd", "resolution"));
+    });
+
+    it("shows nothing after halt", () => {
+        open("/home", { guides: [guide("one", appStart, [null]), guide("two", appStart, [null])] });
+        shows("one 1");
+        run((Countly, win) => {
+            Countly.halt();
+            expect(frame(win), "right after it").to.equal(null);
+        });
+        stays("");
+    });
+
+    it("forgets what it kept when the guides are turned off, and keeps it when the answer does not say", () => {
+        open("/prices", { guides: [guide("tour", "/prices", ["/prices"])] });
+        shows("tour 1").then(() => {
+            server.guides = undefined;
+        });
+        cy.wait(200);
+        cy.reload();
+        stays("tour 1").then(() => {
+            server.settings = { eg: false };
+        });
+        cy.reload();
+        stays("").then(() => {
+            server.settings = { eg: true };
+            server.guides = [];
+        });
+        cy.reload();
+        stays("");
+        cy.window().then((win) => expect(kept(win)).to.equal(null));
+    });
+
+    it("keeps the guides in the localStorage also on a site that stores in cookies", () => {
+        open("/prices", { guides: [guide("tour", "/prices", ["/prices"])], config: { storage: "cookie" } });
+        shows("tour 1");
+        cy.wait(200).then(() => {
+            server.answersSettings = false;
+        });
+        cy.reload();
+        shows("tour 1");
+        cy.window().then((win) => {
+            expect(kept(win).list).to.have.length(1);
+            expect(win.document.cookie).to.contain("cly_id").and.not.contain("cly_guides");
+        });
+    });
+
+    it("gives up on a page whose content security policy blocks the card", () => {
+        open("/home", { guides: [guide("buy", { type: "event", eventKey: "Buy" }, [null]), guide("other", { type: "event", eventKey: "Other" }, [null])] });
+        cy.window().should((win) => expect(kept(win), "the guides").to.not.equal(null));
+        var blocked = () => server.logs.filter((line) => line.indexOf("to its frame-src") !== -1).length;
+        run((Countly, win) => {
+            var policy = win.document.createElement("meta");
+            policy.httpEquiv = "Content-Security-Policy";
+            policy.content = "frame-src 'self'";
+            win.document.head.appendChild(policy);
+            Countly.add_event({ key: "Buy" });
+        });
+        cy.window().should((win) => {
+            expect(blocked()).to.equal(1);
+            expect(frame(win)).to.equal(null);
+        });
+        run((Countly) => Countly.add_event({ key: "Other" }));
+        cy.wait(500);
+        cy.window().then((win) => {
+            expect(frame(win)).to.equal(null);
+            expect(blocked(), "no other try").to.equal(1);
+        });
+    });
+
+    [{}, { list: "text" }, { list: [null, { id: "tour" }] }].forEach((damage) => {
+        it("goes on with damaged guides in the storage: " + JSON.stringify(damage), () => {
+            open("/home", { beforeLoad: (win) => win.localStorage.setItem(KEY + "cly_guides", JSON.stringify({ app: "GUIDES_APP_KEY", did: "visitor", ...damage })) });
+            cy.wrap(null).should(() => expect(settingsRequests()).to.have.length(1));
+            run((Countly) => {
+                Countly.add_event({ key: "Buy" });
+                Countly.change_id("customer", true);
+                expect(Countly.get_device_id()).to.equal("customer");
+                expect(server.logs.filter((line) => line.indexOf("Had an issue while parsing the response") !== -1)).to.deep.equal([]);
+            });
+        });
+    });
+
+    it("works without storage, for one page", () => {
+        open("/prices", { guides: [guide("tour", "/prices", ["/prices", "/checkout"])], config: { storage: "none", ...singlePage().config } });
+        shows("tour 1");
+        press("next");
+        shows("tour 2");
+        press("next");
+        shows("");
+    });
+
+    it("shows nothing in offline mode or with a temporary ID", () => {
+        open("/home", { guides: [guide("buy", { type: "event", eventKey: "Buy" }, [null])] });
+        cy.wrap(null).should(() => expect(settingsRequests()).to.have.length(1));
+        run((Countly) => {
+            Countly.enable_offline_mode();
+            Countly.add_event({ key: "Buy" });
+        });
+        stays("");
+        run((Countly) => Countly.disable_offline_mode("visitor"));
+        cy.wrap(null).should(() => expect(settingsRequests()).to.have.length(2));
+        run((Countly) => Countly.add_event({ key: "Buy" }));
+        shows("buy 1");
+    });
+
+    it("stays on the site, and ignores a wrong callback", () => {
+        open("/prices", { guides: [guide("tour", "/prices", ["/prices", "//evil.example.com/checkout"])], config: { guide_navigation_callback: "router" } });
+        shows("tour 1").then(() => expect(server.logs.some((line) => line.indexOf("guide_navigation_callback must be a function") !== -1)).to.equal(true));
+        cy.intercept(/^http:\/\/localhost:\d+\/evil\.example\.com\/checkout$/, { fixture: "in_app_guides.html" });
+        run((Countly, win) => {
+            var base = win.document.createElement("base");
+            base.href = "https://other.example.com/";
+            win.document.head.appendChild(base);
+        });
+        press("next");
+        cy.location("pathname").should("equal", "/evil.example.com/checkout");
+    });
+
+    it("goes on when the callback of the site fails", () => {
+        open("/prices", { guides: [guide("tour", "/prices", ["/prices", "/checkout"])], config: { guide_navigation_callback: () => {
+            throw new Error("no such route");
+        } } });
+        shows("tour 1");
+        press("next");
+        shows("").then(() => expect(server.logs.some((line) => line.indexOf("no such route") !== -1)).to.equal(true));
+        go("/checkout");
+        shows("tour 2");
+    });
+
+    it("starts the SDK also in a browser that gives no language and no screen size", () => {
+        cy.on("window:before:load", (win) => {
+            Object.defineProperty(win.navigator, "language", { value: undefined });
+            Object.defineProperty(win, "screen", { value: { width: 0, height: 0 } });
+            Object.defineProperty(win, "innerWidth", { value: 0 });
+        });
+        open("/home", { guides: [] });
+        cy.wrap(null).should(() => expect(settingsRequests()).to.have.length(1)).then(() => {
+            expect(settingsRequests()[0].params).to.not.have.any.keys("la", "resolution");
+        });
+    });
+});

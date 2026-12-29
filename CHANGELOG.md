@@ -16,6 +16,8 @@
 * ! Minor Breaking Change ! Requests from a page that software drives, such as an end-to-end test run, now carry an `_agent` key in their `metrics`.
 * ! Minor Breaking Change ! A user property with the value `null` or `NaN` is now ignored with a warning, before it was deleted on the server. Use `userData.unset` or an empty string to delete a property.
 
+* Added In-App Guides: the tours you make in the dashboard show on your pages while the Guides switch is on in the SDK behavior settings.
+* Added `content.startGuide` for starting a guide from your code, and the `guide_navigation_callback` init option for letting your own router open the page of its next step.
 * Added content triggers. While the content zone is entered, whatever starts a journey or campaign with content, such as an event or a view, now requests that content right away. `disable_auto_content_triggers` turns them off.
 * Added support for journey trigger views set in SDK behavior settings.
 * Added rage, dead and error clicks to `track_clicks`, as in `track_clicks(null, { rage: true, dead: true, error: true })`. An element with the `cly_frustration_ignore` class is left out. Update the Countly server first.
