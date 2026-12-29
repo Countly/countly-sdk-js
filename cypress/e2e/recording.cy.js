@@ -1226,7 +1226,9 @@ describe("Session Replay recording", () => {
             stop: () => cy.wait(1000),
             isSent: false,
             waits: true
-        }
+        },
+        { name: "goes again on the next page when the server refused it", answer: { statusCode: 403, body: { result: "No" } }, stop: () => cy.wait(1000), isSent: true, waits: false },
+        { name: "goes again on the next page when it was too large for a proxy", answer: { statusCode: 413, body: "<html>Too large</html>" }, stop: () => cy.wait(1000), isSent: true, waits: false }
     ].forEach(({ name, answer, stop, nextPage, isSent, waits }) => {
         it("a recording that waits to be sent " + name, () => {
             var rid = null;

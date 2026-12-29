@@ -39,10 +39,8 @@ function createOutbox(options) {
     var restored = false;
     // the recordings that are put off, by rid: {until, wait}, when each goes on and how long it waited last; the others go on
     var waits = {};
-    // the recordings whose last try got no answer of the server, by rid: when that was
+    // the recordings whose last try failed, by rid: when that was
     var failedAt = {};
-    // the recordings the server refused, by rid
-    var refused = {};
     // what the jobs still to come from storage have to meet
     var wanted = [];
     var isLoaded = false;
@@ -189,16 +187,6 @@ function createOutbox(options) {
     }
 
     /**
-     * Drop every job of a recording (the server refused it for good).
-     * @param {string} rid - recording id
-     */
-    function dropRecording(rid) {
-        jobs.filter(function(j) {
-            return j.rid === rid;
-        }).forEach(forget);
-    }
-
-    /**
      * Whether this page may send a job: one recorded for another app on this site waits for a page of that app, and one
      * recorded in offline mode for a device ID.
      * @param {Object} job - upload job
@@ -217,8 +205,8 @@ function createOutbox(options) {
     }
 
     /**
-     * The jobs that can go now, oldest first. Those of recordings that got no answer come after all others, the latest one
-     * last: a firewall can stop one part for good, which must not hold back the rest.
+     * The jobs that can go now, oldest first. Those of recordings whose last try failed come after all others, the latest one
+     * last: a firewall can stop one part for good, or the server refuse it, which must not hold back the rest.
      * @returns {Array} jobs
      */
     function ready() {
@@ -239,12 +227,15 @@ function createOutbox(options) {
         return options.sendFile(PATH, { device_id: job.device_id, t: job.id_type }, fields, { field: "chunk", name: "chunk.gz", blob: job.blob }, done, isLast);
     }
 
-    /** Sends nothing for a while: the server, or what is in front of it, has a problem. */
-    function pause() {
+    /**
+     * Sends nothing for a while: the server, or what is in front of it, has a problem.
+     * @param {string} reason - what was answered, for the log
+     */
+    function pause(reason) {
         var time = Math.min(LONGEST_WAIT_MS, PAUSE_MS * Math.pow(2, pauses));
         pauses++;
         pausedAt = options.clock();
-        options.log("warning", "no recording is sent for " + time / 1000 + " s, as the server has a problem");
+        options.log("warning", "no recording is sent for " + time / 1000 + " s, as the answer was " + reason);
         pauseTimer = zoneFree.setTimer(function() {
             pauseTimer = null;
             pump();
@@ -258,32 +249,29 @@ function createOutbox(options) {
      * @param {Object|null} answer - the JSON object with a "result" that was answered, null for anything else
      */
     function follow(job, status, answer) {
-        if (answer && status < 500) {
+        var isDone = !!answer && status < 300;
+        var isPutOff = status === 409 || status === 429;
+        if (isDone || isPutOff) {
             pauses = 0;
-            // the server is there, so something on the way stops only the recordings that got no answer
+            // the server is there, so there is a problem only with the recordings whose last try failed
             delete failedAt[job.rid];
             Object.keys(failedAt).forEach(function(rid) {
                 putOff(rid);
             });
         }
-        if (answer && status < 300) {
+        if (isDone) {
+            // (it arrived, or the server does not need it)
             delete waits[job.rid];
             forget(job);
         }
-        else if (status === 409 || status === 429) {
+        else if (isPutOff) {
             // the user is not known yet, or a limit is reached
             putOff(job.rid, answer && answer.retry_after > 0 ? answer.retry_after * 1000 : 0);
-        }
-        else if (status === 413 || (answer && status >= 400 && status < 500)) {
-            // refused for good (too large, invalid): the rest of the recording would be too, also what is still to come
-            options.log("error", "recording " + job.rid + " refused (" + status + (answer ? ", " + answer.result : "") + ")");
-            refused[job.rid] = true;
-            dropRecording(job.rid);
         }
         else {
             failedAt[job.rid] = options.clock();
             remember(job.rid);
-            pause();
+            pause((status || "none") + (answer ? ", " + answer.result : ""));
         }
     }
 
@@ -328,13 +316,10 @@ function createOutbox(options) {
 
     return {
         /**
-         * Queue one chunk upload, unless the server refused its recording.
+         * Queue one chunk upload.
          * @param {Object} job - {app_key, device_id, id_type, rid, stream, seq, final, ct0, ct1, meta, blob}
          */
         add: function(job) {
-            if (refused[job.rid]) {
-                return;
-            }
             job.id = job.rid + ":" + job.seq;
             job.created = options.clock();
             giveId(job);

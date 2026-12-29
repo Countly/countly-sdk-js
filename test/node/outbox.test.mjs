@@ -288,49 +288,10 @@ test("what was dropped while its answer was on the way does not come back", asyn
     assert.equal(p.outbox.size(), 0);
 });
 
-test("a refused recording loses what is made of it later too, and only it", async(t) => {
-    for (const refusal of [[403, { result: "said" }], [413, null]]) {
-        const p = page(t, () => refusal);
-        await p.add("r1", 0);
-        await p.add("r1", 1);
-        p.answer = () => 200;
-        await p.add("r1", 2, { final: true });
-        await p.add("r2", 0);
-        assert.deepEqual(p.log(), ["ada r1:0", "ada r2:0"]);
-        assert.equal(p.outbox.size(), 0);
-        t.mock.timers.reset();
-    }
-});
-
-test("a recording refused for good is dropped, and only it", async(t) => {
-    const p = page(t, () => [409, { result: "said", retry_after: 5 }]);
-    await p.add("r1", 0);
-    await p.add("r1", 1);
-    await p.add("r2", 0);
-    p.answer = (q) => (q.rid === "r1" ? 403 : 200);
-    await p.wait(7_000);
-    assert.equal(p.outbox.size(), 0);
-    assert.deepEqual(p.log().slice(-2), ["ada r1:0", "ada r2:0"]);
-});
-
-test("a recording that is too large is dropped, also when a proxy says so with a page, and the others go on", async(t) => {
-    for (const answer of [{ result: "said" }, null]) {
-        const p = page(t, () => [429, null]);
-        await p.add("r1", 0);
-        await p.add("r1", 1);
-        await p.add("r2", 0);
-        p.answer = (q) => (q.rid === "r1" ? [413, answer] : 200);
-        p.sent.length = 0;
-        await p.wait(61_000);
-        assert.deepEqual(p.log(), ["ada r1:0", "ada r2:0"]);
-        assert.equal(p.outbox.size(), 0);
-        t.mock.timers.reset();
-    }
-});
-
 const PROBLEMS = {
     "a server error": [500, null], "a server error in JSON": [503, { result: "said" }], "no answer": [0, null],
-    "a login page": [200, null], "a page that refuses": [403, null]
+    "a login page": [200, null], "a page that refuses": [403, null], "a refusal in JSON": [403, { result: "said" }],
+    "a part that is too large": [413, null], "a part that is too large, in JSON": [413, { result: "said" }], "a bad request": [400, { result: "said" }]
 };
 for (const [name, problem] of Object.entries(PROBLEMS)) {
     test(`after ${name} nothing is sent for 30 seconds, then twice as long each time, at most for an hour`, async(t) => {
@@ -344,21 +305,29 @@ for (const [name, problem] of Object.entries(PROBLEMS)) {
     });
 }
 
-test("a part that always gets a page of a firewall does not hold back the other recordings, and is tried again", async(t) => {
-    const p = page(t, (q) => (q.rid === "r1" && q.seq === 1 ? [403, null] : 200));
-    await p.add("r1", 0);
-    await p.add("r1", 1);
-    for (const rid of ["r2", "r3"]) {
-        await p.add(rid, 0);
-        await p.add(rid, 1);
-    }
-    assert.deepEqual(p.log(), ["ada r1:0", "ada r1:1"]);
-    await p.wait(31_000);
-    assert.deepEqual(p.log().slice(2), ["ada r2:0", "ada r2:1", "ada r3:0", "ada r3:1"]);
-    await p.wait(60_000);
-    assert.deepEqual(p.log().slice(6), ["ada r1:1"]);
-    assert.equal(p.outbox.size(), 1);
-});
+for (const [name, problem] of Object.entries({ "a page of a firewall": [403, null], "a refusal": [403, { result: "said" }], "that it is too large": [413, null] })) {
+    test(`a part that always gets ${name} does not hold back the other recordings, and is tried again`, async(t) => {
+        const p = page(t, (q) => (q.rid === "r1" && q.seq === 1 ? problem : 200));
+        await p.add("r1", 0);
+        await p.add("r1", 1);
+        for (const rid of ["r2", "r3"]) {
+            await p.add(rid, 0);
+            await p.add(rid, 1);
+        }
+        assert.deepEqual(p.log(), ["ada r1:0", "ada r1:1"]);
+        await p.wait(31_000);
+        assert.deepEqual(p.log().slice(2), ["ada r2:0", "ada r2:1", "ada r3:0", "ada r3:1"]);
+        await p.wait(60_000);
+        assert.deepEqual(p.log().slice(6), ["ada r1:1"]);
+        // what is made of it later waits behind it, and all of it goes once the server takes it
+        await p.add("r1", 2, { final: true });
+        assert.equal(p.outbox.size(), 2);
+        p.answer = () => 200;
+        await p.wait(121_000);
+        assert.deepEqual(p.log().slice(7), ["ada r1:1", "ada r1:2"]);
+        assert.equal(p.outbox.size(), 0);
+    });
+}
 
 test("a blocked recording waits longer each time while others arrive, not only as long as a pause", async(t) => {
     const triedAt = [];
@@ -442,16 +411,17 @@ test("a recording that got no answer, and is put off by the server then, waits a
     assert.deepEqual(await secondsToNext(p, 2), [30, 60]);
 });
 
-test("an answer ends the longer pauses, whatever it says of its recording", async(t) => {
-    for (const status of [200, 400, 409]) {
+test("an answer ends the longer pauses when the part is done or put off", async(t) => {
+    for (const [said, next] of [[200, 30], [409, 30], [[409, null], 30], [[429, null], 30], [400, 240], [403, 240], [[413, null], 240]]) {
         const p = page(t, () => 503);
         await p.add("r1", 0);
         assert.deepEqual(await secondsToNext(p, 2), [30, 60]);
-        p.answer = () => status;
+        p.answer = () => said;
         assert.deepEqual(await secondsToNext(p, 1), [120]);
         p.answer = () => 503;
         await p.add("r2", 0);
-        assert.deepEqual(await secondsToNext(p, 1), [30], `after ${status} the next pause is 30 seconds again`);
+        // (r2 goes at once after an answer that ends the pause)
+        assert.deepEqual(await secondsToNext(p, 1), [next], `the next pause after ${JSON.stringify(said)}`);
         t.mock.timers.reset();
     }
 });

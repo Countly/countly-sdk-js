@@ -6,6 +6,7 @@ import { createServer } from "node:http";
 import { gzipSync } from "node:zlib";
 import { dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
+import { createOutbox } from "../../modules/recording/outbox.js";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..", "..");
 const Countly = (await import(pathToFileURL(join(root, "Countly.js")).href)).default;
@@ -61,6 +62,38 @@ function start(config) {
     Countly.init({ app_key: "app", url: `http://127.0.0.1:${server.address().port}/`, device_id: "someone", app_version: "3.1", manual_session_control: true, storage: "none", ...config });
 }
 
+/**
+ * Timers that run when the test lets time pass, for the SDK and the recorder alone: they take them for what zone.js keeps
+ * @returns {Object} {now: ms, seconds(): since the start, pass(ms)}
+ */
+function ownTimers(t) {
+    const waiting = new Set();
+    const names = { setTimeout: "own setTimeout", clearTimeout: "own clearTimeout" };
+    const start = 1_000_000;
+    const clock = {
+        now: start,
+        seconds: () => (clock.now - start) / 1000,
+        pass: (ms) => {
+            clock.now += ms;
+            [...waiting].filter((timer) => timer.at <= clock.now).forEach((timer) => {
+                waiting.delete(timer);
+                timer.run();
+            });
+        }
+    };
+    globalThis.Zone = { __symbol__: (name) => names[name] };
+    globalThis[names.setTimeout] = (run, ms) => {
+        const timer = { run, at: clock.now + ms };
+        waiting.add(timer);
+        return timer;
+    };
+    globalThis[names.clearTimeout] = (timer) => waiting.delete(timer);
+    t.after(() => {
+        delete globalThis.Zone;
+    });
+    return clock;
+}
+
 before(() => new Promise((resolve) => server.listen(0, "127.0.0.1", resolve)));
 after(() => server.close());
 afterEach(() => Countly.halt());
@@ -114,6 +147,76 @@ test("has the headers of the site, but for the type of the body", async() => {
     assert.equal(received[0].headers["x-token"], "abc");
     assert.equal(partsOf(received[0])[0].name, "app_key");
 });
+
+const RESULT = JSON.stringify({ result: "said" });
+const PAGE = "<html>Something</html>";
+// what the server answers to the part of the recording r1, and "Success" to that of r2: in seconds when each of them goes, and
+// whether the part of r1 still waits in the end
+const ANSWERS = [
+    ["200 with a result", say(200, RESULT), { r1: [0], r2: [0] }, false],
+    ["200 with a page", say(200, PAGE), { r1: [0, 90], r2: [30] }, true],
+    ["400 with a result", say(400, RESULT), { r1: [0, 90], r2: [30] }, true],
+    ["400 with a page", say(400, PAGE), { r1: [0, 90], r2: [30] }, true],
+    ["403 with a result", say(403, RESULT), { r1: [0, 90], r2: [30] }, true],
+    ["403 with a page", say(403, PAGE), { r1: [0, 90], r2: [30] }, true],
+    ["413 with a result", say(413, RESULT), { r1: [0, 90], r2: [30] }, true],
+    ["413 with a page", say(413, PAGE), { r1: [0, 90], r2: [30] }, true],
+    ["500 with a result", say(500, RESULT), { r1: [0, 90], r2: [30] }, true],
+    ["500 with a page", say(500, PAGE), { r1: [0, 90], r2: [30] }, true],
+    ["nothing", (req) => req.socket.destroy(), { r1: [0, 90], r2: [30] }, true],
+    ["409 with a time", say(409, JSON.stringify({ result: "said", retry_after: 80 })), { r1: [0, 80], r2: [0] }, true],
+    ["409 without a time", say(409, RESULT), { r1: [0, 60], r2: [0] }, true],
+    ["409 with a page", say(409, PAGE), { r1: [0, 60], r2: [0] }, true],
+    ["429 with a time", say(429, JSON.stringify({ result: "said", retry_after: 80 })), { r1: [0, 80], r2: [0] }, true],
+    ["429 without a time", say(429, RESULT), { r1: [0, 60], r2: [0] }, true],
+    ["429 with a page", say(429, PAGE), { r1: [0, 60], r2: [0] }, true]
+];
+for (const [name, says, expected, waits] of ANSWERS) {
+    test(`a part of a recording that is answered with ${name} ${waits ? "is kept and goes again" : "is done"}`, async(t) => {
+        start({});
+        const clock = ownTimers(t);
+        const went = { r1: [], r2: [] };
+        answer = (req, res) => {
+            const rid = partsOf(received.at(-1)).find((part) => part.name === "rid").value.toString();
+            went[rid].push(clock.seconds());
+            (rid === "r1" ? says : say(200, RESULT))(req, res);
+        };
+        let underway = null;
+        const outbox = createOutbox({
+            clock: () => clock.now, log: () => {}, info: () => ({ app_key: "app", device_id: "ada", id_type: 1 }),
+            sendFile: (path, who, fields, part, callback) => {
+                let answered;
+                underway = new Promise((resolve) => {
+                    answered = resolve;
+                });
+                return Countly._internals.recording.sendFile(ADDRESS, who, fields, part, (...back) => {
+                    answered();
+                    callback(...back);
+                });
+            }
+        });
+        // until every request that began is answered, and no other begins then
+        const settle = async() => {
+            let before;
+            do {
+                before = underway;
+                await new Promise((resolve) => setImmediate(resolve));
+                await underway;
+            }
+            while (before !== underway);
+        };
+        for (const rid of ["r1", "r2"]) {
+            outbox.add({ app_key: "app", device_id: "ada", id_type: 1, rid, stream: "s", seq: 0, final: true, ct0: 1, ct1: 2, meta: {}, blob: file.blob });
+        }
+        await settle();
+        while (clock.seconds() < 90) {
+            clock.pass(1000);
+            await settle();
+        }
+        assert.deepEqual(went, expected);
+        assert.equal(outbox.size(), waits ? 1 : 0);
+    });
+}
 
 test("gives back the status and the answer, which is null when it is no JSON object with a result", async() => {
     start({ request_timeout_duration: 1 });
