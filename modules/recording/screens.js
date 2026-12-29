@@ -89,6 +89,40 @@ function readRules(value) {
 }
 
 /**
+ * The screens the page's own options hide more of, as rules like the server's. An entry without a level this version knows
+ * hides all of its screen, in whichever of the two lists it is. The level "inputs" hides nothing more, so it makes no rule.
+ * @param {Array} masked - the option masked_screens: [{screen: pattern, level: "sensitive", "partial" or "strict"}]
+ * @param {Array} blocked - the option blocked_screens: [pattern]
+ * @param {Function} onInvalid - (option), for an entry that is not written like this
+ * @returns {Array} as from readRules
+ */
+function rulesOf(masked, blocked, onInvalid) {
+    var rules = [];
+    var add = function(option, entry, hides) {
+        var screen = typeof entry === "string" ? entry : Object(entry).screen;
+        var hasName = typeof screen === "string" && screen !== "";
+        if (hasName) {
+            rules.push({ v: screen, m: hides || "all" });
+        }
+        if (!hasName || !hides) {
+            onInvalid(option);
+        }
+    };
+    masked.forEach(function(entry) {
+        var level = Object(entry).level;
+        if (level === "inputs") {
+            onInvalid("masked_screens");
+            return;
+        }
+        add("masked_screens", entry, level === "strict" ? "text" : level === "sensitive" || level === "partial" ? level : null);
+    });
+    blocked.forEach(function(entry) {
+        add("blocked_screens", entry, typeof entry === "string" ? "all" : null);
+    });
+    return rules;
+}
+
+/**
  * @param {Array} rules - from readRules
  * @param {Object} location - {pathname, hash}
  * @returns {number} one of HIDES: the most a rule for this address hides
@@ -180,4 +214,4 @@ function followScreens(options) {
     };
 }
 
-export { HIDES, CHANGE_MS, matchesScope, readRules, hiddenOn, hidesAsMuchAs, hiddenOfText, followScreens };
+export { HIDES, CHANGE_MS, matchesScope, readRules, rulesOf, hiddenOn, hidesAsMuchAs, hiddenOfText, followScreens };

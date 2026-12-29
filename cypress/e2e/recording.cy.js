@@ -19,6 +19,25 @@ function turnedOn(c) {
     return Object.assign({ rec: true, rec_mask: "inputs" }, c);
 }
 
+/** The settings of a server that sends none of its own: the options of the page decide */
+var NO_SETTINGS = { c: { rec: undefined, rec_mask: undefined } };
+
+/**
+ * Keeps the warnings of the recorder on every page of the test, which need the "debug" option
+ * @returns {Array} the warnings, filled as they come
+ */
+function watchWarnings() {
+    var warnings = [];
+    cy.on("window:before:load", (win) => {
+        win.console.warn = (line) => {
+            if (String(line).includes("[recording]")) {
+                warnings.push(line);
+            }
+        };
+    });
+    return warnings;
+}
+
 /**
  * Opens the fixture page, on a server that has recording turned on
  * @param {Array} uploads - from acceptUploads: emptied once this page's module is there, so it holds this page's uploads
@@ -421,16 +440,30 @@ describe("Session Replay recording", () => {
         cy.window().its("Countly.recording").invoke("status").its("buffering").should("equal", false);
     });
 
-    it("records nothing until the server turns it on, whatever the page's own options say", () => {
-        var uploads = acceptUploads();
-        openPage(uploads, { recording: { enabled: true, keyframe_interval: 2 }, behavior_settings: { c: { rec: undefined } } }, true);
-        cy.wait(2500);
-        cy.window().then((win) => {
-            expect(win.Countly.recording.status().buffering).to.equal(false);
-            expect(win.Countly.recording.send({ reason: "tests", after: 1 })).to.equal(null);
+    it("records nothing until the server or the page turns it on, and the server decides when both say something", () => {
+        [
+            { own: undefined, server: undefined, records: false }, { own: false, server: undefined, records: false }, { own: true, server: undefined, records: true },
+            { own: undefined, server: true, records: true }, { own: false, server: true, records: true }, { own: true, server: false, records: false }
+        ].forEach(({ own, server, records }) => {
+            openPage([], { recording: { enabled: own }, behavior_settings: { c: { rec: server } } }, true);
+            cy.wait(500);
+            cy.window().then((win) => {
+                var isOn = win.Countly.recording.status().buffering && win.Countly.recording.send({ reason: "tests", after: 1 }) !== null;
+                expect(isOn, "option " + own + ", server " + server).to.equal(records);
+            });
         });
-        deliverServerSettings({});
+    });
+
+    it("begins by the page's own options, and ends when the settings of the server come and turn it off", () => {
+        openBeforeInit({ recording: { enabled: true, keyframe_interval: 2 } }, { consent: true, late: true });
         cy.window().its("Countly.recording").invoke("status").its("buffering").should("equal", true);
+        queuedView("landing").then((view) => {
+            expect(view.rsid).to.match(/^s[0-9a-f]{24}$/);
+        });
+        deliverServerSettings({ rec: undefined });
+        cy.window().its("Countly.recording").invoke("status").its("buffering").should("equal", true);
+        deliverServerSettings({ rec: false });
+        cy.window().its("Countly.recording").invoke("status").its("buffering").should("equal", false);
     });
 
     it("ends on an open page when the server turns it off: what records is sent, and later requests carry no stream", () => {
@@ -805,22 +838,142 @@ describe("Session Replay recording", () => {
         });
     });
 
-    it("says with which settings a recording was made: the page's own, and no time while the server gave none", () => {
-        var uploads = acceptUploads();
-        var conf = { recording: { keyframe_interval: 2, window: 20, after: 1, sample_rate: 0.995, triggers: { events: ["from_init"] } }, behavior_settings: { c: { rec_mask: undefined } } };
-        openPage(uploads, conf, true);
+    describe("says with which settings a recording was made", () => {
+        // every setting that the dashboard has: as options of the page, and as the server sends them
+        const DEFAULTS = {
+            rec: true, rec_mask: "strict", rec_part: "start", rec_scr: [], rec_sr: 100, rec_w: 40, rec_a: 10, rec_md: 300, rec_mb: 2000000, rec_pd: 10,
+            rec_tcf: true, rec_tcn: true, rec_te: [], rec_tv: []
+        };
+        const OPTIONS = {
+            enabled: true, masking_level: "inputs", shown_part: "end", sample_rate: 0.995, window: 20, after: 1, max_duration: 60, max_bytes: 300000, max_per_day: 5,
+            masked_screens: [{ screen: "/account/*", level: "strict" }, { screen: "/help", level: "partial" }, { screen: "/shop", level: "sensitive" }], blocked_screens: ["/pin"],
+            triggers: { crash: { fatal: false, nonfatal: false }, events: ["own"], views: ["own view"] }, keyframe_interval: 2
+        };
+        const OPTIONS_TOLD = {
+            rec: true, rec_mask: "inputs", rec_part: "end", rec_sr: 99.5, rec_w: 20, rec_a: 1, rec_md: 60, rec_mb: 300000, rec_pd: 5,
+            rec_scr: [{ v: "/account/*", m: "text" }, { v: "/help", m: "partial" }, { v: "/shop", m: "sensitive" }, { v: "/pin", m: "all" }],
+            rec_tcf: false, rec_tcn: false, rec_te: ["own"], rec_tv: ["own view"]
+        };
+        const SERVER = {
+            rec: true, rec_mask: "partial", rec_part: "start", rec_scr: [{ v: "/server", m: "all" }], rec_sr: 0.99, rec_w: 30, rec_a: 2, rec_md: 90, rec_mb: 400000, rec_pd: 7,
+            rec_tcf: true, rec_tcn: true, rec_te: ["server"], rec_tv: ["server view"]
+        };
+
+        /**
+         * Opens a page and makes a recording there
+         * @param {Object} recording - the options of the page
+         * @param {Object} c - the settings of the server
+         * @param {boolean} [debug] - the page logs
+         * @returns {Cypress.Chainable<Object>} what the parts of the recording say of the settings, the same in each
+         */
+        function toldWith(recording, c, debug) {
+            var uploads = acceptUploads();
+            openPage(uploads, { recording: recording, behavior_settings: { c: Object.assign({}, NO_SETTINGS.c, c) }, debug: debug }, true);
+            cy.window().its("Countly.recording").invoke("status").its("buffering").should("equal", true);
+            return cy.window().then((win) => {
+                var rid = win.Countly.recording.send({ after: 1 });
+                return recordingUploads(uploads, () => rid);
+            }).then((chunks) => {
+                chunks.forEach((chunk) => expect(chunk.meta.settings).to.deep.equal(chunks[0].meta.settings));
+                return chunks[0].meta.settings;
+            });
+        }
+
+        it("the defaults, and no time while the server gave none", () => {
+            toldWith({ enabled: true }, {}).should("deep.equal", { values: DEFAULTS });
+        });
+
+        it("the page's own, where the server has none", () => {
+            toldWith(OPTIONS, {}).should("deep.equal", { values: OPTIONS_TOLD });
+        });
+
+        it("the server's, whatever the page's own say", () => {
+            toldWith(Object.assign({}, OPTIONS, { enabled: false }), SERVER).should("deep.equal", { values: Object.assign({}, SERVER, { rec_sr: 99 }) });
+        });
+
+        it("the page's own, where a value of the server is not valid", () => {
+            toldWith(OPTIONS, {
+                rec: 1, rec_part: "middle", rec_scr: { v: "/server", m: "all" }, rec_sr: 1.01, rec_w: 4, rec_a: 601, rec_md: 9, rec_mb: 50000001, rec_pd: 0,
+                rec_tcf: null, rec_tcn: "true", rec_te: "server", rec_tv: {}
+            }).should("deep.equal", { values: OPTIONS_TOLD });
+        });
+
+        it("the defaults, where an option is not valid, which gets one warning; a screen with a wrong level is not recorded", () => {
+            var warnings = watchWarnings();
+            var wrong = {
+                enabled: "yes", shown_part: "middle", sample_rate: 50, window: 601, after: -1, max_duration: "60", max_bytes: 99999, max_per_day: 1001,
+                masked_screens: [{ screen: "/shop", level: "inputs" }, { screen: "/account/*", level: "all" }, "/help", {}], blocked_screens: "/pin", keyframe_interval: null, recorder: ["rrweb"],
+                triggers: { crash: false, events: "own", views: { name: "own view" } }
+            };
+            toldWith(wrong, { rec: true }, true).should("deep.equal", { values: Object.assign({}, DEFAULTS, { rec_scr: [{ v: "/account/*", m: "all" }, { v: "/help", m: "all" }] }) });
+            // the settings are read again when the server answers, the options are not
+            deliverServerSettings({ rec_w: 30 });
+            cy.wait(500).then(() => {
+                var named = warnings.map((line) => (/the option recording\.([\w.]+) is not valid/.exec(line) || [])[1]);
+                expect(named.sort()).to.deep.equal([
+                    "after", "blocked_screens", "enabled", "keyframe_interval", "masked_screens", "max_bytes", "max_duration", "max_per_day", "recorder", "sample_rate",
+                    "shown_part", "triggers.crash", "triggers.events", "triggers.views", "window"
+                ]);
+            });
+        });
+
+        it("the defaults, where the page writes no options but something else, which gets one warning", () => {
+            var warnings = watchWarnings();
+            // (a page can leave a list of calls for the recorder there)
+            [["on", ["recording"]], [true, ["recording"]], [null, []], [[["unmask", null]], []]].forEach(([recording, warned]) => {
+                toldWith(recording, { rec: true }, true).should("deep.equal", { values: DEFAULTS }).then(() => {
+                    expect(warnings.splice(0).map((line) => (/the option (\w+) is not valid/.exec(line) || [])[1])).to.deep.equal(warned);
+                });
+            });
+        });
+    });
+
+    it("follows the page's own options for who is recorded, how often, and what starts a recording", () => {
+        openPage([], { recording: { enabled: true, sample_rate: 0 }, behavior_settings: NO_SETTINGS }, true);
+        cy.wait(500);
+        cy.window().its("Countly.recording").invoke("status").its("buffering").should("equal", false);
+
+        openPage([], { recording: { enabled: true, max_per_day: 1 }, behavior_settings: NO_SETTINGS }, true);
         cy.window().its("Countly.recording").invoke("status").its("buffering").should("equal", true);
         cy.window().then((win) => {
-            var rid = win.Countly.recording.send({ after: 1 });
-            recordingUploads(uploads, () => rid).then((chunks) => {
-                chunks.forEach((chunk) => {
-                    expect(chunk.meta.settings).to.deep.equal({
-                        values: {
-                            rec: true, rec_mask: "strict", rec_sr: 99.5, rec_w: 20, rec_a: 1, rec_md: 300, rec_mb: 2000000, rec_pd: 10,
-                            rec_tcf: true, rec_tcn: true, rec_te: ["from_init"], rec_tv: []
-                        }
-                    });
-                });
+            expect(win.Countly.recording.send({ after: 1 }), "the first of the day").to.match(/^r[0-9a-f]{24}$/);
+            expect(win.Countly.recording.send({ after: 1 }), "the second").to.equal(null);
+        });
+
+        openPage([], { recording: { enabled: true, after: 1, triggers: { crash: { fatal: false }, events: ["own"], views: ["own view"] } }, behavior_settings: NO_SETTINGS }, true);
+        cy.window().its("Countly.recording").invoke("status").its("buffering").should("equal", true);
+        cy.window().then((win) => win.eval("setTimeout(function () { throw new Error('not recorded'); }, 0);"));
+        cy.wait(500);
+        cy.window().then((win) => {
+            win.Countly.log_error(new win.Error("recorded"));
+            win.Countly.add_event({ key: "another" });
+            win.Countly.add_event({ key: "own" });
+            win.Countly.track_pageview("own view");
+        });
+        cy.wait(1500);
+        queuedEvents().then((events) => {
+            var starts = events.map((e) => e.event).filter((event) => event.key === "[CLY]_recording_start").map((event) => event.segmentation.trigger + " " + event.segmentation.trigger_key);
+            expect(starts).to.deep.equal(["crash nonfatal", "event own", "view own view"]);
+        });
+    });
+
+    it("uses the recorder rrweb only where it can hide what is to be hidden, and says once when it cannot", () => {
+        var warnings = watchWarnings();
+        cy.on("window:before:load", (win) => {
+            win.__countlyRecorders = [["rrweb", () => ({ name: "rrweb", version: "2", format: "rrweb/2", start: () => {}, stop: () => {}, keyframe: () => {}, packChunk: (frames) => frames })]];
+        });
+        [
+            [{ masking_level: "strict" }, "rrweb/2"], [{ masking_level: "inputs" }, "rrweb/2"], [{ masking_level: "sensitive" }, "cly-wire/1"], [{ masking_level: "partial" }, "cly-wire/1"],
+            [{ masking_level: "strict", blocked_screens: ["/pin"] }, "cly-wire/1"]
+        ].forEach(([options, format]) => {
+            openPage([], { recording: Object.assign({ enabled: true, recorder: "rrweb" }, options), behavior_settings: NO_SETTINGS, debug: true }, true);
+            cy.window().its("Countly.recording").invoke("status").its("recorder").should("equal", format);
+            // another capture begins
+            cy.window().then((win) => {
+                win.Countly.recording.stop();
+                win.Countly.recording.start();
+                expect(win.Countly.recording.status().recorder).to.equal(format);
+                expect(warnings.splice(0).filter((line) => line.includes("\"rrweb\"")), JSON.stringify(options)).to.have.length(format === "rrweb/2" ? 0 : 1);
             });
         });
     });
@@ -851,10 +1004,14 @@ describe("Session Replay recording", () => {
         });
     });
 
-    [false, true].forEach((open) => {
-        it("applies a stricter masking at once, and drops what was recorded without it" + (open ? ", in a recording under way too" : ""), () => {
+    [
+        { name: "" },
+        { name: ", in a recording under way too", open: true },
+        { name: ", when the page's own options showed the texts until the server answered", conf: { recording: { enabled: true, masking_level: "inputs", keyframe_interval: 2, after: 3 }, behavior_settings: NO_SETTINGS } }
+    ].forEach(({ name, open, conf }) => {
+        it("applies a stricter masking at once, and drops what was recorded without it" + name, () => {
             var sent = readChunkContents();
-            openPage([], { recording: { keyframe_interval: 2, after: 3 } }, true);
+            openPage([], conf || { recording: { keyframe_interval: 2, after: 3 } }, true);
             cy.window().its("Countly.recording").invoke("status").its("buffering").should("equal", true);
             sent.watch();
             cy.wait(2500).then(() => {
@@ -876,22 +1033,23 @@ describe("Session Replay recording", () => {
         });
     });
 
-    it("hides every text until the server shows it, also for a masking level it does not know and whatever the page's own options say", () => {
+    it("hides of the texts what the server says, else what the page's own options say, and every text at a level it does not know", () => {
         [
-            [undefined, "strict", "********* *******"], ["a level to come", "strict", "********* *******"], [5, "strict", "********* *******"],
-            ["partial", "partial", "Recor**** *******"], ["sensitive", "sensitive", "Recording fixture"],
-            ["inputs", "inputs", "Recording fixture"], ["none", "strict", "********* *******"]
-        ].forEach(([level, used, heading]) => {
+            [undefined, undefined, "strict", "********* *******"], ["a level to come", "inputs", "strict", "********* *******"], [5, "inputs", "strict", "********* *******"],
+            ["partial", "strict", "partial", "Recor**** *******"], ["sensitive", "strict", "sensitive", "Recording fixture"],
+            ["inputs", "strict", "inputs", "Recording fixture"], ["none", "inputs", "strict", "********* *******"], ["strict", "inputs", "strict", "********* *******"],
+            [undefined, "inputs", "inputs", "Recording fixture"], [undefined, "partial", "partial", "********* **xture"], [undefined, "none", "strict", "********* *******"]
+        ].forEach(([level, own, used, heading]) => {
             var sent = readChunkContents();
-            openPage([], { recording: { privacy: { maskAllText: false } }, behavior_settings: { c: { rec_mask: level } } }, true);
+            openPage([], { recording: { masking_level: own, shown_part: level ? "start" : "end" }, behavior_settings: { c: { rec_mask: level } } }, true);
             cy.window().its("Countly.recording").invoke("status").its("buffering").should("equal", true);
             sent.watch();
             cy.window().then((win) => {
                 win.Countly.recording.send({ after: 1 });
             });
             sent.read().then(({ masks, chunks }) => {
-                expect(masks[0], "the level the recording names for " + level).to.equal(used);
-                expect(chunks[0], "the page's heading for " + level).to.include("\"" + heading + "\"");
+                expect(masks[0], "the level the recording names for " + level + " and the option " + own).to.equal(used);
+                expect(chunks[0], "the page's heading for " + level + " and the option " + own).to.include("\"" + heading + "\"");
             });
         });
     });
@@ -1252,9 +1410,9 @@ describe("Session Replay recording", () => {
         });
 
         it("not when they left the window before the trigger", () => {
-            openWith("<button id='a'>A</button><button id='b'>B</button>", {}, { window: 2 });
+            openWith("<button id='a'>A</button><button id='b'>B</button>", {}, { window: 5 });
             visitorClick("#a");
-            cy.wait(6500);
+            cy.wait(9500);
             visitorClick("#b");
             cy.window().then((win) => win.Countly.recording.send({ after: 1 }));
             recordedClicks().then((clicks) => expect(names(clicks)).to.deep.equal(["button#b"]));
@@ -2144,9 +2302,13 @@ describe("Session Replay recording", () => {
             });
         });
 
-        it("hides the screens the project names, also what was drawn just before their address came", () => {
+        /**
+         * Goes over two screens that hide more, and expects the first text hidden and the second screen left out
+         * @param {Object} conf - of a page where "/quiet/*" hides every text and "/pin" all
+         */
+        function expectScreensHidden(conf) {
             var uploads = acceptUploads();
-            openPage(uploads, { recording: { keyframe_interval: 2 }, behavior_settings: { c: { rec_scr: [{ v: "/quiet/*", m: "text" }, { v: "/pin", m: "all" }] } } }, true);
+            openPage(uploads, conf, true);
             cy.window().its("Countly.recording").invoke("status").its("buffering").should("equal", true);
             var show = (win, text) => {
                 win.document.body.innerHTML = "<h1>" + text + "</h1>";
@@ -2189,6 +2351,41 @@ describe("Session Replay recording", () => {
                 expect(across).not.to.include(501);
                 var addresses = rows.flatMap((row) => row.chunk.overlay.location.map((entry) => entry[1]));
                 expect(addresses).to.include.members([home, "/pin", "/quiet/*"]);
+            });
+        }
+
+        it("hides the screens the project names, also what was drawn just before their address came", () => {
+            expectScreensHidden({ recording: { keyframe_interval: 2 }, behavior_settings: { c: { rec_scr: [{ v: "/quiet/*", m: "text" }, { v: "/pin", m: "all" }] } } });
+        });
+
+        it("hides the screens the page's own options name in the same way", () => {
+            expectScreensHidden({ recording: { keyframe_interval: 2, masked_screens: [{ screen: "/quiet/*", level: "strict" }], blocked_screens: ["/pin"] } });
+        });
+
+        [
+            { name: "a screen", own: { masking_level: "inputs", blocked_screens: ["/pin"] }, server: { rec_scr: [] }, to: "/pin", told: { rec_mask: "inputs", rec_scr: [{ v: "/pin", m: "all" }] } },
+            { name: "the texts and the address", own: { masking_level: "strict" }, server: { rec_mask: "inputs" }, to: "/orders/jane@example.com", told: { rec_mask: "strict", rec_scr: [] } }
+        ].forEach(({ name, own, server, to, told }) => {
+            it("goes on hiding " + name + " when the settings that come later hide less, and says so", () => {
+                var uploads = acceptUploads();
+                openPage(uploads, { recording: Object.assign({ enabled: true, keyframe_interval: 2 }, own), behavior_settings: NO_SETTINGS }, true);
+                cy.window().its("Countly.recording").invoke("status").its("buffering").should("equal", true);
+                deliverServerSettings(server);
+                cy.window().then((win) => {
+                    win.history.pushState({}, "", to);
+                    win.document.body.innerHTML = "<h1>Order of Kim</h1>";
+                });
+                cy.wait(2500);
+                sealedRows().then((rows) => {
+                    var kept = JSON.stringify(rows.map((row) => row.chunk));
+                    ["Order", "Kim", "jane"].forEach((shown) => expect(kept, shown).not.to.include(shown));
+                });
+                cy.window().then((win) => {
+                    var rid = win.Countly.recording.send({ after: 1 });
+                    recordingUploads(uploads, () => rid).then((chunks) => {
+                        chunks.forEach((chunk) => expect(chunk.meta.settings.values).to.deep.include(told));
+                    });
+                });
             });
         });
 

@@ -2,7 +2,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { HIDES, followScreens, hiddenOn, hidesAsMuchAs, readRules } from "../../modules/recording/screens.js";
+import { HIDES, followScreens, hiddenOn, hidesAsMuchAs, readRules, rulesOf } from "../../modules/recording/screens.js";
 
 import { createLeftovers } from "../../modules/recording/leftovers.js";
 
@@ -28,6 +28,43 @@ test("what the server sends that is no rule is left out, and what is not known h
     assert.deepEqual(readRules([{ v: "/a", m: "sensitive" }]), [{ v: "/a", m: "sensitive" }]);
     assert.deepEqual(readRules("/a"), []);
     assert.deepEqual(readRules(undefined), []);
+});
+
+test("the screens of the page's own options become the same rules, all of them", () => {
+    const masked = [{ screen: "/account/*", level: "strict" }, { screen: "/help", level: "partial" }, { screen: "/", level: "sensitive" }];
+    const own = rulesOf(masked, ["/pin", "#/card"], assert.fail);
+    assert.deepEqual(own, [{ v: "/account/*", m: "text" }, { v: "/help", m: "partial" }, { v: "/", m: "sensitive" }, { v: "/pin", m: "all" }, { v: "#/card", m: "all" }]);
+    assert.deepEqual(readRules(own), own);
+    assert.deepEqual(rulesOf([], [], assert.fail), []);
+    const many = Array.from({ length: 200 }, (_, i) => "/pin/" + i);
+    assert.equal(rulesOf([], many, assert.fail).length, 200);
+});
+
+test("an entry of these options without a level that is known hides all of its screen", () => {
+    for (const entry of [{ screen: "/pin", level: "text" }, { screen: "/pin", level: "constructor" }, { screen: "/pin", level: null }, { screen: "/pin" }, "/pin"]) {
+        const told = [];
+        assert.deepEqual(rulesOf([entry], [], (option) => told.push(option)), [{ v: "/pin", m: "all" }]);
+        assert.deepEqual(told, ["masked_screens"]);
+    }
+    for (const entry of [{ screen: "/pin" }, { screen: "/pin", level: "sensitive" }]) {
+        const told = [];
+        assert.deepEqual(rulesOf([], [entry], (option) => told.push(option)), [{ v: "/pin", m: "all" }]);
+        assert.deepEqual(told, ["blocked_screens"]);
+    }
+});
+
+test("an entry of these options with the level that hides nothing more is left out", () => {
+    const told = [];
+    assert.deepEqual(rulesOf([{ screen: "/pin", level: "inputs" }, { screen: "/help", level: "strict" }], [], (option) => told.push(option)), [{ v: "/help", m: "text" }]);
+    assert.deepEqual(told, ["masked_screens"]);
+});
+
+test("an entry of these options that names no screen is left out", () => {
+    for (const entry of [null, undefined, 5, "", {}, { screen: "", level: "strict" }, { screen: 7, level: "strict" }, ["/pin"]]) {
+        const told = [];
+        assert.deepEqual(rulesOf([entry], [entry], (option) => told.push(option)), []);
+        assert.deepEqual(told, ["masked_screens", "blocked_screens"]);
+    }
 });
 
 test("the rule that hides the most holds, also for a route after the #", () => {

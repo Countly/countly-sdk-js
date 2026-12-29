@@ -23,6 +23,11 @@ Countly.init({ ...base, utm: { source: true, partner: true } });
 Countly.init({ ...base, getSearchQuery: () => undefined });
 Countly.init({ ...base, content_theme: false });
 Countly.init({ ...base, behavior_settings: { c: { tracking: false } } });
+Countly.init({ ...base, recording: { enabled: true, masking_level: "partial", shown_part: "end", masked_screens: [{ screen: "/account/*", level: "strict" }], blocked_screens: ["/pin"] } });
+// @ts-expect-error a masking level the recorder does not know hides every text
+Countly.init({ ...base, recording: { masking_level: "none" } });
+// @ts-expect-error on a screen this level would hide nothing more
+Countly.init({ ...base, recording: { masked_screens: [{ screen: "/account/*", level: "inputs" }] } });
 Countly.init({ ...base, deserialize: (stored) => (typeof stored === "string" ? JSON.parse(stored) : stored) });
 // @ts-expect-error the SDK reads behavior settings only under c, so this one would be ignored
 Countly.init({ ...base, behavior_settings: { tracking: false } });

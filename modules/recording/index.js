@@ -15,7 +15,8 @@ import { createWireRecorder, maskRecorded } from "./wire.js";
 import { createCapture } from "./capture.js";
 import { createOutbox } from "./outbox.js";
 import { createBufferMirror } from "./buffer-mirror.js";
-import { CHANGE_MS, HIDES, followScreens, hiddenOfText, hidesAsMuchAs, matchesScope, readRules } from "./screens.js";
+import { CHANGE_MS, HIDES, followScreens, hiddenOfText, hidesAsMuchAs, matchesScope, readRules, rulesOf } from "./screens.js";
+import { choose } from "./settings.js";
 import { createLeftovers } from "./leftovers.js";
 import { MASKED, isHiding } from "./hidden-places.js";
 import * as zoneFree from "./zone-free.js";
@@ -25,6 +26,7 @@ var VERSION = "0.1.0";
 // how long a page waits for its server settings before deciding that nothing records (see syncStream)
 var SETTINGS_WAIT_MS = 3000;
 var DEFAULTS = {
+    enabled: false,
     window: 40,
     after: 10,
     max_duration: 300,
@@ -33,14 +35,16 @@ var DEFAULTS = {
     keyframe_interval: 8,
     sample_rate: 1,
     recorder: "wire",
-    triggers: { crash: { fatal: true, nonfatal: true }, events: [], views: [] }
+    triggers: { crash: { fatal: true, nonfatal: true }, events: [], views: [] },
+    masking_level: "strict",
+    shown_part: "start",
+    masked_screens: [],
+    blocked_screens: []
 };
 var SERVER_KEYS = {
-    rec_sr: "sample_rate", rec_w: "window", rec_a: "after", rec_md: "max_duration",
-    rec_mb: "max_bytes", rec_pd: "max_per_day"
+    rec: "enabled", rec_sr: "sample_rate", rec_w: "window", rec_a: "after", rec_md: "max_duration",
+    rec_mb: "max_bytes", rec_pd: "max_per_day", rec_mask: "masking_level", rec_part: "shown_part"
 };
-// the masking levels (rec_mask) that show texts, or parts of them
-var LOWER_LEVELS = ["partial", "sensitive", "inputs"];
 
 var recorders = { wire: createWireRecorder };
 var pendingRecorders = window.__countlyRecorders || [];
@@ -151,6 +155,30 @@ function createRecordingModule(Countly) {
     var log = function(level, message) {
         Countly._internals.log(level === "error" ? "[ERROR] " : level === "warning" ? "[WARNING] " : "[DEBUG] ", "[recording] " + message);
     };
+    // what a warning was given about
+    var warned = [];
+
+    /**
+     * Gives a warning in the log, only the first time it is about something.
+     * @param {string} about - an option
+     * @param {string} message - the warning
+     */
+    function warnOnce(about, message) {
+        if (warned.indexOf(about) === -1) {
+            warned.push(about);
+            log("warning", message);
+        }
+    }
+
+    // the settings without those of the server: the page's own options, read once, and the defaults
+    // (without init options the SDK reads them from the Countly object, where a page can have a list of calls for this module)
+    var init = bridge.initConfig();
+    var own = choose({ recording: Array.isArray(init) ? null : init }, { recording: DEFAULTS }, function(option, result) {
+        warnOnce(option, "the option " + option + " is not valid: " + result);
+    }).recording;
+    var ownScreens = rulesOf(own.masked_screens, own.blocked_screens, function(option) {
+        warnOnce(option, "the option recording." + option + " is not valid: an entry without a screen or with the level \"inputs\" is ignored, one without a valid level hides all of its screen");
+    });
     // wall clock, the same as the SDK's event timestamps (without their +1 ms de-duplication)
     var clock = Date.now;
     var capture = null;
@@ -160,7 +188,7 @@ function createRecordingModule(Countly) {
     // what the project hides on the screen the page is on
     var screens = followScreens({
         rules: function() {
-            return settings().privacy.screens;
+            return privacyNow().screens;
         },
         location: window.location,
         clock: clock,
@@ -210,56 +238,43 @@ function createRecordingModule(Countly) {
     }
 
     /**
-     * @returns {Object} the effective settings: server > init > defaults. Only the server turns recording on: "rec" the
-     * recordings of triggers, and a study (rec_st) its own, also without "rec"
+     * @returns {Object} the effective settings: server > init > defaults. Without "enabled" (rec) only a study (rec_st) records
      */
     function settings() {
-        var init = bridge.initConfig() || {};
         var server = (bridge.serverConfig() || {}).c || {};
-        var s = Object.assign({}, DEFAULTS, init);
-        s.triggers = Object.assign({}, DEFAULTS.triggers, init.triggers || {});
-        Object.keys(SERVER_KEYS).forEach(function(key) {
-            if (server[key] !== undefined) {
-                s[SERVER_KEYS[key]] = server[key];
-            }
-        });
-        s.enabled = server.rec === true;
-        // crash triggers: one switch each for unhandled (rec_tcf) and handled (rec_tcn) errors
-        if (typeof server.rec_tcf === "boolean" || typeof server.rec_tcn === "boolean") {
-            s.triggers.crash = {
-                fatal: typeof server.rec_tcf === "boolean" ? server.rec_tcf : s.triggers.crash.fatal,
-                nonfatal: typeof server.rec_tcn === "boolean" ? server.rec_tcn : s.triggers.crash.nonfatal
-            };
-        }
-        if (server.rec_te) {
-            s.triggers.events = server.rec_te;
-        }
-        if (server.rec_tv) {
-            s.triggers.views = server.rec_tv;
-        }
-        if (server.rec_r && server.rec_r.web) {
-            s.recorder = server.rec_r.web;
-        }
-        s.privacy = {
-            // without a masking level, or with one this version does not know, all text is masked, as "strict" says
-            maskAllText: LOWER_LEVELS.indexOf(server.rec_mask) === -1,
-            maskTextPart: server.rec_mask === "partial",
-            maskSensitiveText: server.rec_mask === "sensitive",
-            maskAllInputs: true,
-            showsEnd: server.rec_part === "end",
-            screens: readRules(server.rec_scr)
+        var given = {
+            // crash triggers: one switch each for unhandled (rec_tcf) and handled (rec_tcn) errors
+            triggers: { crash: { fatal: server.rec_tcf, nonfatal: server.rec_tcn }, events: server.rec_te, views: server.rec_tv },
+            recorder: (server.rec_r && server.rec_r.web) || undefined
         };
-        // only cly-wire knows how to hide a screen, a part of a text or what is sensitive in it
-        if (s.privacy.screens.length || s.privacy.maskSensitiveText || s.privacy.maskTextPart) {
-            s.recorder = "wire";
-        }
+        Object.keys(SERVER_KEYS).forEach(function(key) {
+            given[SERVER_KEYS[key]] = server[key];
+        });
+        var s = choose(given, own);
+        s.privacy = {
+            maskAllText: s.masking_level === "strict",
+            maskTextPart: s.masking_level === "partial",
+            maskSensitiveText: s.masking_level === "sensitive",
+            maskAllInputs: true,
+            showsEnd: s.shown_part === "end",
+            screens: Array.isArray(server.rec_scr) ? readRules(server.rec_scr) : ownScreens
+        };
         s.study = server.rec_st && server.rec_st.until > Date.now() ? server.rec_st : null;
         return s;
     }
 
+    /**
+     * What is hidden now. A capture goes on with what it began with when settings that come later hide less, as its recordings
+     * say what they hide. When they hide more a new one begins, see dropLessMasked.
+     * @returns {Object} the privacy of the settings
+     */
+    function privacyNow() {
+        return capture ? capturePrivacy : settings().privacy;
+    }
+
     /** @returns {number} what is hidden of the texts of the screen the page is on, one of HIDES */
     function textHides() {
-        return hiddenOfText(settings().privacy, screens.now());
+        return hiddenOfText(privacyNow(), screens.now());
     }
 
     /**
@@ -268,7 +283,7 @@ function createRecordingModule(Countly) {
      */
     function usedSettings() {
         var s = settings();
-        var privacy = capturePrivacy || s.privacy;
+        var privacy = privacyNow();
         var crash = s.triggers.crash || {};
         var names = function(list) {
             return (list || []).map(function(rule) {
@@ -283,6 +298,10 @@ function createRecordingModule(Countly) {
             values: {
                 rec: s.enabled,
                 rec_mask: privacy.maskAllText ? "strict" : privacy.maskTextPart ? "partial" : privacy.maskSensitiveText ? "sensitive" : "inputs",
+                rec_part: privacy.showsEnd ? "end" : "start",
+                rec_scr: privacy.screens.slice(0, 50).map(function(rule) {
+                    return { v: rule.v.slice(0, 256), m: rule.m };
+                }),
                 rec_sr: Math.round(s.sample_rate * 10000) / 100,
                 rec_w: s.window,
                 rec_a: s.after,
@@ -295,14 +314,6 @@ function createRecordingModule(Countly) {
                 rec_tv: names(s.triggers.views)
             }
         };
-        if (showsParts(privacy)) {
-            used.values.rec_part = privacy.showsEnd ? "end" : "start";
-        }
-        if (privacy.screens && privacy.screens.length) {
-            used.values.rec_scr = privacy.screens.map(function(rule) {
-                return { v: rule.v.slice(0, 256), m: rule.m };
-            });
-        }
         var at = (bridge.serverConfig() || {}).t;
         if (typeof at === "number") {
             used.at = at;
@@ -568,7 +579,7 @@ function createRecordingModule(Countly) {
      * @param {Object} click - {t, segmentation, ids}
      */
     function tell(click) {
-        var left = settings().privacy.screens.length ? click.t + CHANGE_MS - clock() : 0;
+        var left = privacyNow().screens.length ? click.t + CHANGE_MS - clock() : 0;
         if (left > 0 && !leaving) {
             // (one timer, for the oldest)
             if (waiting.push(click) === 1) {
@@ -676,9 +687,11 @@ function createRecordingModule(Countly) {
             return;
         }
         if (!capture) {
-            var factory = recorders[s.recorder] || recorders.wire;
-            if (!recorders[s.recorder]) {
-                log("warning", "recorder \"" + s.recorder + "\" is not loaded; using cly-wire");
+            // only cly-wire knows how to hide a screen, a part of a text or what is sensitive in it
+            var isForWire = s.privacy.screens.length > 0 || s.privacy.maskSensitiveText || s.privacy.maskTextPart;
+            var factory = (!isForWire && recorders[s.recorder]) || recorders.wire;
+            if (factory !== recorders[s.recorder]) {
+                warnOnce("recorder", "recorder \"" + s.recorder + "\" " + (isForWire ? "cannot hide what the settings hide" : "is not loaded") + "; using cly-wire");
             }
             capturePrivacy = s.privacy;
             recorder = factory({ privacy: s.privacy, clock: clock, screens: screens });

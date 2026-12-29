@@ -141,29 +141,52 @@ declare module "countly-sdk-web" {
        */
       enable_request_compression?: boolean;
       /**
-       * Settings of the Session Replay recording module (countly_recording.js), which the server's SDK behavior
-       * settings (rec_*) override. Nothing records until the server turns it on, and every text is hidden until the server
-       * shows it. Needs the "session-replay" consent.
+       * Settings of the Session Replay recording module (countly_recording.js). A value of the server's SDK behavior
+       * settings (rec_*) wins over the one here, and one that is not valid is ignored with a warning. Nothing records until
+       * the server or `enabled` turns it on. Needs the "session-replay" consent.
        * (default: null, the module's defaults)
        */
       recording?: {
-        /** Seconds before a trigger a triggered recording keeps. (default: 40) */
+        /** Records when a trigger fires. (default: false) */
+        enabled?: boolean;
+        /**
+         * What is hidden of the texts: only what is typed ("inputs"), also emails, card numbers, IBANs and phone numbers
+         * ("sensitive"), all but a part of each text ("partial"), or every text ("strict"). Any other value hides every
+         * text. (default: "strict")
+         */
+        masking_level?: "inputs" | "sensitive" | "partial" | "strict";
+        /** The part of a text that shows where only a part does. (default: "start") */
+        shown_part?: "start" | "end";
+        /**
+         * Screens that hide more, by the path of the page or its route after the #; "*" stands for anything. The server's list
+         * of screens replaces this one and blocked_screens. (default: [])
+         */
+        masked_screens?: Array<{ screen: string; level: "sensitive" | "partial" | "strict" }>;
+        /** Screens that are not recorded, named like those of masked_screens. (default: []) */
+        blocked_screens?: string[];
+        /** Seconds before a trigger a triggered recording keeps, from 5 to 600. (default: 40) */
         window?: number;
-        /** Seconds after a trigger a triggered recording goes on. (default: 10) */
+        /** Seconds after a trigger a triggered recording goes on, from 0 to 600. (default: 10) */
         after?: number;
-        /** Longest recording, in seconds. (default: 300) */
+        /** Longest recording, in seconds, from 10 to 3600. (default: 300) */
         max_duration?: number;
-        /** Largest recording, in bytes. (default: 2000000) */
+        /** Largest recording, in bytes, from 100000 to 50000000. (default: 2000000) */
         max_bytes?: number;
-        /** Triggered recordings a device sends a day. (default: 10) */
+        /** Triggered recordings a device sends a day, from 1 to 1000. (default: 10) */
         max_per_day?: number;
-        /** Seconds between full snapshots of the page. (default: 8) */
+        /** Seconds between full snapshots of the page, from 1 to 3600. (default: 8) */
         keyframe_interval?: number;
         /** Share of devices that keep the buffer, from 0 to 1. (default: 1) */
         sample_rate?: number;
-        /** The recorder: "wire" (built in) or "rrweb" (plugin/rrweb/countly_rrweb.js). (default: "wire") */
+        /**
+         * The recorder: "wire" (built in) or "rrweb" (plugin/rrweb/countly_rrweb.js), which knows only the masking levels
+         * "inputs" and "strict" and no masked or blocked screens: with others "wire" records. (default: "wire")
+         */
         recorder?: "wire" | "rrweb";
-        /** What starts a triggered recording: crashes, events (keys, or keys with segment rules) and views (names). */
+        /**
+         * What starts a triggered recording: crashes, events (keys, or keys with segment rules) and views (names).
+         * (default: every crash)
+         */
         triggers?: {
           crash?: { fatal?: boolean; nonfatal?: boolean };
           events?: Array<string | { key: string; sg?: Record<string, unknown> }>;
