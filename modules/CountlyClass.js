@@ -8518,6 +8518,9 @@ class CountlyClass {
             iframe.src = url;
             iframe.name = "countly-" + feedbackWidgetFamily + "-iframe";
             iframe.id = "countly-" + feedbackWidgetFamily + "-iframe";
+            // the widget page declares no color-scheme, so it is drawn as a light page: in a frame with another
+            // color-scheme, as a dark site gives it, the browser fills the transparent part of the page with white
+            iframe.style.colorScheme = "light";
 
             var initiated = false;
             iframe.onload = () => {
@@ -10126,6 +10129,9 @@ class CountlyClass {
             var iframe = document.createElement("iframe");
             iframe.name = "countly-feedback-iframe";
             iframe.id = "countly-feedback-iframe";
+            // the widget page declares no color-scheme, so it is drawn as a light page: in a frame with another
+            // color-scheme, as a dark site gives it, the browser fills the transparent part of the page with white
+            iframe.style.colorScheme = "light";
             iframe.src = this.#withContentTheme(this.url + "/feedback?widget_id=" + encodeURIComponent(currentWidget._id) + "&app_key=" + encodeURIComponent(this.app_key) + "&device_id=" + encodeURIComponent(this.device_id) + "&sdk_version=" + encodeURIComponent(this.#sdkVersion));
             // inject them to dom
             document.body.appendChild(wrapper);
