@@ -63,6 +63,7 @@
 * Mitigated an issue where a browser could keep using an old heatmap script for up to a year.
 * Mitigated an issue where the heatmap overlay did not open when the dashboard passed its data in the page address.
 * Mitigated an issue where content and the heatmap did not open when the server URL is a path of the site.
+* Mitigated an issue where feedback widgets had a white area around their card on pages with a dark `color-scheme`.
 * Mitigated an issue where an empty `cly_device_id` in the page address stopped tracking on that page.
 * Mitigated an issue where an unusable server URL, such as `localhost:3000`, was accepted silently. The SDK now logs an error and does not start.
 * Mitigated an issue where the scroll depth and up to a minute of session time could be lost when a page was left on a phone.

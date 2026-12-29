@@ -79,7 +79,7 @@ describe("Theme for content and feedback widgets", () => {
         contentPage = defaultContentPage;
         pageDeclares("");
         pageMetaDeclares(null);
-        document.querySelectorAll("#cly-content-iframe, .countly-surveys-wrapper, #csbg, .countly-iframe-wrapper, [id^='countly-feedback-sticker']").forEach((node) => node.remove());
+        document.querySelectorAll("#cly-content-iframe, .countly-surveys-wrapper, .countly-ratings-wrapper, #csbg, .countly-iframe-wrapper, [id^='countly-feedback-sticker']").forEach((node) => node.remove());
     });
 
     it("tells the widgets and the content the SDK opens the theme given at init", () => {
@@ -95,6 +95,38 @@ describe("Theme for content and feedback widgets", () => {
                 expect(src.searchParams.get("th"), "content").to.equal("d");
                 expect(src.searchParams.get("id")).to.equal("1");
                 expect(src.hash, "the content page's own fragment stays last").to.equal("#top");
+            });
+        });
+    });
+
+    // The widget pages are transparent around their card and declare no color-scheme, so the browser draws them as light pages.
+    // A frame with another color-scheme gets an opaque background, which covers the site around the card.
+    [
+        { name: "declares dark", declare: () => pageDeclares("dark"), theme: "d" },
+        { name: "declares light", declare: () => pageDeclares("light"), theme: "l" },
+        { name: "declares no color-scheme", declare: () => { }, theme: "l" },
+        { name: "declares dark in its meta tag", declare: () => pageMetaDeclares("dark"), theme: "d" }
+    ].forEach((site) => {
+        it("keeps the widget frames light on a page that " + site.name + ", also when the page changes its theme", () => {
+            hp.haltAndClearStorage(() => {
+                var widgets = [
+                    { name: "NPS", frame: "countly-surveys-iframe", open: () => Countly.present_feedback_widget(npsWidget) },
+                    { name: "survey", frame: "countly-surveys-iframe", open: () => Countly.present_feedback_widget({ _id: "survey-widget", type: "survey", appearance: { position: "bLeft" } }) },
+                    { name: "rating", frame: "countly-ratings-iframe", open: () => Countly.present_feedback_widget({ _id: "rating-widget", type: "rating", appearance: { hideS: true } }) },
+                    { name: "rating popup", frame: "countly-feedback-iframe", open: () => Countly.presentRatingWidgetWithID("legacy123") }
+                ];
+                browserPrefers("light");
+                init();
+                widgets.forEach((widget) => {
+                    site.declare();
+                    widget.open();
+                    var frame = document.getElementById(widget.frame);
+                    expect(window.getComputedStyle(frame).colorScheme, widget.name).to.equal("light");
+                    expect(themeOf(frame.getAttribute("src")), widget.name + ", the theme it is told").to.equal(site.theme);
+                    pageDeclares(site.theme === "d" ? "light" : "dark");
+                    expect(window.getComputedStyle(frame).colorScheme, widget.name + ", after the page changed its theme").to.equal("light");
+                    pageDeclares("");
+                });
             });
         });
     });
