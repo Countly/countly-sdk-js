@@ -115,8 +115,8 @@ test("a chunk goes under the user it was recorded for, though another is here by
     p.answer = () => 200;
     await p.add("r2", 0, { device_id: "bob", id_type: 1 });
     await p.wait(61_000);
-    assert.deepEqual(p.log(), ["ada r1:0", "ada r1:0", "bob r2:0"]);
-    assert.deepEqual(p.sent.map((q) => q.t), [0, 0, 1], "the type of each one's ID");
+    assert.deepEqual(p.log(), ["ada r1:0", "bob r2:0", "ada r1:0"]);
+    assert.deepEqual(p.sent.map((q) => q.t), [0, 1, 0], "the type of each one's ID");
     assert.equal(p.outbox.size(), 0);
 });
 
@@ -131,8 +131,8 @@ test("what waits goes under the new ID after a merge, also what is still being c
     p.answer = () => 200;
     p.sent.length = 0;
     await p.wait(61_000);
-    assert.deepEqual(p.log(), ["ada@x r1:0", "ada@x r1:1", "ada@x r1:2", "bob r2:0"]);
-    assert.deepEqual(p.sent.map((q) => q.t), [1, 1, 1, 0], "the type of the ID each goes under");
+    assert.deepEqual(p.log(), ["bob r2:0", "ada@x r1:0", "ada@x r1:1", "ada@x r1:2"]);
+    assert.deepEqual(p.sent.map((q) => q.t), [0, 1, 1, 1], "the type of the ID each goes under");
 });
 
 test("a merge changes nothing for a chunk of another app of the site", async(t) => {
@@ -344,6 +344,63 @@ for (const [name, problem] of Object.entries(PROBLEMS)) {
         assert.equal(p.outbox.size(), 2);
     });
 }
+
+test("a part that always gets a page of a firewall does not hold back the other recordings, and is tried again", async(t) => {
+    const p = page(t, (q) => (q.rid === "r1" && q.seq === 1 ? [403, null] : 200));
+    await p.add("r1", 0);
+    await p.add("r1", 1);
+    for (const rid of ["r2", "r3"]) {
+        await p.add(rid, 0);
+        await p.add(rid, 1);
+    }
+    assert.deepEqual(p.log(), ["ada r1:0", "ada r1:1"]);
+    await p.wait(31_000);
+    assert.deepEqual(p.log().slice(2), ["ada r2:0", "ada r2:1", "ada r3:0", "ada r3:1", "ada r1:1"]);
+    assert.equal(p.outbox.size(), 1);
+    assert.deepEqual(await secondsToNext(p, 2), [30, 60], "alone, it is tried less and less");
+});
+
+test("two blocked recordings do not take turns while others wait, and get theirs after them", async(t) => {
+    const p = page(t, (q) => (["r1", "r2"].includes(q.rid) ? [403, null] : 200));
+    for (const rid of ["r1", "r2", "r3", "r4"]) {
+        await p.add(rid, 0);
+    }
+    await p.wait(400_000, 10_000);
+    assert.deepEqual(p.log(), ["ada r1:0", "ada r2:0", "ada r3:0", "ada r4:0", "ada r1:0", "ada r2:0", "ada r1:0", "ada r2:0"]);
+});
+
+test("the next page does not begin with the recording that got no answer, as many pages do not live as long as a pause", async(t) => {
+    const p = page(t, (q) => (q.rid === "r1" ? [403, null] : 200));
+    await p.add("r1", 0);
+    await p.add("r2", 0);
+    await p.wait(10_000);
+    p.open();
+    await p.settle();
+    assert.deepEqual(p.log(), ["ada r1:0", "ada r2:0", "ada r1:0"]);
+});
+
+test("a closing page sends the recordings first that did not fail", async(t) => {
+    const p = page(t, (q) => (q.rid === "r1" ? [403, null] : undefined));
+    await p.add("r1", 0, { blob: new Blob(["x".repeat(30 * 1024)]) });
+    await p.add("r2", 0, { blob: new Blob(["x".repeat(30 * 1024)]) });
+    await p.wait(31_000);
+    p.outbox.flushOnHide();
+    assert.deepEqual(p.log(), ["ada r1:0", "ada r2:0", "ada r2:0"]);
+});
+
+test("a recording goes in its turn again once a part of it arrived", async(t) => {
+    const p = page(t, () => 503);
+    await p.add("r1", 0);
+    await p.add("r1", 1);
+    await p.add("r2", 0);
+    p.answer = (q) => (q.rid === "r2" ? [409, { result: "said", retry_after: 30 }] : undefined);
+    await p.wait(65_000);
+    assert.deepEqual(p.log(), ["ada r1:0", "ada r2:0", "ada r1:0"]);
+    p.answer = () => 200;
+    p.answerLater(200, { result: "said" });
+    await p.settle();
+    assert.deepEqual(p.log().slice(3), ["ada r1:1", "ada r2:0"]);
+});
 
 test("an answer ends the longer pauses, whatever it says of its recording", async(t) => {
     for (const status of [200, 400, 409]) {

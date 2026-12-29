@@ -36,6 +36,8 @@ function createOutbox(options) {
     var restored = false;
     // the recordings the server put off, by rid: {until, wait}, when each goes on and how long it waited last; the others go on
     var putOff = {};
+    // when the last try of a recording got no answer of the server, by rid, until a part of it arrives
+    var failedAt = {};
     // the recordings the server refused, by rid
     var refused = {};
     // what the jobs still to come from storage have to meet
@@ -69,6 +71,17 @@ function createOutbox(options) {
         withStore("readwrite", function(store) {
             store.put(job);
         });
+    }
+
+    /**
+     * Tells the next page how a try went, unless the job was dropped while it was on its way.
+     * @param {Object} job - upload job
+     * @param {Object} outcome - {put_off} or {failed_at}
+     */
+    function remember(job, outcome) {
+        if (jobs.indexOf(job) !== -1) {
+            save(Object.assign(job, outcome));
+        }
     }
 
     /**
@@ -129,6 +142,9 @@ function createOutbox(options) {
                     if (job.put_off) {
                         putOff[job.rid] = job.put_off;
                     }
+                    if (job.failed_at) {
+                        failedAt[job.rid] = job.failed_at;
+                    }
                     giveId(job);
                     jobs.push(job);
                 }
@@ -183,6 +199,17 @@ function createOutbox(options) {
     }
 
     /**
+     * The jobs that can go now, oldest first. Those of recordings that got no answer come after all others, the latest one
+     * last: a firewall can stop one part for good, which must not hold back the rest.
+     * @returns {Array} jobs
+     */
+    function ready() {
+        return jobs.filter(isReady).sort(function(a, b) {
+            return (failedAt[a.rid] || 0) - (failedAt[b.rid] || 0);
+        });
+    }
+
+    /**
      * Sends a job as the user it was recorded for.
      * @param {Object} job - upload job
      * @param {Function} done - (status, answer), see the SDK's sendFile
@@ -217,6 +244,7 @@ function createOutbox(options) {
         }
         if (answer && status < 300) {
             delete putOff[job.rid];
+            delete failedAt[job.rid];
             forget(job);
         }
         else if (status === 409 || status === 429) {
@@ -225,11 +253,7 @@ function createOutbox(options) {
             var wait = Math.min(LONGEST_WAIT_MS, Math.max(asked, putOff[job.rid] ? putOff[job.rid].wait * 2 : 0));
             options.log("warning", "recording chunk " + job.seq + " of " + job.rid + " deferred (" + status + ") for " + wait / 1000 + " s");
             putOff[job.rid] = { until: options.clock() + wait, wait: wait };
-            // for the next page too (the job can have been dropped while it was on its way)
-            if (jobs.indexOf(job) !== -1) {
-                job.put_off = putOff[job.rid];
-                save(job);
-            }
+            remember(job, { put_off: putOff[job.rid] });
         }
         else if (status === 413 || (answer && status >= 400 && status < 500)) {
             // refused for good (too large, invalid): the rest of the recording would be too, also what is still to come
@@ -238,11 +262,13 @@ function createOutbox(options) {
             dropRecording(job.rid);
         }
         else {
+            failedAt[job.rid] = options.clock();
+            remember(job, { failed_at: failedAt[job.rid] });
             pause();
         }
     }
 
-    /** Send the oldest job of a recording that does not wait, then the next. */
+    /** Send the first job that can go, then the next. */
     function pump() {
         if (busy || pauseTimer || !isLoaded || !jobs.length) {
             return;
@@ -255,7 +281,7 @@ function createOutbox(options) {
             return !j.device_id;
         }).forEach(giveId);
         var own = jobs.filter(isSendable);
-        var job = own.filter(isReady)[0];
+        var job = ready()[0];
         // nothing tells when the SDK sends again, or when there is an ID to send under
         var delay = LOOK_AGAIN_MS;
         if (job) {
@@ -342,7 +368,7 @@ function createOutbox(options) {
                 return;
             }
             var left = LAST_BYTES;
-            jobs.filter(isReady).slice(0, 10).forEach(function(job) {
+            ready().slice(0, 10).forEach(function(job) {
                 if (job.blob.size <= left && send(job, function() {}, true)) {
                     left -= job.blob.size;
                 }
