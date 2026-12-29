@@ -9912,6 +9912,9 @@ class CountlyClass {
             iframe.style.width = dimensionToUse.w + "px";
             iframe.style.height = dimensionToUse.h + "px";
             iframe.style.border = "none";
+            // the content page declares no color-scheme, so it is drawn as a light page: in a frame with another
+            // color-scheme, as a dark site gives it, the browser fills the transparent part of the page with white
+            iframe.style.colorScheme = "light";
             iframe.style.zIndex = "999999";
             iframe.style.visibility = "hidden";
             // a copy that the page makes of the frame does not have this mark

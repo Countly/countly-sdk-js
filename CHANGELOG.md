@@ -56,6 +56,7 @@
 * Mitigated an issue where the TypeScript definitions refused some valid calls, such as `init` without options, and accepted some that could not work.
 * Mitigated an issue where content was shown before its page had loaded, and content that never loaded blocked further content.
 * Mitigated an issue where content could open above the visible part of a scrolled page.
+* Mitigated an issue where content had a white area around its card on pages with a dark `color-scheme`.
 * Mitigated an issue where content was still requested and shown after `opt_out`.
 * Mitigated an issue where two contents could open on top of each other.
 * Mitigated an issue where two SDK instances on one page recorded and closed each other's content.

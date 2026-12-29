@@ -200,3 +200,42 @@ describe("Theme for content and feedback widgets", () => {
         });
     });
 });
+
+// The content page is transparent around its card and declares no color-scheme, so the browser draws it as a light page.
+// A frame with another color-scheme gets an opaque background, which covers the site around the card.
+describe("Color-scheme of the content frame", () => {
+    var sites = [
+        { name: "declares dark", declare: () => pageDeclares("dark"), theme: "d" },
+        { name: "declares light", declare: () => pageDeclares("light"), theme: "l" },
+        { name: "declares no color-scheme", declare: () => { }, theme: "l" },
+        { name: "declares dark in its meta tag", declare: () => pageMetaDeclares("dark"), theme: "d" }
+    ];
+
+    function contentFrame() {
+        return document.getElementById("cly-content-iframe");
+    }
+
+    afterEach(() => {
+        window.matchMedia = originalMatchMedia;
+        pageDeclares("");
+        pageMetaDeclares(null);
+        document.querySelectorAll("#cly-content-iframe").forEach((node) => node.remove());
+    });
+
+    sites.forEach((site) => {
+        it("stays light on a page that " + site.name + ", also when the page changes its theme", () => {
+            hp.haltAndClearStorage(() => {
+                browserPrefers("light");
+                site.declare();
+                init();
+                Countly.content.enterContentZone();
+                hp.waitForContentZone(() => !!contentFrame(), "content is shown").then(() => {
+                    expect(window.getComputedStyle(contentFrame()).colorScheme).to.equal("light");
+                    expect(themeOf(contentFrame().getAttribute("src")), "the theme the content is told").to.equal(site.theme);
+                    pageDeclares(site.theme === "d" ? "light" : "dark");
+                    expect(window.getComputedStyle(contentFrame()).colorScheme, "after the page changed its theme").to.equal("light");
+                });
+            });
+        });
+    });
+});
