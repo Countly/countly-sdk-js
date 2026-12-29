@@ -40,7 +40,7 @@ var SERVER_KEYS = {
     rec_mb: "max_bytes", rec_pd: "max_per_day"
 };
 // the masking levels (rec_mask) that show texts, or parts of them
-var LOWER_LEVELS = ["partial", "sensitive", "inputs", "none"];
+var LOWER_LEVELS = ["partial", "sensitive", "inputs"];
 
 var recorders = { wire: createWireRecorder };
 var pendingRecorders = window.__countlyRecorders || [];

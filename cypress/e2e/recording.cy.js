@@ -880,7 +880,7 @@ describe("Session Replay recording", () => {
         [
             [undefined, "strict", "********* *******"], ["a level to come", "strict", "********* *******"], [5, "strict", "********* *******"],
             ["partial", "partial", "Recor**** *******"], ["sensitive", "sensitive", "Recording fixture"],
-            ["inputs", "inputs", "Recording fixture"], ["none", "inputs", "Recording fixture"]
+            ["inputs", "inputs", "Recording fixture"], ["none", "strict", "********* *******"]
         ].forEach(([level, used, heading]) => {
             var sent = readChunkContents();
             openPage([], { recording: { privacy: { maskAllText: false } }, behavior_settings: { c: { rec_mask: level } } }, true);
