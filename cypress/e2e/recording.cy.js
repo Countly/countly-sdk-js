@@ -841,7 +841,7 @@ describe("Session Replay recording", () => {
     describe("says with which settings a recording was made", () => {
         // every setting that the dashboard has: as options of the page, and as the server sends them
         const DEFAULTS = {
-            rec: true, rec_mask: "strict", rec_part: "start", rec_scr: [], rec_sr: 100, rec_w: 40, rec_a: 10, rec_md: 300, rec_mb: 2000000, rec_pd: 10,
+            rec: true, rec_mask: "sensitive", rec_part: "start", rec_scr: [], rec_sr: 100, rec_w: 40, rec_a: 10, rec_md: 300, rec_mb: 2000000, rec_pd: 10,
             rec_tcf: true, rec_tcn: true, rec_te: [], rec_tv: []
         };
         const OPTIONS = {
@@ -1035,7 +1035,7 @@ describe("Session Replay recording", () => {
 
     it("hides of the texts what the server says, else what the page's own options say, and every text at a level it does not know", () => {
         [
-            [undefined, undefined, "strict", "********* *******"], ["a level to come", "inputs", "strict", "********* *******"], [5, "inputs", "strict", "********* *******"],
+            [undefined, undefined, "sensitive", "Recording fixture"], ["a level to come", "inputs", "strict", "********* *******"], [5, "inputs", "strict", "********* *******"],
             ["partial", "strict", "partial", "Recor**** *******"], ["sensitive", "strict", "sensitive", "Recording fixture"],
             ["inputs", "strict", "inputs", "Recording fixture"], ["none", "inputs", "strict", "********* *******"], ["strict", "inputs", "strict", "********* *******"],
             [undefined, "inputs", "inputs", "Recording fixture"], [undefined, "partial", "partial", "********* **xture"], [undefined, "none", "strict", "********* *******"]
@@ -1656,7 +1656,7 @@ describe("Session Replay recording", () => {
             { mask: "sensitive", expected: ["Write to [email]", "Continue to payment", "Shown in whole"] },
             { mask: "partial", expected: ["Write to [email]", "Conti*** ** *******", "Shown in whole"] },
             { mask: "strict", expected: [undefined, undefined, "Shown in whole"] },
-            { mask: undefined, expected: [undefined, undefined, "Shown in whole"] }
+            { mask: undefined, expected: ["Write to [email]", "Continue to payment", "Shown in whole"] }
         ].forEach(({ mask, expected }) => {
             it("with the words as the recording shows them, " + (mask ? "with the masking level " + mask : "without a masking level"), () => {
                 openWith("<p><button id='mail'>Write to jane@example.com</button></p><p><button id='pay'>Continue to payment</button></p><p><button id='shown' class='cly-show'>Shown in whole</button></p>", { rec_mask: mask, rec_st: study(true) });

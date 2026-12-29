@@ -36,7 +36,7 @@ var DEFAULTS = {
     sample_rate: 1,
     recorder: "wire",
     triggers: { crash: { fatal: true, nonfatal: true }, events: [], views: [] },
-    masking_level: "strict",
+    masking_level: "sensitive",
     shown_part: "start",
     masked_screens: [],
     blocked_screens: []

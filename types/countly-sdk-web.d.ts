@@ -152,7 +152,7 @@ declare module "countly-sdk-web" {
         /**
          * What is hidden of the texts: only what is typed ("inputs"), also emails, card numbers, IBANs and phone numbers
          * ("sensitive"), all but a part of each text ("partial"), or every text ("strict"). Any other value hides every
-         * text. (default: "strict")
+         * text. (default: "sensitive")
          */
         masking_level?: "inputs" | "sensitive" | "partial" | "strict";
         /** The part of a text that shows where only a part does. (default: "start") */

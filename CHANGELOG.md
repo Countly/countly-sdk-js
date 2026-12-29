@@ -51,7 +51,7 @@
 * Added the previous event ID to custom events.
 * Added support for the compact layout of the NPS widget in narrow windows, such as on phones (requires a Countly server with support for it).
 * Improved the sending on later pages: the browser and device details are now stored (`cly_browser`), so only the first page of a visitor waits for them.
-* Added Session Replay: with the script `countly_recording.js` on the page, what a visitor sees is recorded once the server or the site turns recording on (requires a Countly server with support for it). Every text is hidden until one of them shows it.
+* Added Session Replay: with the script `countly_recording.js` on the page, what a visitor sees is recorded once the server or the site turns recording on (requires a Countly server with support for it). By default, emails, card numbers, IBANs, phone numbers and what is typed are hidden.
 * Added the `session-replay` consent, which Session Replay needs while consent is required.
 * Added `recording` init option for the settings of Session Replay, such as `enabled` (default `false`) and `masking_level`, which the server's settings override.
 * Added `Countly.recording` for starting, stopping and sending a recording from code, and for hiding and showing an element in it.
