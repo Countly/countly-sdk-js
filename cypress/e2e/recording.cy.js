@@ -2915,6 +2915,88 @@ describe("Session Replay recording", () => {
             });
         });
 
+        // the page draws "/pin" and changes its address half a second later, which changes nothing else on it
+        ["in the parts of a study and of a trigger that end in between", "in what is only kept"].forEach((where) => {
+            it("shows nothing of a hidden screen that the page draws shortly before its address changes, " + where, () => {
+                var sent = readChunkContents();
+                var endsInBetween = where !== "in what is only kept";
+                var study = { id: "study_screens", until: Date.now() + 3600000, md: 600, idle: 300, ia: false, av: false };
+                openPage([], { recording: { keyframe_interval: 60 }, behavior_settings: { c: { rec_st: endsInBetween ? study : undefined, rec_scr: [{ v: "/pin", m: "all" }] } } }, true);
+                cy.window().its("Countly.recording").invoke("status").its("buffering").should("equal", true);
+                sent.watch();
+                sent.addText("Your cart");
+                cy.wait(1500);
+                cy.window().then((win) => {
+                    if (endsInBetween) {
+                        win.Countly.recording.send({ after: 0.4 });
+                    }
+                    win.document.body.innerHTML = "<h1>Card 4242</h1>";
+                    win.setTimeout(() => win.history.pushState({}, "", "/pin"), 500);
+                });
+                cy.wait(2500);
+                cy.window().then((win) => endsInBetween || win.Countly.recording.send({ after: 0.1 }));
+                cy.wait(2000);
+                sent.read().then(({ chunks }) => {
+                    chunks.forEach((text, i) => expect(text.includes("4242"), "part " + i).to.equal(false));
+                    expect(chunks.filter((text) => text.includes("Your cart"))).to.have.length(endsInBetween ? 2 : 1);
+                });
+            });
+        });
+
+        /**
+         * Opens a page that only a study records, in parts of 2 seconds, while the project hides "/pin"
+         * @returns {Object} as from readChunkContents
+         */
+        function openStudyOnly() {
+            var sent = readChunkContents();
+            var study = { id: "study_screens", until: Date.now() + 3600000, md: 600, idle: 300, ia: false, av: false };
+            openPage([], { recording: { keyframe_interval: 2 }, behavior_settings: { c: { rec: undefined, rec_st: study, rec_scr: [{ v: "/pin", m: "all" }] } } }, true);
+            cy.window().its("Countly.recording").invoke("status").its("study.id").should("equal", "study_screens");
+            sent.watch();
+            return sent;
+        }
+
+        it("shows nothing of a hidden screen that the page draws shortly before its address changes, in a study alone", () => {
+            var sent = openStudyOnly();
+            cy.window().then((win) => {
+                var show = (text) => {
+                    win.document.body.innerHTML = "<h1>" + text + "</h1>";
+                };
+                // (a part ends at least once between the screen and its address)
+                [0, 3200, 6400, 9600, 12800].forEach((start) => {
+                    win.setTimeout(() => show("Card 4242"), start);
+                    win.setTimeout(() => win.history.pushState({}, "", "/pin"), start + 700);
+                    win.setTimeout(() => {
+                        win.history.pushState({}, "", "/home");
+                        show("Welcome home");
+                    }, start + 1100);
+                });
+            });
+            cy.wait(18000);
+            sent.read().then(({ chunks }) => {
+                chunks.forEach((text, i) => expect(text.includes("4242"), "part " + i).to.equal(false));
+                expect(chunks.join()).to.include("Welcome home");
+            });
+        });
+
+        it("masks what the page masks while a part of a study waits a second, as the project hides screens", () => {
+            var sent = openStudyOnly();
+            cy.window().then((win) => {
+                // (a part ends at least once between the text and its mask)
+                [0, 1200, 2400, 3600, 4800].forEach((start) => {
+                    win.setTimeout(() => {
+                        win.document.body.innerHTML = "<h1>Card 4242</h1><p>Your cart</p>";
+                    }, start);
+                    win.setTimeout(() => win.Countly.recording.mask(win.document.querySelector("h1")), start + 700);
+                });
+            });
+            cy.wait(9000);
+            sent.read().then(({ chunks }) => {
+                chunks.forEach((text, i) => expect(text.includes("4242"), "part " + i).to.equal(false));
+                expect(chunks.join()).to.include("Your cart");
+            });
+        });
+
         it("keeps a hidden screen hidden after its address is left, until the page draws the next one", () => {
             var uploads = acceptUploads();
             openPage(uploads, { recording: { keyframe_interval: 2 }, behavior_settings: { c: { rec_scr: [{ v: "/pin", m: "all" }] } } }, true);

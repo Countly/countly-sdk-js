@@ -99,6 +99,8 @@ var LEAST_COPY = 3;
 var LONGEST_ANIMATION = 3000;
 // how many times a change is looked at again for its animations: a page can start a new one each time one ends
 var MOST_LOOKS = 2;
+// how often the address is looked at while the project hides screens, in ms
+var LOOK_INTERVAL = 250;
 // how far a text can sit from its box's corner, in pixels, and still be drawn at it
 var TEXT_OFFSET = 1.5;
 // how text in a code editor is masked: its line numbers are left as they are
@@ -1708,6 +1710,8 @@ function createWireRecorder(options) {
     var hiddenBefore = new Set();
     // reads the page again once the screen left behind is no longer hidden
     var unhiding = null;
+    // looks whether the address is another one now
+    var looking = null;
     var sink = null;
     var observer = null;
     var pending = null;
@@ -3015,6 +3019,16 @@ function createWireRecorder(options) {
                     changed();
                 }
             });
+            if (privacy.screens && privacy.screens.length) {
+                // an address that changes after its screen was drawn changes nothing else on the page
+                var address = window.location.href;
+                looking = zoneFree.setRepeat(function() {
+                    if (window.location.href !== address) {
+                        address = window.location.href;
+                        capture(false);
+                    }
+                }, LOOK_INTERVAL);
+            }
             capture(true);
         },
 
@@ -3034,6 +3048,7 @@ function createWireRecorder(options) {
             zoneFree.clearTimer(settling);
             settling = null;
             zoneFree.clearTimer(unhiding);
+            zoneFree.clearRepeat(looking);
             listeners.forEach(function(l) {
                 zoneFree.unlisten(l[0], l[1], l[2], true);
             });

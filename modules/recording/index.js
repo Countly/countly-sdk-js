@@ -208,6 +208,8 @@ function createRecordingModule(Countly) {
     var openTriggered = [];
     // interactions of an open recording that can still turn out to be on a hidden screen
     var waiting = [];
+    // finished chunks of recordings that can still turn out to show one: {chunks, send(chunks)}
+    var held = [];
     // the last clicks: {t, segments, segmentation: the name and the words of the element as the recording shows them, ids: the
     // scene ids of the words, wasOpen: whether a recording was open, event: until it is known who records the click}
     var clicks = [];
@@ -432,6 +434,34 @@ function createRecordingModule(Countly) {
         queue(job, envelope);
     }
 
+    /**
+     * Sends finished chunks: at once, or, while the project hides screens, a moment later, when they can not turn out to show
+     * a hidden one any more.
+     * @param {Array} chunks - the chunks
+     * @param {Function} sendThem - (chunks): gets those that are left then
+     */
+    function sendSoon(chunks, sendThem) {
+        var one = { chunks: chunks, send: sendThem };
+        held.push(one);
+        if (leaving || !privacyNow().screens.length) {
+            sendHeld();
+            return;
+        }
+        zoneFree.setTimer(function() {
+            sendHeld(one);
+        }, CHANGE_MS);
+    }
+
+    /**
+     * Sends the chunks that are held back, the oldest first.
+     * @param {Object} [last] - the last entry to send, all of them when it is left out
+     */
+    function sendHeld(last) {
+        held.splice(0, last ? held.indexOf(last) + 1 : held.length).forEach(function(one) {
+            one.send(one.chunks);
+        });
+    }
+
     /** @returns {boolean} true for a job of another user or app than the ones here now */
     function isOfOthers(job) {
         var info = bridge.info();
@@ -545,7 +575,11 @@ function createRecordingModule(Countly) {
         if (studyRecording) {
             var rec = studyRecording;
             var ended = ending ? "closed" : endOfStudyRecording(rec, chunk);
-            send(rec, chunk, !!ended);
+            sendSoon([chunk], function(chunks) {
+                chunks.forEach(function(one) {
+                    send(rec, one, !!ended);
+                });
+            });
             if (ended) {
                 log("debug", "study recording " + rec.rid + " ended: " + ended);
                 studyRecording = null;
@@ -797,6 +831,7 @@ function createRecordingModule(Countly) {
         dropWaiting(maskedEnough);
         noteClicks();
         dropUntold();
+        held = [];
         capture.stop(true);
         capture = null;
         capturePrivacy = null;
@@ -851,7 +886,7 @@ function createRecordingModule(Countly) {
                 mirror.put(tab, chunk);
             }
         });
-        openTriggered.forEach(function(rec) {
+        openTriggered.concat(held).forEach(function(rec) {
             rec.chunks = rec.chunks.filter(trim);
         });
     }
@@ -894,7 +929,7 @@ function createRecordingModule(Countly) {
             mask(chunk);
             mirror.put(tab, chunk);
         });
-        openTriggered.forEach(function(rec) {
+        openTriggered.concat(held).forEach(function(rec) {
             rec.chunks.filter(function(chunk) {
                 return ownChunks.has(chunk) && buffer.indexOf(chunk) === -1;
             }).forEach(mask);
@@ -966,6 +1001,7 @@ function createRecordingModule(Countly) {
             capture.seal();
             ending = false;
         }
+        sendHeld();
         studyRecording = null;
         stopCapture();
     }
@@ -981,6 +1017,7 @@ function createRecordingModule(Countly) {
         openTriggered = [];
         studyRecording = null;
         dropUntold();
+        held = [];
         stopCapture();
         if (isWithdrawn) {
             dropWaiting(isOfOthers);
@@ -1078,19 +1115,20 @@ function createRecordingModule(Countly) {
             return r !== rec;
         });
         var s = settings();
-        var chunks = rec.chunks;
-        // keep the newest chunks within max_bytes (sizes are estimated from the JSON)
-        var total = 0;
-        var kept = [];
-        for (var i = chunks.length - 1; i >= 0; i--) {
-            total += JSON.stringify(chunks[i].data).length;
-            if (total > s.max_bytes && kept.length) {
-                break;
+        sendSoon(rec.chunks, function(chunks) {
+            // keep the newest chunks within max_bytes (sizes are estimated from the JSON)
+            var total = 0;
+            var kept = [];
+            for (var i = chunks.length - 1; i >= 0; i--) {
+                total += JSON.stringify(chunks[i].data).length;
+                if (total > s.max_bytes && kept.length) {
+                    break;
+                }
+                kept.unshift(chunks[i]);
             }
-            kept.unshift(chunks[i]);
-        }
-        kept.forEach(function(chunk, index) {
-            send(rec, chunk, index === kept.length - 1);
+            kept.forEach(function(chunk, index) {
+                send(rec, chunk, index === kept.length - 1);
+            });
         });
     }
 
@@ -1238,6 +1276,7 @@ function createRecordingModule(Countly) {
         // next page load, and send what is ready in keepalive requests
         leaving = true;
         tellWaiting();
+        sendHeld();
         openTriggered.slice().forEach(finishTriggered);
         mirror.keepUnwritten();
         // seal the page's last seconds: the study ends with them, the buffer mirror keeps them for the next page
