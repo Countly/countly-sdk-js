@@ -274,13 +274,58 @@ describe("In-App Guides: the rules", () => {
         expect(s.shows()).to.equal("old 2");
         s.guides.check();
         expect(s.shows()).to.equal("old 2");
-        s.event("old", "guide_completed");
-        s.close();
+    });
+
+    it("starts one guide by itself on a page, and the next one on the next page", () => {
+        var guides = [guide("old", appStart, [null, null], running(1)), guide("one", appStart, [null]), guide("two", "/prices", [null]), guide("three", appStart, [null]), guide("buy", { type: "event", eventKey: "Buy" }, [null])];
+        var s = site("/home");
+        var end = (id) => {
+            s.event(id, "guide_closed", 1);
+            s.close();
+        };
+        s.guides.use(guides);
+        end("old");
+        expect(s.shows(), "after a tour").to.equal("");
+        s.guides.check();
+        s.guides.use(guides);
+        s.visit("/home?tab=2");
+        expect(s.shows(), "still the same page").to.equal("");
+        s.guides.check("event", "Buy");
+        expect(s.shows(), "a guide that is called").to.equal("buy 1 new");
+        s.start("buy");
+        end("buy");
+        expect(s.shows()).to.equal("");
+        s.visit("/prices");
         expect(s.shows()).to.equal("one 1 new");
         s.start("one");
-        s.event("one", "guide_closed", 1);
-        s.close();
+        end("one");
+        s.visit("/help");
+        expect(s.shows()).to.equal("three 1 new");
+        s.start("three");
+        end("three");
+        s.visit("/prices");
         expect(s.shows()).to.equal("two 1 new");
+        s.start("two");
+        end("two");
+
+        s = site("/home", s.kept);
+        s.guides.use([guide("one", appStart, [null], { n: 1 }), guide("two", appStart, [null], { n: 1 })]);
+        s.start("one");
+        end("one");
+        s.guides.forget();
+        s.guides.check();
+        expect(s.shows(), "another visitor on the same page").to.equal("two 1 new");
+    });
+
+    it("starts a guide after an in-app message, and after a card that the visitor never saw", () => {
+        var s = site("/home");
+        s.may = false;
+        s.guides.use([guide("broken", appStart, [null]), guide("fine", appStart, [null])]);
+        s.may = true;
+        s.guides.closed();
+        expect(s.shows(), "the message closed").to.equal("broken 1 new");
+        s.close();
+        expect(s.shows(), "the card said nothing").to.equal("fine 1 new");
     });
 
     it("lets a guide that was called go before the other new ones", () => {
@@ -782,6 +827,16 @@ describe("In-App Guides: on a site", () => {
         cy.reload();
         shows("tour 2");
         cy.wrap(null).should(() => expect(events()).to.deep.equal(["started", "shown 1", "engaged 1", "shown 2", "shown 2"]));
+    });
+
+    it("starts one guide for each page load when there are several", () => {
+        open("/home", { guides: () => ["one", "two"].filter((id) => !events().length || id === "two").map((id) => guide(id, appStart, [null])) });
+        shows("one 1");
+        press("close");
+        shows("");
+        stays("");
+        cy.reload();
+        shows("two 1");
     });
 
     it("lets the router of the site open the next page, and follows the views it records by itself", () => {

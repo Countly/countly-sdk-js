@@ -135,6 +135,8 @@ class Guides {
     #open = null;
     // the page that a tour leaves for the page of its next Step: nothing else starts on it
     #leaving = null;
+    // the page on which a guide ended: only a call starts another one there, so that no two follow each other
+    #ended = null;
 
     /**
      * @param {Object} host - what the guides need from the SDK:
@@ -182,12 +184,14 @@ class Guides {
         this.#calls = {};
         this.#done = {};
         this.#leaving = null;
+        this.#ended = null;
     }
 
     /**
      * Looks what is due: the site opened, another page shows, an event was recorded, or the site asks for a guide. A tour in
-     * progress goes first, then a guide that was called. One that is called while something else is on the screen, on another
-     * page than the one of its first Step, or right before a page load, starts later
+     * progress goes first, then a guide that was called, then one of the others for each page. A guide that is called while
+     * something else is on the screen, on another page than the one of its first Step, or right before a page load, starts
+     * later
      * @param {String} [type] - "event" or "manual"
      * @param {String} [value] - the event key, or the ID of the guide
      */
@@ -215,6 +219,9 @@ class Guides {
             return;
         }
         this.#leaving = null;
+        if (this.#ended !== here) {
+            this.#ended = null;
+        }
         var isHere = (guide) => {
             var page = ofStep(guide, "page");
             return !page || pageOf(page) === here;
@@ -233,7 +240,8 @@ class Guides {
         if (!list.length || !this.#host.mayShow()) {
             return;
         }
-        var starts = (guide) => this.#answered && guide.status === NEW && (guide.called || guide.trigger.type === "app-start" || (guide.trigger.type === "screen" && isTriggerPage(here, guide.trigger)));
+        var startsByItself = (trigger) => this.#ended === null && (trigger.type === "app-start" || (trigger.type === "screen" && isTriggerPage(here, trigger)));
+        var starts = (guide) => this.#answered && guide.status === NEW && (guide.called || startsByItself(guide.trigger));
         var due = list.filter((guide) => !this.#done[guide.id] && isHere(guide) && (guide.status === RUNNING || starts(guide)));
         var guide = due.filter((g) => g.status === RUNNING)[0] || due.filter((g) => g.called)[0] || due[0];
         if (guide) {
@@ -282,6 +290,7 @@ class Guides {
         }
         else if (guide && (guide.status === OVER || this.#host.mayShow())) {
             this.#done[guide.id] = true;
+            this.#ended = guide.status === OVER ? pageOf(this.#host.page()) : null;
         }
         this.check();
     }
