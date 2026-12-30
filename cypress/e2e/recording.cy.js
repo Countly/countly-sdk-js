@@ -273,7 +273,8 @@ function clickAsVisitor(win, from, to) {
  * @param {Window} win - the page, before it loads
  */
 function trustVisitorClicks(win) {
-    var add = win.addEventListener;
+    var targets = win.EventTarget.prototype;
+    var add = targets.addEventListener;
     var wrapped = new WeakMap();
     var trusted = new WeakMap();
     var trust = (event) => {
@@ -281,11 +282,16 @@ function trustVisitorClicks(win) {
         trusted.set(event, trusted.get(event) || new Proxy(event, { get: get }));
         return trusted.get(event);
     };
-    win.addEventListener = function(type, listener, options) {
-        if (type === "click" && !wrapped.has(listener)) {
-            wrapped.set(listener, (event) => listener.call(win, win.isVisitorClick ? trust(event) : event));
+    targets.addEventListener = function(type, listener, options) {
+        if (type !== "click" || typeof listener !== "function") {
+            return add.call(this, type, listener, options);
         }
-        return add.call(win, type, type === "click" ? wrapped.get(listener) : listener, options);
+        if (!wrapped.has(listener)) {
+            wrapped.set(listener, function(event) {
+                return listener.call(this, win.isVisitorClick ? trust(event) : event);
+            });
+        }
+        return add.call(this, type, wrapped.get(listener), options);
     };
 }
 
@@ -299,21 +305,23 @@ function visitPage(address) {
 }
 
 /**
- * The [CLY]_recording_click events the SDK queued, once it turned them into requests
+ * The [CLY]_action events of these types that only the recorder found, once the SDK turned them into requests
+ * @param {Array} types - the types
  * @returns {Cypress.Chainable<Array>} [{event, rsid, device_id}], in the order recorded
  */
-function recordedClicks() {
+function foundActions(types) {
     cy.wait(1000);
-    return queuedEvents().then((events) => events.filter((e) => e.event.key === "[CLY]_recording_click"));
+    return queuedEvents().then((events) => events.filter((e) => e.event.key === "[CLY]_action" && e.event.segmentation.source === "session-replay" && types.includes(e.event.segmentation.type)));
 }
 
-/**
- * The [CLY]_recording_input events the SDK queued, once it turned them into requests
- * @returns {Cypress.Chainable<Array>} [{event, rsid, device_id}], in the order recorded
- */
+/** @returns {Cypress.Chainable<Array>} the plain clicks among them */
+function recordedClicks() {
+    return foundActions(["click"]);
+}
+
+/** @returns {Cypress.Chainable<Array>} the changed fields and sent forms among them */
 function recordedInputs() {
-    cy.wait(1000);
-    return queuedEvents().then((events) => events.filter((e) => e.event.key === "[CLY]_recording_input"));
+    return foundActions(["input", "submit"]);
 }
 
 /**
@@ -1166,41 +1174,36 @@ describe("Session Replay recording", () => {
         openPage([], { recording: { keyframe_interval: 2 }, behavior_settings: { c: { rec: false, rec_st: study } } }, true);
         cy.window().its("Countly.recording").invoke("status").its("study.id").should("equal", "study_clicks");
         cy.window().then((win) => {
-            win.document.getElementById("pay").insertAdjacentHTML("afterend", "<button id='breaks'>Breaks</button><div class='cly-mask'><button id='key5'>5</button></div>");
-            clickOn(win, win.document.getElementById("key5"), 4);
-            clickOn(win, win.document.getElementById("pay"), 4);
+            win.document.getElementById("pay").insertAdjacentHTML("afterend", "<button id='breaks' onclick='throw new Error(1)'>Breaks</button><div class='cly-mask'><button id='key5' onclick='throw new Error(1)'>5</button></div>");
         });
+        ["#key5", "#key5", "#key5", "#key5", "#pay", "#pay", "#pay", "#pay"].forEach((selector) => visitorClick(selector));
         cy.wait(2500);
-        cy.window().then((win) => {
-            clickOn(win, win.document.getElementById("breaks"));
-            win.dispatchEvent(new win.ErrorEvent("error", { message: "failed", error: new win.Error("failed") }));
-        });
-        cy.window().then((win) => {
-            win.Countly.recording.stop();
-            clickOn(win, win.document.getElementById("pay"), 4);
-        });
+        visitorClick("#breaks");
+        cy.window().then((win) => win.Countly.recording.stop());
+        ["#pay", "#pay", "#pay", "#pay"].forEach((selector) => visitorClick(selector));
         cy.wait(2500);
         queuedActions().then((actions) => {
-            expect(actions.map((a) => a.segmentation.type + " " + a.segmentation.sel)).to.deep.equal(["rage_click button#pay", "dead_click button#pay", "error_click button#breaks"]);
+            expect(actions.filter((a) => a.segmentation.type !== "click").map((a) => a.segmentation.type + " " + a.segmentation.sel)).to.deep.equal(["rage_click button#pay", "dead_click button#pay", "error_click button#breaks"]);
+            expect(actions.filter((a) => a.segmentation.type === "click").map((a) => a.segmentation.sel)).to.deep.equal(["button#pay", "button#pay", "button#pay", "button#pay", "button#breaks"]);
         });
     });
 
     it("a heatmap gets the same clicks with a recording as without one", () => {
         [true, false].forEach((isOn) => {
-            openPage([], { behavior_settings: { c: { rec: isOn } } }, true);
+            openPage([], { behavior_settings: { c: { rec: isOn } } }, false);
             cy.window().its("Countly.recording").invoke("status").its("buffering").should("equal", isOn);
             cy.window().then((win) => {
                 win.Countly.track_clicks();
                 win.document.body.insertAdjacentHTML("beforeend", "<button id='masked' class='cly-mask'>5</button>");
-                [1, 2, 3].forEach(() => clickOn(win, win.document.getElementById("pay")));
             });
+            [1, 2, 3].forEach(() => visitorClick("#pay"));
             cy.wait(1100);
-            cy.window().then((win) => clickOn(win, win.document.getElementById("masked")));
+            visitorClick("#masked");
             queuedActions().then((actions) => {
                 expect(actions.length, "one click a second, also on what a recording hides").to.equal(2);
-                actions.forEach((action) => {
-                    expect(Object.keys(action.segmentation).sort()).to.deep.equal(["domain", "height", "type", "view", "width", "x", "y"]);
-                });
+                var plain = ["domain", "height", "type", "view", "width", "x", "y"];
+                expect(Object.keys(actions[0].segmentation).sort()).to.deep.equal(isOn ? plain.concat("sel", "txt").sort() : plain);
+                expect(Object.keys(actions[1].segmentation).sort()).to.deep.equal(plain);
             });
         });
     });
@@ -1359,45 +1362,204 @@ describe("Session Replay recording", () => {
         }
         var names = (clicks) => clicks.map((click) => click.event.segmentation.sel);
         var words = (clicks) => clicks.map((click) => click.event.segmentation.txt);
+        // (a study that collects interactions records the scroll depth too)
+        var clickActions = () => queuedActions().then((actions) => actions.filter((action) => action.segmentation.type !== "scroll"));
+        var ALL = { rage: true, dead: true, error: true };
+        // an error starts a recording by itself where this is not said
+        var NO_CRASHES = { triggers: { crash: { fatal: false, nonfatal: false } } };
+        // a text for a rage click, a button that does nothing for a dead one, and one that breaks for an error one
+        var EVERY_WAY = "<p id='text'>Some text</p><p><button id='still'>Pay now</button> <button id='breaks' onclick='throw new Error(1)'>Send</button></p>";
 
-        it("at once while a study that collects interactions records, before the page handles it: as track_clicks has it, with its element and the words before it", () => {
-            openWith("<div style='height:1500px'></div><p id='bar'><button class='primary' style='margin-left:40px'>Sign <b>out</b></button></p>", { rec: undefined, rec_st: study(true) });
-            var stream = null;
-            cy.window().then((win) => {
-                stream = win.sessionStorage.getItem("cly_rsid");
-                win.Countly.track_clicks();
-                var button = win.document.querySelector("#bar button");
-                button.addEventListener("click", () => {
-                    button.textContent = "Signed out";
-                    win.Countly.change_id("next", false);
+        /** Clicks on EVERY_WAY so that each type of click is made: six clicks, of which track_clicks takes one each second */
+        function clickInEveryWay() {
+            [1, 2, 3, 4].forEach(() => visitorClick("#text"));
+            cy.wait(1100);
+            visitorClick("#still");
+            cy.wait(2500);
+            visitorClick("#breaks");
+            cy.wait(1100);
+        }
+
+        /**
+         * @param {Array} actions - events
+         * @returns {Array} each as "type name words", with "found" after one that only the recorder found, sorted
+         */
+        function listed(actions) {
+            return actions.map((action) => {
+                var segments = action.segmentation;
+                return [segments.type, segments.sel, segments.txt, segments.source && "found"].filter(Boolean).join(" ");
+            }).sort();
+        }
+        // what track_clicks takes of clickInEveryWay, and what it leaves out
+        var TAKEN = ["click p#text Some text", "rage_click p#text Some text", "click button#still Pay now", "dead_click button#still Pay now", "click button#breaks Send", "error_click button#breaks Send"];
+        var LEFT_OUT = [1, 2, 3].map(() => "click p#text Some text found");
+        var FOUND = TAKEN.map((action) => action + " found").concat(LEFT_OUT);
+
+        /**
+         * Checks the segments of clicks: each has those of its kind, and all clicks on an element are at the same place
+         * @param {Array} actions - events
+         * @param {boolean} [isPlain] - they are as they are without a recorder
+         */
+        function checkSegments(actions, isPlain) {
+            actions.forEach((action) => {
+                var segments = action.segmentation;
+                var keys = ["type", "x", "y", "width", "height", "view", "domain"].concat(isPlain && segments.type === "click" ? [] : "sel", isPlain ? [] : "txt", segments.source ? "source" : []);
+                expect(Object.keys(segments).sort(), segments.type).to.deep.equal(keys.sort());
+                expect(action.count).to.equal(1);
+                var same = segments.sel ? actions.find((other) => other.segmentation.sel === segments.sel).segmentation : segments;
+                ["x", "y"].forEach((side) => expect(Math.round(segments[side])).to.equal(Math.round(same[side])));
+                ["width", "height", "view", "domain"].forEach((key) => expect(segments[key]).to.equal(actions[0].segmentation[key]));
+            });
+        }
+
+        [true, false].forEach((isTracked) => {
+            var who = isTracked ? "that the site tracks itself, and those it leaves out" : "that the site does not track";
+
+            it("of each type while a screen is only kept, and while a recording is open: those " + who, () => {
+                openWith(EVERY_WAY, {}, NO_CRASHES);
+                if (isTracked) {
+                    cy.window().then((win) => win.Countly.track_clicks(null, ALL));
+                }
+                clickInEveryWay();
+                clickActions().then((actions) => {
+                    expect(listed(actions), "only kept").to.deep.equal((isTracked ? TAKEN : []).slice().sort());
+                    checkSegments(actions);
                 });
-                win.scrollTo(0, 1200);
+                var openedAt = 0;
+                cy.window().then((win) => {
+                    openedAt = Date.now();
+                    win.Countly.recording.send({ after: 9 });
+                });
+                clickActions().then((actions) => {
+                    expect(listed(actions), "a trigger opened a recording").to.deep.equal((isTracked ? TAKEN.concat(LEFT_OUT) : FOUND).slice().sort());
+                    checkSegments(actions);
+                    var timeOf = (type, sel) => actions.filter((action) => action.segmentation.type === type && action.segmentation.sel === sel).map((action) => action.timestamp).sort()[0];
+                    expect(timeOf("rage_click", "p#text"), "the time of its first click").to.equal(timeOf("click", "p#text"));
+                    expect(timeOf("dead_click", "button#still")).to.equal(timeOf("click", "button#still"));
+                    expect(timeOf("error_click", "button#breaks")).to.equal(timeOf("click", "button#breaks"));
+                    actions.forEach((action) => expect(action.timestamp).to.be.below(openedAt));
+                });
+                clickInEveryWay();
+                clickActions().then((actions) => {
+                    var every = isTracked ? TAKEN.concat(LEFT_OUT) : FOUND;
+                    expect(listed(actions), "open").to.deep.equal(every.concat(every).sort());
+                    checkSegments(actions);
+                });
+                cy.wait(4000);
+                clickInEveryWay();
+                clickActions().then((actions) => {
+                    var every = isTracked ? TAKEN.concat(LEFT_OUT) : FOUND;
+                    expect(listed(actions), "only kept again").to.deep.equal(every.concat(every, isTracked ? TAKEN : []).sort());
+                });
             });
-            cy.wait(500);
-            var from = 0;
-            cy.then(() => {
-                from = Date.now();
-            });
-            visitorClick("#bar button").then(() => {
-                var to = Date.now();
-                recordedClicks().then((clicks) => queuedActions().then((actions) => {
-                    expect(clicks.length).to.equal(1);
-                    expect(clicks[0]).to.include({ device_id: "visitor", rsid: stream });
-                    expect(clicks[0].event.count).to.equal(1);
-                    expect(clicks[0].event.timestamp).to.be.within(from, to);
-                    var plain = actions[0].segmentation;
-                    expect(plain.y, "in the page").to.be.above(1500);
-                    expect(clicks[0].event.segmentation).to.deep.equal({
-                        x: Math.round(plain.x), y: Math.round(plain.y), width: plain.width, height: plain.height, view: plain.view, sel: "p#bar > button.primary", txt: "Sign out"
+
+            it("of each type while a study records that collects interactions, and only what the site takes in another one: those " + who, () => {
+                [{ ia: true, expected: isTracked ? TAKEN.concat(LEFT_OUT) : FOUND }, { ia: false, expected: isTracked ? TAKEN : [] }].forEach(({ ia, expected }) => {
+                    openWith(EVERY_WAY, { rec: undefined, rec_st: study(ia) });
+                    if (isTracked) {
+                        cy.window().then((win) => win.Countly.track_clicks(null, ALL));
+                    }
+                    clickInEveryWay();
+                    clickActions().then((actions) => {
+                        expect(listed(actions)).to.deep.equal(expected.slice().sort());
+                        checkSegments(actions);
                     });
-                }));
+                });
+            });
+
+            it("as without a recorder while it does not run: those " + who, () => {
+                openPage([], { recording: NO_CRASHES, behavior_settings: { c: { rec: false } } }, false);
+                cy.window().then((win) => {
+                    win.document.body.innerHTML = EVERY_WAY;
+                    if (isTracked) {
+                        win.Countly.track_clicks(null, ALL);
+                    }
+                });
+                clickInEveryWay();
+                clickActions().then((actions) => {
+                    expect(listed(actions)).to.deep.equal(isTracked ? ["click", "click", "click", "dead_click button#still", "error_click button#breaks", "rage_click p#text"] : []);
+                    checkSegments(actions, true);
+                });
+            });
+
+            [
+                { name: "changes the user", change: (win) => win.Countly.change_id("next", false) },
+                { name: "changes the app", change: (win) => win.Countly.change_app_key("ANOTHER_APP") },
+                { name: "leaves the page", change: (win) => win.dispatchEvent(new win.Event("pagehide")) },
+                { name: "ends the recording", change: (win) => win.Countly.recording.stop(), hasNoStream: true }
+            ].forEach(({ name, change, hasNoStream }) => {
+                it("as it was before the page handles it, for the one who made it: a click that " + name + ", " + who.split(",")[0], () => {
+                    openWith("<div style='height:1500px'></div><p id='bar'><button class='primary' style='margin-left:40px'>Sign <b>out</b></button></p>", { rec: undefined, rec_st: study(true) });
+                    var stream = null;
+                    var place = null;
+                    var from = 0;
+                    cy.window().then((win) => {
+                        stream = win.sessionStorage.getItem("cly_rsid");
+                        if (isTracked) {
+                            win.Countly.track_clicks();
+                        }
+                        var button = win.document.querySelector("#bar button");
+                        button.addEventListener("click", () => {
+                            button.textContent = "Signed out";
+                            change(win);
+                        });
+                        win.scrollTo(0, 1200);
+                    });
+                    cy.wait(500);
+                    cy.window().then((win) => {
+                        var box = win.document.querySelector("#bar button").getBoundingClientRect();
+                        place = { x: box.left + box.width / 2, y: box.top + box.height / 2 + win.scrollY };
+                        from = Date.now();
+                    });
+                    visitorClick("#bar button").then(() => {
+                        var to = Date.now();
+                        cy.wait(1000);
+                        cy.window().then((win) => cy.fetch_local_request_queue().then((rq) => {
+                            var of = rq.filter((request) => request.events && request.events.includes("[CLY]_action"));
+                            expect(of.length).to.equal(1);
+                            expect(of[0]).to.include({ app_key: hp.appKey, device_id: "visitor" });
+                            expect(of[0].rsid).to.equal(hasNoStream ? undefined : stream);
+                            var clicks = JSON.parse(of[0].events).filter((event) => event.segmentation.type === "click");
+                            expect(clicks.length).to.equal(1);
+                            expect(clicks[0].timestamp).to.be.within(from, to);
+                            var segments = clicks[0].segmentation;
+                            expect(segments.x).to.be.closeTo(place.x, 1);
+                            expect(segments.y, "in the page").to.be.closeTo(place.y, 1);
+                            expect(segments).to.deep.equal(Object.assign({
+                                type: "click", x: segments.x, y: segments.y, width: win.Countly._internals.getDocWidth(), height: win.Countly._internals.getDocHeight(),
+                                view: win.location.pathname, domain: win.location.hostname, sel: "p#bar > button.primary", txt: "Sign out"
+                            }, isTracked ? {} : { source: "session-replay" }));
+                        }));
+                    });
+                });
+            });
+        });
+
+        it("for the user who made it, when it changes the user while the screen is only kept: only one that the site tracks itself", () => {
+            openWith("<button id='a'>A</button><button id='out' onclick='Countly.change_id(\"next\", false)'>Sign out</button>", {});
+            visitorClick("#a");
+            cy.window().then((win) => win.Countly.track_clicks());
+            visitorClick("#out");
+            cy.wait(1000);
+            queuedEvents().then((events) => {
+                var clicks = events.filter((e) => e.event.key === "[CLY]_action");
+                expect(listed(clicks.map((click) => click.event))).to.deep.equal(["click button#out Sign out"]);
+                expect(clicks[0].device_id).to.equal("visitor");
             });
         });
 
         it("not while a study records that does not collect interactions, nor while nothing opened a recording", () => {
             openWith("<button id='a'>A</button>", { rec_st: study(false) });
-            visitorClick("#a");
-            recordedClicks().should("have.length", 0);
+            [1, 2, 3, 4].forEach(() => visitorClick("#a"));
+            cy.wait(2000);
+            clickActions().should("have.length", 0);
+            // nor when the page goes away
+            cy.window().then((win) => {
+                win.dispatchEvent(new win.Event("pagehide"));
+                [win.localStorage, win.sessionStorage].forEach((storage) => ["cly_queue", "cly_event"].forEach((queue) => {
+                    expect(String(storage.getItem(hp.appKey + "/" + queue)), queue).to.not.include("[CLY]_action");
+                }));
+            });
         });
 
         it("when a trigger opens a recording: those kept in its window, each with its own time, then each until it closes, and each once", () => {
@@ -1431,14 +1593,114 @@ describe("Session Replay recording", () => {
             recordedClicks().then((clicks) => expect(names(clicks)).to.deep.equal(["button#a", "button#b"]));
         });
 
-        it("as an event of the SDK itself: with the consent of the recording alone, and whatever is set for the site's events", () => {
-            openWith("<button id='a'>Continue to payment</button>", { rec_st: study(true), cet: false, ew: ["another"], lvs: 5, lkl: 5, lsv: 2 }, {}, true);
+        it("as an event of the SDK itself: with the consents of the recording and of clicks, and whatever is set for the site's events", () => {
+            openWith("<button id='a'>Continue to payment</button><button id='b'>Back</button>", { rec_st: study(true), cet: false, ew: ["another"], lvs: 5, lkl: 5, lsv: 2 }, {}, true);
+            visitorClick("#b");
+            cy.window().then((win) => win.Countly.add_consent(["clicks"]));
             visitorClick("#a");
             recordedClicks().then((clicks) => {
                 expect(names(clicks)).to.deep.equal(["button#a"]);
                 expect(words(clicks)).to.deep.equal(["Continue to payment"]);
-                expect(Object.keys(clicks[0].event.segmentation).sort()).to.deep.equal(["height", "sel", "txt", "view", "width", "x", "y"]);
+                checkSegments(clicks.map((click) => click.event));
             });
+        });
+
+        [
+            { name: "removed between the click and the trigger: nothing", isGiven: true, after: [] },
+            { name: "given between the click and the trigger: only what comes after it", isGiven: false, after: ["click input#late found", "click p#text Some text found", "input input#late found"] }
+        ].forEach(({ name, isGiven, after }) => {
+            it("with the consents for clicks and for forms " + name, () => {
+                var setConsent = (isOn) => cy.window().then((win) => win.Countly[isOn ? "add_consent" : "remove_consent"](["clicks", "forms"]));
+                openWith(EVERY_WAY + "<input type='checkbox' id='early'><input type='checkbox' id='late'>", {}, NO_CRASHES, true);
+                setConsent(isGiven);
+                clickInEveryWay();
+                visitorClick("#early");
+                cy.wait(200);
+                setConsent(!isGiven);
+                ["#text", "#late"].forEach((selector) => visitorClick(selector));
+                cy.window().then((win) => {
+                    ["early", "late"].forEach((id) => expect(win.document.getElementById(id).checked).to.equal(true));
+                    win.Countly.recording.send({ after: 3 });
+                });
+                clickActions().then((actions) => expect(listed(actions)).to.deep.equal(after));
+            });
+        });
+
+        [{ feature: "clicks", expected: [] }, { feature: "session-replay", expected: ["click"] }].forEach(({ feature, expected }) => {
+            it("while the project hides screens, with the consents after the second that a click waits: without the one for " + feature, () => {
+                openWith("<button id='a'>A</button>", { rec_st: study(true), rec_scr: [{ v: "/pin", m: "all" }] }, {}, true);
+                cy.window().then((win) => {
+                    win.Countly.add_consent(["clicks"]);
+                    win.Countly.track_clicks();
+                });
+                visitorClick("#a");
+                visitorClick("#a");
+                cy.window().then((win) => win.Countly.remove_consent([feature]));
+                cy.wait(1300);
+                clickActions().then((actions) => expect(listed(actions)).to.deep.equal(expected));
+            });
+        });
+
+        it("a second one within a second, one outside of the element the site watches, and one the page stops on its way", () => {
+            openWith("<div id='part'><button id='a'>A</button><button id='b'>B</button><button id='stops' onclick='event.stopPropagation()'>Stops</button><input type='checkbox' id='box'></div>"
+                + "<button id='c'>C</button><label for='box' id='label'>Box</label>", { rec_st: study(true) });
+            cy.window().then((win) => win.Countly.track_clicks(win.document.getElementById("part")));
+            ["#a", "#b", "#c"].forEach((selector) => visitorClick(selector));
+            cy.wait(1100);
+            visitorClick("#stops");
+            // the browser passes it on to the field, which the site watches
+            visitorClick("#label");
+            cy.window().then((win) => expect(win.document.getElementById("box").checked).to.equal(true));
+            cy.wait(1000);
+            queuedEvents().then((events) => {
+                var clicks = events.filter((e) => e.event.key === "[CLY]_action" && e.event.segmentation.type === "click").map((e) => e.event);
+                checkSegments(clicks);
+                expect(listed(clicks)).to.deep.equal(["click button#a A", "click button#b B found", "click button#c C found", "click button#stops Stops found", "click label#label Box"]);
+            });
+        });
+
+        it("a rage, dead or error click for the site where it looks for that type, else for the recorder", () => {
+            openWith("<div id='part'><p id='text'>Some text</p><button id='breaks' onclick='throw new Error(1)'>Send</button></div><p id='other'>Other text</p><button id='still'>Pay now</button>"
+                + "<p><button id='plus' class='cly_frustration_ignore'>+</button></p>", { rec_st: study(true) });
+            cy.window().then((win) => {
+                win.Countly.track_clicks(win.document.getElementById("part"), { rage: true, dead: true });
+            });
+            ["#text", "#text", "#text", "#text"].forEach((selector) => visitorClick(selector));
+            cy.wait(1100);
+            ["#other", "#other", "#other", "#other", "#plus", "#plus", "#plus", "#plus", "#breaks"].forEach((selector) => visitorClick(selector));
+            cy.wait(2500);
+            visitorClick("#still");
+            cy.wait(2500);
+            clickActions().then((actions) => {
+                expect(actions.filter((action) => action.segmentation.sel === "button#plus").map((action) => action.segmentation.type), "on what the page leaves out").to.deep.equal(["click", "click", "click", "click"]);
+                var others = actions.filter((action) => action.segmentation.type !== "click");
+                checkSegments(others);
+                // a click that breaks and shows nothing is a dead one for a site that looks for no errors
+                expect(listed(others)).to.deep.equal(["dead_click button#breaks Send", "dead_click button#still Pay now found", "error_click button#breaks Send found", "rage_click p#other Other text found", "rage_click p#text Some text"]);
+            });
+        });
+
+        it("a dead one by the time of its click: when the recording has ended meanwhile, when the next one holds that time, and not when that time is gone", () => {
+            openWith("<button id='a'>A</button><button id='b'>B</button><button id='c'>C</button>", {}, { window: 5, keyframe_interval: 60 });
+            var send = (after) => cy.window().then((win) => win.Countly.recording.send({ after: after }));
+            var expectDead = (expected) => foundActions(["dead_click"]).then((clicks) => expect(names(clicks)).to.deep.equal(expected));
+            send(1);
+            visitorClick("#a");
+            cy.wait(2500);
+            expectDead(["button#a"]);
+            // (a recording ends the part in progress, so what is found later is kept with another part than its click)
+            visitorClick("#b");
+            send(0);
+            cy.wait(2500);
+            expectDead(["button#a"]);
+            send(0);
+            expectDead(["button#a", "button#b"]);
+            visitorClick("#c");
+            send(0);
+            cy.wait(7500);
+            send(0);
+            expectDead(["button#a", "button#b"]);
+            recordedClicks().then((clicks) => expect(names(clicks)).to.deep.equal(["button#a", "button#b", "button#c"]));
         });
 
         it("not when they left the window before the trigger", () => {
@@ -1472,57 +1734,79 @@ describe("Session Replay recording", () => {
             });
         });
 
-        // while the project hides screens, a click of an open recording waits a second: what can happen until then
+        // while the project hides screens, a click of an open recording waits a second: what can happen until then. Of two clicks
+        // the site takes the first one, which is never lost, and the recorder the second one
         [
-            { name: "is told of then", told: ["button#a"], words: ["Pay now"] },
+            { name: "is told of then", expected: ["click p#a Pay now", "click p#a Pay now found"] },
             {
                 name: "not when its screen turns out to be hidden",
                 then: (win) => {
                     win.history.pushState({}, "", "/pin");
                     win.document.body.innerHTML = "<button id='one'>1</button>";
                 },
-                told: []
+                expected: ["click"]
             },
-            { name: "not when another user goes on", then: (win) => win.Countly.change_id("next", false), told: [] },
-            { name: "not when the masking becomes stricter", then: () => deliverServerSettings({ rec_st: study(true), rec_scr: [{ v: "/pin", m: "all" }], rec_mask: "strict" }), told: [] },
+            { name: "not when another user goes on", then: (win) => win.Countly.change_id("next", false), expected: ["click"] },
+            { name: "not when the masking becomes stricter", then: () => deliverServerSettings({ rec_st: study(true), rec_scr: [{ v: "/pin", m: "all" }], rec_mask: "strict" }), expected: ["click"] },
             {
                 name: "not when the visitor opts out, though they opt in again",
                 then: (win) => {
                     win.Countly.opt_out();
                     win.Countly.opt_in();
                 },
-                told: []
+                expected: ["click"]
             },
-            { name: "is told of when the recording is stopped", then: (win) => win.Countly.recording.stop(), told: ["button#a"], words: ["Pay now"] },
-            { name: "without its words when the page masks them", then: (win) => win.Countly.recording.mask(win.document.getElementById("a")), told: ["button#a"], words: [undefined] },
+            { name: "is told of when the recording is stopped", then: (win) => win.Countly.recording.stop(), expected: ["click p#a Pay now", "click p#a Pay now found"] },
+            { name: "without its words when the page masks them", then: (win) => win.Countly.recording.mask(win.document.getElementById("a")), expected: ["click p#a", "click p#a found"] },
             {
                 name: "at once when the page goes away, before the SDK leaves its events to the next page",
                 then: (win) => {
                     win.dispatchEvent(new win.Event("pagehide"));
-                    expect(win.localStorage.getItem(hp.appKey + "/cly_queue")).to.include("[CLY]_recording_click");
+                    var left = JSON.parse(win.localStorage.getItem(hp.appKey + "/cly_queue")).map((request) => request.events).join();
+                    expect(left.match(/"type":"click"/g)).to.have.length(2);
                 },
-                told: ["button#a"],
-                words: ["Pay now"]
+                expected: ["click p#a Pay now", "click p#a Pay now found"]
             }
-        ].forEach(({ name, then, told, words: expected }) => {
+        ].forEach(({ name, then, expected }) => {
             it("a second later while the project hides screens: " + name, () => {
-                openWith("<button id='a'>Pay now</button>", { rec_st: study(true), rec_scr: [{ v: "/pin", m: "all" }] });
+                openWith("<p id='a'>Pay now</p>", { rec_st: study(true), rec_scr: [{ v: "/pin", m: "all" }] });
                 var clickedAt = 0;
+                cy.window().then((win) => win.Countly.track_clicks());
+                visitorClick("#a");
                 visitorClick("#a");
                 cy.window().then((win) => {
                     clickedAt = Date.now();
-                    expect(JSON.stringify(win.Countly._internals.getLocalQueues()), "at once").to.not.include("[CLY]_recording_click");
+                    expect(JSON.stringify(win.Countly._internals.getLocalQueues()), "at once").to.not.include("[CLY]_action");
                     if (then) {
                         then(win);
                     }
                 });
-                cy.wait(1300);
-                recordedClicks().then((clicks) => {
-                    expect(names(clicks)).to.deep.equal(told);
-                    expect(words(clicks)).to.deep.equal(expected || []);
-                    clicks.forEach((click) => expect(click.event.timestamp).to.be.within(clickedAt - 500, clickedAt));
+                cy.wait(2300);
+                queuedEvents().then((events) => {
+                    var clicks = events.filter((e) => e.event.key === "[CLY]_action" && e.event.segmentation.type !== "scroll");
+                    expect(listed(clicks.map((click) => click.event))).to.deep.equal(expected);
+                    clicks.forEach((click) => {
+                        expect(click.device_id).to.equal("visitor");
+                        expect(click.event.timestamp).to.be.within(clickedAt - 2000, clickedAt);
+                    });
                 });
             });
+        });
+
+        it("an error click only when the screen of its click did not turn out to be hidden, though the error comes later", () => {
+            openWith("<button id='a'>A</button><button id='b'>B</button>", { rec_st: study(true), rec_scr: [{ v: "/pin", m: "all" }] }, NO_CRASHES);
+            var fail = () => cy.window().then((win) => win.dispatchEvent(new win.ErrorEvent("error", { message: "failed", error: new win.Error("failed") })));
+            visitorClick("#a");
+            cy.wait(1300);
+            fail();
+            visitorClick("#b");
+            cy.window().then((win) => {
+                win.history.pushState({}, "", "/pin");
+                win.document.body.innerHTML = "<button id='one'>1</button>";
+            });
+            cy.wait(1300);
+            fail();
+            clickActions().then((actions) => expect(listed(actions)).to.deep.equal(["click button#a A found", "error_click button#a A found"]));
         });
 
         it("at once when the page goes away, also where the SDK keeps its events in a storage of the site", () => {
@@ -1531,18 +1815,28 @@ describe("Session Replay recording", () => {
             visitorClick("#pay");
             cy.window().then((win) => {
                 win.dispatchEvent(new win.Event("pagehide"));
-                expect(win.localStorage.getItem("own " + hp.appKey + "/cly_event")).to.include("[CLY]_recording_click");
+                expect(win.localStorage.getItem("own " + hp.appKey + "/cly_event")).to.include("[CLY]_action");
             });
         });
 
-        it("on a link while the project hides screens, though the page goes away for it", () => {
-            openWith("<a id='next' href='recording.html?keep=1'>Next page</a>", { rec_st: study(true), rec_scr: [{ v: "/pin", m: "all" }] });
-            visitorClick("#next");
-            cy.location("search").should("equal", "?keep=1");
-            cy.window().its("Countly.recording.version").should("equal", "0.1.0");
-            recordedClicks().then((clicks) => {
-                expect(names(clicks)).to.deep.equal(["a#next"]);
-                expect(words(clicks)).to.deep.equal(["Next page"]);
+        [
+            { name: "that the site tracks itself", isTracked: true, hidden: [] },
+            { name: "that the site tracks itself while the project hides screens", isTracked: true, hidden: [{ v: "/pin", m: "all" }] },
+            { name: "that the site does not track", isTracked: false, hidden: [] },
+            { name: "that the site does not track while the project hides screens", isTracked: false, hidden: [{ v: "/pin", m: "all" }] }
+        ].forEach(({ name, isTracked, hidden }) => {
+            it("on a link, though the page goes away for it: one " + name, () => {
+                openWith("<a id='next' href='recording.html?keep=1'>Next page</a>", { rec_st: study(true), rec_scr: hidden });
+                if (isTracked) {
+                    cy.window().then((win) => win.Countly.track_clicks());
+                }
+                visitorClick("#next");
+                cy.location("search").should("equal", "?keep=1");
+                cy.window().its("Countly.recording.version").should("equal", "0.1.0");
+                clickActions().then((actions) => {
+                    expect(listed(actions)).to.deep.equal(["click a#next Next page" + (isTracked ? "" : " found")]);
+                    checkSegments(actions);
+                });
             });
         });
 
@@ -1574,7 +1868,7 @@ describe("Session Replay recording", () => {
 
         it("of the page before too, when the trigger comes on the next one, and once", () => {
             openWith("<button id='a'>A</button>", {}, { window: 30 });
-            visitorClick("#a");
+            [1, 2, 3, 4].forEach(() => visitorClick("#a"));
             var clickedAt = 0;
             cy.then(() => {
                 clickedAt = Date.now();
@@ -1586,13 +1880,13 @@ describe("Session Replay recording", () => {
                 cy.window().then((win) => win.Countly.recording.send({ after: 1 }));
                 cy.wait(1500);
             });
-            recordedClicks().then((clicks) => {
-                expect(names(clicks)).to.deep.equal(["button#a"]);
-                expect(clicks[0].event.timestamp).to.be.within(clickedAt - 500, clickedAt);
+            clickActions().then((actions) => {
+                expect(listed(actions)).to.deep.equal(["click button#a A found", "click button#a A found", "click button#a A found", "click button#a A found", "rage_click button#a A found"]);
+                actions.forEach((action) => expect(action.timestamp).to.be.within(clickedAt - 1500, clickedAt));
             });
         });
 
-        it("not on what is hidden or on a hidden screen, nor when the keyboard or a script made them", () => {
+        it("not on what is hidden or on a hidden screen, nor when the keyboard or a script made them, and one that the site tracks as without a recorder", () => {
             openWith("<div id='pad'><button id='five' class='cly-mask'>5</button> <button id='six' class='cly-mask'>6</button> <button id='eight' class='cly-mask'>8</button></div><div class='cly-block' id='card'><button id='number'>4111</button></div><div class='cly-mask' id='host'></div><button id='open'>Open</button>",
                 { rec_st: study(true), rec_scr: [{ v: "/pin", m: "all" }] });
             cy.window().then((win) => {
@@ -1602,23 +1896,35 @@ describe("Session Replay recording", () => {
                 });
                 // no mouse events then, only the click
                 win.document.getElementById("eight").addEventListener("pointerdown", (event) => event.preventDefault());
+                win.Countly.track_clicks();
             });
+            // (the site takes one a second)
+            var oneSecond = () => cy.wait(1100);
             visitorClick("#five");
+            oneSecond();
             // it ends on another key: a click on the pad, which is not hidden itself
             visitorClick("#five", "#six");
+            oneSecond();
             visitorClick("#number");
             visitorClick("#eight");
             visitorClick((doc) => doc.getElementById("host").shadowRoot.querySelector("button"));
+            oneSecond();
             cy.get("#open").focus();
             cy.press(Cypress.Keyboard.Keys.SPACE);
             cy.window().its("clickedWithKey").should("equal", true);
+            oneSecond();
             cy.window().then((win) => {
                 win.document.getElementById("open").click();
-                clickOn(win, win.document.getElementById("open"));
-                win.history.pushState({}, "", "/pin");
+                clickOn(win, win.document.getElementById("open"), 4);
             });
+            oneSecond();
+            cy.window().then((win) => win.history.pushState({}, "", "/pin"));
             visitorClick("#open");
-            recordedClicks().should("have.length", 0);
+            cy.wait(2500);
+            clickActions().then((actions) => {
+                expect(listed(actions)).to.deep.equal(["click", "click", "click", "click", "click", "click"]);
+                actions.forEach((action) => expect(Object.keys(action.segmentation).sort()).to.deep.equal(["domain", "height", "type", "view", "width", "x", "y"]));
+            });
         });
 
         it("at most 50 in a chunk", () => {
@@ -1626,7 +1932,8 @@ describe("Session Replay recording", () => {
             for (var i = 0; i < 55; i++) {
                 visitorClick("#a");
             }
-            recordedClicks().should("have.length", 50);
+            // (of any type)
+            clickActions().should("have.length", 50);
         });
 
         it("once for a label and its field, and with the name of what holds both places when the button comes up elsewhere", () => {
@@ -1638,25 +1945,17 @@ describe("Session Replay recording", () => {
                 expect(names(clicks)).to.deep.equal(["label#terms", "div#bar"]);
                 expect(words(clicks)).to.deep.equal(["I agree to all of the terms", undefined]);
             });
-            // (a newer Chrome gives the click on the field the look of one of the pointer: only what reads the clicks can tell)
-            cy.window().then((win) => {
-                win.Countly.recording.stop();
-                var read = [];
-                win.addEventListener("click", (event) => read.push(win.Countly._internals.recording.readClick(event)), true);
-                clickOn(win, win.document.getElementById("terms"));
-                expect(read.map((click) => click && click.segmentation.sel)).to.deep.equal(["label#terms", null]);
-            });
         });
 
-        it("with the name a rage click on the same element has", () => {
+        it("on something in a button with the name and the words of the button, whatever type they are and whoever finds them", () => {
             openWith("<div class='tools'><button class='icon add'><span>Add</span></button></div>", { rec_st: study(true) });
             cy.window().then((win) => win.Countly.track_clicks(null, { rage: true }));
             [1, 2, 3, 4].forEach(() => visitorClick(".tools span"));
-            recordedClicks().then((clicks) => queuedActions().then((actions) => {
-                var rage = actions.find((action) => action.segmentation.type === "rage_click");
-                expect(names(clicks)).to.deep.equal([1, 2, 3, 4].map(() => rage.segmentation.sel));
-                expect(words(clicks)[0]).to.equal("Add");
-            }));
+            cy.wait(2500);
+            clickActions().then((actions) => {
+                var name = " body > div.tools > button.icon.add Add";
+                expect(listed(actions)).to.deep.equal(["click" + name, "click" + name + " found", "click" + name + " found", "click" + name + " found", "dead_click" + name + " found", "rage_click" + name]);
+            });
         });
 
         it("with its words in the order they are read, also in a web component, at most 64 characters of them and no half one", () => {
@@ -1713,12 +2012,74 @@ describe("Session Replay recording", () => {
             });
         });
 
+        [
+            { name: "without the words when the masking becomes stricter before the error", then: () => deliverServerSettings({ rec_st: study(true), rec_mask: "strict" }), expected: ["click button#a A", "error_click button#a"] },
+            { name: "not when the masking becomes stricter before the error, and the site looks for none", then: () => deliverServerSettings({ rec_st: study(true), rec_mask: "strict" }), isFound: true, expected: ["click button#a A found"] },
+            { name: "not when another user goes on before the error, and the site looks for none", then: (win) => win.Countly.change_id("next", false), isFound: true, expected: ["click button#a A found"] }
+        ].forEach(({ name, then, isFound, expected }) => {
+            it("an error click " + name, () => {
+                openWith("<button id='a'>A</button>", { rec_st: study(true) });
+                cy.window().then((win) => {
+                    if (!isFound) {
+                        win.Countly.track_clicks(null, { error: true });
+                    }
+                });
+                visitorClick("#a");
+                cy.window().then((win) => then(win));
+                cy.wait(500);
+                cy.window().then((win) => win.dispatchEvent(new win.ErrorEvent("error", { message: "failed", error: new win.Error("failed") })));
+                clickActions().then((actions) => expect(listed(actions)).to.deep.equal(expected));
+            });
+        });
+
+        // (Cypress can not make Firefox click in a frame)
+        it("not in a frame whose document the site watches, as a recording does not show it", { browser: "!firefox" }, () => {
+            openWith("<iframe style='position:fixed;left:0;top:0;width:300px;height:100px;border:0'></iframe>", { rec_st: study(true) });
+            cy.window().then((win) => {
+                var inFrame = win.document.querySelector("iframe").contentDocument;
+                inFrame.body.innerHTML = "<p id='text'>Some text</p>";
+                win.Countly.track_clicks(inFrame, { rage: true });
+            });
+            [1, 2, 3, 4].forEach(() => visitorClick((doc) => doc.querySelector("iframe").contentDocument.getElementById("text")));
+            clickActions().then((actions) => {
+                expect(listed(actions)).to.deep.equal(["click", "rage_click p#text"]);
+            });
+        });
+
+        it("an error click without words that the page masks between the click and the error", () => {
+            openWith("<button id='a'>Account 12</button>", { rec_st: study(true) });
+            cy.window().then((win) => win.Countly.track_clicks(null, { error: true }));
+            visitorClick("#a");
+            cy.window().then((win) => {
+                win.Countly.recording.mask(win.document.getElementById("a"));
+                win.dispatchEvent(new win.ErrorEvent("error", { message: "failed", error: new win.Error("failed") }));
+            });
+            clickActions().then((actions) => expect(listed(actions)).to.deep.equal(["click button#a Account 12", "error_click button#a"]));
+        });
+
+        it("and starts no recording by them, only by those that the site tracks itself", () => {
+            var startsOf = (events) => events.filter((e) => e.event.key === "[CLY]_recording_start").map((e) => e.event.segmentation.trigger);
+            openWith(EVERY_WAY, { rec_te: ["[CLY]_action", "[CLY]_recording_start"] }, NO_CRASHES);
+            clickInEveryWay();
+            cy.window().then((win) => win.Countly.recording.send({ after: 1 }));
+            visitorClick("#still");
+            cy.wait(3500);
+            queuedEvents().then((events) => {
+                expect(listed(events.map((e) => e.event).filter((event) => event.key === "[CLY]_action"))).to.deep.equal(FOUND.concat("click button#still Pay now found", "dead_click button#still Pay now found").sort());
+                expect(startsOf(events)).to.deep.equal(["api"]);
+            });
+            cy.window().then((win) => win.Countly.track_clicks());
+            visitorClick("#text");
+            cy.wait(1000);
+            queuedEvents().then((events) => expect(startsOf(events)).to.deep.equal(["api", "event"]));
+        });
+
         describe("and of its changed fields and sent forms", () => {
             // boxes to check, by their ids
             var boxes = (ids) => ids.map((id) => "<input type='checkbox' id='" + id + "'>").join(" ");
             var told = (inputs) => inputs.map((input) => input.event.segmentation);
 
-            it("each with its name, and nothing of what was entered in any request, with the consent of the recording alone", () => {
+            it("each with its name, and nothing of what was entered in any request, with the consents of the recording and of forms", () => {
                 var sent = readChunkContents();
                 openWith("<form id='signup'><input id='nick'><input id='code' autocomplete='one-time-code'><textarea id='note'></textarea><select id='plan'><option>Free</option><option>Paid</option></select>"
                     + boxes(["terms"]) + "<button id='send'>Send</button></form><input id='coupon' form='signup'><p class='tools'><input class='search'></p>", { rec: undefined, rec_st: study(true), cet: false, ew: ["another"], lvs: 5 }, {}, true);
@@ -1732,6 +2093,8 @@ describe("Session Replay recording", () => {
                     view = win.Countly.getViewUrl();
                     win.document.getElementById("signup").addEventListener("submit", (event) => event.preventDefault());
                 });
+                pressAndLeave("#coupon", ["o", "t", "t", "e", "r"]);
+                cy.window().then((win) => win.Countly.add_consent(["forms"]));
                 pressAndLeave("#nick", ["z", "e", "b", "r", "a"]);
                 pressAndLeave("#code", ["t", "i", "g", "e", "r"]);
                 pressAndLeave("#note", ["l", "l", "a", "m", "a"]);
@@ -1745,10 +2108,10 @@ describe("Session Replay recording", () => {
                 visitorClick("#send");
                 cy.wait(2500);
                 recordedInputs().then((inputs) => {
-                    var input = (sel, form) => Object.assign({ type: "input", sel: sel, view: view }, form ? { form: form } : {});
+                    var input = (sel, form) => Object.assign({ type: "input", sel: sel, view: view, source: "session-replay" }, form ? { form: form } : {});
                     expect(told(inputs)).to.deep.equal([
                         input("input#nick", "form#signup"), input("input#code", "form#signup"), input("textarea#note", "form#signup"), input("select#plan", "form#signup"),
-                        input("input#terms", "form#signup"), input("input#coupon", "form#signup"), input("body > p.tools > input.search"), { type: "submit", sel: "form#signup", view: view }
+                        input("input#terms", "form#signup"), input("input#coupon", "form#signup"), input("body > p.tools > input.search"), { type: "submit", sel: "form#signup", view: view, source: "session-replay" }
                     ]);
                     inputs.forEach((one, i) => {
                         expect(one).to.include({ device_id: "visitor", rsid: stream });
@@ -1759,7 +2122,9 @@ describe("Session Replay recording", () => {
                 cy.fetch_local_request_queue().then((rq) => sent.read().then(({ chunks }) => {
                     var all = JSON.stringify(rq) + chunks.join();
                     expect(all).to.include("input#nick").and.include("Send");
-                    ["zebra", "tiger", "llama", "koala", "panda", "Paid"].forEach((entered) => expect(all, entered).to.not.include(entered));
+                    ["zebra", "tiger", "llama", "koala", "panda", "otter", "Paid"].forEach((entered) => expect(all, entered).to.not.include(entered));
+                    // (the clicks need a consent of their own)
+                    expect(JSON.stringify(rq)).to.not.include("button#send");
                 }));
             });
 
@@ -1817,6 +2182,9 @@ describe("Session Replay recording", () => {
                 cy.wait(1300);
                 cy.window().then((win) => win.history.pushState({}, "", "/pin"));
                 visitorClick("#shown");
+                cy.wait(1300);
+                visitorClick("#shown");
+                cy.wait(1300);
                 recordedInputs().then((inputs) => {
                     expect(told(inputs).map((input) => [input.type, input.sel, input.form])).to.deep.equal([["input", "input#shown", "form#plain"], ["submit", "form#plain", undefined]]);
                 });

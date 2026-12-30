@@ -411,8 +411,8 @@ class ResponseWatch {
 class FrustrationClicks {
     #host;
     #types = new WeakMap();
-    #sometimes = new WeakMap();
-    #seen = new WeakSet();
+    #isWanted = () => false;
+    #clicks = new WeakMap();
     #burst = null;
     #press = null;
     #waits = [];
@@ -425,7 +425,10 @@ class FrustrationClicks {
      * @param {Object} host - what the detector needs of the SDK
      * @param {Function} host.isAllowed - tells whether clicks may be looked at and recorded now
      * @param {Function} host.view - gives the page path a click belongs to
-     * @param {Function} host.record - gets the type of a frustration click and the click it is about: { time, x, y, width, height, view, sel }
+     * @param {Function} host.domain - gives { domain } when the site tracks domains, else {}
+     * @param {Function} host.read - gets each click of the pointer, the element it was meant for, and whether that is a link or a button
+     * @param {Function} host.record - gets the type of a frustration click, the click it is about: { event, time, segments }, and whether
+     * the site looks for this type there itself; tells whether it was recorded
      * @param {Function} host.log - gets a line for the debug log
      */
     constructor(host) {
@@ -436,12 +439,12 @@ class FrustrationClicks {
      * Starts looking at the clicks under an element. Another call for it adds types
      * @param {EventTarget} root - the element, or the window for the whole page
      * @param {Object} types - { rage, dead, error }, true for each type to look for
-     * @param {Function} [isOn] - gets the clicked element and everything above it and tells whether to look for these types
-     * now, next to those that are always looked for; always when it is left out
+     * @param {Function} [isWanted] - from the recorder of Session Replay, which wants every type that the site does not look for
+     * itself: tells whether it wants them now
      */
-    watch = (root, types, isOn) => {
-        if (isOn) {
-            this.#sometimes.set(root, { types: types, isOn: isOn });
+    watch = (root, types, isWanted) => {
+        if (isWanted) {
+            this.#isWanted = isWanted;
         }
         else {
             this.#types.set(root, Object.assign(this.#types.get(root) || {}, types));
@@ -458,19 +461,12 @@ class FrustrationClicks {
     };
 
     /**
-     * Reads a click for the recorder of Session Replay, which looks at every click itself
+     * Gives what was read of a click before the page got it
      * @param {MouseEvent} event - the click
-     * @returns {Object|null} { element, isControl, segmentation }: the link or button it landed on, or the clicked element,
-     * and what #describe says of it; null for the click that a label passes on to its field, and for one that can not be read
+     * @returns {Object|undefined} the click as host.read gets it, undefined for one that was not read
      */
-    read = (event) => {
-        var click = null;
-        this.#safely(() => {
-            var path = pathOf(event);
-            var control = this.#lookUp(path).control;
-            click = this.#isFromLabel(path) ? null : { element: control || path[0], isControl: !!control, segmentation: this.#describe(event, control || path[0]) };
-        });
-        return click;
+    clickOf = (event) => {
+        return this.#clicks.get(event);
     };
 
     /**
@@ -491,8 +487,8 @@ class FrustrationClicks {
     #onClick = (event) => {
         // "detail" counts the clicks of the pointer. It is 0 for the keyboard and a script, and a component's own event can hold anything
         var isByPointer = event.detail > 0;
-        if (!this.#seen.has(event) && (isByPointer || event.isTrusted) && this.#host.isAllowed()) {
-            this.#seen.add(event);
+        if (!this.#clicks.has(event) && (isByPointer || event.isTrusted) && this.#host.isAllowed()) {
+            this.#clicks.set(event, undefined);
             this.#safely(() => this.#readClick(event, isByPointer));
         }
     };
@@ -535,18 +531,28 @@ class FrustrationClicks {
     #readClick = (event, isByPointer) => {
         var path = pathOf(event);
         var found = this.#lookUp(path);
-        if (this.#isFromLabel(path)) {
+        var labelClick = this.#labelClickOf(event, path);
+        if (labelClick) {
+            this.#clicks.set(event, this.#clicks.get(labelClick));
             return;
         }
         if (found.ignored || !isByPointer) {
             // an error that follows is not the one of the click before
             this.#lastClick = null;
+        }
+        if (!isByPointer) {
             return;
         }
-        var click = Object.assign(this.#describe(event, found.control || path[0]), { time: Date.now(), madeAt: event.timeStamp, types: found.types, failed: false });
+        var element = found.control || path[0];
+        var click = { event: event, segments: this.#describe(event, element), time: Date.now(), madeAt: event.timeStamp, types: found.types, own: found.own, failed: false };
+        this.#clicks.set(event, click);
+        this.#host.read(click, element, !!found.control);
+        if (found.ignored) {
+            return;
+        }
         this.#lastClick = click;
-        if (this.#recorded.view !== click.view) {
-            this.#recorded = { view: click.view };
+        if (this.#recorded.view !== click.segments.view) {
+            this.#recorded = { view: click.segments.view };
         }
         if (found.types.rage) {
             this.#addToBurst(click);
@@ -560,52 +566,50 @@ class FrustrationClicks {
      * Says where a click was and what it was meant for
      * @param {MouseEvent} event - the click
      * @param {Element} element - the link or button it landed on, or the clicked element
-     * @returns {Object} { x, y, width, height, view, sel }: the place in the page, the size the page has now, the page path
-     * and the name of the element
+     * @returns {Object} { x, y, width, height, view, sel, domain }: the place in the page, the size the page has now, the page
+     * path, the name of the element and, when the site tracks it, the domain
      */
     #describe = (event, element) => {
         get_page_coord(event);
-        return { x: Math.round(event.pageX), y: Math.round(event.pageY), width: getDocWidth(), height: getDocHeight(), view: this.#host.view(), sel: selectorOf(element) };
+        return Object.assign({ x: Math.round(event.pageX), y: Math.round(event.pageY), width: getDocWidth(), height: getDocHeight(), view: this.#host.view(), sel: selectorOf(element) }, this.#host.domain());
     };
 
     /**
-     * Tells whether the browser made this click itself: it passes a click on a label on to the field of the label, at the
-     * same place. In Safari it has the "detail" of the keyboard
+     * Finds the click on a label that the browser passed on as this one: it clicks the field of the label too, at the same
+     * place. In Safari that click has the "detail" of the keyboard
+     * @param {MouseEvent} event - the click
      * @param {Array} path - the clicked element and everything above it
-     * @returns {Boolean} true for the click on the field
+     * @returns {MouseEvent|null} the click on the label, null when this one is the visitor's own
      */
-    #isFromLabel = (path) => {
+    #labelClickOf = (event, path) => {
         var last = this.#lastLabel;
         this.#lastLabel = null;
         if (last && last.field === path[0] && Date.now() - last.time <= frustrationClickRules.RAGE_MS) {
-            return true;
+            return last.event;
         }
         var label = path.filter((node) => node.nodeType === 1 && node.tagName.toLowerCase() === "label")[0];
         if (label && label.control && label.control !== path[0]) {
-            this.#lastLabel = { field: label.control, time: Date.now() };
+            this.#lastLabel = { field: label.control, time: Date.now(), event: event };
         }
-        return false;
+        return null;
     };
 
     /**
      * Reads what a click means from the clicked element and everything above it
      * @param {Array} path - these nodes, the innermost first
-     * @returns {Object} { types, control, ignored }: the types watched there, the link or button the click landed on, and
-     * whether the page asked to leave its clicks out
+     * @returns {Object} { types, own, control, ignored }: the types to look for there, those of them that the site looks for
+     * itself, the link or button the click landed on, and whether the page asked to leave its clicks out
      */
     #lookUp = (path) => {
-        var found = { types: {}, control: null, ignored: false };
+        var found = { own: {}, control: null, ignored: false };
         path.forEach((node) => {
-            Object.assign(found.types, this.#types.get(node));
-            var sometimes = this.#sometimes.get(node);
-            if (sometimes && sometimes.isOn(path)) {
-                Object.assign(found.types, sometimes.types);
-            }
+            Object.assign(found.own, this.#types.get(node));
             if (node.nodeType === 1) {
                 found.control = found.control || (isControl(node) ? node : null);
                 found.ignored = found.ignored || classesOf(node).indexOf(frustrationClickRules.IGNORE_CLASS) !== -1;
             }
         });
+        found.types = this.#isWanted() ? { rage: true, dead: true, error: true } : found.own;
         return found;
     };
 
@@ -616,7 +620,7 @@ class FrustrationClicks {
     #addToBurst = (click) => {
         var rules = frustrationClickRules;
         var burst = this.#burst;
-        if (!burst || click.madeAt - burst.times[burst.times.length - 1] > rules.RAGE_MS || Math.hypot(click.x - burst.first.x, click.y - burst.first.y) > rules.RAGE_PX) {
+        if (!burst || click.madeAt - burst.times[burst.times.length - 1] > rules.RAGE_MS || Math.hypot(click.segments.x - burst.first.segments.x, click.segments.y - burst.first.segments.y) > rules.RAGE_PX) {
             burst = this.#burst = { first: click, times: [], recorded: false };
         }
         burst.times = burst.times.concat(click.madeAt).slice(-rules.RAGE_CLICKS);
@@ -679,11 +683,17 @@ class FrustrationClicks {
     };
 
     /**
-     * Ends every wait without a dead click
+     * Ends the waits without a dead click
+     * @param {Boolean} [exceptOwn] - true to go on with those for a dead click that the site looks for itself
      */
-    #endWaits = () => {
-        this.#waits.forEach((watch) => watch.end());
-        this.#waits = [];
+    #endWaits = (exceptOwn) => {
+        this.#waits = this.#waits.filter((watch) => {
+            var goesOn = !!exceptOwn && !!watch.click && !!watch.click.own.dead;
+            if (!goesOn) {
+                watch.end();
+            }
+            return goesOn;
+        });
     };
 
     /**
@@ -701,12 +711,14 @@ class FrustrationClicks {
             return;
         }
         click.failed = true;
-        this.#endWaits();
+        // an error that only the recorder looks for takes no dead click away from the site
+        this.#endWaits(!click.own.error);
         this.#record("error_click", click);
     };
 
     /**
-     * Hands a frustration click to the SDK, at most 10 of each type until the visitor clicks on another page
+     * Hands a frustration click to the SDK, at most 10 of each type until the visitor clicks on another page, and as many of
+     * those that only the recorder looks for
      * @param {String} type - "rage_click", "dead_click" or "error_click"
      * @param {Object} click - the click
      */
@@ -714,10 +726,11 @@ class FrustrationClicks {
         if (!this.#host.isAllowed()) {
             return;
         }
-        var count = this.#recorded[type] || 0;
-        if (count < frustrationClickRules.MAX_PER_VIEW) {
-            this.#recorded[type] = count + 1;
-            this.#host.record(type, click);
+        var isOwn = !!click.own[type.split("_")[0]];
+        var counter = type + (isOwn ? "" : " of the recorder");
+        var count = this.#recorded[counter] || 0;
+        if (count < frustrationClickRules.MAX_PER_VIEW && this.#host.record(type, click, isOwn)) {
+            this.#recorded[counter] = count + 1;
         }
     };
 }

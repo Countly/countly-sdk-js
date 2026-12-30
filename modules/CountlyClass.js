@@ -4165,6 +4165,7 @@ class CountlyClass {
      *  their timed events, consents and content zone state are cleared, and their push token is taken back
      */
     #leaveCurrentUser = () => {
+        this.#tellRecorder("onUserLeave");
         // process async queue before sending events
         this.#processAsyncQueue();
         // the last view's duration belongs to the previous user, so it goes out with their events, session or not
@@ -4266,8 +4267,6 @@ class CountlyClass {
                 respectiveConsent = this.#mayWork(featureEnums.EVENTS);
                 break;
             case internalEventKeyEnums.RECORDING_START:
-            case internalEventKeyEnums.RECORDING_CLICK:
-            case internalEventKeyEnums.RECORDING_INPUT:
                 respectiveConsent = this.#mayWork(featureEnums.SESSION_REPLAY);
                 break;
             default:
@@ -4903,6 +4902,7 @@ class CountlyClass {
             this.#log(logLevelEnums.DEBUG, "change_app_key, The app key is the current one, nothing to change");
             return;
         }
+        this.#tellRecorder("onUserLeave");
         this.#processAsyncQueue();
         this.#reportViewDuration();
         this.#sendEventsForced();
@@ -7036,7 +7036,6 @@ class CountlyClass {
             this.#log(logLevelEnums.DEBUG, "track_clicks, These clicks are tracked already");
             return;
         }
-        this.#clickParents.set(parent, true);
         var shouldProcess = true;
         /**
          *  Process click information
@@ -7052,24 +7051,14 @@ class CountlyClass {
                     var height = getDocHeight();
                     var width = getDocWidth();
 
-                    // record click event
-                    if (this.#mayWork(featureEnums.CLICKS)) {
-                        var segments = {
-                            type: "click",
-                            x: event.pageX,
-                            y: event.pageY,
-                            width: width,
-                            height: height,
-                            view: this.getViewUrl()
-                        };
-                        if (this.track_domains) {
-                            segments.domain = window.location.hostname;
-                        }
-                        this.#add_cly_events({
-                            key: internalEventKeyEnums.ACTION,
-                            segmentation: segments
-                        });
-                    }
+                    this.#recordClick(Object.assign({
+                        type: "click",
+                        x: event.pageX,
+                        y: event.pageY,
+                        width: width,
+                        height: height,
+                        view: this.getViewUrl()
+                    }, this.#domainSegment()), this.#frustrationClicks && this.#frustrationClicks.clickOf(event));
                 }
                 sdkSetTimeout(() => {
                     shouldProcess = true;
@@ -7078,28 +7067,55 @@ class CountlyClass {
         }
         // add any events you want
         add_event_listener(parent, "click", processClick);
+        this.#clickParents.set(parent, processClick);
+    };
+
+    /**
+     * Records a click that the site tracks itself as a "[CLY]_action" event, when the consent is given. While Session Replay
+     * runs, its recorder adds what the recording shows of the clicked element, which can take up to a second where the project
+     * hides screens
+     * @param {Object} segments - the type of the click, its place and its page, and for a frustration click its name
+     * @param {Object} [click] - what FrustrationClicks read of it, when it did
+     * @param {Number} [time] - when it was, for one that is found later
+     */
+    #recordClick = (segments, click, time) => {
+        var record = (shown, shownTime) => {
+            if (this.#mayWork(featureEnums.CLICKS)) {
+                this.#add_cly_events({ key: internalEventKeyEnums.ACTION, segmentation: Object.assign(segments, shown) }, undefined, time || shownTime);
+            }
+        };
+        if (!click || !this.#tellRecorder("onFound", segments.type, click, record)) {
+            record();
+        }
+    };
+
+    /**
+     * Gives the domain as an event has it
+     * @returns {Object} { domain } when the site tracks domains, else {}
+     */
+    #domainSegment = () => {
+        return this.track_domains ? { domain: window.location.hostname } : {};
     };
 
     /**
      * Calls a hook of the recorder of Session Replay (countly_recording.js). Without the recorder it does nothing
      * @param {string} hook - name of the hook
      * @param {...*} args - what the hook gets
+     * @returns {*} what the hook answers
      */
     #tellRecorder = (hook, ...args) => {
         if (this.#recordingBridge && this.#recordingBridge[hook]) {
-            this.#recordingBridge[hook](...args);
+            return this.#recordingBridge[hook](...args);
         }
+        return undefined;
     };
 
     /**
-     * Behaviour studies with "Collect interaction events" get rage, dead and error clicks and the scroll
-     * depth of each view while a study recording runs, also when the app never called the track_*
-     * functions. What the app already tracks itself is not recorded twice.
-     * @param {function} whileRecording - true while a study recording runs; for a click it gets the clicked element and
-     * everything above it, and says whether it may be told
+     * Behaviour studies with "Collect interaction events" get the scroll depth of each view while a study
+     * recording runs, also when the app never called track_scrolls.
+     * @param {function} whileRecording - true while a study recording runs
      */
-    #enableStudyInteractions = (whileRecording) => {
-        this.#trackFrustrationClicks(document, { rage: true, dead: true, error: true }, whileRecording);
+    #trackStudyScrolls = (whileRecording) => {
         this.#isStudyRecording = whileRecording;
         if (!this.#trackingScrolls) {
             this.#listenToScrolls(window);
@@ -7110,9 +7126,9 @@ class CountlyClass {
      * Starts to look for the frustration clicks a track_clicks call asks for
      * @param {Object} parent - DOM object whose clicks to look at
      * @param {Object=} options - { rage, dead, error }, true for each type to record; an option that is not a boolean or has another name is ignored
-     * @param {Function=} isOn - see FrustrationClicks.watch
+     * @param {Function=} isWanted - see FrustrationClicks.watch
      */
-    #trackFrustrationClicks = (parent, options, isOn) => {
+    #trackFrustrationClicks = (parent, options, isWanted) => {
         if (typeof options === "undefined" || options === null) {
             return;
         }
@@ -7140,34 +7156,31 @@ class CountlyClass {
             this.#frustrationClicks = new FrustrationClicks({
                 isAllowed: () => !this.#halted && !this.ignore_visitor && this.#mayWork(featureEnums.CLICKS),
                 view: () => this.getViewUrl(),
+                domain: this.#domainSegment,
+                read: (click, element, isControl) => this.#tellRecorder("onClick", click, element, isControl),
                 record: this.#recordFrustrationClick,
                 log: (line) => this.#log(logLevelEnums.DEBUG, "track_clicks, " + line)
             });
         }
         // the window gets a click before any element of the page can stop it
-        this.#frustrationClicks.watch(parent === document ? window : parent, types, isOn);
+        this.#frustrationClicks.watch(parent === document ? window : parent, types, isWanted);
     };
 
     /**
-     * Records a frustration click as a "[CLY]_action" event of its own type, with the time of the click
+     * Records a frustration click as a "[CLY]_action" event of its own type, with the time of the click, or gives one that the
+     * site does not look for to the recorder of Session Replay
      * @param {String} type - "rage_click", "dead_click" or "error_click"
-     * @param {Object} click - { time, x, y, width, height, view, sel }: the click, and the size the page had then
+     * @param {Object} click - { event, time, segments }: the click, and its place and the size the page had then
+     * @param {Boolean} isOwn - whether the site looks for this type there
+     * @returns {Boolean} true when it is recorded or kept
      */
-    #recordFrustrationClick = (type, click) => {
-        this.#log(logLevelEnums.INFO, "track_clicks, Recording a [" + type + "] on [" + click.sel + "]");
-        var segments = {
-            type: type,
-            x: click.x,
-            y: click.y,
-            width: click.width,
-            height: click.height,
-            view: click.view,
-            sel: click.sel
-        };
-        if (this.track_domains) {
-            segments.domain = window.location.hostname;
+    #recordFrustrationClick = (type, click, isOwn) => {
+        if (!isOwn) {
+            return this.#tellRecorder("onFound", type, click);
         }
-        this.#add_cly_events({ key: internalEventKeyEnums.ACTION, segmentation: segments }, undefined, click.time);
+        this.#log(logLevelEnums.INFO, "track_clicks, Recording a [" + type + "] on [" + click.segments.sel + "]");
+        this.#recordClick(Object.assign({ type: type }, click.segments), click, click.time);
+        return true;
     };
 
     /**
@@ -13585,21 +13598,29 @@ class CountlyClass {
             setStream: (rsid) => { this.#recordingStream = rsid || null; },
             initConfig: () => this.#recordingInit,
             serverConfig: () => this.#recordingSettings,
-            hasConsent: () => this.#mayWork(featureEnums.SESSION_REPLAY),
+            // what the visitor does, by its type in the event, needs the consent of its kind besides the one of the recording
+            hasConsent: (type) => this.#mayWork(featureEnums.SESSION_REPLAY) && (!type || this.#mayWork(type === "input" || type === "submit" ? featureEnums.FORMS : featureEnums.CLICKS)),
             // nothing is recorded for an ignored (bot, agent, opted-out) visitor or while the server turned tracking off
             isTracking: () => !this.ignore_visitor && !this.#agentBlocked() && this.#SCTrackingAll !== false,
             isOptedOut: () => this.#ignoredByChoice,
-            // records an event of the recorder, one of "[CLY]_recording_...", at a time that can be in the past
+            // records an event of the recorder, at a time that can be in the past
             record: (key, segmentation, timestamp) => {
-                if (this.#mayWork(featureEnums.SESSION_REPLAY)) {
+                if (this._internals.recording.hasConsent(segmentation.type)) {
                     this.#add_cly_events({ key: key, count: 1, segmentation: segmentation }, undefined, timestamp);
                 }
             },
-            // see FrustrationClicks.read
-            readClick: new FrustrationClicks({ view: () => this.getViewUrl(), log: (line) => this.#log(logLevelEnums.DEBUG, "recording, " + line) }).read,
+            // reads the clicks on the whole page, and looks for rage, dead and error clicks while isWanted() says so
+            watchClicks: (isWanted) => this.#trackFrustrationClicks(document, { rage: true, dead: true, error: true }, isWanted),
+            // gives a click that the page handles now to the click tracking of the site, which gets it at the end otherwise
+            trackClick: (event) => event.composedPath().forEach((node) => {
+                var processClick = this.#clickParents.get(node);
+                if (processClick) {
+                    processClick(event);
+                }
+            }),
             // the name of an element and its page, as a click on it has them
             describe: (element) => ({ sel: selectorOf(element), view: this.getViewUrl() }),
-            enableStudyInteractions: this.#enableStudyInteractions,
+            trackStudyScrolls: this.#trackStudyScrolls,
             sendFile: this.#sendFile,
             info: () => ({ app_key: this.app_key, device_id: this.device_id, id_type: this.#deviceIdType, sdk_name: this.#sdkName, sdk_version: this.#sdkVersion, app_version: this.app_version, isTemporaryId: this.device_id === "[CLY]_temp_id" })
         }

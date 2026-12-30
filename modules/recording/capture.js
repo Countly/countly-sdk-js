@@ -44,10 +44,9 @@ function addressOf(location, hides) {
 }
 
 /**
- * @param {Object} options - {recorder, keyframeInterval (s), clock, onChunk(chunk), onHide(since), readClick(event): what the SDK
- * reads of a click, readInput(event): what is read of a changed field or a sent form, onInteraction(key, read, t): what of it to
- * keep with the chunk, if any, screens (from followScreens), textHides(): what is hidden of the texts, one of HIDES}
- * @returns {Object} capture: start, stop, seal, eachFrame, interactions, isRunning, lastActivity
+ * @param {Object} options - {recorder, keyframeInterval (s), clock, onChunk(chunk), onHide(since), onInput(event, t): a field
+ * was changed or a form sent, screens (from followScreens), textHides(): what is hidden of the texts, one of HIDES}
+ * @returns {Object} capture: start, stop, seal, eachFrame, hidesClick, note, interactions, isRunning, lastActivity
  */
 function createCapture(options) {
     var recorder = options.recorder;
@@ -222,45 +221,12 @@ function createCapture(options) {
     }
 
     /**
-     * Something the visitor did: told of, or kept with the chunk in progress.
-     * @param {string} key - the event it is told of with
-     * @param {Object|null} read - what was read of it, null for nothing
-     */
-    function note(key, read) {
-        if (!read || !current || noted >= MOST_INTERACTIONS || hides() === HIDES.ALL) {
-            return;
-        }
-        noted++;
-        var kept = options.onInteraction(key, read, clock());
-        if (kept) {
-            current.interactions.push(kept);
-        }
-    }
-
-    /**
-     * A click of the visitor, before the page gets it. One made with the keyboard or by a script has no place.
-     * @param {MouseEvent} event - the click
-     */
-    function noteClick(event) {
-        if (!event.isTrusted) {
-            return;
-        }
-        // (read also when it is left out: the browser passes a click on a label on to the label's field)
-        var click = options.readClick(event);
-        var isOver = endedOverHidden || isOverHidden(event);
-        endedOverHidden = false;
-        if (event.detail && !isOver) {
-            note("[CLY]_recording_click", click);
-        }
-    }
-
-    /**
      * A field the visitor changed or a form they sent, before the page gets it. Not one that a script says it was.
      * @param {Event} event - the "change" of the field or the "submit" of the form
      */
     function noteInput(event) {
-        if (event.isTrusted && !isOverHidden(event, true)) {
-            note("[CLY]_recording_input", options.readInput(event));
+        if (event.isTrusted && !isOverHidden(event, true) && hides() !== HIDES.ALL) {
+            options.onInput(event, clock());
         }
     }
 
@@ -278,7 +244,6 @@ function createCapture(options) {
             listen(document, "touchmove", pointer(4));
             listen(document, "touchend", pointer(5));
             listen(document, "keydown", activity);
-            listen(window, "click", noteClick);
             listen(window, "change", noteInput);
             listen(window, "submit", noteInput);
             // the address as soon as it changes; history.pushState is caught by the next frame
@@ -351,6 +316,31 @@ function createCapture(options) {
                     change(frame.upserts);
                 }
             });
+        },
+        /**
+         * @param {MouseEvent} event - a click that the page is about to get
+         * @returns {boolean} true when nothing of it may be recorded: a script made it, it is over something hidden, or its screen is
+         */
+        hidesClick: function(event) {
+            var isOver = endedOverHidden || isOverHidden(event);
+            endedOverHidden = false;
+            return isOver || !event.isTrusted || hides() === HIDES.ALL;
+        },
+        /**
+         * Something the visitor did, at most MOST_INTERACTIONS in a chunk.
+         * @param {Object} one - {t, segmentation, ids}
+         * @param {boolean} isKept - true to keep it with the chunk in progress, false when it is told of
+         * @returns {boolean} false for one too many
+         */
+        note: function(one, isKept) {
+            if (!current || noted >= MOST_INTERACTIONS) {
+                return false;
+            }
+            noted++;
+            if (isKept) {
+                current.interactions.push(one);
+            }
+            return true;
         },
         /** @returns {Array} the interactions kept in the chunk in progress */
         interactions: function() {

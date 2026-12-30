@@ -788,6 +788,47 @@ describe("Frustration clicks", () => {
         });
     });
 
+    it("gives those that the site does not look for to the recorder of Session Replay while it wants them, 10 of each type for a page that it takes, and none of them in place of one of the site", () => {
+        var given = [];
+        var state = { wants: true, takes: false };
+        open([["plain", { rage: true }]]);
+        cy.window().then((win) => {
+            win.Countly._internals.recording.attach({
+                onFound: (type, click, record) => {
+                    if (record) {
+                        return false;
+                    }
+                    given.push(type + " " + click.segments.sel);
+                    return state.takes;
+                }
+            });
+            win.Countly._internals.recording.watchClicks(() => state.wants);
+        });
+        // it takes none of what a recording hides
+        click("#other", { times: 4, right: 800 });
+        cy.then(() => {
+            state.takes = true;
+        });
+        for (var i = 0; i < 12; i++) {
+            click("#other", { times: 4, right: i * 60 });
+        }
+        click("#plain", { times: 4 });
+        click("#pay");
+        pass(2000);
+        check(["rage_click div#plain"]);
+        cy.then(() => {
+            expect(given).to.deep.equal(Array(11).fill("rage_click div#other").concat("dead_click button#pay"));
+            state.wants = false;
+        });
+        click("#breaks");
+        cy.tick(1001);
+        click("#plain", { times: 4 });
+        check(["rage_click div#plain", "rage_click div#plain"]);
+        cy.then(() => {
+            expect(given).to.have.length(12);
+        });
+    });
+
     it("names the element by its tag with its id, or with two classes and two parents, without names that look generated", () => {
         open([[null, { rage: true }]]);
         click("[data-test=icon]", { times: 4 });

@@ -143,7 +143,8 @@ declare module "countly-sdk-web" {
       /**
        * Settings of the Session Replay recording module (countly_recording.js). A value of the server's SDK behavior
        * settings (rec_*) wins over the one here, and one that is not valid is ignored with a warning. Nothing records until
-       * the server or `enabled` turns it on. Needs the "session-replay" consent.
+       * the server or `enabled` turns it on. Needs the "session-replay" consent, the clicks of a recording also "clicks", and
+       * its changed fields and sent forms "forms".
        * (default: null, the module's defaults)
        */
       recording?: {

@@ -8,9 +8,8 @@
 // - Behaviour study recordings: whole sessions of devices the server put into a study,
 //   streamed as they are recorded.
 //
-// Everything with analytical meaning is sent as ordinary Countly events by the SDK, also the
-// clicks of a recording ("[CLY]_recording_click") and its changed fields and sent forms
-// ("[CLY]_recording_input"); the recording holds only what is needed to draw the screen.
+// Everything with analytical meaning is sent as ordinary Countly events by the SDK, also the clicks, changed
+// fields and sent forms of a recording ("[CLY]_action"); the recording holds only what is needed to draw the screen.
 import { createWireRecorder, maskRecorded } from "./wire.js";
 import { createCapture } from "./capture.js";
 import { createOutbox } from "./outbox.js";
@@ -18,13 +17,17 @@ import { createBufferMirror } from "./buffer-mirror.js";
 import { CHANGE_MS, HIDES, followScreens, hiddenOfText, hidesAsMuchAs, matchesScope, readRules, rulesOf } from "./screens.js";
 import { choose } from "./settings.js";
 import { createLeftovers } from "./leftovers.js";
-import { MASKED, isHiding } from "./hidden-places.js";
+import { MASKED } from "./hidden-places.js";
 import * as zoneFree from "./zone-free.js";
 import { guard, guardAll, onFailure } from "./guard.js";
 
 var VERSION = "0.1.0";
 // how long a page waits for its server settings before deciding that nothing records (see syncStream)
 var SETTINGS_WAIT_MS = 3000;
+// the segment "source" of the events that the recorder itself found
+var SOURCE = "session-replay";
+// how many of the last clicks are remembered, as each of them can still turn out to be a frustration click
+var MOST_CLICKS = 50;
 var DEFAULTS = {
     enabled: false,
     window: 40,
@@ -205,6 +208,9 @@ function createRecordingModule(Countly) {
     var openTriggered = [];
     // interactions of an open recording that can still turn out to be on a hidden screen
     var waiting = [];
+    // the last clicks: {t, segments, segmentation: the name and the words of the element as the recording shows them, ids: the
+    // scene ids of the words, wasOpen: whether a recording was open, event: until it is known who records the click}
+    var clicks = [];
     var study = null;
     var studyRecording = null;
     // set while the page closes or recording stops: the study recording's chunk sealed then is its last
@@ -551,54 +557,73 @@ function createRecordingModule(Countly) {
     }
 
     /**
-     * Reads a field that was changed or a form that was sent: which one it is, and never what was entered.
+     * A field was changed or a form was sent: which one it is, and never what was entered.
      * @param {Event} event - the "change" of the field or the "submit" of the form
-     * @returns {Object|null} {segmentation}: with the form of a field, also one that it joins from outside. Null when it cannot be read
+     * @param {number} t - when it was
      */
-    function readInput(event) {
+    function onInput(event, t) {
+        var type = event.type === "submit" ? "submit" : "input";
+        var segmentation = null;
         try {
-            var isForm = event.type === "submit";
-            var segmentation = Object.assign({ type: isForm ? "submit" : "input" }, bridge.describe(event.target));
-            if (!isForm && event.target.form) {
+            segmentation = bridge.describe(event.target);
+            if (type === "input" && event.target.form) {
+                // (also one that the field joins from outside)
                 segmentation.form = bridge.describe(event.target.form).sel;
             }
-            return { segmentation: segmentation };
         }
         catch {
             // (a form gives its field named "tagName" in place of its own)
-            return null;
+            return;
+        }
+        if (bridge.hasConsent(type)) {
+            note(type, { t: t, segmentation: segmentation, ids: [] });
         }
     }
 
     /**
-     * Something the visitor did while the page is captured: told of while a triggered recording is open, or a study that
-     * collects interactions records; else kept with the seconds before a trigger.
-     * @param {string} key - the event it is told of with
-     * @param {Object} read - {segmentation}, for a click {element, isControl, segmentation} as the SDK reads it
-     * @param {number} t - when it was
-     * @returns {Object|null} {key, t, segmentation, ids}: what to keep, and the scene ids the words of a click are from
+     * Notes the clicks that the site did not track itself, once the page is done with them. One that the page still handles goes
+     * to the tracking of the site first.
      */
-    function onInteraction(key, read, t) {
-        var isWanted = openTriggered.length > 0 || (!!studyRecording && !!study && study.ia);
-        if (!isWanted && !bufferWanted) {
-            return null;
+    function noteClicks() {
+        clicks.forEach(function(click) {
+            if (click.event) {
+                bridge.trackClick(click.event);
+            }
+            if (click.event) {
+                click.event = null;
+                note("click", click);
+            }
+        });
+    }
+
+    /** @returns {boolean} true while a triggered recording is open, or a study that collects interactions records */
+    function isOpen() {
+        return openTriggered.length > 0 || (!!studyRecording && !!study && !!study.ia);
+    }
+
+    /**
+     * Something the visitor did that the site does not track itself: told of while a recording is open, else kept with the
+     * seconds before a trigger.
+     * @param {string} type - "click", "rage_click", "dead_click", "error_click", "input" or "submit"
+     * @param {Object} found - one of the last clicks, or {t, segmentation, ids} of a field or a form
+     * @returns {boolean} false when it is neither told of nor kept
+     */
+    function note(type, found) {
+        var one = { t: found.t, segmentation: Object.assign({ type: type, source: SOURCE }, found.segments, found.segmentation), ids: found.ids };
+        var isTold = found.wasOpen || isOpen();
+        if (!capture || !(isTold || bufferWanted) || !capture.note(one, !isTold)) {
+            return false;
         }
-        var words = read.element && recorder.wordsOf ? recorder.wordsOf(read.element, !read.isControl) : { text: "", ids: [] };
-        if (words.text) {
-            read.segmentation.txt = words.text;
+        if (isTold) {
+            tell(one);
         }
-        var kept = { key: key, t: t, segmentation: read.segmentation, ids: words.ids };
-        if (!isWanted) {
-            return kept;
-        }
-        tell(kept);
-        return null;
+        return true;
     }
 
     /**
      * Tells of an interaction of an open recording: at once, or, while the project hides screens, when nothing can drop it any
      * more.
-     * @param {Object} one - see onInteraction
+     * @param {Object} one - {t, segmentation, ids}, with record(segmentation, t) for a click that the site tracks itself
      */
     function tell(one) {
         var left = privacyNow().screens.length ? one.t + CHANGE_MS - clock() : 0;
@@ -607,14 +632,33 @@ function createRecordingModule(Countly) {
             if (waiting.push(one) === 1) {
                 zoneFree.setTimer(tellWaiting, left);
             }
-            return;
         }
-        bridge.record(one.key, one.segmentation, one.t);
+        else if (one.record) {
+            one.record(one.segmentation, one.t);
+        }
+        else {
+            bridge.record("[CLY]_action", one.segmentation, one.t);
+        }
     }
 
     /** Tells of the interactions that waited long enough, and of all when the page goes away. */
     function tellWaiting() {
+        noteClicks();
         waiting.splice(0).forEach(tell);
+    }
+
+    /**
+     * Drops the last clicks and the interactions that wait. One that the site tracks itself goes on waiting, but without what
+     * the recording shows of it.
+     * @param {Function} [isKept] - (one): true for one that stays as it is, none does when it is left out
+     */
+    function dropUntold(isKept) {
+        clicks = isKept ? clicks.filter(isKept) : [];
+        waiting = waiting.filter(function(one) {
+            var stays = !!isKept && isKept(one);
+            one.segmentation = stays ? one.segmentation : {};
+            return stays || !!one.record;
+        });
     }
 
     /**
@@ -625,7 +669,10 @@ function createRecordingModule(Countly) {
         chunks.filter(function(chunk) {
             return chunk.interactions && chunk.interactions.length;
         }).forEach(function(chunk) {
-            chunk.interactions.forEach(tell);
+            chunk.interactions.filter(function(one) {
+                // (one that was found late is kept with a later chunk than the one of its time, which can be gone)
+                return one.t >= chunks[0].t0;
+            }).forEach(tell);
             chunk.interactions = [];
             mirror.put(streamId(), chunk);
         });
@@ -718,9 +765,12 @@ function createRecordingModule(Countly) {
             capturePrivacy = s.privacy;
             recorder = factory({ privacy: s.privacy, clock: clock, screens: screens });
             ownChunks = new WeakSet();
-            capture = createCapture({ recorder: recorder, keyframeInterval: s.keyframe_interval, clock: clock, onChunk: onChunk, onHide: dropSince, readClick: bridge.readClick, readInput: readInput, onInteraction: onInteraction, screens: screens, textHides: textHides });
+            capture = createCapture({ recorder: recorder, keyframeInterval: s.keyframe_interval, clock: clock, onChunk: onChunk, onHide: dropSince, onInput: onInput, screens: screens, textHides: textHides });
             bridge.setStream(streamId());
             capture.start();
+            bridge.watchClicks(guard(function() {
+                return !!capture && (bufferWanted || isOpen());
+            }, false));
             log("debug", "capture started with " + recorder.format + (study ? " for study " + study.id : ""));
             if (bufferWanted) {
                 restoreBuffer(s);
@@ -729,9 +779,8 @@ function createRecordingModule(Countly) {
         if (study && !studyRecording) {
             startStudyRecording();
             if (study.ia) {
-                bridge.enableStudyInteractions(guard(function(path) {
-                    // (the name of a hidden key would tell what is entered)
-                    return !!studyRecording && screens.now() !== HIDES.ALL && !(path || []).some(isHiding);
+                bridge.trackStudyScrolls(guard(function() {
+                    return !!studyRecording && screens.now() !== HIDES.ALL;
                 }, false));
             }
             if (study.av) {
@@ -746,7 +795,8 @@ function createRecordingModule(Countly) {
      */
     function dropLessMasked() {
         dropWaiting(maskedEnough);
-        waiting = [];
+        noteClicks();
+        dropUntold();
         capture.stop(true);
         capture = null;
         capturePrivacy = null;
@@ -771,7 +821,7 @@ function createRecordingModule(Countly) {
         var isBefore = function(one) {
             return one.t <= since;
         };
-        waiting = waiting.filter(isBefore);
+        dropUntold(isBefore);
         var trim = function(chunk) {
             if (chunk.t1 <= since || !chunk.data || !Array.isArray(chunk.data.frames)) {
                 return true;
@@ -837,6 +887,7 @@ function createRecordingModule(Countly) {
         });
         takeWords(capture.interactions());
         takeWords(waiting);
+        takeWords(clicks);
         buffer.filter(function(chunk) {
             return ownChunks.has(chunk);
         }).forEach(function(chunk) {
@@ -908,6 +959,7 @@ function createRecordingModule(Countly) {
 
     /** Sends what the open recordings hold, and ends all recording here. */
     function endRecordings() {
+        noteClicks();
         openTriggered.slice().forEach(finishTriggered);
         if (studyRecording && capture) {
             ending = true;
@@ -928,7 +980,7 @@ function createRecordingModule(Countly) {
         });
         openTriggered = [];
         studyRecording = null;
-        waiting = [];
+        dropUntold();
         stopCapture();
         if (isWithdrawn) {
             dropWaiting(isOfOthers);
@@ -951,6 +1003,7 @@ function createRecordingModule(Countly) {
             capture.stop();
             capture = null;
         }
+        clicks = [];
         buffer = [];
         mirror.clear(streamId());
         bridge.setStream(null);
@@ -1051,7 +1104,8 @@ function createRecordingModule(Countly) {
     });
     bridge.attach(guardAll({
         onEvent: function(event) {
-            if (!capture) {
+            // (what the recorder records itself starts no recording: the kept clicks of one would start the next)
+            if (!capture || event.key === "[CLY]_recording_start" || Object(event.segmentation).source === SOURCE) {
                 return;
             }
             var t = settings().triggers;
@@ -1086,6 +1140,7 @@ function createRecordingModule(Countly) {
         /** The consent was given or withdrawn: a withdrawal ends what records, and what was recorded before is still sent. */
         onConsent: function() {
             if (!bridge.hasConsent()) {
+                dropUntold();
                 endRecordings();
             }
             ensureCapture();
@@ -1114,7 +1169,7 @@ function createRecordingModule(Countly) {
                 outbox.merged(before.device_id, owner);
                 return;
             }
-            waiting = [];
+            dropUntold();
             endRecordings();
             renewStream();
             owner = readOwner();
@@ -1129,6 +1184,52 @@ function createRecordingModule(Countly) {
             leaving = true;
             tellWaiting();
             leaving = false;
+        },
+        /** The user or the app is about to be another one: the clicks until now are recorded for this one. */
+        onUserLeave: function() {
+            noteClicks();
+            dropUntold();
+            waiting.splice(0).forEach(function(one) {
+                one.record(one.segmentation, one.t);
+            });
+        },
+        /**
+         * A click that the page is about to get. What the recording shows of the clicked element is read before the page changes it.
+         * @param {Object} click - {event, time, segments} as the SDK read it
+         * @param {Element} element - the link or button it landed on, or the clicked element
+         * @param {boolean} isControl - whether it is a link or a button
+         */
+        onClick: function(click, element, isControl) {
+            if (!capture || element.ownerDocument !== document || capture.hidesClick(click.event)) {
+                return;
+            }
+            var words = recorder.wordsOf ? recorder.wordsOf(element, !isControl) : { text: "", ids: [] };
+            var segmentation = Object.assign({ sel: click.segments.sel }, words.text ? { txt: words.text } : {});
+            click.shown = { t: click.time, segments: click.segments, segmentation: segmentation, ids: words.ids, wasOpen: isOpen(), event: click.event };
+            clicks = clicks.slice(1 - MOST_CLICKS).concat(click.shown);
+            // (a timer, as nothing tells of the end of a click that the page stops on its way)
+            zoneFree.setTimer(noteClicks, 0);
+        },
+        /**
+         * The SDK found what a click was: one that the site tracks itself, or a frustration click that only the recorder looks for.
+         * @param {string} type - "click", "rage_click", "dead_click" or "error_click"
+         * @param {Object} click - as onClick got it
+         * @param {Function} [record] - (segmentation, t): records the one of the site, with what the recording shows of the element
+         * @returns {boolean} true when it is recorded or kept, now or within a second
+         */
+        onFound: function(type, click, record) {
+            var shown = click.shown;
+            if (clicks.indexOf(shown) === -1) {
+                return false;
+            }
+            if (!record) {
+                return note(type, shown);
+            }
+            if (type === "click") {
+                shown.event = null;
+            }
+            tell({ t: shown.t, segmentation: shown.segmentation, ids: shown.ids, record: record });
+            return true;
         }
     }));
 
