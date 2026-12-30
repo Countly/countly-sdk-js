@@ -12620,6 +12620,10 @@ class CountlyClass {
                 if (this.track_domains) {
                     segments.domain = window.location.hostname;
                 }
+                if (!this.#trackingScrolls) {
+                    // recorded only for a study, so the server keeps it out of the heatmaps
+                    segments.source = "session-replay";
+                }
                 this.#add_cly_events({
                     key: internalEventKeyEnums.ACTION,
                     segmentation: segments

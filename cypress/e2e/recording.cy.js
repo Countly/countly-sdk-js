@@ -1140,31 +1140,39 @@ describe("Session Replay recording", () => {
         });
     });
 
-    it("a study that collects interactions records the scroll depth of the views it sees, on a site that does not track scrolls", () => {
-        acceptUploads();
-        var study = { id: "study_scrolls", until: Date.now() + 3600000, md: 600, idle: 300, ia: true, av: false };
-        openPage([], { recording: { keyframe_interval: 2 }, behavior_settings: { c: { rec: false, rec_st: study } } }, true);
-        cy.window().its("Countly.recording").invoke("status").its("study.id").should("equal", "study_scrolls");
-        var scrollTo = (y) => {
-            cy.window().then((win) => win.scrollTo(0, y));
-            cy.wait(300);
-        };
-        var nextView = (name) => cy.window().then((win) => win.Countly.track_pageview(name));
-        cy.window().then((win) => {
-            win.document.body.style.height = "5000px";
-        });
-        nextView("first");
-        scrollTo(1200);
-        scrollTo(400);
-        nextView("second");
-        scrollTo(900);
-        cy.window().then((win) => win.Countly.recording.stop());
-        nextView("after the recording");
-        scrollTo(3000);
-        nextView("last");
-        cy.window().then((win) => {
-            queuedActions().then((actions) => {
-                expect(actions.map((a) => [a.segmentation.type, a.segmentation.y - win.innerHeight])).to.deep.equal([["scroll", 1200], ["scroll", 900]]);
+    [
+        { site: "does not track scrolls", expected: [["scroll", 1200, "session-replay"], ["scroll", 900, "session-replay"]] },
+        { site: "tracks them itself, as without a study", isTracked: true, expected: [["scroll", 1200, undefined], ["scroll", 900, undefined], ["scroll", 3000, undefined]] }
+    ].forEach(({ site, isTracked, expected }) => {
+        it("a study that collects interactions records the scroll depth of the views it sees, on a site that " + site, () => {
+            acceptUploads();
+            var study = { id: "study_scrolls", until: Date.now() + 3600000, md: 600, idle: 300, ia: true, av: false };
+            openPage([], { recording: { keyframe_interval: 2 }, behavior_settings: { c: { rec: false, rec_st: study } } }, true);
+            cy.window().its("Countly.recording").invoke("status").its("study.id").should("equal", "study_scrolls");
+            var scrollTo = (y) => {
+                cy.window().then((win) => win.scrollTo(0, y));
+                cy.wait(300);
+            };
+            var nextView = (name) => cy.window().then((win) => win.Countly.track_pageview(name));
+            cy.window().then((win) => {
+                win.document.body.style.height = "5000px";
+                if (isTracked) {
+                    win.Countly.track_scrolls();
+                }
+            });
+            nextView("first");
+            scrollTo(1200);
+            scrollTo(400);
+            nextView("second");
+            scrollTo(900);
+            cy.window().then((win) => win.Countly.recording.stop());
+            nextView("after the recording");
+            scrollTo(3000);
+            nextView("last");
+            cy.window().then((win) => {
+                queuedActions().then((actions) => {
+                    expect(actions.map((a) => [a.segmentation.type, a.segmentation.y - win.innerHeight, a.segmentation.source])).to.deep.equal(expected);
+                });
             });
         });
     });
