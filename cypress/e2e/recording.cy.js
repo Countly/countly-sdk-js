@@ -1735,7 +1735,8 @@ describe("Session Replay recording", () => {
                 pressAndLeave("#nick", ["z", "e", "b", "r", "a"]);
                 pressAndLeave("#code", ["t", "i", "g", "e", "r"]);
                 pressAndLeave("#note", ["l", "l", "a", "m", "a"]);
-                pressAndLeave("#plan", [Cypress.Keyboard.Keys.DOWN]);
+                // (an arrow key opens the list on macOS)
+                pressAndLeave("#plan", ["P"]);
                 visitorClick("#terms");
                 pressAndLeave("#coupon", ["k", "o", "a", "l", "a"]);
                 pressAndLeave(".search", ["p", "a", "n", "d", "a"]);
