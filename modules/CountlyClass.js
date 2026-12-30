@@ -1,4 +1,4 @@
-import { Guides } from "./Guides.js";
+import { Guides, pageOf } from "./Guides.js";
 import { DeviceIdTypeInternalEnums, SDK_NAME, SDK_VERSION, agentEvidenceEnums, configurationDefaultValues, contentReservedSegmentationKeys, contentReservedSegmentationPrefix, contentTriggerGaps, contentTriggerKeys, featureEnums, featureList, healthCheckCounterEnum, internalEventKeyEnums, internalEventKeyEnumsArray, keepaliveBytes, leavingPageTime, logGatheringDefaultValues, logLevelEnums, logLevelToListenerName, logLevelToWireChar, logLineConsent, pushConstants, pushMessageTypes, pushStorageKeys, pushWorkerParams, requestCompressionValues, tabHandoverTimes, urlParseRE } from "./Constants.js";
 import { runConnectionTest, probeViaFetch, capReport } from "./ConnectionTest.js";
 import { FrustrationClicks } from "./FrustrationClicks.js";
@@ -182,25 +182,23 @@ class CountlyClass {
     // the content request on its way for the current user: { at: when it was sent, in ms, again: whether content was asked
     // for meanwhile }, or null
     #contentRequest = null;
-    #guideNavigationCallback = null;
     // the content frame that shows the card of a guide, or showed the last one, see #isGuideOpen
     #guideFrame = null;
-    // the guides of this page for a site or a browser that stores nothing, see #loadGuides
+    // the guides of this page: before the content consent, or for a site or a browser that stores nothing, see #loadGuides
     #keptGuides = null;
     #SCEnableGuides = false;
-    // whether the last settings request asked for the guides, for a visitor who may get them
-    #asksGuides = false;
     #guides = new Guides({
         log: (level, message) => this.#log(level, message),
         page: () => window.location.href,
         mayShow: () => this.#mayShowGuide(),
+        mayCall: () => this.#mayWork(featureEnums.CONTENT),
         isOpen: () => this.#isGuideOpen(),
         show: (card) => {
             this.#showContent(card);
             this.#guideFrame = this.#contentFrame;
         },
         hide: () => this.#closeContentFrame(),
-        go: (page) => this.#goToGuidePage(page),
+        open: (page) => this.#openGuidePage(page),
         load: () => this.#loadGuides(),
         save: (list) => this.#saveGuides(list)
     });
@@ -1257,15 +1255,9 @@ class CountlyClass {
         if (!this.#autoContentTriggersDisabled) {
             params.jt = 1;
         }
-        // the guides of the visitor come with the answer. A site that has them turned off is asked for them only once
-        var asksGuides = (this.#SCEnableGuides || !this.#settingsStoredAtInit) && this.#mayAskForGuides();
-        this.#asksGuides = asksGuides;
-        if (asksGuides) {
+        // the guides of the visitor come with the answer, also before the content consent, so that one request is enough
+        if (this.#mayGetGuides()) {
             Object.assign(params, this.#contentDisplayParams(), { gd: "tour" });
-            if (this.#SCEnableConsentRequired) {
-                // the server may not have the consent request yet
-                params.gc = 1;
-            }
         }
         var scStart = Date.now();
         var sentUrl = this.url;
@@ -1315,13 +1307,8 @@ class CountlyClass {
                 if (armed) {
                     this.#runConnectionTest(Date.now() - scStart);
                 }
-                this.#guides.use(asksGuides && !this.ignore_visitor && params.device_id === this.device_id ? guides : undefined);
+                this.#guides.use(this.#mayGetGuides() && params.device_id === this.device_id ? guides : undefined);
                 this.#settleEarlyContentTriggers(!!config);
-                if (asksGuides) {
-                    // the settings can require a consent, which is not given yet or which the request did not name
-                    this.#asksGuides = this.#mayAskForGuides() && (!this.#SCEnableConsentRequired || !!params.gc);
-                }
-                this.#askForGuides();
             }
             catch (ex) {
                 this.#log(logLevelEnums.DEBUG, "server_config, Had an issue while parsing the response: " + ex);
@@ -1744,12 +1731,6 @@ class CountlyClass {
         var configuredPictureSize = getConfig("max_value_size_picture", ob, 4096);
         if (!isWholeNumberFrom(configuredPictureSize, 1)) {
             this.#log(logLevelEnums.WARNING, "initialize, max_value_size_picture must be a whole number of at least 1, using 4096 instead of:[" + configuredPictureSize + "]");
-            this.#HealthCheck.recordLogCode("w121");
-        }
-        var guideNavigationCallback = getConfig("guide_navigation_callback", ob, null);
-        this.#guideNavigationCallback = typeof guideNavigationCallback === "function" ? guideNavigationCallback : null;
-        if (guideNavigationCallback && !this.#guideNavigationCallback) {
-            this.#log(logLevelEnums.WARNING, "initialize, guide_navigation_callback must be a function, ignoring it:[" + guideNavigationCallback + "]");
             this.#HealthCheck.recordLogCode("w121");
         }
         if (this.#getValueFromStorage("cly_ignore")) {
@@ -2188,18 +2169,7 @@ class CountlyClass {
 
         this.#initPushMessageListener();
 
-        if (this.#SCEnableGuides && this.#SCEnableConsentRequired) {
-            // the consents, which the site or its consent banner gives now, decide whether the guides are asked for. The one for
-            // content asks at once, and so does a device ID change, with a merge once the merge was sent
-            this.#serverConfigTimer = sdkSetTimeout(() => {
-                if (!this.#serverConfigAfterMerge) {
-                    this.#getAndSetServerConfig();
-                }
-            }, 1000);
-        }
-        else {
-            this.#getAndSetServerConfig();
-        }
+        this.#getAndSetServerConfig();
     };
 
     /**
@@ -3503,7 +3473,7 @@ class CountlyClass {
                             this.#trackPageview.apply(this, this.#lastParams.track_pageview);
                         }
                         else if (feature === featureEnums.CONTENT) {
-                            this.#askForGuides();
+                            this.#guides.check();
                             if (this.#contentZoneWanted) {
                                 this.#enterContentZoneInternal();
                             }
@@ -3746,8 +3716,7 @@ class CountlyClass {
                 }
                 if (wasOptedIn && feature === featureEnums.CONTENT) {
                     this.#exitContentZoneInternal();
-                    this.#saveGuides([]);
-                    this.#asksGuides = false;
+                    this.#saveGuides(this.#loadGuides());
                     this.#closeContentFrame();
                 }
                 // leaving the browser subscribed after push consent is withdrawn would keep the
@@ -7089,7 +7058,7 @@ class CountlyClass {
          *  @param {Event} event - click event
          */
         var processClick = (event) => {
-            if (shouldProcess) {
+            if (shouldProcess && !event.__clyOwn) {
                 shouldProcess = false;
 
                 // cross browser click coordinates
@@ -7241,7 +7210,7 @@ class CountlyClass {
             // get element which was clicked
             var elem = get_closest_element(get_event_target(event), "a");
 
-            if (elem) {
+            if (elem && !event.__clyOwn) {
                 // cross browser click coordinates
                 get_page_coord(event);
 
@@ -9375,13 +9344,17 @@ class CountlyClass {
         /**
          * Starts an In-App Guide whose trigger is "manual", when the settings answer has it for this visitor. Called before
          * the answer or on another page than the one of its first Step, the guide starts later. It starts again only when
-         * it is set to show every time
+         * it is set to show every time. Without the content consent the call is ignored
          * @param {String} guideId - the ID of the guide
          */
         startGuide: (guideId) => {
             if (typeof guideId !== "string" || !guideId) {
                 this.#log(logLevelEnums.WARNING, "content.startGuide, The guide ID must be a non-empty string, ignoring the call:[" + guideId + "]");
                 this.#HealthCheck.recordLogCode("w700");
+                return;
+            }
+            if (!this.#mayWork(featureEnums.CONTENT)) {
+                this.#log(logLevelEnums.WARNING, "content.startGuide, The content consent is not given, ignoring the guide:[" + guideId + "]");
                 return;
             }
             this.#log(logLevelEnums.INFO, "content.startGuide, Starting the guide:[" + guideId + "]");
@@ -10005,24 +9978,14 @@ class CountlyClass {
      *   on the screen or about to be
      */
     #mayShowGuide = () => {
-        return !this.#halted && document.readyState !== "loading" && !document.hidden && this.#mayAskForGuides() && this.#blockedContentUrl !== this.url && !this.#isContentRequested() && this.#openContentFrame() === null;
+        return !this.#halted && document.readyState !== "loading" && !document.hidden && this.#mayGetGuides() && this.#mayWork(featureEnums.CONTENT) && this.#blockedContentUrl !== this.url && !this.#isContentRequested() && this.#openContentFrame() === null;
     };
 
     /**
-     * @returns {Boolean} true when this visitor may get guides
+     * @returns {Boolean} true when this visitor may get guides, which show once the content consent is there
      */
-    #mayAskForGuides = () => {
-        return isBrowser && !this.ignore_visitor && !this.#agentBlocked() && this.#mayWork(featureEnums.CONTENT);
-    };
-
-    /**
-     * Asks for the settings once more when the last request did not ask for the guides: the consent came after it, or the
-     * guides were turned on since the page load before. After a merge the settings are asked for anyway
-     */
-    #askForGuides = () => {
-        if (this.#SCEnableGuides && !this.#asksGuides && !this.#serverConfigAfterMerge && this.#mayAskForGuides()) {
-            this.#getAndSetServerConfig();
-        }
+    #mayGetGuides = () => {
+        return isBrowser && !this.ignore_visitor && !this.#agentBlocked();
     };
 
     /**
@@ -10033,8 +9996,8 @@ class CountlyClass {
     };
 
     /**
-     * The guides kept for this visitor: in localStorage, which the tabs share, as they are too long for a cookie, or in this
-     * page when nothing is stored
+     * The guides kept for this visitor: in localStorage, which the tabs share, as they are too long for a cookie, or in the
+     * memory of this page, see #keptGuides
      * @returns {Array<Object>} the guides, none while the guides are turned off
      */
     #loadGuides = () => {
@@ -10043,12 +10006,12 @@ class CountlyClass {
     };
 
     /**
-     * Keeps the guides of this visitor
+     * Keeps the guides of this visitor, in the storage only with the content consent
      * @param {Array<Object>} list - the guides
      */
     #saveGuides = (list) => {
         this.#keptGuides = list.length ? { app: this.app_key, did: this.device_id, list: list } : null;
-        if (this.#keptGuides) {
+        if (this.#keptGuides && this.#mayWork(featureEnums.CONTENT)) {
             this.#setValueInStorage("cly_guides", this.#keptGuides, true);
         }
         else {
@@ -10057,28 +10020,36 @@ class CountlyClass {
     };
 
     /**
-     * Goes to the page of the next Step of a guide, through the router of the site when it gave one
+     * Opens the page of the next Step of a guide as the visitor would: with a link of the site, so that a single-page app
+     * does not start again. It loads the page when the site has no link to it, or when the link does not open it within 3
+     * seconds. The guide goes on in both cases, as its Step is kept
      * @param {String} page - the page as the guide has it, a path or a hash route. It never leads to another site: a
      *   browser would read "//host" as one
      */
-    #goToGuidePage = (page) => {
-        var isRoute = page.charAt(0) === "#";
-        var target = isRoute ? page : "/" + page.replace(/^[\\/\s]+/, "");
-        this.#log(logLevelEnums.INFO, "guides, Going to the page of the next Step:[" + target + "]");
-        if (this.#guideNavigationCallback) {
-            try {
-                this.#guideNavigationCallback(target);
-            }
-            catch (ex) {
-                this.#log(logLevelEnums.ERROR, "guides, guide_navigation_callback failed, the guide goes on when the visitor is on the page:[" + target + "]: " + ex);
-            }
+    #openGuidePage = (page) => {
+        if (page.charAt(0) === "#") {
+            this.#log(logLevelEnums.INFO, "guides, Opening the route of the next Step:[" + page + "]");
+            window.location.hash = page;
+            return;
         }
-        else if (isRoute) {
-            window.location.hash = target;
+        // with the origin, as the page can have a <base> element that leads elsewhere
+        var address = window.location.origin + "/" + page.replace(/^[\\/\s]+/, "");
+        var before = window.location.href;
+        var link = Array.from(document.querySelectorAll("a[href]")).filter((a) => a.origin === window.location.origin && pageOf(a.href) === pageOf(address) && (!a.target || a.target === "_self") && !a.hasAttribute("download"))[0];
+        this.#log(logLevelEnums.INFO, "guides, Opening the page of the next Step:[" + address + "], with a link of the site:[" + !!link + "]");
+        if (!link) {
+            window.location.href = address;
+            return;
         }
-        else {
-            // the page can have a <base> element that leads elsewhere
-            window.location.href = window.location.origin + target;
+        var press = new MouseEvent("click", { bubbles: true, cancelable: true, view: window });
+        press.__clyOwn = true;
+        if (!link.dispatchEvent(press)) {
+            // the site handles its links itself
+            sdkSetTimeout(() => {
+                if (window.location.href === before) {
+                    window.location.href = address;
+                }
+            }, 3000);
         }
     };
 

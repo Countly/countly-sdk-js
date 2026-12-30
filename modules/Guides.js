@@ -142,11 +142,12 @@ class Guides {
      * @param {Object} host - what the guides need from the SDK:
      *   log(level, message);
      *   page(): the address of the page the visitor is on;
-     *   mayShow(): whether a card may show now, so nothing else is on the screen;
+     *   mayShow(): whether a card may show now: with the consent, and while nothing else is on the screen;
+     *   mayCall(): whether an event or a call of the site counts now, so with the consent;
      *   isOpen(): whether the card is still on the screen;
      *   show(card): shows a card, { html, geo };
      *   hide(): takes it off the screen, after which closed() is called;
-     *   go(page): opens a page of the site;
+     *   open(page): opens a page of the site;
      *   load() and save(list): the guides kept for this visitor
      */
     constructor(host) {
@@ -199,6 +200,9 @@ class Guides {
         if (!isBrowser) {
             return;
         }
+        if (type && !this.#host.mayCall()) {
+            return;
+        }
         var list = this.#kept();
         if (type) {
             var call = type + ":" + value;
@@ -239,6 +243,14 @@ class Guides {
         }
         if (!list.length || !this.#host.mayShow()) {
             return;
+        }
+        // the visitor is on the page of the next Step: without "Next", or in a browser that kept nothing over the page load
+        var goesOn = list.filter((guide) => guide.status === RUNNING && !isHere(guide) && guide.steps[guide.at + 1] && pageOf(guide.steps[guide.at + 1].page) === here);
+        goesOn.forEach((guide) => {
+            guide.at++;
+        });
+        if (goesOn.length) {
+            this.#host.save(list);
         }
         var startsByItself = (trigger) => this.#ended === null && (trigger.type === "app-start" || (trigger.type === "screen" && isTriggerPage(here, trigger)));
         var starts = (guide) => this.#answered && guide.status === NEW && (guide.called || startsByItself(guide.trigger));
@@ -286,7 +298,7 @@ class Guides {
             this.#leaving = null;
         }
         else if (page) {
-            this.#host.go(page);
+            this.#host.open(page);
         }
         else if (guide && (guide.status === OVER || this.#host.mayShow())) {
             this.#done[guide.id] = true;

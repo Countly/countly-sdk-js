@@ -179,7 +179,6 @@ user_details
 "countly-sdk-web".Countly.InitConfig.getViewUrl: getViewUrl?: () => string;
 "countly-sdk-web".Countly.InitConfig.give_all_consents: give_all_consents?: boolean;
 "countly-sdk-web".Countly.InitConfig.global_content_segmentation: global_content_segmentation?: { [key: string]: string | number | boolean | Array<string | number | boolean>; } | null;
-"countly-sdk-web".Countly.InitConfig.guide_navigation_callback: guide_navigation_callback?: ((page: string) => void) | null;
 "countly-sdk-web".Countly.InitConfig.headers: headers?: Record<string, string>;
 "countly-sdk-web".Countly.InitConfig.heatmap_whitelist: heatmap_whitelist?: string[];
 "countly-sdk-web".Countly.InitConfig.ignore_agents: ignore_agents?: boolean;

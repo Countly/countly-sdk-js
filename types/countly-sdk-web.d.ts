@@ -214,15 +214,6 @@ declare module "countly-sdk-web" {
       content_whitelist?: string[];
       /** Seconds between a content zone's checks for new content, a whole number of at least 15; other values are ignored with a warning. (default: 30) */
       content_zone_timer_interval?: number;
-      /**
-       * Opens the page of an In-App Guide's next step in a single-page app. It gets the page as the guide has it, a path
-       * ("/checkout") or a hash route ("#/checkout"). Without it the SDK loads the page, or changes the hash for a hash
-       * route. The guides come with the server's SDK behavior settings while its Guides switch is on and, with
-       * require_consent, once the content consent is given. In a single-page app they follow the views, so turn
-       * enable_automatic_view_tracking on or call track_pageview for each page. With storage: "none" a guide can not go on
-       * after a page load. (default: none)
-       */
-      guide_navigation_callback?: ((page: string) => void) | null;
       /** Theme of the content the SDK shows, or false for no theme at all. (default: the page's theme) */
       content_theme?: "light" | "dark" | false | null;
       /** Segmentation recorded with every content and feedback widget event, as content.setGlobalContentSegmentation sets it. */
@@ -1141,7 +1132,7 @@ declare module "countly-sdk-web" {
       /**
        * Starts an In-App Guide whose trigger is "manual", when the user may see it. Called before the guides have come from
        * the server, or on another page than the one of the guide's first step, the guide starts later. It starts again only
-       * when it is set to show every time.
+       * when it is set to show every time. With require_consent, a call without the content consent is ignored.
        * @param {string} guideId - the guide's ID
        */
       startGuide(guideId: string): void;
