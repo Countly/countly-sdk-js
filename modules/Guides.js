@@ -1,9 +1,12 @@
 import { internalEventKeyEnums, logLevelEnums } from "./Constants.js";
 import { isBrowser } from "./Platform.js";
+import { sdkClearInterval, sdkSetInterval } from "./Utils.js";
 
 const NEW = "new";
 const RUNNING = "in-progress";
 const OVER = "over";
+// how long the site can take to show the page of the next Step, or the visitor to answer a question of the site, in ms
+const LEAVING_TIME = 10000;
 
 /**
  * A text as pages are compared: decoded, as the browser encodes the address of a page like "/größe" and the dashboard does
@@ -47,6 +50,15 @@ function pageOf(address) {
         return hash !== -1 || rest !== text ? "/" : "";
     }
     return dropLastSlash(isRoute || page.charAt(0) === "/" ? page : "/" + page);
+}
+
+/**
+ * @param {String} one - an address
+ * @param {String} other - another address
+ * @returns {Boolean} true when both are the same page, with the same query and hash if there are any
+ */
+function isSameAddress(one, other) {
+    return dropLastSlash(comparable(one)) === dropLastSlash(comparable(other));
 }
 
 /**
@@ -133,7 +145,7 @@ class Guides {
     // the guides that are over in this page load, or whose card went away without a word: only a call starts them again
     #done = {};
     #open = null;
-    // the page that a tour leaves for the page of its next Step: nothing else starts on it
+    // the page that a tour leaves for the page of its next Step, and until when nothing else starts on it: { page, until }
     #leaving = null;
     // the page on which a guide ended: only a call starts another one there, so that no two follow each other
     #ended = null;
@@ -219,7 +231,7 @@ class Guides {
             }
         }
         var here = pageOf(this.#host.page());
-        if (this.#leaving === here && type !== "manual") {
+        if (this.#leaving && this.#leaving.page === here && Date.now() < this.#leaving.until && type !== "manual") {
             return;
         }
         this.#leaving = null;
@@ -281,7 +293,7 @@ class Guides {
             if (guide.at + 1 === guide.steps.length) {
                 return {};
             }
-            this.#leaving = pageOf(this.#host.page());
+            this.#leaving = { page: pageOf(this.#host.page()), until: Date.now() + LEAVING_TIME };
             return { at: guide.at + 1 };
         });
     }
@@ -291,20 +303,33 @@ class Guides {
      */
     closed() {
         var guide = this.#kept().filter((g) => g.id === this.#open)[0];
-        var page = guide && this.#leaving !== null && ofStep(guide, "page");
+        var page = guide && this.#leaving && ofStep(guide, "page");
         this.#open = null;
-        if (page && pageOf(page) === this.#leaving) {
+        if (page && pageOf(page) === this.#leaving.page) {
             // a Step without a page comes before one on the page where the visitor is
             this.#leaving = null;
         }
         else if (page) {
             this.#host.open(page);
+            this.#lookAfterMove();
         }
         else if (guide && (guide.status === OVER || this.#host.mayShow())) {
             this.#done[guide.id] = true;
             this.#ended = guide.status === OVER ? pageOf(this.#host.page()) : null;
         }
         this.check();
+    }
+
+    /**
+     * Looks what is due once the visitor left the page, as a site does not have to record its views, or stayed on it
+     */
+    #lookAfterMove() {
+        var timer = sdkSetInterval(() => {
+            if (!this.#leaving || this.#leaving.page !== pageOf(this.#host.page()) || Date.now() > this.#leaving.until) {
+                sdkClearInterval(timer);
+                this.check();
+            }
+        }, 200);
     }
 
     /**
@@ -323,4 +348,4 @@ class Guides {
     }
 }
 
-export { Guides, pageOf };
+export { Guides, isSameAddress, pageOf };

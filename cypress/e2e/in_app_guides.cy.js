@@ -520,6 +520,22 @@ describe("In-App Guides: the rules", () => {
         expect(s.shows(), "the visitor stays on the page").to.equal("other 1 new");
     });
 
+    it("starts other guides again on the page when the visitor is still there after 10 seconds", () => {
+        var s = site("/prices");
+        s.opensPagesLater = true;
+        s.guides.use([guide("tour", "/prices", ["/prices", "/checkout"]), guide("other", appStart, [null])]);
+        s.start("tour");
+        s.guides.next();
+        s.close();
+        var now = Date.now();
+        var clock = cy.stub(Date, "now").returns(now + 9000);
+        s.guides.check();
+        expect(s.shows()).to.equal("");
+        clock.returns(now + 11000);
+        s.guides.check();
+        expect(s.shows()).to.equal("other 1 new");
+    });
+
     it("starts another guide when the visitor goes elsewhere instead", () => {
         var s = site("/prices");
         s.opensPagesLater = true;
@@ -684,7 +700,7 @@ describe("In-App Guides: on a site", () => {
      *   page before it loads; config and afterInit: see the page
      */
     function open(page, options) {
-        server = { settings: { eg: true }, answersSettings: true, content: null, requests: [], logs: [], config: {}, noSdk: true, ...options };
+        server = { settings: { eg: true }, answersSettings: true, content: null, requests: [], logs: [], pressed: [], config: {}, noSdk: true, ...options };
         server.answer = (request) => {
             var params = request.params || {};
             server.requests.push({ path: new URL(request.url).pathname, params: params });
@@ -744,7 +760,7 @@ describe("In-App Guides: on a site", () => {
     // the guide events that reached the server, such as "started" and "shown 1"
     const events = () => server.requests.filter((r) => r.params.events).flatMap((r) => JSON.parse(r.params.events)).filter((e) => e.segmentation && e.segmentation.guide_id).map((e) => [e.key.replace(/^\[CLY]_(guide|content)_/, ""), e.segmentation.step].filter(Boolean).join(" "));
     const settingsRequests = () => server.requests.filter((r) => r.params.method === "sc");
-    const LINKS = ["/home", "/prices", "/checkout", "/help"].map((page) => "<a href='" + page + "'>" + page + "</a> ").join("");
+    const LINKS = "<nav>" + ["/home", "/prices", "/checkout", "/help"].map((page) => "<a href='" + page + "'>" + page + "</a> ").join("") + "</nav>";
     // a site that opens its links without a page load
     const singlePage = () => ({ links: LINKS, router: true });
 
@@ -907,29 +923,59 @@ describe("In-App Guides: on a site", () => {
         });
     });
 
-    it("loads the page when no link of the site opens it in this tab", () => {
-        var links = "<a href='/checkout' target='_blank'>tab</a> <a href='/checkout' download>file</a> <a href='https://other.example.com/checkout'>site</a> <a href='/checkout/more'>page</a> <a>none</a>";
-        open("/prices", { guides: [guide("tour", "/prices", ["/prices", "/checkout"])], links: links, router: "broken" });
+    it("presses the link also for a router that leaves no mark in the browser history, once it changed the page", () => {
+        open("/home", { guides: [guide("tour", "/prices", ["/prices", "/checkout"])], links: LINKS, router: "unmarked" });
+        cy.get("a[href='/prices']").click();
+        shows("tour 1");
+        press("next");
+        shows("tour 2").then(() => expect(settingsRequests(), "page loads").to.have.length(1));
+    });
+
+    it("finds the link in a menu that only has the role of one", () => {
+        open("/prices", { guides: [guide("tour", "/prices", ["/prices", "/checkout"])], links: "<div role='navigation'><p><a href='/checkout' target='_self'>Checkout</a></p></div>", router: true });
+        shows("tour 1");
+        press("next");
+        shows("tour 2").then(() => expect(settingsRequests(), "page loads").to.have.length(1));
+    });
+
+    it("loads the page when the menu of a single-page app has no plain link to it, as other links can do more", () => {
+        var links = "<header><a href='/checkout'>Log out</a></header> <nav><a href='/checkout?sale=1'>Sale</a> <a href='/checkout#terms'>Terms</a> <a href='/checkout' onclick='window.bought = true'>Buy</a> <a href='/checkout' aria-haspopup='dialog'>Cart</a> <a href='/checkout' aria-expanded='false'>More</a> <a href='/checkout' target='_blank'>tab</a> <a href='https://other.example.com/checkout'>site</a> <a href='/checkout/more'>page</a> <a>none</a></nav> <main><a href='/checkout'>Buy now</a></main>";
+        open("/prices", { guides: [guide("tour", "/prices", ["/prices", "/checkout"])], links: links, router: true });
+        shows("tour 1");
+        press("next");
+        shows("tour 2").then(() => {
+            expect(server.pressed, "links").to.deep.equal([]);
+            expect(settingsRequests(), "page loads").to.have.length(2);
+        });
+    });
+
+    it("loads the page on a site with page loads, and presses none of its links", () => {
+        open("/prices", { guides: [guide("tour", "/prices", ["/prices", "/checkout"])], links: LINKS });
+        shows("tour 1");
+        press("next");
+        shows("tour 2").then(() => {
+            expect(server.pressed, "links").to.deep.equal([]);
+            expect(settingsRequests(), "page loads").to.have.length(2);
+        });
+    });
+
+    it("shows the next Step when the site takes a moment to open its page, and records no views", () => {
+        open("/prices", { guides: [guide("tour", "/prices", ["/prices", "/checkout"])], links: LINKS, router: "late", config: { enable_automatic_view_tracking: false } });
         shows("tour 1");
         press("next");
         cy.location("pathname").should("equal", "/checkout");
-        shows("tour 2").then(() => expect(settingsRequests(), "page loads").to.have.length(2));
+        shows("tour 2").then(() => expect(settingsRequests(), "page loads").to.have.length(1));
     });
 
-    it("loads the page when the link of the site opens nothing", () => {
-        open("/prices", {
-            guides: [guide("tour", "/prices", ["/prices", "/checkout"])], links: LINKS, router: "broken",
-            // the 3 seconds take one in this test
-            beforeLoad: (win) => {
-                var setTimeoutBefore = win.setTimeout;
-                win.setTimeout = (callback, delay, ...rest) => setTimeoutBefore.call(win, callback, delay === 3000 ? 1000 : delay, ...rest);
-            }
-        });
+    it("leaves the visitor where they are when the site keeps them there, such as with a question about a form", () => {
+        open("/prices", { guides: [guide("tour", "/prices", ["/prices", "/checkout"])], links: LINKS, router: "stays" });
         shows("tour 1");
         press("next");
         shows("");
-        stays("");
-        cy.location("pathname").should("equal", "/checkout");
+        cy.wait(4000);
+        cy.location("pathname").should("equal", "/prices");
+        shows("").then(() => expect(settingsRequests(), "page loads").to.have.length(1));
+        go("/checkout");
         shows("tour 2");
     });
 
@@ -1235,6 +1281,55 @@ describe("In-App Guides: on a site", () => {
         press("next");
         cy.location("pathname").should("equal", "/checkout");
         shows("tour 2").then(() => expect(settingsRequests()).to.have.length(2));
+    });
+
+    it("keeps the guides over page loads when the consent comes after the settings answer on each page", () => {
+        var opened = (page) => {
+            cy.location("pathname").should("equal", page);
+            cy.window().its("ready").should("equal", true);
+        };
+        open("/home", { guides: [guide("tour", { type: "event", eventKey: "Buy" }, ["/prices", "/checkout"])], config: { require_consent: true } });
+        run((Countly) => Countly.add_consent(["content", "events"]));
+        cy.window().should((win) => expect(kept(win), "kept with the consent, before a card shows").to.not.equal(null));
+        run((Countly, win) => {
+            Countly.add_event({ key: "Buy" });
+            win.location.assign("/prices");
+        });
+        opened("/prices");
+        cy.window().then((win) => expect(kept(win).list, "other tabs still have it").to.have.length(1));
+        stays("");
+        run((Countly) => Countly.add_consent("content"));
+        shows("tour 1");
+        press("next");
+        opened("/checkout");
+        stays("");
+        run((Countly) => Countly.add_consent("content"));
+        shows("tour 2").then(() => {
+            expect(settingsRequests(), "page loads").to.have.length(3);
+            server.guides = [];
+        });
+        cy.reload();
+        opened("/checkout");
+        run((Countly) => Countly.add_consent("content"));
+        stays("");
+        cy.window().then((win) => expect(kept(win), "after an answer without guides").to.equal(null));
+    });
+
+    it("shows the guides when the consent is there before the settings answer", () => {
+        open("/home", { guides: [guide("tour", appStart, [null])], config: { require_consent: true, ...answersAfter((params) => params.method === "sc" ? 700 : 0) }, afterInit: (Countly) => Countly.add_consent("content") });
+        shows("tour 1");
+    });
+
+    it("does not show the guides of a visitor who left before the consent", () => {
+        open("/home", { guides: [guide("tour", appStart, [null])], config: { require_consent: true } });
+        cy.wrap(null).should(() => expect(settingsRequests()).to.have.length(1)).then(() => {
+            server.answersSettings = false;
+        });
+        run((Countly) => {
+            Countly.change_id("bob", false);
+            Countly.add_consent("content");
+        });
+        stays("");
     });
 
     it("waits for the consent also when it is the server that requires it, and for the one of the next visitor", () => {

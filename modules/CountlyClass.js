@@ -1,4 +1,4 @@
-import { Guides, pageOf } from "./Guides.js";
+import { Guides, isSameAddress, pageOf } from "./Guides.js";
 import { DeviceIdTypeInternalEnums, SDK_NAME, SDK_VERSION, agentEvidenceEnums, configurationDefaultValues, contentReservedSegmentationKeys, contentReservedSegmentationPrefix, contentTriggerGaps, contentTriggerKeys, featureEnums, featureList, healthCheckCounterEnum, internalEventKeyEnums, internalEventKeyEnumsArray, keepaliveBytes, leavingPageTime, logGatheringDefaultValues, logLevelEnums, logLevelToListenerName, logLevelToWireChar, logLineConsent, pushConstants, pushMessageTypes, pushStorageKeys, pushWorkerParams, requestCompressionValues, tabHandoverTimes, urlParseRE } from "./Constants.js";
 import { runConnectionTest, probeViaFetch, capReport } from "./ConnectionTest.js";
 import { FrustrationClicks } from "./FrustrationClicks.js";
@@ -184,8 +184,12 @@ class CountlyClass {
     #contentRequest = null;
     // the content frame that shows the card of a guide, or showed the last one, see #isGuideOpen
     #guideFrame = null;
-    // the guides of this page: before the content consent, or for a site or a browser that stores nothing, see #loadGuides
+    // the guides of this page, for a site or a browser that stores nothing, see #guidesOf
     #keptGuides = null;
+    // the guides that came before the content consent, or that were kept when it was taken back, see #guidesOf
+    #waitingGuides = null;
+    // the page on which the SDK started: a site that shows another one without a new start is a single-page app
+    #firstPage = isBrowser ? pageOf(window.location.href) : "";
     #SCEnableGuides = false;
     #guides = new Guides({
         log: (level, message) => this.#log(level, message),
@@ -1307,7 +1311,7 @@ class CountlyClass {
                 if (armed) {
                     this.#runConnectionTest(Date.now() - scStart);
                 }
-                this.#guides.use(this.#mayGetGuides() && params.device_id === this.device_id ? guides : undefined);
+                this.#useGuides(this.#mayGetGuides() && params.device_id === this.device_id ? guides : undefined);
                 this.#settleEarlyContentTriggers(!!config);
             }
             catch (ex) {
@@ -3473,7 +3477,7 @@ class CountlyClass {
                             this.#trackPageview.apply(this, this.#lastParams.track_pageview);
                         }
                         else if (feature === featureEnums.CONTENT) {
-                            this.#guides.check();
+                            this.#useGuides();
                             if (this.#contentZoneWanted) {
                                 this.#enterContentZoneInternal();
                             }
@@ -3716,7 +3720,8 @@ class CountlyClass {
                 }
                 if (wasOptedIn && feature === featureEnums.CONTENT) {
                     this.#exitContentZoneInternal();
-                    this.#saveGuides(this.#loadGuides());
+                    this.#waitingGuides = this.#guidesOf(this.#loadGuides());
+                    this.#saveGuides([]);
                     this.#closeContentFrame();
                 }
                 // leaving the browser subscribed after push consent is withdrawn would keep the
@@ -9996,22 +10001,51 @@ class CountlyClass {
     };
 
     /**
+     * @param {Array<Object>} list - guides of this visitor
+     * @returns {Object} how they are kept, so that no other visitor or app gets them
+     */
+    #guidesOf = (list) => {
+        return { app: this.app_key, did: this.device_id, list: list };
+    };
+
+    /**
+     * @param {Object|null} kept - guides as #guidesOf makes them
+     * @returns {Array<Object>|undefined} the guides, when they belong to this visitor of this app
+     */
+    #ownGuides = (kept) => {
+        return kept && kept.did === this.device_id && kept.app === this.app_key && Array.isArray(kept.list) ? kept.list.filter(Boolean) : undefined;
+    };
+
+    /**
+     * Uses the guides of a settings answer, or those that waited. Without the content consent they wait in the memory of
+     * this page, and what an earlier page kept stays as it is, as the consent often comes a moment after the answer
+     * @param {Array<Object>} [list] - the guides of an answer that has some for this visitor
+     */
+    #useGuides = (list) => {
+        if (!this.#mayWork(featureEnums.CONTENT)) {
+            this.#waitingGuides = list ? this.#guidesOf(list) : this.#waitingGuides;
+            return;
+        }
+        this.#guides.use(list || this.#ownGuides(this.#waitingGuides));
+        this.#waitingGuides = null;
+    };
+
+    /**
      * The guides kept for this visitor: in localStorage, which the tabs share, as they are too long for a cookie, or in the
      * memory of this page, see #keptGuides
      * @returns {Array<Object>} the guides, none while the guides are turned off
      */
     #loadGuides = () => {
-        var kept = this.#SCEnableGuides && (this.#getValueFromStorage("cly_guides", true) || this.#keptGuides);
-        return kept && kept.did === this.device_id && kept.app === this.app_key && Array.isArray(kept.list) ? kept.list.filter(Boolean) : [];
+        return this.#SCEnableGuides && this.#ownGuides(this.#getValueFromStorage("cly_guides", true) || this.#keptGuides) || [];
     };
 
     /**
-     * Keeps the guides of this visitor, in the storage only with the content consent
+     * Keeps the guides of this visitor
      * @param {Array<Object>} list - the guides
      */
     #saveGuides = (list) => {
-        this.#keptGuides = list.length ? { app: this.app_key, did: this.device_id, list: list } : null;
-        if (this.#keptGuides && this.#mayWork(featureEnums.CONTENT)) {
+        this.#keptGuides = list.length ? this.#guidesOf(list) : null;
+        if (this.#keptGuides) {
             this.#setValueInStorage("cly_guides", this.#keptGuides, true);
         }
         else {
@@ -10020,9 +10054,9 @@ class CountlyClass {
     };
 
     /**
-     * Opens the page of the next Step of a guide as the visitor would: with a link of the site, so that a single-page app
-     * does not start again. It loads the page when the site has no link to it, or when the link does not open it within 3
-     * seconds. The guide goes on in both cases, as its Step is kept
+     * Opens the page of the next Step of a guide, which goes on there, as its Step is kept. A single-page app opens the page
+     * itself, without a new start, when the SDK presses the link to it in the menu of the site. Other links can do more,
+     * such as buy, sign out or open a panel, so without a plain link in the menu, and on other sites, the SDK loads the page
      * @param {String} page - the page as the guide has it, a path or a hash route. It never leads to another site: a
      *   browser would read "//host" as one
      */
@@ -10034,8 +10068,11 @@ class CountlyClass {
         }
         // with the origin, as the page can have a <base> element that leads elsewhere
         var address = window.location.origin + "/" + page.replace(/^[\\/\s]+/, "");
-        var before = window.location.href;
-        var link = Array.from(document.querySelectorAll("a[href]")).filter((a) => a.origin === window.location.origin && pageOf(a.href) === pageOf(address) && (!a.target || a.target === "_self") && !a.hasAttribute("download"))[0];
+        // most routers mark the browser history when they start, and the others are known once they changed the page
+        var isSinglePage = window.history.state !== null || pageOf(window.location.href) !== this.#firstPage;
+        var link = isSinglePage && Array.from(document.querySelectorAll("nav a, [role=navigation] a")).find((a) => {
+            return isSameAddress(a.href, address) && !a.matches("[onclick], [aria-haspopup], [aria-expanded], [target]:not([target=_self])");
+        });
         this.#log(logLevelEnums.INFO, "guides, Opening the page of the next Step:[" + address + "], with a link of the site:[" + !!link + "]");
         if (!link) {
             window.location.href = address;
@@ -10043,14 +10080,7 @@ class CountlyClass {
         }
         var press = new MouseEvent("click", { bubbles: true, cancelable: true, view: window });
         press.__clyOwn = true;
-        if (!link.dispatchEvent(press)) {
-            // the site handles its links itself
-            sdkSetTimeout(() => {
-                if (window.location.href === before) {
-                    window.location.href = address;
-                }
-            }, 3000);
-        }
+        link.dispatchEvent(press);
     };
 
     #displayContent = (response) => {

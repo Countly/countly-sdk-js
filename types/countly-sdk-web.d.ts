@@ -174,7 +174,8 @@ declare module "countly-sdk-web" {
 
       /**
        * Records a view for the page at init and a new one each time a single-page app moves to another page. track_pageview
-       * and track_view calls are ignored while it is on. The server's behavior settings (avt) can turn it on or off. (default: false)
+       * and track_view calls are ignored while it is on. The server's behavior settings (avt) can turn it on or off. The
+       * In-App Guides of a page show with its view in a single-page app, recorded here or by track_pageview. (default: false)
        */
       enable_automatic_view_tracking?: boolean;
       /**
