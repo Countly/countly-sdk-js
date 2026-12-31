@@ -210,6 +210,9 @@ function createRecordingModule(Countly) {
     var waiting = [];
     // finished chunks of recordings that can still turn out to show one: {chunks, send(chunks)}
     var held = [];
+    // set while the page is away, until it is back and read the mirror, as the next page of the tab can tell of what is kept here: the
+    // chunks of each recording that opened meanwhile
+    var untold = null;
     // the last clicks: {t, segments, segmentation: the name and the words of the element as the recording shows them, ids: the
     // scene ids of the words, wasOpen: whether a recording was open, event: until it is known who records the click}
     var clicks = [];
@@ -700,6 +703,10 @@ function createRecordingModule(Countly) {
      * @param {Array} chunks - its chunks so far
      */
     function tellKept(chunks) {
+        if (untold) {
+            untold.push(chunks);
+            return;
+        }
         chunks.filter(function(chunk) {
             return chunk.interactions && chunk.interactions.length;
         }).forEach(function(chunk) {
@@ -937,15 +944,30 @@ function createRecordingModule(Countly) {
     }
 
     /**
-     * Put back the chunks the tab's previous pages left in the window, ahead of this page's; not those masked less.
+     * Put back the chunks the tab's previous pages left in the window, ahead of this page's; not those masked less. A page that is
+     * back from the back/forward cache drops the interactions that a page after it told of: they are gone from the mirror.
      * @param {Object} s - settings
      */
     function restoreBuffer(s) {
         var started = capture;
+        var here = buffer.slice();
         mirror.load(streamId(), clock() - s.window * 1000, recorder.format, function(chunk) {
             return masksAsMuchAs(chunk.privacy, s.privacy);
         }).then(function(previous) {
-            if (capture !== started || !bufferWanted || !previous.length) {
+            var opened = untold || [];
+            untold = null;
+            if (capture !== started || !bufferWanted) {
+                return;
+            }
+            here.forEach(function(chunk) {
+                if (!previous.some(function(one) {
+                    return one.t0 === chunk.t0 && one.t1 === chunk.t1 && (one.interactions || []).length > 0;
+                })) {
+                    chunk.interactions = [];
+                }
+            });
+            opened.forEach(tellKept);
+            if (!previous.length) {
                 return;
             }
             var firstHere = buffer.length ? buffer[0].t0 : Infinity;
@@ -1211,13 +1233,14 @@ function createRecordingModule(Countly) {
             endRecordings();
             renewStream();
             owner = readOwner();
+            outbox.inUse(owner.device_id);
             ensureCapture();
         },
         onServerConfig: function() {
             ensureCapture();
             settingsArrived();
         },
-        /** The page goes away, and the SDK leaves the events it has by now to the next one. */
+        /** The page goes away or to the background, and the SDK sends the events it has by now or leaves them to the next page. */
         onLeave: function() {
             leaving = true;
             tellWaiting();
@@ -1286,6 +1309,7 @@ function createRecordingModule(Countly) {
             ending = false;
         }
         leaving = false;
+        untold = capture ? [] : null;
         outbox.flushOnHide();
     });
 
@@ -1294,6 +1318,9 @@ function createRecordingModule(Countly) {
         if (e.persisted) {
             sendKeptChunks();
             ensureCapture();
+            if (untold) {
+                restoreBuffer(settings());
+            }
         }
     });
 

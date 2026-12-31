@@ -26,7 +26,7 @@ var ENDED_MS = 10 * 1000;
 
 /**
  * @param {Object} options - {clock, log(level, message), info(): the SDK's app and user, sendFile: the SDK's function for a request with a file}
- * @returns {Object} outbox: add, merged, keepOnly, flushOnHide, restore, size
+ * @returns {Object} outbox: add, merged, inUse, keepOnly, flushOnHide, restore, size
  */
 function createOutbox(options) {
     var jobs = [];
@@ -411,6 +411,14 @@ function createOutbox(options) {
                 }
             });
             jobs.forEach(giveId);
+        },
+
+        /**
+         * Another user goes on: when their device ID was merged into another one before, that is over.
+         * @param {string|undefined} id - the ID they have, none in offline mode
+         */
+        inUse: function(id) {
+            delete mergedInto[id];
         },
 
         /**

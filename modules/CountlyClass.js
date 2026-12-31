@@ -339,6 +339,8 @@ class CountlyClass {
     #leftAt = null;
     /** Counts the changes of the queued requests, so a request on its way can tell the queue changed */
     #queueEpoch = 0;
+    /** Counts the users who left, so an answer on its way can tell that one of them asked for it */
+    #usersLeft = 0;
 
     /**
      * Create a new Countly instance with configuration
@@ -1239,6 +1241,7 @@ class CountlyClass {
         }
         var scStart = Date.now();
         var sentUrl = this.url;
+        var usersLeft = this.#usersLeft;
         this.#makeNetworkRequest("server_config", this.url + this.#readPath, params, (err, params, responseText) => {
             if (err) {
                 // error has been logged by the request function
@@ -1273,6 +1276,10 @@ class CountlyClass {
                     this.#log(logLevelEnums.DEBUG, "server_config, The server " + (gzipAccepted ? "reads" : "does not say it reads") + " compressed request bodies");
                 }
                 if (config) {
+                    if (config.c && usersLeft !== this.#usersLeft) {
+                        // the server chose its study for the user who asked: the one who is here now keeps their own, when it came already
+                        config.c.rec_st = this.#recordingSettings ? this.#recordingSettings.c.rec_st : undefined;
+                    }
                     this.#populateServerConfig(config);
                     this.#syncPushWorkerConfig();
                 }
@@ -2128,6 +2135,7 @@ class CountlyClass {
             this.#releasePushTokenOfLeavingUser(idBeforeClear);
             this.#removePushRecord(pushStorageKeys.endpoint);
             this.#forgetPushMerges();
+            this.#dropStudy(true);
             if (pushWasInUse && !this.#isPushConfigured() && this.#isPushSupported(false)) {
                 this.#findPushRegistration().then(() => this.#syncPushWorkerConfig(true));
             }
@@ -4106,7 +4114,7 @@ class CountlyClass {
             this.#log(logLevelEnums.DEBUG, "change_id, Provided device ID is equal to the current device ID. Aborting.");
             return;
         }
-        this.#announceChange(newId, DeviceIdTypeInternalEnums.DEVELOPER_SUPPLIED);
+        this.#announceChange(newId, DeviceIdTypeInternalEnums.DEVELOPER_SUPPLIED, merge);
         if (merge) {
             // the pending profile changes go out under the ID they were made for, before the merge request
             this.userData.save();
@@ -4162,7 +4170,8 @@ class CountlyClass {
     /**
      *  Close what belongs to the user who leaves with a device ID change without merge, or with offline mode that starts
      *  after init: their view, events and pending profile changes go out under their device ID, their session ends,
-     *  their timed events, consents and content zone state are cleared, and their push token is taken back
+     *  their timed events, consents and content zone state are cleared, their push token is taken back, and the study that
+     *  the server chose for them is dropped
      */
     #leaveCurrentUser = () => {
         this.#tellRecorder("onUserLeave");
@@ -4205,6 +4214,7 @@ class CountlyClass {
         this.#exitContentZoneInternal();
         this.#closeContentFrame();
         this.#releasePushTokenOfLeavingUser();
+        this.#dropStudy(true);
     };
 
     /**
@@ -7098,6 +7108,22 @@ class CountlyClass {
     };
 
     /**
+     * Another user goes on: takes the study of Session Replay that the server chose for the one before out of the behavior settings
+     * @param {Boolean} [alsoStored] - true to take it out of the stored settings too, which the next page starts with
+     */
+    #dropStudy = (alsoStored) => {
+        this.#usersLeft++;
+        if (this.#recordingSettings) {
+            delete this.#recordingSettings.c.rec_st;
+        }
+        var stored = alsoStored ? this.#getValueFromStorage("cly_config") : null;
+        if (stored && stored.c && stored.c.rec_st) {
+            delete stored.c.rec_st;
+            this.#setValueInStorage("cly_config", JSON.stringify(stored));
+        }
+    };
+
+    /**
      * Calls a hook of the recorder of Session Replay (countly_recording.js). Without the recorder it does nothing
      * @param {string} hook - name of the hook
      * @param {...*} args - what the hook gets
@@ -7204,11 +7230,12 @@ class CountlyClass {
     };
 
     /**
-     * Listens to scrolls and to the end of the page, and starts with the scroll depth of the page shown now
+     * Listens to scrolls and to the end of the page, and starts with the scroll depth of the page shown now, for a study only when
+     * it may record that page
      * @param {Object} parent - DOM object whose scrolls to listen to
      */
     #listenToScrolls = (parent) => {
-        if (!this.#isScrollRegistryOpen) {
+        if (!this.#isScrollRegistryOpen && (this.#trackingScrolls || this.#isStudyRecording())) {
             this.#openScrollRegistry();
         }
         add_event_listener(parent, "scroll", this.#processScroll);
@@ -13112,6 +13139,7 @@ class CountlyClass {
         if (this.#halted) {
             return;
         }
+        this.#tellRecorder("onLeave");
         if (this.#global && typeof Countly.q !== "undefined" && Countly.q.length > 0) {
             this.#processAsyncQueue();
         }
@@ -13152,8 +13180,9 @@ class CountlyClass {
      *  have not sent in the shared storage, and collect that for a moment to send it before the change
      *  @param {String} [newId] - the device ID after a device ID change
      *  @param {Number} [newType] - the type of that device ID
+     *  @param {Boolean} [isMerge] - true when the server merges the device ID before into it, so the user stays the same
      */
-    #announceChange = (newId, newType) => {
+    #announceChange = (newId, newType, isMerge) => {
         if (!this.#tabStore || this.#halted) {
             return;
         }
@@ -13161,6 +13190,7 @@ class CountlyClass {
         if (typeof newId === "string") {
             signal.id = newId;
             signal.t = newType;
+            signal.m = !!isMerge;
         }
         try {
             window.localStorage.setItem(this.#storageKey("cly_handover"), JSON.stringify(signal));
@@ -13205,7 +13235,7 @@ class CountlyClass {
         }
         this.#leaveForChangingTab();
         if (signal && typeof signal.id === "string" && signal.id !== this.device_id) {
-            this.#followDeviceIdOfOtherTab(signal.id, signal.t);
+            this.#followDeviceIdOfOtherTab(signal.id, signal.t, signal.m);
             this.#pauseForOtherTab();
         }
     };
@@ -13215,8 +13245,9 @@ class CountlyClass {
      *  sends nothing under the placeholder, and a real ID ends offline mode and gets what this tab recorded meanwhile
      *  @param {String} newId - the device ID of the other tab
      *  @param {Number} [newType] - the type of that device ID
+     *  @param {Boolean} [isMerge] - whether the other tab changed it with a merge, which an older SDK there does not say
      */
-    #followDeviceIdOfOtherTab = (newId, newType) => {
+    #followDeviceIdOfOtherTab = (newId, newType, isMerge) => {
         var idBefore = this.device_id;
         if (newId === "[CLY]_temp_id") {
             if (!this.#offlineMode) {
@@ -13237,7 +13268,11 @@ class CountlyClass {
             this.#giveTemporaryIdRequestsToCurrentId();
         }
         if (newId && newId !== idBefore) {
-            this.#tellRecorder("onUserChange", idBefore === "[CLY]_temp_id");
+            var isSame = !!isMerge || idBefore === "[CLY]_temp_id";
+            if (!isSame) {
+                this.#dropStudy();
+            }
+            this.#tellRecorder("onUserChange", isSame);
         }
     };
 

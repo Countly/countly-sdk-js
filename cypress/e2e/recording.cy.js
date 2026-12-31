@@ -182,6 +182,15 @@ function deliverServerSettings(c, t) {
     });
 }
 
+/**
+ * Tells the page of a change of the device ID, as the tab of the site that makes it tells the others
+ * @param {Window} win - the page
+ * @param {Object} change - {id, t, m}: the device ID, its type, and whether it is a merge, which an older SDK does not say
+ */
+function changeInOtherTab(win, change) {
+    win.dispatchEvent(new win.StorageEvent("storage", { key: hp.appKey + "/cly_handover", newValue: JSON.stringify(Object.assign({ at: Date.now() }, change)) }));
+}
+
 /** @returns {Cypress.Chainable<Array>} the IDs of the recordings that wait in the browser to be sent, one for each part of them */
 function waitingRecordings() {
     return cy.window().then((win) => new Cypress.Promise((resolve, reject) => {
@@ -580,6 +589,7 @@ describe("Session Replay recording", () => {
             cy.window().then((win) => {
                 expect(win.Countly.recording.status().pendingUploads, "chunks waiting").to.be.above(0);
                 win.Countly.change_id("signed-in", merge);
+                expect(JSON.parse(win.localStorage.getItem(hp.appKey + "/cly_handover")), "what the other tabs are told").to.include({ id: "signed-in", m: merge });
                 up = true;
             });
             cy.wrap(null, { timeout: 15000 }).should(() => {
@@ -590,13 +600,45 @@ describe("Session Replay recording", () => {
         });
     });
 
+    it("a guest who signs in with a merge and out without one is recorded as the guest again", () => {
+        var uploads = acceptUploads();
+        var guest = null;
+        var rid = null;
+        openPage(uploads, { recording: { keyframe_interval: 2 }, device_id: null }, false);
+        cy.window().its("Countly.recording").invoke("status").its("buffering").should("equal", true);
+        cy.window().then((win) => {
+            guest = win.Countly.get_device_id();
+            win.Countly.change_id("signed-in", true);
+            win.Countly.change_id(guest, false);
+            rid = win.Countly.recording.send({ after: 1 });
+        });
+        recordingUploads(uploads, () => rid).then((chunks) => {
+            chunks.forEach((chunk) => expect(chunk.fields.device_id).to.equal(guest));
+        });
+    });
+
+    it("a merge in another tab goes on with what records: all of it is sent under the new ID, on the same stream", () => {
+        var uploads = acceptUploads();
+        var stream = null;
+        var rid = null;
+        openPage(uploads, { recording: { keyframe_interval: 2 }, device_id: null }, false);
+        cy.window().its("Countly.recording").invoke("status").its("buffering").should("equal", true);
+        cy.window().then((win) => {
+            stream = win.sessionStorage.getItem("cly_rsid");
+            rid = win.Countly.recording.send({ after: 3 });
+            changeInOtherTab(win, { id: "signed-in", t: 0, m: true });
+            expect(win.sessionStorage.getItem("cly_rsid")).to.equal(stream);
+        });
+        recordingUploads(uploads, () => rid).then((chunks) => {
+            expect(Number(chunks[chunks.length - 1].fields.ct1) - chunks[0].meta.trigger.ts, "how long it went on").to.be.above(2500);
+            chunks.forEach((chunk) => expect(chunk.fields).to.include({ device_id: "signed-in", t: "0", stream: stream }));
+        });
+    });
+
     [
         { name: "a change of user", change: (win) => win.Countly.change_id("next", false), beginsSession: true },
-        {
-            name: "a change of user in another tab",
-            // as that tab tells the others of it
-            change: (win) => win.dispatchEvent(new win.StorageEvent("storage", { key: hp.appKey + "/cly_handover", newValue: JSON.stringify({ at: Date.now(), id: "next", t: 0 }) }))
-        },
+        { name: "a change of user without a merge in another tab", change: (win) => changeInOtherTab(win, { id: "next", t: 0, m: false }) },
+        { name: "a change of user in another tab with an older SDK, which does not say whether it is a merge,", change: (win) => changeInOtherTab(win, { id: "next", t: 0 }) },
         {
             name: "a change of user with offline mode in between",
             change: (win) => {
@@ -1173,6 +1215,113 @@ describe("Session Replay recording", () => {
                 queuedActions().then((actions) => {
                     expect(actions.map((a) => [a.segmentation.type, a.segmentation.y - win.innerHeight, a.segmentation.source])).to.deep.equal(expected);
                 });
+            });
+        });
+    });
+
+    it("a study that collects interactions records no scroll depth of a page that the project blocks, and that of the views after it", () => {
+        var study = { id: "study_scrolls", until: Date.now() + 3600000, md: 600, idle: 300, ia: true, av: false };
+        openPage([], { recording: { keyframe_interval: 2 }, behavior_settings: { c: { rec: false, rec_st: study, rec_scr: [{ v: "*/recording.html", m: "all" }] } } }, true);
+        cy.window().its("Countly.recording").invoke("status").its("study.id").should("equal", "study_scrolls");
+        cy.window().then((win) => {
+            win.Countly.track_pageview("blocked");
+            win.document.body.style.height = "5000px";
+            win.scrollTo(0, 1200);
+        });
+        cy.wait(300);
+        cy.window().then((win) => {
+            win.history.pushState({}, "", "/home");
+            win.document.body.innerHTML = "<h1>Welcome home</h1>";
+        });
+        // (the screen it left counts until it is gone for a second)
+        cy.wait(2000);
+        cy.window().then((win) => {
+            win.Countly.track_pageview("home");
+            win.scrollTo(0, 900);
+        });
+        cy.wait(300);
+        cy.window().then((win) => win.Countly.track_pageview("last"));
+        queuedActions().then((actions) => {
+            expect(actions.map((a) => [a.segmentation.type, a.segmentation.view])).to.deep.equal([["scroll", "/home"]]);
+        });
+    });
+
+    describe("a study that the server chose for a user", () => {
+        var studyOf = (user) => ({ id: "study_" + user, until: Date.now() + 3600000, md: 600, idle: 300, ia: false, av: false });
+        var stored = (win) => JSON.parse(win.localStorage.getItem(hp.appKey + "/cly_config")).c.rec_st;
+
+        /** @returns {Cypress.Chainable<Array>} whom a study recorded, and for which one: "user study", for each of its recordings */
+        function recorded() {
+            cy.wait(1000);
+            return queuedEvents().then((events) => events.filter((e) => e.event.key === "[CLY]_recording_start").map((e) => e.device_id + " " + e.event.segmentation.study));
+        }
+
+        /** Opens a page whose settings have a study for the user "visitor" */
+        function openWithStudy() {
+            openPage([], { device_id: "visitor", recording: { keyframe_interval: 2 }, behavior_settings: { c: { rec: undefined, rec_st: studyOf("visitor") } } }, false);
+            cy.window().its("Countly.recording").invoke("status").its("study.id").should("equal", "study_visitor");
+        }
+
+        [
+            { name: "ends with them when another one goes on", change: (win) => win.Countly.change_id("next", false) },
+            { name: "ends with them when offline mode begins", change: (win) => win.Countly.enable_offline_mode() },
+            // (that tab takes it out of the stored settings, which can have the next one's by now)
+            { name: "ends with them when another one goes on in another tab", change: (win) => changeInOtherTab(win, { id: "next", t: 0, m: false }), isStored: true },
+            { name: "goes on after a merge", change: (win) => win.Countly.change_id("next", true), goesOn: true, isStored: true },
+            { name: "goes on after a merge in another tab", change: (win) => changeInOtherTab(win, { id: "next", t: 0, m: true }), goesOn: true, isStored: true }
+        ].forEach(({ name, change, goesOn, isStored }) => {
+            it(name, () => {
+                openWithStudy();
+                cy.window().then((win) => {
+                    var before = win.Countly.recording.status().study;
+                    change(win);
+                    expect(win.Countly.recording.status().study).to.deep.equal(goesOn ? before : null);
+                    expect(!!stored(win), "the next page starts with it").to.equal(!!isStored);
+                });
+                recorded().should("have.length", 1);
+            });
+        });
+
+        it("is not there on a next page that starts as another one", () => {
+            openWithStudy();
+            visitPage("recording.html?keep=1&c=" + encodeURIComponent(JSON.stringify({ device_id: "next", clear_stored_id: true })));
+            cy.window().its("Countly.recording.version").should("equal", "0.1.0");
+            cy.window().then((win) => {
+                expect(win.Countly.get_device_id()).to.equal("next");
+                expect(win.Countly.recording.status().study).to.equal(null);
+                expect(stored(win)).to.equal(undefined);
+            });
+            recorded().should("deep.equal", ["visitor study_visitor"]);
+        });
+
+        [
+            { name: "is left out of an answer that comes after another one went on, who gets their own", answers: ["visitor", "next"], study: "study_next" },
+            { name: "does not take the place of the next one's in an answer that comes last", answers: ["next", "visitor"], study: "study_next" },
+            { name: "is taken from an answer that comes after a merge", merge: true, answers: ["visitor"], study: "study_visitor" }
+        ].forEach(({ name, merge, answers, study }) => {
+            it(name, () => {
+                var answer = {};
+                var asked = [];
+                cy.intercept("POST", "**/o/sdk*", (req) => new Cypress.Promise((resolve) => {
+                    var user = /device_id=(\w+)/.exec(req.body)[1];
+                    asked.push(user);
+                    answer[user] = () => {
+                        req.reply({ body: { v: 2, t: Date.now(), c: { rec_st: studyOf(user) } } });
+                        resolve();
+                    };
+                }));
+                openPage([], { device_id: "visitor", recording: { keyframe_interval: 2 }, behavior_settings: NO_SETTINGS }, false);
+                cy.window().then((win) => win.Countly.change_id("next", !!merge));
+                answers.forEach((user) => {
+                    cy.wrap(answer).should("have.property", user).then(() => answer[user]());
+                    cy.wait(500);
+                });
+                cy.window().then((win) => {
+                    expect(win.Countly.recording.status().study.id).to.equal(study);
+                    expect(stored(win).id).to.equal(study);
+                    expect(asked, "who asked for the settings").to.deep.equal(merge ? ["visitor"] : ["visitor", "next"]);
+                });
+                recorded().should("deep.equal", ["next " + study]);
             });
         });
     });
@@ -1827,6 +1976,18 @@ describe("Session Replay recording", () => {
             });
         });
 
+        it("at once when the visitor goes to another tab or app, as a phone can end the page without a word: one that the site tracks itself", () => {
+            openWith("<button id='a'>A</button>", { rec_scr: [{ v: "/pin", m: "all" }] });
+            cy.window().then((win) => win.Countly.track_clicks());
+            visitorClick("#a");
+            cy.window().then((win) => {
+                Object.defineProperty(win.document, "hidden", { configurable: true, get: () => true });
+                win.document.dispatchEvent(new win.Event("visibilitychange"));
+                var requests = win.Countly._internals.getLocalQueues().requestQ;
+                expect(listed(requests.flatMap((request) => JSON.parse(request.events || "[]")).filter((event) => event.key === "[CLY]_action"))).to.deep.equal(["click button#a A"]);
+            });
+        });
+
         [
             { name: "that the site tracks itself", isTracked: true, hidden: [] },
             { name: "that the site tracks itself while the project hides screens", isTracked: true, hidden: [{ v: "/pin", m: "all" }] },
@@ -1891,6 +2052,65 @@ describe("Session Replay recording", () => {
             clickActions().then((actions) => {
                 expect(listed(actions)).to.deep.equal(["click button#a A found", "click button#a A found", "click button#a A found", "click button#a A found", "rage_click button#a A found"]);
                 actions.forEach((action) => expect(action.timestamp).to.be.within(clickedAt - 1500, clickedAt));
+            });
+        });
+
+        [
+            { name: "that the page in between told of", isTold: true },
+            { name: "that no other page told of", isTold: false }
+        ].forEach(({ name, isTold }) => {
+            it("once when the browser brings the page back and a trigger comes: one " + name, () => {
+                openWith("<p id='a'>Before</p><p id='b'>After</p>", {}, { window: 30 });
+                visitorClick("#a");
+                cy.wait(500);
+                cy.window().then((win) => {
+                    win.dispatchEvent(new win.PageTransitionEvent("pagehide", { persisted: true }));
+                    // the next page of the tab: in a frame, which has the storage of the tab too
+                    win.document.body.insertAdjacentHTML("beforeend", "<iframe id='next' src='recording.html?keep=1'></iframe>");
+                });
+                cy.get("#next").should(($frame) => {
+                    expect($frame[0].contentWindow.Countly.recording.status().bufferedMs).to.be.above(500);
+                }).then(($frame) => {
+                    if (isTold) {
+                        $frame[0].contentWindow.Countly.recording.send({ after: 0 });
+                    }
+                    $frame[0].remove();
+                });
+                cy.window().then((win) => {
+                    win.dispatchEvent(new win.PageTransitionEvent("pageshow", { persisted: true }));
+                    // (at once, as a view that is a trigger does)
+                    win.Countly.recording.send({ after: 3 });
+                });
+                cy.wait(500);
+                visitorClick("#b");
+                clickActions().then((actions) => expect(listed(actions)).to.deep.equal(["click p#a Before found", "click p#b After found"]));
+            });
+        });
+
+        it("not for the next user, when one goes on right as the browser brings the page back", () => {
+            openWith("<p id='a'>A</p>", {}, { window: 30 });
+            visitorClick("#a");
+            cy.wait(500);
+            cy.window().then((win) => {
+                win.dispatchEvent(new win.PageTransitionEvent("pagehide", { persisted: true }));
+                win.dispatchEvent(new win.PageTransitionEvent("pageshow", { persisted: true }));
+                win.Countly.recording.send({ after: 1 });
+                win.Countly.change_id("next", false);
+            });
+            recordedClicks().should("have.length", 0);
+        });
+
+        ["beforeunload", "pagehide"].forEach((moment) => {
+            it("once when a trigger comes as the page closes, in a listener of the site for " + moment + ", and another one on the next page", () => {
+                openWith("<p id='a'>A</p>", {}, { window: 30 });
+                visitorClick("#a");
+                // (the part with it is stored by then)
+                cy.wait(2500);
+                cy.window().then((win) => win.addEventListener(moment, () => win.Countly.recording.send({ after: 0 })));
+                visitPage("recording.html?keep=1");
+                cy.window().its("Countly.recording").invoke("status").its("bufferedMs").should("be.above", 500);
+                cy.window().then((win) => win.Countly.recording.send({ after: 0 }));
+                clickActions().then((actions) => expect(listed(actions)).to.deep.equal(["click p#a A found"]));
             });
         });
 
@@ -3923,6 +4143,26 @@ describe("Session Replay recording", () => {
             }).then((chunks) => {
                 expect(chunks.map((c) => c.t0)).to.deep.equal([now - 3000]);
                 mirror.clear("s-quick");
+            });
+        });
+
+        it("what a closing page keeps of a chunk is newer than what is stored of it, for the next page and the one after it", () => {
+            var mirror = mirrorModule.createBufferMirror({ clock: Date.now, log: () => {} });
+            var now = Date.now();
+            var one = Object.assign(chunk(now - 3000, 10), { interactions: ["kept"] });
+            var load = () => mirror.load("s-told", now - 40000, "cly-wire/1", () => true);
+            mirror.put("s-told", one);
+            cy.wait(500).then(() => {
+                // told of as the page closes: there is no time left to store that
+                one.interactions = [];
+                expect(mirror.keepClosing("s-told", one)).to.equal(true);
+                return load();
+            }).then((chunks) => {
+                expect(chunks.map((c) => c.interactions), "on the next page").to.deep.equal([[]]);
+                return load();
+            }).then((chunks) => {
+                expect(chunks.map((c) => c.interactions), "on the one after it").to.deep.equal([[]]);
+                mirror.clear("s-told");
             });
         });
 

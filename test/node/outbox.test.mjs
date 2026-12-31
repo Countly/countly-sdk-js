@@ -135,6 +135,19 @@ test("what waits goes under the new ID after a merge, also what is still being c
     assert.deepEqual(p.sent.map((q) => q.t), [0, 1, 1, 1], "the type of the ID each goes under");
 });
 
+test("a merge is over when another user goes on with the ID before: only what was recorded until then goes under the new one", async(t) => {
+    const p = page(t, () => 503);
+    await p.add("r1", 0, { device_id: "guest" });
+    p.outbox.merged("guest", { device_id: "ada", id_type: 1 });
+    await p.add("r1", 1, { device_id: "guest" });
+    p.outbox.inUse("guest");
+    await p.add("r2", 0, { device_id: "guest" });
+    p.answer = () => 200;
+    p.sent.length = 0;
+    await p.wait(91_000);
+    assert.deepEqual(p.log().sort(), ["ada r1:0", "ada r1:1", "guest r2:0"]);
+});
+
 test("a merge changes nothing for a chunk of another app of the site", async(t) => {
     const p = page(t);
     await p.add("r1", 0, { app_key: "other" });

@@ -156,7 +156,8 @@ function createBufferMirror(options) {
         /**
          * The tab's chunks that reach into the window, oldest first, of the given format; the
          * rest of the tab's chunks and other tabs' stale ones are deleted. Chunks closing pages
-         * kept in sessionStorage join them, and move to IndexedDB for the pages after this one.
+         * kept in sessionStorage join them, and move to IndexedDB for the pages after this one, in
+         * place of what is there of the same chunk, which is older.
          * @param {string} tab - recording stream
          * @param {number} since - window start (ms)
          * @param {string} format - the recorder's format; chunks of another are dropped
@@ -198,7 +199,7 @@ function createBufferMirror(options) {
                             var now = options.clock();
                             var keep = [];
                             var seen = {};
-                            (req.result || []).concat(kept).forEach(function(row) {
+                            kept.concat(req.result || []).forEach(function(row) {
                                 if (seen[row.id]) {
                                     return;
                                 }
