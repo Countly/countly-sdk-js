@@ -10134,25 +10134,30 @@ class CountlyClass {
 
     /**
      *  Puts the content frame beside the body: a router such as Turbo or htmx replaces the body when it shows another page,
-     *  and brings a copy of it back with the back button. While the page loads the frame goes into the body, as React 18 can
-     *  still have to take over the whole document, and renders it anew when it finds an element beside the body. It moves
-     *  a moment after the page has loaded, where the browser can move a frame without loading it again
+     *  and brings a copy of it back with the back button. Until a second after the page has loaded the frame goes into the
+     *  body, as React 18 can still have to take over the whole document, and renders it anew when it finds an element beside
+     *  the body. It moves after that second, where the browser can move a frame without loading it again
      *  @param {HTMLIFrameElement} iframe - the content iframe
      */
     #attachContentFrame = (iframe) => {
         var root = document.documentElement;
-        if (document.readyState === "complete") {
+        var isLoaded = document.readyState === "complete";
+        var page = performance.getEntriesByType ? performance.getEntriesByType("navigation")[0] : null;
+        if (isLoaded && (!page || (page.loadEventEnd > 0 && performance.now() - page.loadEventEnd > 1000))) {
             root.appendChild(iframe);
             return;
         }
         document.body.appendChild(iframe);
-        add_event_listener(window, "load", () => {
-            sdkSetTimeout(() => {
-                if (root.moveBefore && iframe.parentNode === document.body) {
-                    root.moveBefore(iframe, null);
-                }
-            }, 1000);
-        });
+        var moveSoon = () => sdkSetTimeout(() => {
+            if (root.moveBefore && iframe.parentNode === document.body) {
+                root.moveBefore(iframe, null);
+            }
+        }, 1000);
+        if (isLoaded) {
+            moveSoon();
+            return;
+        }
+        add_event_listener(window, "load", moveSoon);
     };
 
     /**
