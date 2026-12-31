@@ -20,6 +20,8 @@
       event("guide_started");
     }
     show();
+    var place = { x: 10, y: 10, w: 300, h: 200 };
+    tell({ resize_me: { p: place, l: place } });
     window.addEventListener("message", (e) => {
       if (e.data === "next") {
         event("guide_engaged", { step: number() });

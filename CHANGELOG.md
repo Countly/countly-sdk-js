@@ -16,7 +16,9 @@
 * ! Minor Breaking Change ! Requests from a page that software drives, such as an end-to-end test run, now carry an `_agent` key in their `metrics`.
 * ! Minor Breaking Change ! A user property with the value `null` or `NaN` is now ignored with a warning, before it was deleted on the server. Use `userData.unset` or an empty string to delete a property.
 
-* Added In-App Guides: the tours you make in the dashboard show on your pages while the Guides switch is on in the SDK behavior settings.
+* Added In-App Guides: the tours you make in the dashboard show on your pages once the Guides switch is on and applied in the SDK behavior settings.
+* Added `enable_guides` init option (default `false`) for showing In-App Guides without the SDK behavior settings.
+* Added `guide_navigation_callback` init option for a single-page app that opens the pages of a guide itself.
 * Added `content.startGuide` for starting a guide from your code.
 * Added content triggers. While the content zone is entered, whatever starts a journey or campaign with content, such as an event or a view, now requests that content right away. `disable_auto_content_triggers` turns them off.
 * Added support for journey trigger views set in SDK behavior settings.

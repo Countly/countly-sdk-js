@@ -1,9 +1,6 @@
 <!-- Used in the In-App Guides tests, which serve it for each page of a site. The test sets window.guidesTest before each
      page load: answer(request) is the server, config holds more init options, and afterInit(Countly) runs right after
-     init, before an answer is read. links is the HTML of the links of the site, and pressed gets the address of each one
-     that is pressed. With router the site is a single-page app that opens them without a page load: at once, two seconds
-     later when it is "late", or not at all when it is "stays", as one that asks the visitor first. It marks the browser
-     history as most routers do, except when it is "unmarked". Without SDK while noSdk is set -->
+     init, before an answer is read. Without SDK while noSdk is set -->
 <html>
 <head>
   <script type='module'>
@@ -14,30 +11,6 @@
     window.addEventListener("message", (e) => {
       if (e.data && e.data.onScreen) {
         window.onScreen = e.data.onScreen;
-      }
-    });
-    document.getElementById("links").innerHTML = test.links || "";
-    if (test.router && test.router !== "unmarked") {
-      history.replaceState({ router: 1 }, "");
-    }
-    document.addEventListener("click", (e) => {
-      var link = e.target.closest("a");
-      if (link) {
-        test.pressed.push(link.getAttribute("href"));
-      }
-      if (!link || !test.router) {
-        return;
-      }
-      e.preventDefault();
-      var go = () => history.pushState(test.router === "unmarked" ? null : { router: 2 }, "", link.href);
-      if (test.router === "late") {
-        setTimeout(() => {
-          location.hash = "loading";
-        }, 300);
-        setTimeout(go, 2000);
-      }
-      else if (test.router !== "stays") {
-        go();
       }
     });
     if (!test.noSdk) {
@@ -61,6 +34,5 @@
 </head>
 <body>
   <h1>In-App Guides</h1>
-  <div id="links"></div>
 </body>
 </html>

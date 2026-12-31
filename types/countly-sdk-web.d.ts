@@ -241,6 +241,20 @@ declare module "countly-sdk-web" {
        * win over behavior_settings. (default: false)
        */
       disable_sdk_behavior_settings_updates?: boolean;
+      /**
+       * Shows the In-App Guides that are live in the dashboard. Once the Guides switch is applied in the server's behavior
+       * settings, on or off, it wins over this option. With disable_sdk_behavior_settings_updates only the option counts, and
+       * the SDK asks the server for the guides alone, with the content consent. In a single-page app the guides follow the
+       * views, so turn enable_automatic_view_tracking on or call track_pageview for each page. (default: false)
+       */
+      enable_guides?: boolean;
+      /**
+       * Opens a page of your single-page app for an In-App Guide: the page of its next step, or of its first one after
+       * content.startGuide. It gets the page as the guide has it, a path ("/checkout") or a hash route ("#/checkout"), and
+       * returns false when your app does not open it. The SDK loads the page then, as it does without this function, or
+       * changes the hash for a hash route. (default: none)
+       */
+      guide_navigation_callback?: ((page: string) => unknown) | null;
       /** Sends no health check to the server. (default: false) */
       disable_health_check?: boolean;
 
@@ -1131,9 +1145,10 @@ declare module "countly-sdk-web" {
        */
       setTheme(theme: "dark" | "light" | false | null): void;
       /**
-       * Starts an In-App Guide whose trigger is "manual", when the user may see it. Called before the guides have come from
-       * the server, or on another page than the one of the guide's first step, the guide starts later. It starts again only
-       * when it is set to show every time. With require_consent, a call without the content consent is ignored.
+       * Starts an In-App Guide whose trigger is "manual", when the user may see it, and opens the page of its first step
+       * when the user is on another one. A guide that is set to show every time shows at each call. Called before the guides
+       * have come from the server, the guide starts later. With require_consent, a call without the content consent is
+       * ignored. With storage: "none" the call is lost when the SDK loads the page. The log tells why a guide does not show.
        * @param {string} guideId - the guide's ID
        */
       startGuide(guideId: string): void;

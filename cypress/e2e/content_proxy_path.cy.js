@@ -111,6 +111,7 @@ describe("Content request size on an iPhone", () => {
                 var visibleWidth = Math.min(window.innerWidth, document.documentElement.clientWidth) || screen.width;
                 var visibleHeight = Math.min(window.innerHeight, document.documentElement.clientHeight) || screen.height;
                 expect(contentRequests.length, "a content request was made").to.be.greaterThan(0);
+                expect(contentRequests[0].dt, "the type of the device").to.equal("desktop");
                 var sent = JSON.parse(contentRequests[0].resolution);
                 expect(sent.p.w).to.equal(Math.min(visibleWidth, visibleHeight));
                 expect(sent.p.h).to.equal(Math.max(visibleWidth, visibleHeight));
