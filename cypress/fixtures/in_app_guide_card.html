@@ -1,6 +1,6 @@
 <!-- Used in the In-App Guides tests: a card page that sends what the server's card page sends. The test presses its
      buttons with postMessage: "next", "close", "gone" for a card that closes without a word, or "done" for an in-app
-     message that sends its event and closes with one message -->
+     message that sends its event, opens a link and closes with one message -->
 <html>
 <body>
   <script>
@@ -41,7 +41,7 @@
         event("guide_closed", { step: number(), reason: "closed" });
       }
       else if (e.data === "done") {
-        tell({ event: [{ key: "Answered", count: 1, segmentation: {} }], close: 1 });
+        tell({ event: [{ key: "Answered", count: 1, segmentation: {} }], link: "https://shop.example.com/", close: 1 });
         return;
       }
       else if (e.data !== "gone") {

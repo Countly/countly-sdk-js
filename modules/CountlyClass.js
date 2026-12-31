@@ -199,6 +199,7 @@ class CountlyClass {
         page: () => window.location.href,
         mayShow: () => this.#mayShowGuide(),
         mayCall: () => this.#mayWork(featureEnums.CONTENT),
+        isPressed: () => !!navigator.userActivation && navigator.userActivation.isActive,
         isOpen: () => this.#isGuideOpen(),
         show: (card) => this.#showGuide(card),
         hide: () => this.#closeContentFrame(),
@@ -3733,7 +3734,8 @@ class CountlyClass {
                 }
                 if (wasOptedIn && feature === featureEnums.CONTENT) {
                     this.#exitContentZoneInternal();
-                    this.#waitingGuides = this.#guidesOf(this.#loadGuides());
+                    // those of an answer still wait when the consent is taken back right after it was given
+                    this.#waitingGuides = this.#ownGuides(this.#waitingGuides) ? this.#waitingGuides : this.#guidesOf(this.#loadGuides());
                     this.#saveGuides([]);
                     this.#saveGuidesOver([]);
                     this.#closeContentFrame();
@@ -4244,6 +4246,7 @@ class CountlyClass {
         this.#contentRequest = null;
         this.#exitContentZoneInternal();
         this.#guides.forget();
+        this.#guidesAskedFor = null;
         this.#saveGuides([]);
         this.#closeContentFrame();
         this.#releasePushTokenOfLeavingUser();
@@ -9363,10 +9366,11 @@ class CountlyClass {
             this.#setContentTheme(theme, "content.setTheme");
         },
         /**
-         * Starts an In-App Guide whose trigger is "manual", when the server has it for this visitor, and opens the page of
-         * its first Step when the visitor is on another one. Each call shows a guide that is set to show every time, and a
-         * guide in progress goes on. Called before the server answered, or while something else is on the screen, the guide
-         * starts later. Without the content consent the call is ignored
+         * Starts an In-App Guide whose trigger is "manual", when the server has it for this visitor, or goes on with it.
+         * Each call shows a guide that is set to show every time. When the visitor presses a button that calls this, and
+         * the Step is on another page, that page opens. Other calls wait until the visitor is there, as the code of a page
+         * can call this each time the page opens. Called before the server answered, or while something else is on the
+         * screen, the guide starts later. Without the content consent the call is ignored
          * @param {String} guideId - the ID of the guide
          */
         startGuide: (guideId) => {
@@ -9375,8 +9379,8 @@ class CountlyClass {
                 this.#HealthCheck.recordLogCode("w700");
                 return;
             }
-            if (!this.#mayWork(featureEnums.CONTENT)) {
-                this.#log(logLevelEnums.WARNING, "content.startGuide, The content consent is not given, ignoring the guide:[" + guideId + "]");
+            if (!this.#mayGetGuides() || !this.#mayWork(featureEnums.CONTENT)) {
+                this.#log(logLevelEnums.WARNING, "content.startGuide, This visitor is not tracked or did not give the content consent, ignoring the guide:[" + guideId + "]");
                 return;
             }
             this.#log(logLevelEnums.INFO, "content.startGuide, Starting the guide:[" + guideId + "], guides are turned on:[" + this.#SCEnableGuides + "]");
@@ -10097,7 +10101,8 @@ class CountlyClass {
         if (this.#keptGuides) {
             this.#setValueInStorage("cly_guides", this.#keptGuides, true);
         }
-        else {
+        // a full storage would keep the state of before
+        if (!this.#keptGuides || this.#storageWriteFailing) {
             this.#removeValueFromStorage("cly_guides", true);
         }
     };
@@ -10366,7 +10371,7 @@ class CountlyClass {
         }
 
         if (link && typeof link === "string") {
-            if (close === 1) {
+            if (close === 1 && this.#openContentFrame() === iframe) {
                 this.#log(logLevelEnums.DEBUG, "interpretContentMessage, Closing content frame for link");
                 this.#closeContentFrame();
             }
