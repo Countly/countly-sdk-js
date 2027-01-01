@@ -122,7 +122,8 @@ class Guides {
     #host;
     // whether an answer brought the guides in this page load: before it only a tour in progress goes on
     #answered = false;
-    // the events and the calls of the site for guides that only the next answer brings, see #call
+    // the events and the calls of the site for guides that only the next answer brings, see #call. A call for a press is kept
+    // beside the others, as only it opens a page
     #calls = {};
     // the last call for a press of the visitor on this page, see #call
     #asked = {};
@@ -270,7 +271,7 @@ class Guides {
         if (type) {
             var call = { type: type, value: value, at: Date.now(), page: type === "manual" && this.#host.isPressed() ? here : null };
             if (!this.#call(list, call) || !this.#answered) {
-                this.#calls[type + ":" + value] = call;
+                this.#calls[[type, value, call.page].join()] = call;
             }
         }
         if (this.#leaving && this.#leaving.page === here && Date.now() < this.#leaving.until && type !== "manual") {
@@ -313,6 +314,8 @@ class Guides {
         var guide = due.find((g) => g.status === RUNNING) || due.find((g) => g.called);
         var asked = list.find((g) => g.id === this.#asked.value && Date.now() - this.#asked.at < LEAVING_TIME && isDue(g) && !isHere(g));
         if (!guide && asked) {
+            // a press opens one page
+            this.#asked = {};
             this.#leave(here);
             this.#host.open(ofStep(asked, "page"));
             // a single-page app can show it already

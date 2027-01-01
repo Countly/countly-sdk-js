@@ -10088,9 +10088,8 @@ class CountlyClass {
      */
     #useGuides = (guides, deviceId) => {
         if (this.#SCEnableGuides) {
-            // the browser takes the same listener only once. Enter and the space bar on a button are clicks too
-            add_event_listener(window, "click", this.#notePress, true);
-            add_event_listener(window, "keydown", this.#notePress, true);
+            // the browser takes the same listener only once. Some buttons act when the key or the finger goes up or down
+            ["click", "keydown", "keyup", "pointerdown", "pointerup"].forEach((type) => add_event_listener(window, type, this.#notePress, true));
         }
         var list = deviceId === this.device_id && this.#mayGetGuides() ? guides : undefined;
         if (!this.#mayWork(featureEnums.CONTENT)) {

@@ -1148,11 +1148,12 @@ declare module "countly-sdk-web" {
       setTheme(theme: "dark" | "light" | false | null): void;
       /**
        * Starts an In-App Guide whose trigger is "manual", when the user may see it, or goes on with it. A guide that is set
-       * to show every time shows at each call. Call it directly in the click or key handler of your button, and the SDK
-       * opens the page of the step when the user is on another one. Any other call, such as in the code of a page or after a
-       * request, never moves the user: the guide starts once they are on the page of its step. Called before the guides have
-       * come from the server, the guide starts later. With require_consent, a call without the content consent is ignored.
-       * With storage: "none" the call is lost when the SDK loads the page. The log tells why a guide does not show.
+       * to show every time shows at each call. Call it directly in the handler of a press on your button (a click, a key or a
+       * pointer), and the SDK opens the page of the step when the user is on another one. Any other call, such as in the code
+       * of a page or after a request, never moves the user: the guide starts once they are on the page of its step. Called
+       * before the guides have come from the server, the guide starts later. With require_consent, a call without the content
+       * consent is ignored. With storage: "none" the call is lost when the SDK loads the page. The log tells why a guide does
+       * not show.
        * @param {string} guideId - the guide's ID
        */
       startGuide(guideId: string): void;

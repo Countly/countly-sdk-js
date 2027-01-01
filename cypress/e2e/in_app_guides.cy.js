@@ -635,6 +635,21 @@ describe("In-App Guides: the rules", () => {
         expect(s.went).to.deep.equal(["/help"]);
     });
 
+    it("opens the page of a guide once for a press, also when the code of the page asks for the guide right after it", () => {
+        var guides = [guide("help", { type: "manual" }, ["/help"]), guide("tour", { type: "manual" }, ["/prices"])];
+        ["after the answer", "before the answer"].forEach((when) => {
+            var s = site("/home");
+            s.opensPagesLater = true;
+            if (when === "after the answer") {
+                s.guides.use(guides);
+            }
+            s.press("help");
+            ["help", "tour"].forEach((id) => s.guides.check("manual", id));
+            s.guides.use(guides);
+            expect(s.went, when).to.deep.equal(["/help"]);
+        });
+    });
+
     it("opens no page later than ten seconds after the press, but shows the guide there", () => {
         var guides = [guide("tour", "/home", ["/home"], running(0)), guide("help", { type: "manual" }, ["/help"])];
         [[9000, ["/help"]], [11000, []]].forEach(([after, went]) => {
@@ -1054,15 +1069,15 @@ describe("In-App Guides: on a site", () => {
         what(win.Countly, win);
     });
     const go = (page) => run((Countly, win) => win.history.pushState({}, "", page));
-    // the visitor presses a button of the site, which does this
-    const pressButton = (what) => {
+    // the visitor presses a button of the site, which does this when that kind of event comes
+    const pressButton = (what, type = "click") => {
         run((Countly, win) => {
             var button = win.document.getElementById("help") || win.document.createElement("button");
             button.id = "help";
-            button.onclick = () => what(Countly, win);
+            button["on" + type] = () => what(Countly, win);
             win.document.body.prepend(button);
         });
-        cy.get("#help").click({ force: true });
+        cy.get("#help").trigger(type, { force: true });
     };
     const kept = (win) => JSON.parse(win.localStorage.getItem(KEY + "cly_guides"));
     // the guide events that reached the server, such as "started" and "shown 1"
@@ -1354,6 +1369,16 @@ describe("In-App Guides: on a site", () => {
             cy.location("pathname").should("equal", "/help");
             press("next");
             shows("help 2");
+        });
+    });
+
+    ["keydown", "keyup", "pointerdown", "pointerup"].forEach((type) => {
+        it("opens the page of a guide for a button that acts on " + type, () => {
+            open("/home", { guides: [guide("help", { type: "manual" }, ["/help"])], ...singlePage() });
+            cy.window().should((win) => expect(kept(win), "the guides").to.not.equal(null));
+            pressButton((Countly) => Countly.content.startGuide("help"), type);
+            shows("help 1");
+            cy.location("pathname").should("equal", "/help");
         });
     });
 
