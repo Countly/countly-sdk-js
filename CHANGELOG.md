@@ -16,6 +16,10 @@
 * ! Minor Breaking Change ! Requests from a page that software drives, such as an end-to-end test run, now carry an `_agent` key in their `metrics`.
 * ! Minor Breaking Change ! A user property with the value `null` or `NaN` is now ignored with a warning, before it was deleted on the server. Use `userData.unset` or an empty string to delete a property.
 
+* Added In-App Guides: the tours you make in the dashboard show on your pages once the Guides switch is on and applied in the SDK behavior settings.
+* Added `enable_guides` init option (default `false`) for showing In-App Guides without the SDK behavior settings.
+* Added `guide_navigation_callback` init option for a single-page app that opens the pages of a guide itself.
+* Added `content.startGuide` for starting a guide from your code.
 * Added content triggers. While the content zone is entered, whatever starts a journey or campaign with content, such as an event or a view, now requests that content right away. `disable_auto_content_triggers` turns them off.
 * Added support for journey trigger views set in SDK behavior settings.
 * Added rage, dead and error clicks to `track_clicks`, as in `track_clicks(null, { rage: true, dead: true, error: true })`. An element with the `cly_frustration_ignore` class is left out. Update the Countly server first.
@@ -54,6 +58,9 @@
 * Improved internal logging.
 
 * Mitigated an issue where the TypeScript definitions refused some valid calls, such as `init` without options, and accepted some that could not work.
+* Mitigated an issue where a content security policy without the Countly server in `frame-src` left an error box over the page when content was shown.
+* Mitigated an issue where content disappeared and did not come back for the rest of the visit when the router of the site replaced the body of the page, as Turbo and htmx do.
+* Mitigated an issue where content opened outside the window when the window had become smaller since the content was requested.
 * Mitigated an issue where content was shown before its page had loaded, and content that never loaded blocked further content.
 * Mitigated an issue where content could open above the visible part of a scrolled page.
 * Mitigated an issue where content was still requested and shown after `opt_out`.

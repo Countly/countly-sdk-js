@@ -174,7 +174,8 @@ declare module "countly-sdk-web" {
 
       /**
        * Records a view for the page at init and a new one each time a single-page app moves to another page. track_pageview
-       * and track_view calls are ignored while it is on. The server's behavior settings (avt) can turn it on or off. (default: false)
+       * and track_view calls are ignored while it is on. The server's behavior settings (avt) can turn it on or off. The
+       * In-App Guides of a page show with its view in a single-page app, recorded here or by track_pageview. (default: false)
        */
       enable_automatic_view_tracking?: boolean;
       /**
@@ -240,6 +241,22 @@ declare module "countly-sdk-web" {
        * win over behavior_settings. (default: false)
        */
       disable_sdk_behavior_settings_updates?: boolean;
+      /**
+       * Shows the In-App Guides that are live in the dashboard. Once the Guides switch is applied in the server's behavior
+       * settings, on or off, it wins over this option. With disable_sdk_behavior_settings_updates only the option counts, and
+       * the SDK asks the server for the guides alone. With require_consent, a guide needs the content consent. In a
+       * single-page app the guides follow the views, so turn enable_automatic_view_tracking on or call track_pageview for
+       * each page. (default: false)
+       */
+      enable_guides?: boolean;
+      /**
+       * Opens a page of your single-page app for an In-App Guide: the page of its next step, or the one of its step after
+       * content.startGuide. It gets the page as the guide has it, a path from the root of the site ("/shop/checkout") or a
+       * hash route ("#/checkout"). A router with a base path ("/shop") needs the page without it. The step shows once
+       * the view of that page is recorded. Return false when your app does not open the page: the SDK loads it then, as it
+       * does without this function, or changes the hash for a hash route. (default: none)
+       */
+      guide_navigation_callback?: ((page: string) => unknown) | null;
       /** Sends no health check to the server. (default: false) */
       disable_health_check?: boolean;
 
@@ -1097,6 +1114,7 @@ declare module "countly-sdk-web" {
      * - exitContentZone() - exits a content zone
      * - setGlobalContentSegmentation(segmentation) - sets the segmentation recorded with every content and feedback widget event
      * - setTheme(theme) - sets the theme content and feedback widgets are shown in
+     * - startGuide(guideId) - starts an In-App Guide whose trigger is "manual"
      */
     const content: Content;
     interface Content {
@@ -1110,7 +1128,7 @@ declare module "countly-sdk-web" {
        */
       refreshContentZone(): void;
       /**
-       * Exits content zone
+       * Exits content zone and closes the content on the screen. An In-App Guide on the screen stays
        */
       exitContentZone(): void;
       /**
@@ -1128,6 +1146,17 @@ declare module "countly-sdk-web" {
        * @param {"dark"|"light"|false|null} theme - the theme, false to tell them no theme at all, or null to follow the page again
        */
       setTheme(theme: "dark" | "light" | false | null): void;
+      /**
+       * Starts an In-App Guide whose trigger is "manual", when the user may see it, or goes on with it. A guide that is set
+       * to show every time shows at each call. Call it directly in the handler of a press on your button (a click, a key or a
+       * pointer), and the SDK opens the page of the step when the user is on another one. Any other call, such as in the code
+       * of a page or after a request, never moves the user: the guide starts once they are on the page of its step. Called
+       * before the guides have come from the server, the guide starts later. With require_consent, a call without the content
+       * consent is ignored. With storage: "none" the call is lost when the SDK loads the page. The log tells why a guide does
+       * not show.
+       * @param {string} guideId - the guide's ID
+       */
+      startGuide(guideId: string): void;
     }
 
     /**

@@ -1,3 +1,4 @@
+import { Guides } from "./Guides.js";
 import { DeviceIdTypeInternalEnums, SDK_NAME, SDK_VERSION, agentEvidenceEnums, configurationDefaultValues, contentReservedSegmentationKeys, contentReservedSegmentationPrefix, contentTriggerGaps, contentTriggerKeys, featureEnums, featureList, healthCheckCounterEnum, internalEventKeyEnums, internalEventKeyEnumsArray, keepaliveBytes, leavingPageTime, logGatheringDefaultValues, logLevelEnums, logLevelToListenerName, logLevelToWireChar, logLineConsent, pushConstants, pushMessageTypes, pushStorageKeys, pushWorkerParams, requestCompressionValues, tabHandoverTimes, urlParseRE } from "./Constants.js";
 import { runConnectionTest, probeViaFetch, capReport } from "./ConnectionTest.js";
 import { FrustrationClicks } from "./FrustrationClicks.js";
@@ -175,9 +176,41 @@ class CountlyClass {
     #contentIframeID;
     // the content frame this instance opened, or null: each instance on the page has one of its own, with the same ID
     #contentFrame = null;
+    #contentPolicyListener;
+    // the server URL whose frames the content security policy of the page blocks, or null
+    #blockedContentUrl = null;
     // the content request on its way for the current user: { at: when it was sent, in ms, again: whether content was asked
     // for meanwhile }, or null
     #contentRequest = null;
+    // the content frame that shows the card of a guide, or showed the last one, see #isGuideOpen
+    #guideFrame = null;
+    // the guides of this page, for a site or a browser that stores nothing, see #guidesOf
+    #keptGuides = null;
+    // the guides that came before the content consent, or that were kept when it was taken back, see #guidesOf
+    #waitingGuides = null;
+    // the guides that ended in this visit, for a page that has no storage of its tab, see #loadGuidesOver
+    #guidesOver = null;
+    // the visitor for whom the guides were asked for, with the app and the server, see #fetchGuides
+    #guidesAskedFor = null;
+    #guideNavigationCallback = null;
+    // the address of the page on which the visitor presses something at this moment, or null, see #notePress
+    #pressedOn = null;
+    #SCEnableGuides = false;
+    #guides = new Guides({
+        log: (level, message) => this.#log(level, message),
+        page: () => window.location.href,
+        mayShow: () => this.#mayShowGuide(),
+        mayCall: () => this.#mayWork(featureEnums.CONTENT),
+        isPressed: () => this.#pressedOn === window.location.href,
+        isOpen: () => this.#isGuideOpen(),
+        show: (address) => this.#showGuide(address),
+        hide: () => this.#closeContentFrame(),
+        open: (page) => this.#openGuidePage(page),
+        load: () => this.#loadGuides(),
+        save: (list) => this.#saveGuides(list),
+        loadOver: () => this.#loadGuidesOver(),
+        saveOver: (ids) => this.#saveGuidesOver(ids)
+    });
     #crashFilterCallback;
     #logListener = null;
     #autoViewTracking = false;
@@ -460,6 +493,7 @@ class CountlyClass {
         this.#SCAgentSignals = getConfig("agent_signals", ob, true);
         this.#SCIgnoreAgents = getConfig("ignore_agents", ob, false);
         this.#agentBehaviorEnabled = getConfig("agent_behavior", ob, false);
+        this.#SCEnableGuides = getConfig("enable_guides", ob, false) === true;
         this.#developerSC = {
             rqs: this.#SCSizeReqQueue, eqs: this.#SCSizeEventBatch, sui: this.#SCIntervalSessionUpdate, czi: this.#SCIntervalContent / 1000,
             lkl: this.#SCLimitKeyLength, lvs: this.#SCLimitValueSize, lsv: this.#SCLimitSegmentationValues, lbc: this.#SCLimitBreadcrumbCount,
@@ -467,7 +501,7 @@ class CountlyClass {
             bom_at: this.#SCBackoffAcceptedTimeout, bom_rqp: this.#SCBackoffRQPercentage, bom_ra: this.#SCBackoffRequestAge, bom_d: this.#SCBackoffDuration,
             upcl: this.#SCUserPropertyCacheLimit, cr: this.#SCEnableConsentRequired, bom: this.#SCBackoffMechanismEnabled,
             avt: getConfig("enable_automatic_view_tracking", ob, false) === true,
-            ags: this.#SCAgentSignals, iga: this.#SCIgnoreAgents, agb: this.#agentBehaviorEnabled
+            ags: this.#SCAgentSignals, iga: this.#SCIgnoreAgents, agb: this.#agentBehaviorEnabled, eg: this.#SCEnableGuides
         };
         this.#SCEventBlacklist = [];
         this.#SCEventWhitelist = [];
@@ -573,6 +607,9 @@ class CountlyClass {
                 if (document.visibilityState === "hidden") {
                     this.#HealthCheck.saveState(true);
                 }
+                else {
+                    this.#guides.check();
+                }
             });
         }
         this.#giveInitialConsents();
@@ -585,6 +622,11 @@ class CountlyClass {
         this.#autoSessionReady = true;
         this.#syncAutomaticSessions();
         this.#startAutomaticViewTracking();
+        // a tour in progress goes on before the settings answer, but not before the page is parsed
+        if (isBrowser && document.readyState === "loading") {
+            add_event_listener(document, "DOMContentLoaded", () => this.#guides.check());
+        }
+        this.#useGuides();
         this.#log(logLevelEnums.INFO, "initialize, Countly initialized");
     };
 
@@ -1212,6 +1254,7 @@ class CountlyClass {
             this.#log(logLevelEnums.INFO, "server_config, SDK behavior sync is disabled, not fetching server config");
             this.#resolveProvisionalLogs("SDK behavior settings sync is disabled");
             this.#settleEarlyContentTriggers(false);
+            this.#fetchGuides();
             return;
         }
         this.#log(logLevelEnums.INFO, "server_config, Fetching server config");
@@ -1222,6 +1265,11 @@ class CountlyClass {
         }
         if (!this.#autoContentTriggersDisabled) {
             params.jt = 1;
+        }
+        // the guides of the visitor come with the answer, also before the content consent, so that one request is enough. eg
+        // tells that the site turned them on, which counts while the server has no switch for them
+        if (this.#mayGetGuides()) {
+            Object.assign(params, { gd: "tour" }, this.#developerSC.eg ? { eg: 1 } : {});
         }
         var scStart = Date.now();
         var sentUrl = this.url;
@@ -1258,7 +1306,10 @@ class CountlyClass {
                     }
                     this.#log(logLevelEnums.DEBUG, "server_config, The server " + (gzipAccepted ? "reads" : "does not say it reads") + " compressed request bodies");
                 }
+                var guides = config && config.guides;
                 if (config) {
+                    // they belong to this visitor, so they are not kept with the settings
+                    delete config.guides;
                     this.#populateServerConfig(config);
                     this.#syncPushWorkerConfig();
                 }
@@ -1268,6 +1319,7 @@ class CountlyClass {
                 if (armed) {
                     this.#runConnectionTest(Date.now() - scStart);
                 }
+                this.#useGuides(guides, params.device_id);
                 this.#settleEarlyContentTriggers(!!config);
             }
             catch (ex) {
@@ -1473,6 +1525,8 @@ class CountlyClass {
         this.#SCEventSegmentationWhitelist = this.#shapedSetting(cache, "esw", true);
         this.#SCJourneyTriggerEvents = this.#shapedSetting(cache, "jte", false);
         this.#SCJourneyTriggerViews = this.#shapedSetting(cache, "jtv", false);
+        // what an earlier page kept from the server does not count on a site that takes no settings from it
+        this.#SCEnableGuides = !this.#isSCDisabled && this.#hasBooleanSetting(cache, "eg") ? cache.eg : this.#developerSC.eg;
     };
 
     /**
@@ -1690,6 +1744,12 @@ class CountlyClass {
         var configuredPictureSize = getConfig("max_value_size_picture", ob, 4096);
         if (!isWholeNumberFrom(configuredPictureSize, 1)) {
             this.#log(logLevelEnums.WARNING, "initialize, max_value_size_picture must be a whole number of at least 1, using 4096 instead of:[" + configuredPictureSize + "]");
+            this.#HealthCheck.recordLogCode("w121");
+        }
+        var guideNavigationCallback = getConfig("guide_navigation_callback", ob, null);
+        this.#guideNavigationCallback = typeof guideNavigationCallback === "function" ? guideNavigationCallback : null;
+        if (guideNavigationCallback && !this.#guideNavigationCallback) {
+            this.#log(logLevelEnums.WARNING, "initialize, guide_navigation_callback must be a function, ignoring it:[" + guideNavigationCallback + "]");
             this.#HealthCheck.recordLogCode("w121");
         }
         if (this.#getValueFromStorage("cly_ignore")) {
@@ -2105,6 +2165,7 @@ class CountlyClass {
         }
 
         if (idBeforeClear && idBeforeClear.id !== this.device_id) {
+            this.#removeValueFromStorage("cly_guides", true);
             var pushWasInUse = this.#isPushConfigured();
             this.#releasePushTokenOfLeavingUser(idBeforeClear);
             this.#removePushRecord(pushStorageKeys.endpoint);
@@ -3430,8 +3491,12 @@ class CountlyClass {
                             this.#lastView = null;
                             this.#trackPageview.apply(this, this.#lastParams.track_pageview);
                         }
-                        else if (feature === featureEnums.CONTENT && this.#contentZoneWanted) {
-                            this.#enterContentZoneInternal();
+                        else if (feature === featureEnums.CONTENT) {
+                            this.#useGuides();
+                            this.#fetchGuides();
+                            if (this.#contentZoneWanted) {
+                                this.#enterContentZoneInternal();
+                            }
                         }
                         else if (feature === featureEnums.PUSH) {
                             if (this.#isPushConfigured()) {
@@ -3671,6 +3736,10 @@ class CountlyClass {
                 }
                 if (wasOptedIn && feature === featureEnums.CONTENT) {
                     this.#exitContentZoneInternal();
+                    // those of an answer still wait when the consent is taken back right after it was given
+                    this.#waitingGuides = this.#ownGuides(this.#waitingGuides) ? this.#waitingGuides : this.#guidesOf(this.#loadGuides());
+                    this.#saveGuides([]);
+                    this.#saveGuidesOver([]);
                     this.#closeContentFrame();
                 }
                 // leaving the browser subscribed after push consent is withdrawn would keep the
@@ -4087,8 +4156,13 @@ class CountlyClass {
             this.#leaveCurrentUser();
         }
         var oldId = this.device_id;
+        // a tour goes on after a merge, the new guides were chosen for the visitor before it
+        var guides = this.#loadGuides().filter((guide) => guide.status !== "new");
+        var guidesOver = this.#loadGuidesOver();
         this.device_id = newId;
         this.device_id = this.device_id;
+        this.#saveGuides(guides);
+        this.#saveGuidesOver(guidesOver);
         this.#deviceIdType = DeviceIdTypeInternalEnums.DEVELOPER_SUPPLIED;
         this.#setDeviceIdInStorage(this.device_id);
         this.#setValueInStorage("cly_id_type", DeviceIdTypeInternalEnums.DEVELOPER_SUPPLIED);
@@ -4173,6 +4247,9 @@ class CountlyClass {
         this.#contentZoneWanted = false;
         this.#contentRequest = null;
         this.#exitContentZoneInternal();
+        this.#guides.forget();
+        this.#guidesAskedFor = null;
+        this.#saveGuides([]);
         this.#closeContentFrame();
         this.#releasePushTokenOfLeavingUser();
     };
@@ -5092,6 +5169,7 @@ class CountlyClass {
         this.#log(logLevelEnums.INFO, "With event ID: [" + e.id + "], successfully adding the last event:", e);
         if (e.key !== internalEventKeyEnums.VIEW) {
             this.#handleJourneyTrigger(initialKey, e.id);
+            this.#guides.check("event", initialKey);
         }
         else if (e.segmentation) {
             this.#handleJourneyTrigger(initialKey, e.id, initialViewName, undefined, e.segmentation.visit !== 1);
@@ -6807,6 +6885,8 @@ class CountlyClass {
             this.#log(logLevelEnums.WARNING, "track_pageview, window object is not available. Not tracking page views as page name is not provided.");
             return;
         }
+        // another page shows, also when its view is not recorded. Some sites record the view right before the address changes
+        sdkSetTimeout(() => this.#guides.check(), 0);
         if (!this.#SCTrackingViews) {
             this.#log(logLevelEnums.WARNING, "track_pageview, View tracking is disabled by the server config. Not tracking page views.");
             return;
@@ -7672,8 +7752,11 @@ class CountlyClass {
             this.#exitContentZoneInternal();
             this.#closeContentFrame();
         }
-        else if (this.#contentZoneWanted) {
-            this.#enterContentZoneInternal();
+        else {
+            this.#guides.check();
+            if (this.#contentZoneWanted) {
+                this.#enterContentZoneInternal();
+            }
         }
     };
 
@@ -9273,13 +9356,37 @@ class CountlyClass {
             this.#contentZoneWanted = false;
             this.#contentZoneExited = true;
             this.#exitContentZoneInternal();
-            this.#closeContentFrame();
+            // a guide does not belong to the content zone
+            if (!this.#isGuideOpen()) {
+                this.#closeContentFrame();
+            }
         },
         setGlobalContentSegmentation: (segmentation) => {
             this.#setGlobalContentSegmentation(segmentation, "content.setGlobalContentSegmentation");
         },
         setTheme: (theme) => {
             this.#setContentTheme(theme, "content.setTheme");
+        },
+        /**
+         * Starts an In-App Guide whose trigger is "manual", when the server has it for this visitor, or goes on with it.
+         * Each call shows a guide that is set to show every time. A call in the handler of a press opens the page of the
+         * Step when the visitor is on another one. Other calls wait until the visitor is there, as the code of a page can
+         * call this each time the page opens. Called before the server answered, or while something else is on the
+         * screen, the guide starts later. Without the content consent the call is ignored
+         * @param {String} guideId - the ID of the guide
+         */
+        startGuide: (guideId) => {
+            if (typeof guideId !== "string" || !guideId) {
+                this.#log(logLevelEnums.WARNING, "content.startGuide, The guide ID must be a non-empty string, ignoring the call:[" + guideId + "]");
+                this.#HealthCheck.recordLogCode("w700");
+                return;
+            }
+            if (!this.#mayGetGuides() || !this.#mayWork(featureEnums.CONTENT)) {
+                this.#log(logLevelEnums.WARNING, "content.startGuide, This visitor is not tracked or did not give the content consent, ignoring the guide:[" + guideId + "]");
+                return;
+            }
+            this.#log(logLevelEnums.INFO, "content.startGuide, Starting the guide:[" + guideId + "], guides are turned on:[" + this.#SCEnableGuides + "]");
+            this.#guides.check("manual", guideId);
         },
     };
 
@@ -9705,27 +9812,28 @@ class CountlyClass {
         }
     };
 
+    /**
+     * What the server needs to know about the screen and the page to place a content item or the card of a guide
+     * @returns {Object} request parameters
+     */
+    #contentDisplayParams = () => {
+        var params = { cly_ws: 1, cly_origin: window.location.origin };
+        const language = navigator.language || navigator.browserLanguage || navigator.systemLanguage || navigator.userLanguage;
+        if (language) {
+            params.la = language.split('-')[0];
+        }
+        const resInfo = this.#getResolution(true);
+        if (resInfo) {
+            const longSide = Math.max(resInfo.width, resInfo.height);
+            const shortSide = Math.min(resInfo.width, resInfo.height);
+            params.resolution = JSON.stringify({ l: { w: longSide, h: shortSide }, p: { w: shortSide, h: longSide } });
+        }
+        return params;
+    };
+
     #prepareContentRequest = () => {
         this.#log(logLevelEnums.DEBUG, "prepareContentRequest, forming content request");
-        const resInfo = this.#getResolution(true);
-        var resToSend = { l: {}, p: {} };
-        const lWidthPHeight = Math.max(resInfo.width, resInfo.height);
-        const lHeightPWidth = Math.min(resInfo.width, resInfo.height);
-        resToSend.l.w = lWidthPHeight;
-        resToSend.l.h = lHeightPWidth;
-        resToSend.p.w = lHeightPWidth;
-        resToSend.p.h = lWidthPHeight;
-
-        const local = navigator.language || navigator.browserLanguage || navigator.systemLanguage || navigator.userLanguage;
-        const language = local.split('-')[0];
-        var params = {
-            method: "queue",
-            la: language,
-            resolution: JSON.stringify(resToSend),
-            cly_ws: 1,
-            cly_origin: window.location.origin,
-            dt: userAgentDeviceDetection(),
-        };
+        var params = Object.assign({ method: "queue", dt: userAgentDeviceDetection() }, this.#contentDisplayParams());
 
         this.#prepareRequest(params);
         return params;
@@ -9752,6 +9860,11 @@ class CountlyClass {
             finalizeContentRequest(false);
             return;
         }
+        if (this.#blockedContentUrl === this.url) {
+            this.#log(logLevelEnums.DEBUG, "sendContentRequest, The content security policy of the page blocks the content, asking for none");
+            finalizeContentRequest(false);
+            return;
+        }
         if (this.#agentBlocked()) {
             this.#log(logLevelEnums.DEBUG, "sendContentRequest, Visits with agent evidence are ignored, no content request");
             finalizeContentRequest(false);
@@ -9768,7 +9881,7 @@ class CountlyClass {
             finalizeContentRequest(false);
             return;
         }
-        if (this.#contentRequest !== null && Math.abs(Date.now() - this.#contentRequest.at) < this.#requestTimeoutDuration + 1000) {
+        if (this.#isContentRequested()) {
             this.#log(logLevelEnums.DEBUG, "sendContentRequest, A content request is on its way, asking again if it brings nothing");
             this.#contentRequest.again = true;
             finalizeContentRequest(false);
@@ -9779,8 +9892,12 @@ class CountlyClass {
         var whenAnswered = finalizeContentRequest;
         finalizeContentRequest = (success) => {
             whenAnswered(success);
-            if (!success && request.again) {
-                this.#sendContentRequest();
+            if (!success) {
+                // a guide that waited for the answer goes before more content
+                this.#guides.check();
+                if (request.again) {
+                    this.#sendContentRequest();
+                }
             }
         };
         this.#makeNetworkRequest("sendContentRequest,", this.url + this.#contentEndPoint, params, (e, param, resp) => {
@@ -9847,32 +9964,215 @@ class CountlyClass {
                 finalizeContentRequest(false);
                 return;
             }
-            this.#displayContent(response);
-            sdkClearInterval(this.#contentZoneTimer); // prevent multiple content requests while one is on
-            this.#removeContentListeners();
-            this.#contentMessageListener = (event) => {
-                this.#interpretContentMessage(event);
-            };
-            add_event_listener(window, 'message', this.#contentMessageListener);
-            let resizeTimeout;
-            this.#contentResizeListener = () => {
-                sdkClearTimeout(resizeTimeout);
-                resizeTimeout = sdkSetTimeout(() => {
-                    const width = window.innerWidth;
-                    const height = window.innerHeight;
-                    const iframe = this.#openContentFrame();
-                    if (!iframe) {
-                        return;
-                    }
-                    iframe.contentWindow.postMessage(
-                        { type: 'resize', width: width, height: height },
-                        '*'
-                    );
-                }, 200);
-            };
-            add_event_listener(window, 'resize', this.#contentResizeListener);
+            this.#showContent(response);
             finalizeContentRequest(true);
         }, true);
+    };
+
+    /**
+     * @returns {Boolean} true while a content request waits for its answer
+     */
+    #isContentRequested = () => {
+        return this.#contentRequest !== null && Math.abs(Date.now() - this.#contentRequest.at) < this.#requestTimeoutDuration + 1000;
+    };
+
+    /**
+     * Shows a content item or the card of a guide, and listens to it
+     * @param {Object} response - its address and its place on the screen: { html, geo }
+     */
+    #showContent = (response) => {
+        this.#removeContentListeners();
+        this.#displayContent(response);
+        sdkClearInterval(this.#contentZoneTimer); // prevent multiple content requests while one is on
+        this.#contentMessageListener = (event) => {
+            this.#interpretContentMessage(event);
+        };
+        add_event_listener(window, 'message', this.#contentMessageListener);
+        let resizeTimeout;
+        this.#contentResizeListener = () => {
+            sdkClearTimeout(resizeTimeout);
+            resizeTimeout = sdkSetTimeout(() => {
+                const iframe = this.#openContentFrame();
+                if (iframe) {
+                    this.#sendWindowSize(iframe);
+                }
+            }, 200);
+        };
+        add_event_listener(window, 'resize', this.#contentResizeListener);
+    };
+
+    /**
+     * Shows the card of a guide. The requests for the guides tell nothing about the device: the address of the card does, when
+     * it opens, and the card gives its place before it is seen
+     * @param {String} address - the address of the card
+     */
+    #showGuide = (address) => {
+        var whole = { x: 0, y: 0, w: window.innerWidth, h: window.innerHeight };
+        this.#showContent({ html: address + "&" + new URLSearchParams(this.#contentDisplayParams()), geo: { p: whole, l: whole } });
+        this.#guideFrame = this.#contentFrame;
+    };
+
+    /**
+     * Notes that the visitor presses something, and on which page, for as long as the site handles it: only then startGuide
+     * opens another page
+     */
+    #notePress = () => {
+        this.#pressedOn = window.location.href;
+        sdkSetTimeout(() => {
+            this.#pressedOn = null;
+        }, 0);
+    };
+
+    /**
+     * @returns {Boolean} true when the card of a guide may show: the visitor allows it and sees the page, and nothing else is
+     *   on the screen or about to be
+     */
+    #mayShowGuide = () => {
+        return !this.#halted && this.#SCNetwork && document.readyState !== "loading" && !document.hidden && this.#mayGetGuides() && this.#mayWork(featureEnums.CONTENT) && this.#blockedContentUrl !== this.url && !this.#isContentRequested() && this.#openContentFrame() === null;
+    };
+
+    /**
+     * @returns {Boolean} true when this visitor may get guides, which show once the content consent is there
+     */
+    #mayGetGuides = () => {
+        return isBrowser && !this.ignore_visitor && !this.#agentBlocked();
+    };
+
+    /**
+     * @returns {Boolean} true while the card of a guide is on the screen
+     */
+    #isGuideOpen = () => {
+        return this.#guideFrame === this.#contentFrame && this.#openContentFrame() !== null;
+    };
+
+    /**
+     * @param {Array<Object>} list - guides of this visitor
+     * @returns {Object} how they are kept, so that no other visitor or app gets them
+     */
+    #guidesOf = (list) => {
+        return { app: this.app_key, did: this.device_id, list: list };
+    };
+
+    /**
+     * @param {Object|null} kept - guides as #guidesOf makes them
+     * @returns {Array<Object>|undefined} the guides, when they belong to this visitor of this app
+     */
+    #ownGuides = (kept) => {
+        return kept && kept.did === this.device_id && kept.app === this.app_key && Array.isArray(kept.list) ? kept.list.filter(Boolean) : undefined;
+    };
+
+    /**
+     * Asks for the guides on a site that takes no settings from the server but turned the guides on: once for each visitor in
+     * a page load, and only with the content consent, as this request serves the guides alone
+     */
+    #fetchGuides = () => {
+        var visitorNow = () => [this.url, this.app_key, this.device_id].join(" ");
+        if (!this.#isSCDisabled || !this.#SCEnableGuides || this.#guidesAskedFor === visitorNow() || !this.#mayGetGuides() || !this.#mayWork(featureEnums.CONTENT)) {
+            return;
+        }
+        var asked = this.#guidesAskedFor = visitorNow();
+        var params = { gd: "tour" };
+        this.#addBaseParams(params);
+        this.#makeNetworkRequest("guides", this.url + this.#readPath + "/guides", params, (err, params, responseText) => {
+            if (!err && asked === visitorNow()) {
+                this.#useGuides(JSON.parse(responseText).guides, this.device_id);
+            }
+        }, true);
+    };
+
+    /**
+     * Uses the guides of an answer, or those that waited. Without the content consent they wait in the memory of this page,
+     * and what an earlier page kept stays as it is, as the consent often comes a moment after the answer
+     * @param {Array<Object>} [guides] - the guides of an answer that has some
+     * @param {String} [deviceId] - the visitor of that answer
+     */
+    #useGuides = (guides, deviceId) => {
+        if (this.#SCEnableGuides) {
+            // the browser takes the same listener only once. Some buttons act when the key or the finger goes up or down
+            ["click", "keydown", "keyup", "pointerdown", "pointerup"].forEach((type) => add_event_listener(window, type, this.#notePress, true));
+        }
+        var list = deviceId === this.device_id && this.#mayGetGuides() ? guides : undefined;
+        if (!this.#mayWork(featureEnums.CONTENT)) {
+            this.#waitingGuides = list ? this.#guidesOf(list) : this.#waitingGuides;
+            return;
+        }
+        this.#guides.use(list || this.#ownGuides(this.#waitingGuides));
+        this.#waitingGuides = null;
+    };
+
+    /**
+     * The guides kept for this visitor: in localStorage, which the tabs share, as they are too long for a cookie, or in the
+     * memory of this page, see #keptGuides
+     * @returns {Array<Object>} the guides, none while the guides are turned off
+     */
+    #loadGuides = () => {
+        return this.#SCEnableGuides && this.#ownGuides(this.#getValueFromStorage("cly_guides", true) || this.#keptGuides) || [];
+    };
+
+    /**
+     * Keeps the guides of this visitor
+     * @param {Array<Object>} list - the guides
+     */
+    #saveGuides = (list) => {
+        this.#keptGuides = list.length ? this.#guidesOf(list) : null;
+        if (this.#keptGuides) {
+            this.#setValueInStorage("cly_guides", this.#keptGuides, true);
+        }
+        // a full storage would keep the state of before
+        if (!this.#keptGuides || this.#storageWriteFailing) {
+            this.#removeValueFromStorage("cly_guides", true);
+        }
+    };
+
+    /**
+     * The guides of this visitor that ended in this visit. A visit is one browser tab until it closes: they are in its own
+     * storage, or in the memory of this page where it has none
+     * @returns {Array<String>} their IDs
+     */
+    #loadGuidesOver = () => {
+        return this.#ownGuides(this.#tabStore ? this.#getTabValue("cly_guides_over") : this.#guidesOver) || [];
+    };
+
+    /**
+     * Keeps the guides that ended in this visit
+     * @param {Array<String>} ids - their IDs
+     */
+    #saveGuidesOver = (ids) => {
+        this.#guidesOver = this.#guidesOf(ids);
+        if (this.#tabStore && ids.length) {
+            this.#setTabValue("cly_guides_over", this.#guidesOver);
+        }
+        else if (this.#tabStore) {
+            window.sessionStorage.removeItem(this.#storageKey("cly_guides_over"));
+        }
+    };
+
+    /**
+     * Opens the page of a Step, on which the guide goes on, as its Step is kept. The SDK loads the page, so a single-page app
+     * that must not start again gives a function that opens it
+     * @param {String} page - the page as the guide has it, a path or a hash route. It never leads to another site: a
+     *   browser would read "//host" as one
+     */
+    #openGuidePage = (page) => {
+        var isRoute = page.charAt(0) === "#";
+        var target = isRoute ? page : "/" + page.replace(/^[\\/\s]+/, "");
+        this.#log(logLevelEnums.INFO, "guides, Opening the page of the Step:[" + target + "], with guide_navigation_callback:[" + !!this.#guideNavigationCallback + "]. The Step shows with the view of that page");
+        if (this.#guideNavigationCallback) {
+            try {
+                if (this.#guideNavigationCallback(target) !== false) {
+                    return;
+                }
+            }
+            catch (error) {
+                this.#log(logLevelEnums.ERROR, "guides, guide_navigation_callback failed, so the SDK opens the page: " + error);
+            }
+        }
+        if (isRoute) {
+            window.location.hash = target;
+            return;
+        }
+        // with the origin, as the page can have a <base> element that leads elsewhere
+        window.location.href = window.location.origin + target;
     };
 
     #displayContent = (response) => {
@@ -9918,10 +10218,38 @@ class CountlyClass {
             iframe.__clyOpen = true;
             this.#contentFrame = iframe;
             this.#watchContentLoad(iframe);
-            document.body.appendChild(iframe);
+            this.#attachContentFrame(iframe);
         } catch (error) {
             this.#log(logLevelEnums.ERROR, "displayContent, Error while creating iframe for the content: " + error);
         }
+    };
+
+    /**
+     *  Puts the content frame beside the body: a router such as Turbo or htmx replaces the body when it shows another page,
+     *  and brings a copy of it back with the back button. Until a second after the page has loaded the frame goes into the
+     *  body, as React 18 can still have to take over the whole document, and renders it anew when it finds an element beside
+     *  the body. It moves after that second, where the browser can move a frame without loading it again
+     *  @param {HTMLIFrameElement} iframe - the content iframe
+     */
+    #attachContentFrame = (iframe) => {
+        var root = document.documentElement;
+        var isLoaded = document.readyState === "complete";
+        var page = performance.getEntriesByType ? performance.getEntriesByType("navigation")[0] : null;
+        if (isLoaded && (!page || (page.loadEventEnd > 0 && performance.now() - page.loadEventEnd > 1000))) {
+            root.appendChild(iframe);
+            return;
+        }
+        document.body.appendChild(iframe);
+        var moveSoon = () => sdkSetTimeout(() => {
+            if (root.moveBefore && iframe.parentNode === document.body) {
+                root.moveBefore(iframe, null);
+            }
+        }, 1000);
+        if (isLoaded) {
+            moveSoon();
+            return;
+        }
+        add_event_listener(window, "load", moveSoon);
     };
 
     /**
@@ -9937,7 +10265,8 @@ class CountlyClass {
 
     /**
      *  Keep the content hidden until its page has loaded, and close it when the page has not loaded within 60 seconds,
-     *  so that a page that never arrives does not hold the content zone; closing it lets content fetching go on
+     *  so that a page that never arrives does not hold the content zone; closing it lets content fetching go on. Content
+     *  that the content security policy of the page blocks is closed at once: the browser would show an error box in it
      *  @param {HTMLIFrameElement} iframe - the content iframe, before it is added to the page
      */
     #watchContentLoad = (iframe) => {
@@ -9950,14 +10279,49 @@ class CountlyClass {
             this.#log(logLevelEnums.WARNING, "displayContent, The content page did not load within 60 seconds, closing the content");
             this.#closeContentFrame();
         }, 60000);
+        this.#contentPolicyListener = (event) => {
+            // the report names the whole address or only its origin, and a report-only policy blocks nothing
+            if (event.disposition === "report" || !/^(frame|child|default)-src/.test(event.effectiveDirective || event.violatedDirective || "") || !event.blockedURI || iframe.src.indexOf(event.blockedURI) !== 0) {
+                return;
+            }
+            this.#log(logLevelEnums.ERROR, "displayContent, The content security policy of the page blocks the content. Add [" + parseUrlParts(iframe.src).origin + "] to its frame-src");
+            this.#blockedContentUrl = this.url;
+            this.#closeContentFrame();
+        };
+        add_event_listener(document, "securitypolicyviolation", this.#contentPolicyListener);
         add_event_listener(iframe, "load", () => {
             if (this.#openContentFrame() !== iframe) {
                 return;
             }
-            sdkClearTimeout(this.#contentLoadTimer);
-            this.#contentLoadTimer = null;
-            iframe.style.visibility = "";
+            // the window may have another size than when the server placed the content
+            this.#sendWindowSize(iframe);
+            // a guide can show while the server is away, and an error page loads too: it waits until its card gives its place
+            if (!this.#isGuideOpen()) {
+                this.#revealContent(iframe);
+            }
         });
+    };
+
+    /**
+     *  Shows the content once its page is there
+     *  @param {HTMLIFrameElement} iframe - the content iframe
+     */
+    #revealContent = (iframe) => {
+        sdkClearTimeout(this.#contentLoadTimer);
+        this.#contentLoadTimer = null;
+        iframe.style.visibility = "";
+    };
+
+    /**
+     *  Tells the content the size of the window without its scrollbars, as the content request does, and the content
+     *  answers with its place on the screen
+     *  @param {HTMLIFrameElement} iframe - the content iframe
+     */
+    #sendWindowSize = (iframe) => {
+        const size = this.#getResolution(true);
+        if (size) {
+            iframe.contentWindow.postMessage({ type: "resize", width: size.width, height: size.height }, "*");
+        }
     };
 
     #interpretContentMessage = (messageEvent) => {
@@ -9987,7 +10351,21 @@ class CountlyClass {
         }
 
         this.#log(logLevelEnums.DEBUG, "interpretContentMessage, Received message from: [" + messageEvent.origin + "] with data: [" + JSON.stringify(messageEvent.data) + "]");
-        const { close, link, event, resize_me } = messageEvent.data;
+        const { close, link, event, resize_me, guide, type } = messageEvent.data;
+
+        // the content page can begin to listen only after it has loaded, so it gets the size of the window once more
+        if (type === "content:ready") {
+            this.#sendWindowSize(iframe);
+        }
+
+        if (this.#isGuideOpen()) {
+            if (event) {
+                [].concat(event).forEach((guideEvent) => this.#guides.said(guideEvent));
+            }
+            if (guide === "move") {
+                this.#guides.next();
+            }
+        }
 
         if (event) {
             this.#log(logLevelEnums.DEBUG, "interpretContentMessage, Received event");
@@ -10015,7 +10393,7 @@ class CountlyClass {
         }
 
         if (link && typeof link === "string") {
-            if (close === 1) {
+            if (close === 1 && this.#openContentFrame() === iframe) {
                 this.#log(logLevelEnums.DEBUG, "interpretContentMessage, Closing content frame for link");
                 this.#closeContentFrame();
             }
@@ -10044,17 +10422,25 @@ class CountlyClass {
             iframe.style.top = dimensionToUse.y + "px";
             iframe.style.width = dimensionToUse.w + "px";
             iframe.style.height = dimensionToUse.h + "px";
+            if (this.#isGuideOpen()) {
+                this.#revealContent(iframe);
+            }
         }
 
-        if (close === 1) {
+        // a message with an event or a link has closed it already, and a guide may be on the screen since then
+        if (close === 1 && this.#openContentFrame() === iframe) {
             this.#closeContentFrame();
         }
     };
 
     /**
-     *  Stops listening to the messages and the window size changes for the content that was shown
+     *  Stops listening to the messages, the window size changes and what the page blocks for the content that was shown
      */
     #removeContentListeners = () => {
+        if (this.#contentPolicyListener) {
+            remove_event_listener(document, "securitypolicyviolation", this.#contentPolicyListener);
+            this.#contentPolicyListener = null;
+        }
         if (this.#contentMessageListener) {
             remove_event_listener(window, 'message', this.#contentMessageListener);
             this.#contentMessageListener = null;
@@ -10077,6 +10463,7 @@ class CountlyClass {
         if (iframe) {
             iframe.remove();
             this.#log(logLevelEnums.DEBUG, "interpretContentMessage, removed iframe");
+            this.#guides.closed();
             if (this.#inContentZone) { // if user did not exit content zone, re-enter
                 this.#enterContentZoneInternal(true);
             }
@@ -13141,6 +13528,8 @@ class CountlyClass {
             this.#idBeforeOfflineMode = null;
         }
         this.device_id = newId;
+        this.#guides.forget();
+        this.#guides.check();
         if (typeof newType === "number") {
             this.#deviceIdType = newType;
         }
@@ -13385,6 +13774,10 @@ class CountlyClass {
                     this.#pauseForOtherTab();
                 }
                 this.#followDeviceIdOfOtherTab(newValue);
+                break;
+            case "cly_guides":
+                this.#keptGuides = null;
+                this.#guides.check();
                 break;
             case "cly_handover":
                 this.#onOtherTabChange(newValue);

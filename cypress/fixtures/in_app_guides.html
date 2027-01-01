@@ -1,0 +1,38 @@
+<!-- Used in the In-App Guides tests, which serve it for each page of a site. The test sets window.guidesTest before each
+     page load: answer(request) is the server, config holds more init options, and afterInit(Countly) runs right after
+     init, before an answer is read. Without SDK while noSdk is set -->
+<html>
+<head>
+  <script type='module'>
+    import Countly from '../../Countly.js';
+
+    var test = window.guidesTest;
+    window.onScreen = "";
+    window.addEventListener("message", (e) => {
+      if (e.data && e.data.onScreen) {
+        window.onScreen = e.data.onScreen;
+      }
+    });
+    if (!test.noSdk) {
+      Countly.init(Object.assign({
+        manual_session_control: true,
+        enable_automatic_view_tracking: true,
+        app_key: "GUIDES_APP_KEY",
+        url: "https://your.domain.count.ly",
+        device_id: "visitor",
+        debug: true,
+        log_listener: (line) => test.logs.push(line),
+        fake_request_handler: (request) => test.answer(request)
+      }, test.config));
+      window.Countly = Countly;
+      if (test.afterInit) {
+        test.afterInit(Countly);
+      }
+    }
+    window.ready = true;
+  </script>
+</head>
+<body>
+  <h1>In-App Guides</h1>
+</body>
+</html>
