@@ -676,15 +676,19 @@ describe("Placing the content", () => {
         });
     });
 
-    it("places the content for the size that the window has once the content has loaded", () => {
-        // the content page answers a new window size with a new place, as the server's page does
-        cy.intercept("https://your.domain.count.ly/_external/content*", { headers: { "content-type": "text/html" }, body: "<script>window.onmessage = (e) => e.data.type === 'resize' && parent.postMessage({ resize_me: { l: { x: e.data.width / 2, y: 6, w: 100, h: 100 }, p: { x: e.data.width / 2, y: 6, w: 100, h: 100 } } }, '*');</script>" });
-        openPageWithContent();
-        cy.window({ timeout: hp.lWait }).should((win) => {
-            var frame = win.document.getElementById("cly-content-iframe");
-            expect(frame, "content is shown").to.exist;
-            // the width beside the scrollbar, which some browsers lay over the page
-            expect(frame.style.left, "the place for this window").to.equal(win.document.documentElement.clientWidth / 2 + "px");
+    // the content page answers a new window size with a new place, as the server's page does. It can begin to listen only after
+    // it has loaded, and then it says so
+    var answers = "window.onmessage = (e) => e.data.type === 'resize' && parent.postMessage({ resize_me: { l: { x: e.data.width / 2, y: 6, w: 100, h: 100 }, p: { x: e.data.width / 2, y: 6, w: 100, h: 100 } } }, '*');";
+    [["has loaded", answers], ["listens, a moment after it has loaded", "setTimeout(() => { " + answers + " parent.postMessage({ type: 'content:ready' }, '*'); }, 400);"]].forEach(([when, script]) => {
+        it("places the content for the size that the window has once the content page " + when, () => {
+            cy.intercept("https://your.domain.count.ly/_external/content*", { headers: { "content-type": "text/html" }, body: "<script>" + script + "</script>" });
+            openPageWithContent();
+            cy.window({ timeout: hp.lWait }).should((win) => {
+                var frame = win.document.getElementById("cly-content-iframe");
+                expect(frame, "content is shown").to.exist;
+                // the width beside the scrollbar, which some browsers lay over the page
+                expect(frame.style.left, "the place for this window").to.equal(win.document.documentElement.clientWidth / 2 + "px");
+            });
         });
     });
 });

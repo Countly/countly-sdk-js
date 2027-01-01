@@ -10334,7 +10334,12 @@ class CountlyClass {
         }
 
         this.#log(logLevelEnums.DEBUG, "interpretContentMessage, Received message from: [" + messageEvent.origin + "] with data: [" + JSON.stringify(messageEvent.data) + "]");
-        const { close, link, event, resize_me, guide } = messageEvent.data;
+        const { close, link, event, resize_me, guide, type } = messageEvent.data;
+
+        // the content page can begin to listen only after it has loaded, so it gets the size of the window once more
+        if (type === "content:ready") {
+            this.#sendWindowSize(iframe);
+        }
 
         if (this.#isGuideOpen()) {
             if (event) {
