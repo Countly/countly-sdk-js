@@ -1,15 +1,12 @@
 import { internalEventKeyEnums, logLevelEnums } from "./Constants.js";
 import { isBrowser } from "./Platform.js";
-import { sdkClearInterval, sdkSetInterval } from "./Utils.js";
 
 const NEW = "new";
 const RUNNING = "in-progress";
 const OVER = "over";
 // how long the site can take to show a page that a guide opens, or the visitor to answer a question of the site, and how long
-// after a press of the visitor a page can still open, in ms
+// a press or an event still counts when something delays the guide, in ms
 const LEAVING_TIME = 10000;
-// how long the code of a page can take to ask for a guide after the page opened: a later call can come from a press, in ms
-const PAGE_CODE_TIME = 1000;
 
 /**
  * A text as pages are compared: decoded, as the browser encodes the address of a page like "/größe" and the dashboard does
@@ -125,12 +122,10 @@ class Guides {
     #host;
     // whether an answer brought the guides in this page load: before it only a tour in progress goes on
     #answered = false;
-    // the events and the calls of the site for guides that only the next answer brings, each as [type, value, until]
+    // the events and the calls of the site for guides that only the next answer brings, see #call
     #calls = {};
-    // the guide that the site asked for last, and until when its page can open: { id, until }
+    // the last call for a press of the visitor on this page, see #call
     #asked = {};
-    // the page the visitor is on, and since when: { page, since }
-    #here = {};
     // the guides whose card went away without a word: only a call or the next page load tries them again
     #failed = {};
     #open = null;
@@ -145,9 +140,9 @@ class Guides {
      *   page(): the address of the page the visitor is on;
      *   mayShow(): whether a card may show now: with the consent, and while nothing else is on the screen;
      *   mayCall(): whether an event or a call of the site counts now, so with the consent;
-     *   isPressed(): whether the visitor has just pressed something;
+     *   isPressed(): whether the site handles a press of the visitor at this moment;
      *   isOpen(): whether the card is still on the screen;
-     *   show(card): shows a card, { html, geo };
+     *   show(address): shows the card that is at this address;
      *   hide(): takes it off the screen, after which closed() is called;
      *   open(page): opens a page of the site;
      *   load() and save(list): the guides kept for this visitor;
@@ -176,11 +171,12 @@ class Guides {
                 next.called = next.status === NEW && !!mine.called;
                 return next;
             });
-            var calls = Object.values(this.#calls);
+            // the first answer can take its time, a later one can come hours after the event
+            var calls = Object.values(this.#calls).filter((call) => !this.#answered || Date.now() - call.at < LEAVING_TIME);
             this.#answered = true;
             this.#calls = {};
             this.#host.save(guides);
-            calls.forEach(([type, value, until]) => this.#call(guides, type, value, until));
+            calls.forEach((call) => this.#call(guides, call));
         }
         this.check();
     }
@@ -200,14 +196,13 @@ class Guides {
     /**
      * An event was recorded, or the site asks for a guide: the guides that wait for it start as soon as they can
      * @param {Array<Object>} list - the guides of this visitor, which change
-     * @param {String} type - "event" or "manual"
-     * @param {String} value - the event key, or the ID of the guide
-     * @param {Number} until - until when the page of the guide can open, 0 for never
+     * @param {Object} call - { type, value, at, page }: "event" with its key or "manual" with the ID of the guide, when it came,
+     *   and the page on which the visitor pressed something for it, or null
      * @returns {Boolean} true when this visitor has a guide for it
      */
-    #call(list, type, value, until) {
-        var isEvent = type === "event";
-        var guides = list.filter((guide) => guide.trigger.type === type && (isEvent ? guide.trigger.eventKey : guide.id) === value);
+    #call(list, call) {
+        var isEvent = call.type === "event";
+        var guides = list.filter((guide) => guide.trigger.type === call.type && (isEvent ? guide.trigger.eventKey : guide.id) === call.value);
         var over = this.#host.loadOver();
         var called = guides.filter((guide) => !over.includes(guide.id) && (guide.status === NEW || (guide.status === OVER && guide.again)));
         called.forEach((guide) => Object.assign(guide, { status: NEW, at: 0, called: true }));
@@ -215,22 +210,21 @@ class Guides {
         if (called.length) {
             this.#host.save(list);
         }
+        if (call.page !== null && guides.length) {
+            this.#asked = call;
+        }
         if (!isEvent) {
-            if (guides.length && this.#open !== value) {
-                this.#asked = { id: value, until: until };
-            }
-            this.#tellWhyNot(value, list.find((guide) => guide.id === value), until);
+            this.#tellWhyNot(call, list.find((guide) => guide.id === call.value));
         }
         return guides.length > 0;
     }
 
     /**
      * Tells in the log why a guide that the site asks for does not show, or not yet
-     * @param {String} id - the ID that the site gave
+     * @param {Object} call - the call of the site, see #call
      * @param {Object} [guide] - the guide, when this visitor has it
-     * @param {Number} until - until when its page can open, 0 for never
      */
-    #tellWhyNot(id, guide, until) {
+    #tellWhyNot(call, guide) {
         var reason = "", page = guide && ofStep(guide, "page");
         if (guide && guide.trigger.type !== "manual") {
             reason = "its trigger is not a call of the site";
@@ -244,14 +238,14 @@ class Guides {
         else if (guide.status === OVER) {
             reason = "the visitor has seen it";
         }
-        else if (!until && page && pageOf(page) !== this.#here.page) {
-            reason = "its Step is on another page, which opens only when the visitor pressed something";
+        else if (call.page === null && page && pageOf(page) !== pageOf(this.#host.page())) {
+            reason = "its Step is on another page, which opens only for a call in the handler of a press";
         }
         else if (!this.#host.mayShow()) {
             reason = "it waits, as another card is on the screen, content is on its way or the visitor does not see the page";
         }
         if (reason) {
-            this.#host.log(logLevelEnums.INFO, "guides, The guide [" + id + "] does not show now: " + reason);
+            this.#host.log(logLevelEnums.INFO, "guides, The guide [" + call.value + "] does not show now: " + reason);
         }
     }
 
@@ -270,12 +264,14 @@ class Guides {
         }
         var list = this.#kept();
         var here = pageOf(this.#host.page());
-        if (this.#here.page !== here) {
-            this.#here = { page: here, since: Date.now() };
+        if (this.#asked.page !== here) {
+            this.#asked = {};
         }
-        var until = type === "manual" && this.#host.isPressed() && Date.now() - this.#here.since > PAGE_CODE_TIME ? Date.now() + LEAVING_TIME : 0;
-        if (type && (!this.#call(list, type, value, until) || !this.#answered)) {
-            this.#calls[type + ":" + value] = [type, value, until];
+        if (type) {
+            var call = { type: type, value: value, at: Date.now(), page: type === "manual" && this.#host.isPressed() ? here : null };
+            if (!this.#call(list, call) || !this.#answered) {
+                this.#calls[type + ":" + value] = call;
+            }
         }
         if (this.#leaving && this.#leaving.page === here && Date.now() < this.#leaving.until && type !== "manual") {
             return;
@@ -315,23 +311,20 @@ class Guides {
         var isDue = (guide) => guide.status === RUNNING || (this.#answered && guide.status === NEW && (guide.called || startsByItself(guide)));
         var due = list.filter((guide) => isDue(guide) && isHere(guide) && !this.#failed[guide.id]);
         var guide = due.find((g) => g.status === RUNNING) || due.find((g) => g.called);
-        var asked = list.find((g) => g.id === this.#asked.id && Date.now() < this.#asked.until && isDue(g) && !isHere(g));
+        var asked = list.find((g) => g.id === this.#asked.value && Date.now() - this.#asked.at < LEAVING_TIME && isDue(g) && !isHere(g));
         if (!guide && asked) {
-            this.#asked = {};
-            this.#openPage(ofStep(asked, "page"));
+            this.#leave(here);
+            this.#host.open(ofStep(asked, "page"));
+            // a single-page app can show it already
             this.check();
             return;
         }
         guide = guide || due[0];
         if (guide) {
             this.#open = guide.id;
-            if (this.#asked.id === guide.id) {
-                this.#asked = {};
-            }
             this.#host.log(logLevelEnums.INFO, "guides, Showing the guide [" + guide.id + "], Step [" + (guide.at + 1) + "]");
-            var embed = ofStep(guide, "embed");
             // without the start time the card counts a new run
-            this.#host.show({ html: embed.html + "&at=" + guide.at + (guide.status === RUNNING ? "&t0=" + guide.started : ""), geo: embed.geo });
+            this.#host.show(ofStep(guide, "embed").html + "&at=" + guide.at + (guide.status === RUNNING ? "&t0=" + guide.started : ""));
         }
     }
 
@@ -351,7 +344,7 @@ class Guides {
             if (guide.at + 1 === guide.steps.length) {
                 return {};
             }
-            this.#leaving = { page: pageOf(this.#host.page()), until: Date.now() + LEAVING_TIME };
+            this.#leave(pageOf(this.#host.page()));
             return { at: guide.at + 1 };
         });
     }
@@ -368,7 +361,7 @@ class Guides {
             this.#leaving = null;
         }
         else if (page) {
-            this.#openPage(page);
+            this.#host.open(page);
         }
         else if (guide && guide.status === OVER) {
             this.#ended = pageOf(this.#host.page());
@@ -384,19 +377,11 @@ class Guides {
     }
 
     /**
-     * Opens the page of a Step, and looks what is due once the visitor left this one, as a site does not have to record its
-     * views, or stayed on it
-     * @param {String} page - the page
+     * Another page is about to open: nothing else starts on this one until the visitor left it, or stayed on it for too long
+     * @param {String} page - the page they leave
      */
-    #openPage(page) {
-        this.#leaving = { page: pageOf(this.#host.page()), until: Date.now() + LEAVING_TIME };
-        this.#host.open(page);
-        var timer = sdkSetInterval(() => {
-            if (!this.#leaving || this.#leaving.page !== pageOf(this.#host.page()) || Date.now() > this.#leaving.until) {
-                sdkClearInterval(timer);
-                this.check();
-            }
-        }, 200);
+    #leave(page) {
+        this.#leaving = { page: page, until: Date.now() + LEAVING_TIME };
     }
 
     /**

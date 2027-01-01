@@ -1,51 +1,43 @@
 {
-  "about": "How the events of a guide change its state for one visitor. The server and the SDK have the same rules. t: when the visitor got the guide, s: the run, st: the index of the Step it shows, n: the runs that started, ls: when the last run started, fs and d: only for the server",
+  "about": "How the events of a guide change its state for one visitor. The server and the SDK have the same rules. t: when the visitor got the guide, s: the run, st: the index of the Step it shows, n: the runs that started, ls: when the last run started",
   "cases": {
     "first-run-starts": {
-      "about": "Started on a guide the user was given: a run starts at Step 1, the first run sets fs to the session count.",
-      "before": {"t": 1798563000000},
-      "events": [
-        {"key": "[CLY]_guide_started", "ts": 1798563001000, "segmentation": {"guide_id": "6763a1f0c0ffee0000000001"}}
-      ],
-      "after": {"t": 1798563000000, "s": "in-progress", "st": 0, "n": 1, "ls": 1798563001000, "fs": 3}
-    },
-    "started-again-while-in-progress": {
-      "about": "A second Started while the run is in progress (a reload, another tab, another device): nothing changes.",
-      "before": {"t": 1798563000000, "s": "in-progress", "st": 1, "n": 1, "ls": 1798563001000, "fs": 3},
-      "events": [
-        {"key": "[CLY]_guide_started", "ts": 1798563005000, "segmentation": {"guide_id": "6763a1f0c0ffee0000000001"}}
-      ],
-      "after": {"t": 1798563000000, "s": "in-progress", "st": 1, "n": 1, "ls": 1798563001000, "fs": 3}
-    },
-    "next-run-after-the-last-ended": {
-      "about": "Started after the last run ended: a new run starts; fs and a dismissal stay.",
-      "before": {"t": 1798563000000, "s": "closed", "st": 1, "n": 1, "ls": 1798563001000, "fs": 3, "d": true},
-      "events": [
-        {"key": "[CLY]_guide_started", "ts": 1798563009000, "segmentation": {"guide_id": "6763a1f0c0ffee0000000001"}}
-      ],
-      "after": {"t": 1798563000000, "s": "in-progress", "st": 0, "n": 2, "ls": 1798563009000, "fs": 3, "d": true}
-    },
-    "no-session-count": {
-      "about": "Started when the user's session count is not known: no fs.",
+      "about": "Started on a guide the user was given: a run starts at Step 1.",
       "before": {"t": 1798563000000},
       "events": [
         {"key": "[CLY]_guide_started", "ts": 1798563001000, "segmentation": {"guide_id": "6763a1f0c0ffee0000000001"}}
       ],
       "after": {"t": 1798563000000, "s": "in-progress", "st": 0, "n": 1, "ls": 1798563001000}
     },
+    "started-again-while-in-progress": {
+      "about": "A second Started while the run is in progress (a reload, another tab, another device): nothing changes.",
+      "before": {"t": 1798563000000, "s": "in-progress", "st": 1, "n": 1, "ls": 1798563001000},
+      "events": [
+        {"key": "[CLY]_guide_started", "ts": 1798563005000, "segmentation": {"guide_id": "6763a1f0c0ffee0000000001"}}
+      ],
+      "after": {"t": 1798563000000, "s": "in-progress", "st": 1, "n": 1, "ls": 1798563001000}
+    },
+    "next-run-after-the-last-ended": {
+      "about": "Started after the last run ended: a new run starts.",
+      "before": {"t": 1798563000000, "s": "closed", "st": 1, "n": 1, "ls": 1798563001000},
+      "events": [
+        {"key": "[CLY]_guide_started", "ts": 1798563009000, "segmentation": {"guide_id": "6763a1f0c0ffee0000000001"}}
+      ],
+      "after": {"t": 1798563000000, "s": "in-progress", "st": 0, "n": 2, "ls": 1798563009000}
+    },
     "steps-shown-move-on": {
       "about": "Each Step shown moves st to its index (step - 1), forward only.",
-      "before": {"t": 1798563000000, "s": "in-progress", "st": 0, "n": 1, "ls": 1798563001000, "fs": 3},
+      "before": {"t": 1798563000000, "s": "in-progress", "st": 0, "n": 1, "ls": 1798563001000},
       "events": [
         {"key": "[CLY]_content_shown", "ts": 1798563002000, "segmentation": {"guide_id": "6763a1f0c0ffee0000000001", "content_id": "6763a1f0c0ffee00000000c2", "step": 2}},
         {"key": "[CLY]_content_shown", "ts": 1798563003000, "segmentation": {"guide_id": "6763a1f0c0ffee0000000001", "content_id": "6763a1f0c0ffee00000000c3", "step": 3}},
         {"key": "[CLY]_content_shown", "ts": 1798563004000, "segmentation": {"guide_id": "6763a1f0c0ffee0000000001", "content_id": "6763a1f0c0ffee00000000c1", "step": 1}}
       ],
-      "after": {"t": 1798563000000, "s": "in-progress", "st": 2, "n": 1, "ls": 1798563001000, "fs": 3}
+      "after": {"t": 1798563000000, "s": "in-progress", "st": 2, "n": 1, "ls": 1798563001000}
     },
     "step-number-as-text": {
       "about": "A Step number sent as text counts as the number; a Step number that is not a whole number from 1 is not read.",
-      "before": {"t": 1798563000000, "s": "in-progress", "st": 0, "n": 1, "ls": 1798563001000, "fs": 3},
+      "before": {"t": 1798563000000, "s": "in-progress", "st": 0, "n": 1, "ls": 1798563001000},
       "events": [
         {"key": "[CLY]_content_shown", "ts": 1798563002000, "segmentation": {"guide_id": "6763a1f0c0ffee0000000001", "step": "2"}},
         {"key": "[CLY]_content_shown", "ts": 1798563002100, "segmentation": {"guide_id": "6763a1f0c0ffee0000000001", "step": 0}},
@@ -53,33 +45,33 @@
         {"key": "[CLY]_content_shown", "ts": 1798563002300, "segmentation": {"guide_id": "6763a1f0c0ffee0000000001", "step": "x"}},
         {"key": "[CLY]_content_shown", "ts": 1798563002400, "segmentation": {"guide_id": "6763a1f0c0ffee0000000001"}}
       ],
-      "after": {"t": 1798563000000, "s": "in-progress", "st": 1, "n": 1, "ls": 1798563001000, "fs": 3}
+      "after": {"t": 1798563000000, "s": "in-progress", "st": 1, "n": 1, "ls": 1798563001000}
     },
     "completed": {
-      "about": "Completed ends the run: st becomes the guide's Steps (`steps`), and the guide counts as dismissed.",
-      "before": {"t": 1798563000000, "s": "in-progress", "st": 2, "n": 1, "ls": 1798563001000, "fs": 3},
+      "about": "Completed ends the run: st becomes the guide's Steps (`steps`).",
+      "before": {"t": 1798563000000, "s": "in-progress", "st": 2, "n": 1, "ls": 1798563001000},
       "events": [
         {"key": "[CLY]_guide_completed", "ts": 1798563008000, "segmentation": {"guide_id": "6763a1f0c0ffee0000000001", "steps": 3, "dur": 7}}
       ],
-      "after": {"t": 1798563000000, "s": "completed", "st": 3, "n": 1, "ls": 1798563001000, "fs": 3, "d": true}
+      "after": {"t": 1798563000000, "s": "completed", "st": 3, "n": 1, "ls": 1798563001000}
     },
     "closed": {
-      "about": "Closed ends the run at its Step, and the guide counts as dismissed.",
-      "before": {"t": 1798563000000, "s": "in-progress", "st": 1, "n": 1, "ls": 1798563001000, "fs": 3},
+      "about": "Closed ends the run at its Step.",
+      "before": {"t": 1798563000000, "s": "in-progress", "st": 1, "n": 1, "ls": 1798563001000},
       "events": [
         {"key": "[CLY]_guide_closed", "ts": 1798563008000, "segmentation": {"guide_id": "6763a1f0c0ffee0000000001", "step": 2, "reason": "closed"}}
       ],
-      "after": {"t": 1798563000000, "s": "closed", "st": 1, "n": 1, "ls": 1798563001000, "fs": 3, "d": true}
+      "after": {"t": 1798563000000, "s": "closed", "st": 1, "n": 1, "ls": 1798563001000}
     },
     "nothing-after-the-run-ended": {
       "about": "A Step shown, Completed or Closed outside a run in progress changes nothing.",
-      "before": {"t": 1798563000000, "s": "closed", "st": 1, "n": 1, "ls": 1798563001000, "fs": 3, "d": true},
+      "before": {"t": 1798563000000, "s": "closed", "st": 1, "n": 1, "ls": 1798563001000},
       "events": [
         {"key": "[CLY]_content_shown", "ts": 1798563009000, "segmentation": {"guide_id": "6763a1f0c0ffee0000000001", "step": 3}},
         {"key": "[CLY]_guide_completed", "ts": 1798563009100, "segmentation": {"guide_id": "6763a1f0c0ffee0000000001", "steps": 3}},
         {"key": "[CLY]_guide_closed", "ts": 1798563009200, "segmentation": {"guide_id": "6763a1f0c0ffee0000000001", "step": 3, "reason": "closed"}}
       ],
-      "after": {"t": 1798563000000, "s": "closed", "st": 1, "n": 1, "ls": 1798563001000, "fs": 3, "d": true}
+      "after": {"t": 1798563000000, "s": "closed", "st": 1, "n": 1, "ls": 1798563001000}
     },
     "a-whole-run-in-one-request": {
       "about": "The events of one request apply in their order.",
@@ -91,17 +83,17 @@
         {"key": "[CLY]_content_shown", "ts": 1798563002000, "segmentation": {"guide_id": "6763a1f0c0ffee0000000001", "step": 2}},
         {"key": "[CLY]_guide_completed", "ts": 1798563003000, "segmentation": {"guide_id": "6763a1f0c0ffee0000000001", "steps": 2, "dur": 2}}
       ],
-      "after": {"t": 1798563000000, "s": "completed", "st": 2, "n": 1, "ls": 1798563001000, "fs": 7, "d": true}
+      "after": {"t": 1798563000000, "s": "completed", "st": 2, "n": 1, "ls": 1798563001000}
     },
     "events-that-move-nothing": {
       "about": "Engaged, Targeted and the other content events move no state.",
-      "before": {"t": 1798563000000, "s": "in-progress", "st": 0, "n": 1, "ls": 1798563001000, "fs": 3},
+      "before": {"t": 1798563000000, "s": "in-progress", "st": 0, "n": 1, "ls": 1798563001000},
       "events": [
         {"key": "[CLY]_guide_engaged", "ts": 1798563002000, "segmentation": {"guide_id": "6763a1f0c0ffee0000000001", "step": 1}},
         {"key": "[CLY]_guide_targeted", "ts": 1798563002100, "segmentation": {"guide_id": "6763a1f0c0ffee0000000001"}},
         {"key": "[CLY]_content_interacted", "ts": 1798563002200, "segmentation": {"guide_id": "6763a1f0c0ffee0000000001", "step": 1, "element": "button"}}
       ],
-      "after": {"t": 1798563000000, "s": "in-progress", "st": 0, "n": 1, "ls": 1798563001000, "fs": 3}
+      "after": {"t": 1798563000000, "s": "in-progress", "st": 0, "n": 1, "ls": 1798563001000}
     },
     "not-given-to-the-user": {
       "about": "A guide the user was not given (no Targeted time `t`): nothing changes, whatever the events.",

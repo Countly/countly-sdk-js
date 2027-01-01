@@ -193,15 +193,17 @@ class CountlyClass {
     // the visitor for whom the guides were asked for, with the app and the server, see #fetchGuides
     #guidesAskedFor = null;
     #guideNavigationCallback = null;
+    // the address of the page on which the visitor presses something at this moment, or null, see #notePress
+    #pressedOn = null;
     #SCEnableGuides = false;
     #guides = new Guides({
         log: (level, message) => this.#log(level, message),
         page: () => window.location.href,
         mayShow: () => this.#mayShowGuide(),
         mayCall: () => this.#mayWork(featureEnums.CONTENT),
-        isPressed: () => !!navigator.userActivation && navigator.userActivation.isActive,
+        isPressed: () => this.#pressedOn === window.location.href,
         isOpen: () => this.#isGuideOpen(),
-        show: (card) => this.#showGuide(card),
+        show: (address) => this.#showGuide(address),
         hide: () => this.#closeContentFrame(),
         open: (page) => this.#openGuidePage(page),
         load: () => this.#loadGuides(),
@@ -624,7 +626,7 @@ class CountlyClass {
         if (isBrowser && document.readyState === "loading") {
             add_event_listener(document, "DOMContentLoaded", () => this.#guides.check());
         }
-        this.#guides.check();
+        this.#useGuides();
         this.#log(logLevelEnums.INFO, "initialize, Countly initialized");
     };
 
@@ -9367,9 +9369,9 @@ class CountlyClass {
         },
         /**
          * Starts an In-App Guide whose trigger is "manual", when the server has it for this visitor, or goes on with it.
-         * Each call shows a guide that is set to show every time. When the visitor presses a button that calls this, and
-         * the Step is on another page, that page opens. Other calls wait until the visitor is there, as the code of a page
-         * can call this each time the page opens. Called before the server answered, or while something else is on the
+         * Each call shows a guide that is set to show every time. A call in the handler of a press opens the page of the
+         * Step when the visitor is on another one. Other calls wait until the visitor is there, as the code of a page can
+         * call this each time the page opens. Called before the server answered, or while something else is on the
          * screen, the guide starts later. Without the content consent the call is ignored
          * @param {String} guideId - the ID of the guide
          */
@@ -10000,14 +10002,25 @@ class CountlyClass {
     };
 
     /**
-     * Shows the card of a guide. In a settings answer it has no place, as the request tells nothing about the device: the
-     * address of the card does, and the card gives its place before it is seen
-     * @param {Object} card - its address, and its place when the server knows it: { html, geo }
+     * Shows the card of a guide. The requests for the guides tell nothing about the device: the address of the card does, when
+     * it opens, and the card gives its place before it is seen
+     * @param {String} address - the address of the card
      */
-    #showGuide = (card) => {
+    #showGuide = (address) => {
         var whole = { x: 0, y: 0, w: window.innerWidth, h: window.innerHeight };
-        this.#showContent(card.geo ? card : { html: card.html + "&" + new URLSearchParams(this.#contentDisplayParams()), geo: { p: whole, l: whole } });
+        this.#showContent({ html: address + "&" + new URLSearchParams(this.#contentDisplayParams()), geo: { p: whole, l: whole } });
         this.#guideFrame = this.#contentFrame;
+    };
+
+    /**
+     * Notes that the visitor presses something, and on which page, for as long as the site handles it: only then startGuide
+     * opens another page
+     */
+    #notePress = () => {
+        this.#pressedOn = window.location.href;
+        sdkSetTimeout(() => {
+            this.#pressedOn = null;
+        }, 0);
     };
 
     /**
@@ -10058,7 +10071,7 @@ class CountlyClass {
             return;
         }
         var asked = this.#guidesAskedFor = visitorNow();
-        var params = Object.assign({ gd: "tour" }, this.#contentDisplayParams());
+        var params = { gd: "tour" };
         this.#addBaseParams(params);
         this.#makeNetworkRequest("guides", this.url + this.#readPath + "/guides", params, (err, params, responseText) => {
             if (!err && asked === visitorNow()) {
@@ -10074,6 +10087,11 @@ class CountlyClass {
      * @param {String} [deviceId] - the visitor of that answer
      */
     #useGuides = (guides, deviceId) => {
+        if (this.#SCEnableGuides) {
+            // the browser takes the same listener only once. Enter and the space bar on a button are clicks too
+            add_event_listener(window, "click", this.#notePress, true);
+            add_event_listener(window, "keydown", this.#notePress, true);
+        }
         var list = deviceId === this.device_id && this.#mayGetGuides() ? guides : undefined;
         if (!this.#mayWork(featureEnums.CONTENT)) {
             this.#waitingGuides = list ? this.#guidesOf(list) : this.#waitingGuides;
@@ -10139,7 +10157,7 @@ class CountlyClass {
     #openGuidePage = (page) => {
         var isRoute = page.charAt(0) === "#";
         var target = isRoute ? page : "/" + page.replace(/^[\\/\s]+/, "");
-        this.#log(logLevelEnums.INFO, "guides, Opening the page of the Step:[" + target + "], with guide_navigation_callback:[" + !!this.#guideNavigationCallback + "]");
+        this.#log(logLevelEnums.INFO, "guides, Opening the page of the Step:[" + target + "], with guide_navigation_callback:[" + !!this.#guideNavigationCallback + "]. The Step shows with the view of that page");
         if (this.#guideNavigationCallback) {
             try {
                 if (this.#guideNavigationCallback(target) !== false) {
