@@ -54,6 +54,9 @@
 * Improved internal logging.
 
 * Mitigated an issue where the TypeScript definitions refused some valid calls, such as `init` without options, and accepted some that could not work.
+* Mitigated an issue where a content security policy without the Countly server in `frame-src` left an error box over the page when content was shown.
+* Mitigated an issue where content disappeared and did not come back for the rest of the visit when the router of the site replaced the body of the page, as Turbo and htmx do.
+* Mitigated an issue where content opened outside the window when the window had become smaller since the content was requested.
 * Mitigated an issue where content was shown before its page had loaded, and content that never loaded blocked further content.
 * Mitigated an issue where content could open above the visible part of a scrolled page.
 * Mitigated an issue where content was still requested and shown after `opt_out`.

@@ -675,4 +675,139 @@ describe("Placing the content", () => {
             expect(box.left, "distance from the left of the screen").to.equal(30);
         });
     });
+
+    // the content page answers a new window size with a new place, as the server's page does. It can begin to listen only after
+    // it has loaded, and then it says so
+    var answers = "window.onmessage = (e) => e.data.type === 'resize' && parent.postMessage({ resize_me: { l: { x: e.data.width / 2, y: 6, w: 100, h: 100 }, p: { x: e.data.width / 2, y: 6, w: 100, h: 100 } } }, '*');";
+    [["has loaded", answers], ["listens, a moment after it has loaded", "setTimeout(() => { " + answers + " parent.postMessage({ type: 'content:ready' }, '*'); }, 400);"]].forEach(([when, script]) => {
+        it("places the content for the size that the window has once the content page " + when, () => {
+            cy.intercept("https://your.domain.count.ly/_external/content*", { headers: { "content-type": "text/html" }, body: "<script>" + script + "</script>" });
+            openPageWithContent();
+            cy.window({ timeout: hp.lWait }).should((win) => {
+                var frame = win.document.getElementById("cly-content-iframe");
+                expect(frame, "content is shown").to.exist;
+                // the width beside the scrollbar, which some browsers lay over the page
+                expect(frame.style.left, "the place for this window").to.equal(win.document.documentElement.clientWidth / 2 + "px");
+            });
+        });
+    });
+});
+
+/**
+ * Opens a page that enters the content zone, on a server that always has content
+ * @param {String} [policy] - the content security policy of the page
+ * @param {Number} [wait] - how long after the page has loaded the SDK starts, in ms
+ */
+function openPageWithContent(policy, wait) {
+    cy.visit("./cypress/fixtures/content_scrolled.html");
+    cy.wait(wait || 0);
+    cy.window().then((win) => {
+        if (policy) {
+            var meta = win.document.createElement("meta");
+            meta.httpEquiv = "Content-Security-Policy";
+            meta.content = policy;
+            win.document.head.appendChild(meta);
+        }
+        win.contentRequests = 0;
+        win.logs = [];
+        win.Countly.init({
+            manual_session_control: true,
+            app_key: "TEST_APP_KEY",
+            url: "https://your.domain.count.ly",
+            test_mode_eq: true,
+            debug: true,
+            log_listener: (line) => win.logs.push(line),
+            fake_request_handler: (req) => {
+                if (req.params && req.params.method === "queue") {
+                    win.contentRequests++;
+                    return { status: 200, responseText: contentAnswer };
+                }
+                return { status: 200, responseText: "{\"result\":\"Success\"}" };
+            }
+        });
+        win.Countly.content.enterContentZone();
+    });
+}
+
+describe("The page around the content", () => {
+    it("keeps the content when the router of the site replaces the body of the page", () => {
+        cy.intercept("https://your.domain.count.ly/_external/content*", { headers: { "content-type": "text/html" }, body: "<p>content</p>" });
+        openPageWithContent("", 1200);
+        cy.window({ timeout: hp.lWait }).should((win) => {
+            var frame = win.document.getElementById("cly-content-iframe");
+            expect(frame, "content is shown").to.exist;
+            expect(frame.style.visibility).to.equal("");
+        }).then((win) => {
+            var frame = win.document.getElementById("cly-content-iframe");
+            var body = win.document.createElement("body");
+            body.innerHTML = "<h1>the next page</h1>";
+            win.document.documentElement.replaceChild(body, win.document.body);
+            expect(win.document.getElementById("cly-content-iframe"), "the content after the change").to.equal(frame);
+            expect(frame.getBoundingClientRect().width, "its width on the screen").to.equal(100);
+        });
+    });
+
+    it("puts the content in the body while the page still loads, and moves it beside the body afterwards without a reload", () => {
+        cy.intercept("https://your.domain.count.ly/_external/content*", { headers: { "content-type": "text/html" }, body: "<script>parent.postMessage('loaded', '*');</script><p>content</p>" });
+        openPageWithContent();
+        cy.window().then((win) => {
+            win.contentLoads = 0;
+            win.addEventListener("message", (e) => {
+                win.contentLoads += e.data === "loaded" ? 1 : 0;
+            });
+            // a framework can have to take over the whole document while the page loads
+            Object.defineProperty(win.document, "readyState", { value: "interactive" });
+        });
+        cy.window({ timeout: hp.lWait }).should((win) => {
+            var frame = win.document.getElementById("cly-content-iframe");
+            expect(frame, "content is shown").to.exist;
+            expect(frame.parentNode, "its place in the page").to.equal(win.document.body);
+            expect(win.contentLoads).to.equal(1);
+        }).then((win) => win.dispatchEvent(new win.Event("load")));
+        cy.wait(1500);
+        cy.window().then((win) => {
+            var canMove = "moveBefore" in win.Element.prototype;
+            expect(win.document.getElementById("cly-content-iframe").parentNode, "its place after the page has loaded").to.equal(canMove ? win.document.documentElement : win.document.body);
+            expect(win.contentLoads, "loads of the content").to.equal(1);
+        });
+    });
+
+    it("puts content that opens right after the page has loaded in the body first too, as a framework can still take the page over", () => {
+        cy.intercept("https://your.domain.count.ly/_external/content*", { headers: { "content-type": "text/html" }, body: "<p>content</p>" });
+        // for this test, the page has always loaded a moment ago
+        cy.on("window:load", (win) => cy.stub(win.performance, "getEntriesByType").callsFake(() => [{ loadEventEnd: win.performance.now() - 100 }]));
+        openPageWithContent();
+        cy.window({ timeout: hp.lWait }).should((win) => {
+            var frame = win.document.getElementById("cly-content-iframe");
+            expect(frame, "content is shown").to.exist;
+            expect(frame.parentNode, "its place in the page").to.equal(win.document.body);
+        });
+        cy.wait(1500);
+        cy.window().then((win) => {
+            var canMove = "moveBefore" in win.Element.prototype;
+            expect(win.document.getElementById("cly-content-iframe").parentNode, "its place a moment later").to.equal(canMove ? win.document.documentElement : win.document.body);
+        });
+    });
+
+    it("closes content that the content security policy of the page blocks, and asks for none again in that page load", () => {
+        openPageWithContent("frame-src 'self'");
+        cy.window({ timeout: hp.lWait }).should((win) => {
+            expect(win.contentRequests, "content requests").to.equal(1);
+            expect(win.document.getElementById("cly-content-iframe"), "the error box of the browser").to.equal(null);
+            expect(win.logs.filter((line) => line.indexOf("frame-src") !== -1), "the line that tells what to do").to.have.length(1);
+        }).then((win) => win.Countly.content.refreshContentZone());
+        cy.wait(2500).then(() => cy.window().then((win) => expect(win.contentRequests, "content requests after a refresh").to.equal(1)));
+    });
+
+    it("keeps the content when the policy blocks something else", () => {
+        cy.intercept("https://your.domain.count.ly/_external/content*", { headers: { "content-type": "text/html" }, body: "<p>content</p>" });
+        openPageWithContent("frame-src https://your.domain.count.ly");
+        cy.window({ timeout: hp.lWait }).should((win) => expect(win.document.getElementById("cly-content-iframe"), "content is shown").to.exist).then((win) => {
+            var other = win.document.createElement("iframe");
+            other.src = "https://other.example.com/";
+            win.document.body.appendChild(other);
+        });
+        cy.wait(500);
+        cy.window().then((win) => expect(win.document.getElementById("cly-content-iframe"), "the content stays").to.exist);
+    });
 });
